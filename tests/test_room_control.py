@@ -61,6 +61,26 @@ def test_independent_group_balance_off_and_headroom():
     assert capped["gains"]["drums"]==6
 
 
+@pytest.mark.parametrize("base", [-9.8, -89.999])
+def test_group_reaches_console_ceiling_from_quiet_bases(base):
+    c=controls(); c["bases"][:2]=[base, -90]
+    raised=edit(c,"group","drums",10-base)
+    assert raised["bases"]==c["bases"]
+    assert effective(validate_controls(raised))[:2]==pytest.approx([10,-90])
+    capped=edit(c,"group","drums",100)
+    assert capped["gains"]["drums"]==pytest.approx(10-base)
+    off=edit(raised,"group","drums",-60)
+    assert validate_controls(off)["restore_gains"]["drums"]==pytest.approx(10-base)
+    restored=edit(off,"group","drums",off["restore_gains"]["drums"])
+    assert effective(restored)==effective(raised)
+    # Individual edits still respect finite base and console headroom limits.
+    lowered=edit(raised,"input",1,-90)
+    assert effective(lowered)[0]==-90
+    assert effective(edit(raised,"input",1,10))[0]==pytest.approx(10)
+    with pytest.raises(StudioError): validate_controls({**raised,"gains":{"drums":101}})
+    with pytest.raises(StudioError): validate_controls({**raised,"gains":{"drums":10-base+.1}})
+
+
 def test_groups_move_delete_and_linked_inputs():
     c=edit(controls(),"group","drums",-4)
     d=regroup(c,[{"id":"solo","name":"First","members":[1],"icon":"auto"}])
@@ -86,24 +106,26 @@ def test_group_restore_remembers_adjustment_and_all_off_inputs_stay_off():
     with pytest.raises(StudioError): validate_controls({**off,"restore_gains":{"missing":0}})
 
 
-async def test_group_restore_survives_presets_history_and_readback(room):
+@pytest.mark.parametrize("gain", [-4, 19.8])
+async def test_group_restore_survives_presets_history_and_readback(room, gain):
     room,peer=room
     v=await room.command({"destination":"main"})
     v=await room.command(request(v,action="groups",groups=controls()["groups"]))
-    v=await room.command(request(v,action="level",kind="group",target="drums",db=-4,commit=True))
+    v=await room.command(request(v,action="level",kind="group",target="drums",db=gain,commit=True))
+    assert v['actual_db'][:2]==pytest.approx([-10+gain]*2,abs=.1)
     v=await room.command(request(v,action="level",kind="group",target="drums",db=-60,commit=True))
     v=await room.command(request(v,action="save-preset",name="Off balance"))
     preset=v['value']['presets'][-1]
-    assert preset['controls']['restore_gains']['drums']==-4
+    assert preset['controls']['restore_gains']['drums']==gain
     v=await room.command({"destination":"main","refresh":True})
-    assert v['value']['restore_gains']['drums']==-4
-    v=await room.command(request(v,action="level",kind="group",target="drums",db=-4,commit=True))
+    assert v['value']['restore_gains']['drums']==gain
+    v=await room.command(request(v,action="level",kind="group",target="drums",db=gain,commit=True))
     p=await room.command(request(v,action="preview",id=preset['id']))
     v=await room.command(request(v,action="apply",token=p['token']))
-    assert v['value']['gains']['drums']==-60 and v['value']['restore_gains']['drums']==-4
+    assert v['value']['gains']['drums']==-60 and v['value']['restore_gains']['drums']==gain
     p=await room.command(request(v,action="preview-undo"))
     v=await room.command(request(v,action="apply",token=p['token']))
-    assert v['value']['gains']['drums']==-4 and v['value']['restore_gains']['drums']==-4
+    assert v['value']['gains']['drums']==gain and v['value']['restore_gains']['drums']==gain
 
 
 @pytest.mark.parametrize("db",[-90,-87,-60,-30,-10,0,10])

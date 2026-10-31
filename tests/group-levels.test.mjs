@@ -70,11 +70,31 @@ test('all individual Off differs from Group Off and remembers the last adjustmen
   assert.equal(groupSummary(members,layer.restore_gains.drums).level,-12);
 });
 
-test('finite requests clamp to common headroom/gain limits without becoming Off', () => {
-  assert.equal(absoluteGroupGain(10,members,true),12);
+test('finite requests clamp to common headroom without becoming Off', () => {
+  assert.equal(absoluteGroupGain(10,members,true),18);
   assert.equal(clampGroupGain(12,[{input:1,db:9},{input:2,db:-10}],true),1);
   assert.equal(clampGroupGain(12,[{input:1,db:9},{input:2,db:-10}],false),3);
   assert.ok(Math.abs(clampGroupGain(-10,[{input:1,db:-89},{input:2,db:-10}],true) + .999) < 1e-10);
   assert.ok(absoluteGroupGain(-120,members,false)>-60);
   assert.equal(groupSummary([{input:1,db:-60}],0).off,false);
+});
+
+test('Drums can move beyond +2.2 dB through the full effective fader range', () => {
+  const drums = [{input:1,db:-19.8},{input:2,db:-9.8},{input:3,db:10,off:true}];
+  for (const room of [true, false]) {
+    const maximum = room ? 10 : 12;
+    for (const level of [2.2, 3, 6, maximum]) {
+      const gain = absoluteGroupGain(level,drums,room);
+      assert.ok(Math.abs(groupSummary(drums,gain).level-level)<1e-10);
+      assert.ok(Math.abs((drums[1].db+gain)-(drums[0].db+gain)-10)<1e-10);
+      assert.equal(drums[2].off,true);
+    }
+    const gain = absoluteGroupGain(maximum,drums,room);
+    let layers = groupLayers({}, {}, 'drums', gain);
+    layers = groupLayers(layers.gains,layers.restore_gains,'drums',-60);
+    assert.equal(clampGroupGain(layers.restore_gains.drums,drums,room),gain);
+    assert.equal(absoluteGroupGain(maximum+20,drums,room),gain);
+  }
+  assert.equal(absoluteGroupGain(10,[{input:1,db:-89.999}],true),99.999);
+  assert.equal(absoluteGroupGain(12,[{input:1,db:-60}],false),72);
 });

@@ -87,11 +87,13 @@ def test_off_members_do_not_limit_headroom_or_change_mute_solo(config,fake_engin
     with pytest.raises(StudioError):valid_mix({**mix,'restore_gains':{'band':-60}},manifest)
 
 
-async def test_groups_scoped_to_generation_history_and_render_engine(config,fake_engine):
+@pytest.mark.parametrize('gain',[6,22])
+async def test_groups_scoped_to_generation_history_and_render_engine(config,fake_engine,gain):
     s=Studio(config,fake_engine);manifest=saved(s.storage);saved(s.storage)
     t=s.take_detail('Rehearsal','take-0001');p=payload(t);p['mix']=grouped(manifest)
     p['mix']['channels'][0]['off']=True
-    p['mix']['restore_gains']={'band':6}
+    p['mix']['gains']={'band':gain}
+    p['mix']['restore_gains']={'band':gain}
     result=await s.command('mix',p)
     assert s.take_detail('Rehearsal','take-0002')['mix']['groups']==[]
     assert not s.room.directory.exists()
@@ -106,14 +108,33 @@ async def test_groups_scoped_to_generation_history_and_render_engine(config,fake
     p.update(revision=undone['mix_history']['revision'],action='redo')
     redone=await s.command('mix',p)
     assert redone['mix']['groups']==result['mix']['groups']
-    assert redone['mix']['channels'][0]['off'] and redone['mix']['restore_gains']=={'band':6}
+    assert redone['mix']['channels'][0]['off'] and redone['mix']['restore_gains']=={'band':gain}
     await s.command('stop',{})
     restarted=Studio(config,fake_engine)
     assert restarted.take_detail('Rehearsal','take-0001')['mix']==redone['mix']
 
 
+def test_quiet_group_reaches_mix_ceiling_and_restores(config,fake_engine):
+    s=Studio(config,fake_engine); manifest=saved(s.storage); mix=grouped(manifest)
+    for c in mix['channels']: c['gain_db']=-60
+    mix['gains']['band']=72; mix['restore_gains']={'band':72}
+    validated=valid_mix(mix,manifest)
+    assert [c['gain_db'] for c in audio_mix(validated)['channels']]==[12,12]
+    off=copy.deepcopy(validated); off['gains']['band']=-60
+    off=valid_mix(off,manifest)
+    assert off['restore_gains']['band']==72 and all(c['mute'] for c in audio_mix(off)['channels'])
+    off['gains']['band']=off['restore_gains']['band']
+    assert audio_mix(valid_mix(off,manifest))==audio_mix(validated)
+    # The common ceiling still limits every active member.
+    mix['channels'][0]['gain_db']=-59
+    assert valid_mix(mix,manifest)['gains']['band']==71
+    with pytest.raises(StudioError): valid_mix({**mix,'gains':{'band':73}},manifest)
+    with pytest.raises(StudioError): valid_mix({**mix,'restore_gains':{'band':73}},manifest)
+
+
 @pytest.mark.parametrize('rate',[44100,48000])
-async def test_grouped_audition_matches_render_including_deep_attenuation(config,native_process,rate):
+@pytest.mark.parametrize('gain',[-35,22])
+async def test_grouped_audition_matches_render_including_deep_attenuation(config,native_process,rate,gain):
     engine=Engine(config.socket)
     tracks=[]
     for i in (1,2):
@@ -122,11 +143,11 @@ async def test_grouped_audition_matches_render_including_deep_attenuation(config
             f.setparams((1,3,rate,rate,'NONE','not compressed'));f.writeframes(int(.25*8388608).to_bytes(3,'little',signed=True)*rate)
         tracks.append({'path':str(p),'outputs':[i]})
     mix={'master_db':0,'channels':[{'input':i,'gain_db':-40 if i==1 else -30,'pan':-1 if i==1 else 1,'mute':False,'solo':False} for i in (1,2)],
-         'groups':[{'id':'g','name':'G','members':[1,2],'icon':'auto'}],'gains':{'g':-35}}
+         'groups':[{'id':'g','name':'G','members':[1,2],'icon':'auto'}],'gains':{'g':gain}}
     resolved=audio_mix(mix)
     await engine.call('play',rate=rate,tracks=tracks,frames=rate,mix=resolved,loop={'enabled':True,'start':0,'end':.8})
     await asyncio.sleep(.15);status=await engine.call('status')
-    expected=[.25*10**(-75/20),.25*10**(-65/20)]
+    expected=[.25*10**((-40+gain)/20),.25*10**((-30+gain)/20)]
     assert status['meters'][:16]==[0]*16 and status['meters'][16:]==pytest.approx(expected,abs=1e-8)
     job={'rate':rate,'frames':rate,'directory':str(config.drive),'mix':resolved,'output':str(config.drive/'mix.wav')}
     spec=config.drive/'render.json';spec.write_text(json.dumps(job))

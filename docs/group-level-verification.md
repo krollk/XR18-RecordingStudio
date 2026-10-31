@@ -1,5 +1,17 @@
 # Highest-member group faders — 24 October 2026
 
+## Group ceiling correction — 31 October 2026
+
+Installed on the Pi as `studio-20261031-group-ceiling`, with `studio-20261031-usb-groups` retained for rollback. The former +12 dB relative-gain cap could stop a group with a highest base of −9.8 dB at +2.2 dB. The common limit now follows effective input headroom (+10 dB Room, +12 dB Mix & Export). Server validation and remembered Restore gains accept the full supported adjustment range, while member bases, balance and individual Off states remain independent.
+
+Verification: 284 Python/native tests and 21 JavaScript tests passed; TypeScript/Vite production build and diff whitespace check passed. Regression coverage includes the +2.2 dB stop, quietest finite bases reaching the ceiling, headroom rejection/clamping, Off/Restore, Room preset/history/readback through a simulated console, take persistence/undo/redo, and native audition/export agreement with +22 dB group gain at 44.1 and 48 kHz. Older releases cannot validate saved group adjustments above +12 dB.
+
+Installed-system checks used silent generated tracks. API-driven Room Drums changes reached +3, +6 and +10 dB with independent physical XR18 readback, unchanged member bases and unchanged controls outside the active group. Off/Restore, refresh and saved-preset recall passed. Mix & Export reached +3, +6 and +12 dB during silent audition on a generated take; saved/reloaded settings, common balance, individual Off and group Off/Restore passed. The original performance mix was not edited. The first checker attempt incorrectly expected explicit false Off flags to survive normalization, then attempted Return Live when already Live. The fixture was corrected, cleaned up and repeated successfully; neither correction changed application code.
+
+Installed service/UI checksums match the tested package, and the ARM audio engine is unchanged. All 126 console level parameters matched the pre-install snapshot exactly after testing. The original Drums Balance / take-0001 selection was restored after the service restart cleared it. Final state: both services active, idle, Live routing, zero reported overruns and no reported error. Only generated silent test sessions were moved to recoverable Trash. Reports, package manifest and scripts are under `artifacts/group-ceiling/`.
+
+Browser drag verification remains incomplete: Computer Use stopped because it could not determine the current browser URL confidently enough to enforce policy. No alternate UI automation was used to bypass that stop. The installed checks above exercised API controls and physical console readback; the frontend calculation is covered by the JavaScript regression tests and the served bundle checksum.
+
 ## Behaviour and review
 
 Room Control and Mix & Export now share the highest-member display and absolute-to-relative gain conversion. The server's Room API still receives relative gain. Verified console values supply settled Room positions; drafts supply gesture positions. No recalculation sends a command. Common limits preserve member balance, individually Off inputs stay Off, and mute/solo remain independent.

@@ -3,6 +3,9 @@ import copy
 from .room_math import ICONS, number, validate_groups, validate_restore_gains
 from .storage import StudioError
 
+# Mix bases range from -60 to +12 dB; the group can span that full range.
+MIX_GROUP_GAIN_MAX = 72.
+
 
 def normalize(mix):
     return {**mix, "groups": mix.get("groups", []), "gains": mix.get("gains", {}), "icons": mix.get("icons", {})}
@@ -22,8 +25,8 @@ def validate_layers(mix, channels):
     gains = mix.get("gains", {})
     if not isinstance(gains, dict) or set(gains) - allowed:
         raise StudioError("Invalid mix group gains", 400)
-    gains = {k: number(v, -60, 12) for k, v in gains.items()}
-    remembered = validate_restore_gains(mix, allowed)
+    gains = {k: number(v, -60, MIX_GROUP_GAIN_MAX) for k, v in gains.items()}
+    remembered = validate_restore_gains(mix, allowed, MIX_GROUP_GAIN_MAX)
     # One limit for the entire group preserves the relative input balance.
     for g in groups_with_rest({"channels": channels, "groups": groups}):
         if gains.get(g["id"], 0) > -60:

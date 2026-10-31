@@ -59,7 +59,8 @@ export function clampGroupGain(
   const lower = room
     ? Math.max(-59.999, -89.999 - Math.min(...active))
     : -59.999;
-  const upper = Math.min(12, (room ? 10 : 12) - Math.max(...active));
+  // Gain is relative to the retained bases; only the effective level has a ceiling.
+  const upper = (room ? 10 : 12) - Math.max(...active);
   return Math.max(lower, Math.min(requested, upper));
 }
 

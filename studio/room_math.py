@@ -5,6 +5,8 @@ import re
 from .storage import StudioError
 
 SILENCE, GROUP_OFF = -90., -60.
+# A finite room base can be just above -90 dB and reach +10 dB.
+ROOM_GROUP_GAIN_MAX = 100.
 ICONS = ("auto", "vocals", "playback", "mixer", "drums", "kick", "snare", "rack_tom", "floor_tom", "hi_hat", "cymbal", "ride", "overhead", "percussion", "congas", "tambourine", "shaker", "cowbell", "guitar", "electric_guitar", "bass", "ukulele", "violin", "cello", "keys", "piano", "trumpet", "trombone", "saxophone", "flute", "clarinet", "toms", "cymbals", "strings", "winds")
 
 
@@ -78,10 +80,10 @@ def effective(value):
 def group_gain(value, key, requested):
     group = next((g for g in groups_with_rest(value["groups"]) if g["id"]==key), None)
     if group is None: raise StudioError("Group no longer exists",409)
-    requested=number(requested,GROUP_OFF,12)
+    requested=number(requested,GROUP_OFF,ROOM_GROUP_GAIN_MAX)
     if requested>GROUP_OFF:
         active=[value["bases"][i-1] for i in group["members"] if value["bases"][i-1]>SILENCE]
-        if active: requested=max(max(-59.999,-89.999-min(active)),min(requested,min(12,10-max(active))))
+        if active: requested=max(max(-59.999,-89.999-min(active)),min(requested,10-max(active)))
     remembered = value.setdefault("restore_gains", {})
     previous = value["gains"].get(key, 0)
     if requested > GROUP_OFF:
@@ -91,11 +93,11 @@ def group_gain(value, key, requested):
     value["gains"][key]=requested
 
 
-def validate_restore_gains(value, allowed):
+def validate_restore_gains(value, allowed, maximum=ROOM_GROUP_GAIN_MAX):
     remembered = value.get("restore_gains", {})
     if not isinstance(remembered, dict) or set(remembered) - set(allowed):
         raise StudioError("Invalid remembered group gains", 400)
-    return {k: number(v, -59.999, 12) for k, v in remembered.items()}
+    return {k: number(v, -59.999, maximum) for k, v in remembered.items()}
 
 
 def edit(value, kind, target, requested, pairs=()):
@@ -131,7 +133,7 @@ def validate_controls(value, pairs=()):
     result["groups"]=validate_groups(result.get("groups"),pairs)
     allowed={g["id"] for g in groups_with_rest(result["groups"])}
     if not isinstance(result.get("gains"),dict) or set(result["gains"])-allowed: raise StudioError("Invalid group gains",400)
-    result["gains"]={k:number(v,GROUP_OFF,12) for k,v in result["gains"].items()}
+    result["gains"]={k:number(v,GROUP_OFF,ROOM_GROUP_GAIN_MAX) for k,v in result["gains"].items()}
     if "restore_gains" in result:
         result["restore_gains"]=validate_restore_gains(result, allowed)
     if any(not -90<=v<=10.0001 for v in effective(result)): raise StudioError("Group gain exceeds available headroom",400)
