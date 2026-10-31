@@ -1,0 +1,29 @@
+# Sections, edit history, shows and verified backups
+
+Section controls now sit beside the section pads at the top of Soundcheck. **Add section**, or **Edit** on a pad, opens one dialog for its name, start and end/stop. Enter seconds or clock time, nudge by 10 ms, or capture the playhead. The dialog also has a playhead slider and supports legacy point markers. Saving does not start audio or change the running loop; choose the updated pad to use its range. Deleting a section asks for confirmation and can be undone. The lower duplicate marker list has been removed; custom loop and fade options remain below the waveform.
+
+## Undo and competing browsers
+
+Sections, take notes/tags/favourites, playlists, and show checklists have revision checks and durable undo/redo. Each collection keeps up to 50 versions, bounded by an 8 MiB journal. Documents are limited to 512 KiB. New edits after Undo discard the redo branch. Audio, mixer settings and file renames are outside this history; deleted recordings retain their separate Trash recovery.
+
+A stale save or undo returns HTTP 409 with `code: edit_conflict`. The UI keeps the draft and offers an explicit reload. When browser storage is available, Setup → Editing recovery also shows the last rejected request for reference. Drafts are never automatically merged or resubmitted. History is per take's current audio generation, and overwriting a take makes old-generation edits fail. Legacy JSON files remain readable by the previous release; a sibling journal is the durable commit point. Interrupted mirror writes recover from that journal.
+
+## Show checklists
+
+The Shows screen supports named/dated shows, notes, manual checklist items, importing the selected take's sections, reordering, duplication with completion reset, and Pending/Checked/Issue status. Items can retain a recording generation and a section range. **Open section** prepares that take/range without starting audio. It requires idle transport and refuses a recording that has since been overwritten. Folder renames update current checklist references. Returning through history can expose old references, which must be reviewed or re-imported.
+
+## Backup setup
+
+Backups are disabled and unconfigured by default. Mount a separate drive by UUID, or a NAS share, on the Pi beneath `/mnt` or `/media`; grant the `xr18-studio` account read/write/traverse access. NAS credentials and mounting belong to the Pi's operating-system configuration, not the browser. No internet is needed. Enter the **mount itself** in Setup → Verified backups. Saving with Enable backups selected binds the filesystem UUID (local disks) or source and filesystem type (NAS). An available disabled destination is also bound; an offline disabled path can be saved and bound later when enabled.
+
+The web service retains its existing filesystem restrictions. After choosing a specific destination, an administrator must allow that exact mount in a systemd `ReadWritePaths` override and grant normal Unix write/traverse permissions to `xr18-studio`, then reload systemd and restart the idle web service. No broad `/mnt` or `/media` write permission is installed. Until that destination-specific setup is complete, enabling an unwritable mount fails clearly. Never give the web service root privileges.
+
+The app checks saved storage on service startup, on browser load, and every 30 seconds, including when backups are disabled. Missing or unresponsive saved storage produces a visible notice. Browser checks have a five-second response bound and share a single pending probe. The recording disk (including another partition of that disk) and Pi system disk are rejected. A missing mount never becomes a fallback directory. A job anchors file operations to an open mount directory so detachment cannot redirect writes into the system card's empty mountpoint.
+
+**Back up now** creates a new full snapshot of all completed current generations, including audio, take manifests, annotations/history, mix settings, playlists/history and shows/history. It excludes Trash, incomplete generations, waveform caches and generated previews. SHA-256 is computed during copying and compared with an independent read of every copied file. Source changes abort the snapshot; files and directory entries are synced before an atomic publish. A failed/cancelled snapshot remains hidden as `.partial-*`, never marked verified. Existing snapshots are not replaced or automatically pruned. Backups occupy the recorder while running; recording, playback, rendering, library mutation and new downloads are blocked until completion/cancellation. A disconnected browser does not cancel the job. A disconnected or hung NAS may delay cancellation until its I/O returns.
+
+**Browse saved backups** lists snapshots and their last verification time. **Verify again** rechecks all saved files. **Restore a copy** verifies the selected take then creates a new numbered take, including its notes/sections/history and mix. It never overwrites an existing take. Global playlist/show files are included in the snapshot for administrator recovery; the browser restores individual takes and does not replace global collections. Copy those documents only after reviewing references to the restored recordings. Interrupted restores remain incomplete, preserving existing takes.
+
+## Validation limits
+
+Automated tests use disposable Linux filesystems and controlled mount descriptions to exercise hashes, restore, cancellation, source changes, corruption, full/missing/replaced storage, stale edits, journal recovery and checklist/audio separation. They do not qualify an actual backup drive or NAS. The Pi has no separate backup destination configured yet, so a real destination must be configured and tested before relying on backups. The deferred two-hour 18-channel hardware recording test remains outstanding.

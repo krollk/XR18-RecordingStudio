@@ -1,0 +1,17 @@
+[Unit]
+Description=XR18 local appliance maintenance
+Requires=xr18-appliance.socket
+After=xr18-appliance.socket
+[Service]
+Sockets=xr18-appliance.socket
+ExecStart=/usr/bin/python3 /usr/local/libexec/xr18-appliance.py
+User=root
+Group=root
+NoNewPrivileges=true
+# Eject must act in the host mount namespace. Do not add mount namespacing
+# (PrivateTmp, ProtectHome, ProtectSystem) to this narrowly scoped helper.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+Restart=on-failure
+TimeoutStopSec=60
+[Install]
+WantedBy=multi-user.target

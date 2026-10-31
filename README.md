@@ -1,0 +1,295 @@
+# XR18 Studio
+
+Source repository: [krollk/XR18-RecordingStudio](https://github.com/krollk/XR18-RecordingStudio) (private).
+
+A headless multitrack recorder for Raspberry Pi 4 and the Behringer XR18. Operate it from a browser on your local network. Recording runs independently of browser connections.
+
+**Status:** initial implementation, installed on the project's Raspberry Pi 4 with an XR18 and an existing NTFS drive. Automated tests and a short real-device recording/overwrite/playback check pass; see [verification details](docs/verification.md). A short check is not proof of long-session reliability. Complete the hardware acceptance test below on your Pi, mixer, power supply, and drive before relying on it for important recordings.
+
+## Recording
+
+1. Open **Library**, choose a session or **New session**, then open **Record** and check the selected inputs and their automatically imported names.
+2. Choose **Arm new** for a new numbered take, or select an existing take and choose **Arm (overwrite)**. With `mixer_ip` configured, the app applies and verifies recording routing before arming.
+3. Check the displayed destination and input meters. Arming creates no folders and changes no audio.
+4. Press **Start** (or **Start overwrite**). Press **Stop** to save and disarm.
+
+Arming freezes the destination and input selection. **Disarm** cancels preparation. Restarting the service returns to unarmed; reconnecting a browser shows the current transport without changing it. All connected browsers share one transport.
+
+## React interface and virtual soundcheck
+
+The [studio improvements release](docs/improvements-release.md) adds section pads and shortcuts, waveform zoom and draggable boundaries, optional transition fades, live microphones during soundcheck, recording health, Library search/playlists, Trash/recovery, and local appliance update/rollback controls.
+
+The application has Record, Soundcheck, Room Control, Library, Shows, Mix & Export, and Setup workspaces. The transport and Return Live control stay visible while navigating. React/TypeScript assets are built with `npm ci && npm run build` in `frontend/` and served locally by aiohttp; no Node server or internet connection is needed on the Pi. Builds must be made before packaging/installing the Python application. The [workflow release](docs/workflow-release.md) documents section dialogs, revision-protected undo, show checklists and opt-in verified backups.
+
+For offline recording on a Pi without a battery-backed clock, open **Setup → System & recovery → Date & time** after each power-on. Check your phone/tablet's date and time, then choose **Set time from this device** and confirm. The device only needs a connection to the recording LAN; internet access is not required. Stop/disarm transport and Return Live first. The app also blocks clock changes during rendering, downloads and backups. This sets the Pi's system clock for subsequent recordings, leaves existing recording timestamps unchanged, and keeps automatic network time synchronization enabled. The displayed time uses the Pi's configured time zone (Europe/London on this rig). It does not preserve time while the Pi is powered off; a battery-backed RTC is needed for that.
+
+The [Mixer Desk and Room Control release](docs/mixer-room-release.md) adds vertical channel strips and live stereo audition on USB 17–18, plus console Main/Aux control with independent input/group levels, Off/restore, instrument pictures and previewed saved mixes. Stereo recording edits and console room adjustments remain separate. Both support revision-protected persistence; switching screens does not recall console levels.
+
+[Personal mix profiles](docs/personal-mix-profiles.md) add engineer-paired XR Personal Mix phones, full member-owned personal setups, and previewed recalls from either app to a chosen mono Aux. The current Aux master is preserved. Pairing and saving do not apply mixer settings; normal mobile mixing keeps its direct XR18 connection.
+
+In Library, select a take and choose **Open in Soundcheck**. The first waveform load scans the take in a separate low-priority native process and caches compact per-input peaks in its audio generation. This work is blocked while recording; existing cached peaks can be read without scanning audio. **Start soundcheck** sends original tracks at unity gain to their corresponding USB outputs. Unrecorded outputs are silent. Stereo export controls do not affect these returns.
+
+Click a waveform to choose a position, or drag across it to select a loop. Set precise A/B times or capture the playhead, then enable Loop. Looping runs within the native engine and continues without a browser. Changes replace queued track audio while keeping the USB stream running; the hardware buffer adds roughly 100 ms of audio latency. Optional boundary fades are available; they default to off and never modify saved audio.
+
+Use **Add section** or a pad's **Edit** button in the top Soundcheck panel. One dialog contains its name, Start and End/stop, playhead capture buttons and a playhead slider. Choose a pad to jump to its section and loop it; start playback separately if stopped. End must be at least 0.05 seconds after Start and within the take. Sections can be edited while playing, paused or stopped. Saving does not change the running loop; choose the updated pad to apply its new range. Undo, Redo and History are beside Add section. Markers and notes belong to the audio generation, so an overwrite starts a new set; folder renames retain them.
+
+During playback, a section pad changes the range and jumps to its start in one command, without stopping the transport or changing mixer routing. While paused, it moves to the section start and remains paused. Loop and seek commands use the existing WebSocket connection; unanswered commands time out and are never automatically replayed. For a Pi connected to two networks, configure hostname discovery on the recording LAN using `deploy/configure-hostname.py` as described below.
+
+Entering soundcheck saves live routing durably in the service state directory. **Return Live** stops playback, restores and verifies saved input routing, and leaves USB sends and all EQ/dynamics/mix settings unchanged. The backup survives service restarts and is retained on verification failure. Stop alone leaves the console in soundcheck routing. If the console was already in playback routing before this release, the existing original-routing backup is used when valid; otherwise configure live inputs in X AIR before entering soundcheck. Arming applies the standard recording routing and ends soundcheck.
+
+Additional commands: `POST /api/return-live`, `/api/waveform` with session/take, `/api/annotations` with session/take/generation/annotations, and `/api/loop` with enabled/start/end. Play accepts seconds and a loop object. Marker positions and loop bounds are validated against the committed take length.
+
+The browser remembers the selected session/take, selected input channels, input names and playback mode across refreshes and reconnections. Preferences belong to that browser and app URL; using a different hostname/IP or clearing browser storage starts a separate set. An active armed/recording destination and its frozen input selection always take precedence. Missing/deleted takes are cleared after a successful library refresh. Selecting a new session name is remembered even before Start creates its folder. Restoring preferences never starts recording or playback.
+
+**Console connection** shows XR18 connectivity separately from **App connected**, which describes the browser-to-Pi connection. While idle, failed console reads trigger bounded read-only discovery on the Pi's attached IPv4 networks, with retries and backoff up to 30 seconds. **Find / reconnect XR18** retries immediately; **Connect to address** supplies an address hint. The last verified discovered address is saved on the Pi. Discovery filters by the saved console identity and refuses ambiguous matches. Original routing backups remain tied to the console identity even if its address changes. Discovery and reconnection do not write routing; Arm and Play still require a complete verified routing transaction. An uncertain routing write/rollback failure is never automatically replayed on another address.
+
+Recordings are stored as mono 24-bit RF64/WAV files. Capture opens all 18 XR18 USB channels; only selected channels are saved. The application supports 48 kHz (default) and 44.1 kHz. The ALSA hardware device must support the configured rate, 18 channels, and S32_LE or packed S24_3LE. There is no capture resampling. Confirm the XR18 clock/sample rate in X AIR before recording or playing a take recorded at another rate.
+
+```text
+/mnt/xr18/recordings/
+  Friday rehearsal/
+    take-0001/
+      take.json                  # committed generation, channels, rate, frames
+      gen-<unique-id>/
+        attempt.json             # attempt state and any error
+        input1-pav_vocals.wav
+        input2-kelvin_vocal.wav
+        ...
+        mix.json                 # optional saved mix
+        preview.json             # optional current preview metadata
+        renders/
+          mix.wav
+          preview.mp3
+    take-0002/
+```
+
+For overwrite, Start creates a separate generation inside the selected take. A successful Stop verifies matching track lengths, syncs audio, and atomically replaces `take.json`. Only then is old audio removed. Downloads pin their source generation until complete. Failed or interrupted attempts are retained and marked incomplete; they never replace the previously committed take. There is no automatic promotion of partial recordings. Library → Trash & recovery can inspect an incomplete attempt and copy recoverable aligned audio into a new take, preserving the original. Unusable headers remain available for manual recovery. Header checkpoints improve recoverability, but sudden power loss and filesystem/device caches can still lose audio.
+
+Choose **Browse sessions & takes** to open the recording browser. Session folders appear on the left; the take table shows recording dates, durations, track counts and saved/incomplete status. Select a take to see its input names, then **Load take** (or double-click it). **Use this session** selects a destination for Arm new. **New session** chooses a name without creating folders; Start still creates the destination.
+
+**Delete take** and **Delete session** now move the selected folder, including all audio and incomplete attempts, to Trash after confirmation. Use **Library → Trash & recovery** to restore it. Restore refuses an existing destination. **Delete permanently** in Trash requires a separate fresh confirmation and frees the occupied drive space. The server rejects folders changed since confirmation and blocks deletion while armed, recording, playing, rendering or downloading from the affected folder. Deleting a loaded take clears playback and mix controls in connected browsers. Take numbering is preserved. Interrupted permanent cleanup is hidden from the library and retried at service startup.
+
+**Rename session** and **Rename take** move the actual folders, including all audio generations, previews and incomplete attempts. Names also change on the Windows share. Renaming requires an idle, unarmed transport, no running/queued preview, and no active download from that folder. Existing names cannot be replaced, including names differing only in letter case. A hidden session sequence file preserves take numbering when numbered take folders are renamed. The API resolves each manifest against its current folder; the session/take fields inside existing on-disk generation metadata describe the original recording location. Downloaded archives contain the current names. Use the app for renaming so connected browsers and the loaded take follow the move.
+
+New recordings use `input<number>-<input_name>.wav`, with lowercase names, underscores in place of spaces/punctuation, and accents transliterated to ASCII where possible. For example, input 1 named **Pav Vocals** produces `input1-pav_vocals.wav`. Names are frozen when armed. Existing `ch-01.wav` recordings remain readable and retain their filenames; changing the mixer's labels later does not rename saved audio.
+
+At 48 kHz, 18 channels of 24-bit PCM use approximately **9.33 GB per hour**, calculated as `48000 × 18 × 3 × 3600` bytes, excluding metadata and previews. Start requires the configured reserve plus ten minutes of selected-channel audio. This is a minimum starting allowance, not a recording duration limit or reservation for an entire show. Recording stops incomplete if storage reaches the reserve, disk writes fail, the bounded audio queue fills, an ALSA overrun occurs, or USB disconnects. Existing audio is never counted as reclaimable space during an overwrite.
+
+## Playback and previews
+
+**Setup → Console & audio → Check USB audio** runs a short signal comparison through the XR18 using the normal playback engine and USB returns 17–18. Stop/disarm and Return Live first. The check temporarily reserves the Aux 17/18 input, keeps it out of the listening mixes, and restores and verifies its controls and USB recording sends afterward. Direct output/monitor routes and other inputs using USB returns must be cleared before it can run. A failed comparison recommends power-cycling the XR18 and checking again; it never reboots the mixer automatically. A routing-recovery failure retains a durable backup and blocks transport until Return Live succeeds. Demo mode never reports a hardware pass. A pass describes the short test, not continuous monitoring or a guarantee against a later USB fault.
+
+Room Control and Mix & Export input faders show their **effective levels**, matching XR Personal Mix: moving a group moves its active member faders together while preserving their relative balance and retained bases. Editing an individual effective level changes only that input's base; it does not reset the group gain. **Base** shows the retained setting separately. Group Off disables member faders; **Edit base** can adjust a retained setting while the group stays Off, and Restore recalls the preceding group gain. Individually Off inputs stay Off.
+
+- Open **Browse sessions & takes**, select a session and saved take, then **Load take** (or double-click it). **Play** automatically applies and verifies playback routing before starting audio when `mixer_ip` is configured; **Resume** rechecks it before resuming. Loading does not arm overwrite.
+- If a complete take is selected through **Use this session**, Play loads that selected take and starts it in one serialized server command. It cannot silently play an older loaded take instead. Connection progress and playback failures are displayed beside Play.
+- **Individual channels** returns each track to its original XR18 USB output. All other outputs are silent.
+- **Stereo · USB 17–18** plays the current generated stereo mix through USB returns 17–18.
+- Play, pause/resume, stop, and seek operate the Pi/XR18 transport. Playback position reflects submitted audio frames and can lead the audible output by the hardware buffer. Pause uses software transport control rather than relying on hardware pause support.
+- Playback fills a read-ahead queue before starting, seeking or resuming. Track/output mappings are cached outside the per-sample reader loop. An ALSA underrun remains an explicit error; recording overrun behaviour is unchanged.
+- Adjust volume, pan, mute, solo, and master level, then **Generate preview**. Settings are saved; a two-pass render attenuates peaks above the output ceiling. The displayed attenuation is the reduction applied to avoid digital clipping. Preview controls do not affect XR18 multitrack playback levels.
+- Listen to the MP3 in the browser, download the stereo WAV, download individual tracks, or download the take as a streaming `.tar` archive.
+- Rendering is serial and runs at reduced CPU priority. A request queued through the API during recording waits until the recorder is idle. Recording and XR18 playback are mutually exclusive.
+
+Browser audio is for saved previews, not live input monitoring. Use XR18 hardware monitoring during capture. The first version has no overdubbing, timeline editor, built-in audio effects, physical controls, or hotspot setup. Mixer routing can be switched explicitly using the app's routing buttons.
+
+## Pi installation
+
+Use Raspberry Pi OS Lite **64-bit**, a suitable Pi power supply, and a tested external USB recording drive. Connect the XR18 USB Type-B audio port to the Pi. Connect the Pi and browser device to the same router. Internet access is needed to install dependencies, not for normal operation.
+
+### 1. Mount the recording drive
+
+Inspect the existing filesystem; the installer does **not** partition or format drives:
+
+```sh
+lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINTS,UUID
+```
+
+Use an existing ext4 filesystem, or preserve an existing NTFS filesystem using Linux's kernel `ntfs3` driver. FUSE/`ntfs-3g` mounts are not supported by the mount identity check. Replace `YOUR-UUID` below with its actual filesystem UUID. The installer never formats a filesystem.
+
+```sh
+sudo mkdir -p /mnt/xr18
+sudo mount UUID=YOUR-UUID /mnt/xr18
+findmnt /mnt/xr18
+```
+
+Add the following entry to `/etc/fstab` for boot mounting:
+
+```fstab
+UUID=YOUR-UUID /mnt/xr18 ext4 defaults,nofail,noatime,x-systemd.device-timeout=10s 0 2
+```
+
+Both services require this mount. The application also checks its UUID, mount point, permissions, and free space before arming and starting. If the drive is absent it refuses recording rather than writing to the system card. It does not mount or unmount drives itself. Safely stop recording and shut down the Pi before unplugging the drive.
+
+For an existing NTFS drive, first check it with a read-only `ntfs3` mount. Do not use `force` or remove hibernation files if it refuses a clean writable mount; repair/eject it properly from Windows instead. Use mount options that grant the service account's supplementary `audio` group access, for example the following **after verifying the actual audio group ID** with `getent group audio`:
+
+```fstab
+UUID=YOUR-UUID /mnt/xr18 ntfs3 defaults,nofail,noatime,uid=1000,gid=29,umask=0007,windows_names,x-systemd.device-timeout=10s 0 0
+```
+
+The `uid` and `gid` numbers are examples, not portable constants. The installer preserves NTFS mount-root ownership rather than applying ext4 permission changes. Recording throughput, synchronous writes, and interrupted-overwrite recovery must be tested on the actual NTFS drive.
+
+### 2. Identify the XR18 ALSA device
+
+```sh
+arecord -l
+aplay -l
+cat /proc/asound/cards
+```
+
+Use the actual ALSA card ID, e.g. `hw:CARD=XR18,DEV=0`. Do not use an unstable numeric card index or a software `default` device. Linux card IDs can differ; the example is not a guarantee of your unit's name. Configure the XR18 for its full 18-channel USB interface in X AIR, rather than a stereo-only USB mode if offered by its firmware.
+
+### 3. Install
+
+Copy this source directory to the Pi, then run:
+
+```sh
+sudo bash deploy/install.sh YOUR-UUID /mnt/xr18 hw:CARD=XR18,DEV=0
+```
+
+The installer installs build/runtime packages, compiles the engine on the Pi, installs the Python service under `/opt/xr18-studio`, creates a dedicated `xr18-studio` account with audio-device access, and installs/enables both systemd units. It creates the empty `recordings` root and grants the service access to the mount root; session/take folders are still created only on Start. It changes no existing take ownership and formats no drive. Installation requires internet access.
+
+Settings live in `/etc/xr18-studio.toml`. An existing config is copied to `.toml.previous` before installer updates. Set the ALSA card ID in the engine service as well as the config when changing devices. Restart **only while idle**:
+
+```sh
+sudo systemctl restart xr18-engine.service
+```
+
+Open `http://xr18-soundengineer.local:8080` if that is your Pi's hostname, or use its IP address. Use a trusted local network. There is no user login, public hosting, or TLS termination in this release; any device with network access can operate the shared transport. Browser commands require same-origin JSON and a custom request header. No third-party scripts, fonts, or other online assets are used.
+
+#### Local hostname on a Pi with two network connections
+
+When Ethernet and Wi-Fi connect to different networks, advertising both addresses can send a browser to an unreachable interface. On this project's Pi, the recording LAN uses Wi-Fi. Configure Avahi to advertise `xr18-soundengineer.local` on that interface using IPv4, which matches the web service listener:
+
+```sh
+sudo python3 deploy/configure-hostname.py --interface wlan0
+```
+
+The helper requires an active IPv4 address on the selected interface and an existing Avahi installation. It backs up the Avahi configuration, applies persistent settings, and restarts only hostname discovery. It does not restart the recorder or disable Ethernet/system IPv6. DHCP address changes are advertised automatically; no Windows hosts-file entry is needed. If the recording LAN moves to Ethernet, rerun with `--interface eth0` after connecting it. Clients must be on the chosen local network and able to receive multicast discovery traffic.
+
+### 4. Switch recording/playback routing
+
+Configure `mixer_ip` as described below. The **XR18 routing** panel provides these controls while idle and unarmed:
+
+| Button | Mixer changes |
+|---|---|
+| **Recording routing** | Assign channels 1–16 to matching physical inputs, select analog sources on channels and stereo Aux, and set all 18 USB sends to matching input sources at the Analog tap (dry, before channel processing). Preassign matching USB returns for the next playback. |
+| **Playback routing** | Use the same mapping and dry USB sends, then select matching USB returns on all 16 channels and stereo Aux (USB 17–18). Works with both Individual channels and Stereo playback; unused Pi outputs are silent. |
+| **Restore saved routing** | Restore the original channel input assignments, USB-return assignments/source switches, and USB-send sources/taps saved before the first switch. |
+| **Check routing** | Read back current routing without changing it. |
+
+Set listening levels in X AIR before switching: changing sources on all channels can change the audible output. Faders, mutes, gains, phantom power, effects, monitor sends, Main LR assignments and physical output destinations remain under X AIR control. Save your full mixer scene separately if you need a full scene backup.
+
+For a new take: **check names and inputs → Arm new → Start → Stop**. Arm automatically applies and verifies recording routing. For playback: **Load selected take → Play**. Play automatically applies and verifies playback routing; Resume verifies it again while audio remains paused. The command holds the shared transport lock through routing verification and engine startup, so another browser cannot switch the routing in between. Invalid destinations and missing playback material are rejected before changing the mixer. A routing error blocks arming/playback; failed Resume stays paused.
+
+The explicit routing buttons remain available for setup and recovery. Startup, Disarm, Start and Stop do not switch routing automatically. With no `mixer_ip` configured, demos and manually routed setups retain their existing transport behaviour. With a mixer configured, it must be reachable for Arm/Play/Resume; losing the network during an existing USB recording does not stop capture.
+
+The app identifies the device as XR18, reads a complete routing snapshot, and durably saves the original settings to `/var/lib/xr18-studio/routing-backup.json` before writing any parameter. This backup survives service restarts and is retained across repeated mode switches until a successful Restore; the next switch then saves a fresh original. Restore checks the mixer identifier so a saved profile is not applied to another device. The state file is on the Pi, independent of the recording drive; systemd's `StateDirectory` creates its directory. For development without systemd, set `routing_backup` to a file in an existing writable directory.
+
+Every change is read back using a separate OSC socket, with retries for lost packets. Failure triggers a verified rollback attempt; if communication is lost, the UI reports that routing is unverified and retains the saved original for recovery. Mixer parameter changes are sequential, not an atomic hardware transaction. Power loss or another controller changing routing can interrupt a switch; use **Check routing** or **Restore saved routing** afterward. Do not change routing simultaneously in X AIR. Status is refreshed while idle; during transport the badge describes the last verified routing, not a continuous guarantee against external edits.
+
+## Windows guest file share
+
+To expose the attached recording drive over SMB, run this separately on the Pi:
+
+```sh
+sudo python3 deploy/share-drive.py YOUR-RECORDING-DRIVE-UUID
+```
+
+Use **Settings → Windows file sharing** in the app to enable or disable Windows access. The app shows the actual running state and share path. The choice updates Samba's startup setting and survives reboot. Disabling disconnects SMB file clients; recording continues independently.
+
+Open `\\xr18-soundengineer.local\XR18-Drive` in Windows File Explorer. On this project's LAN the Ethernet address is also `\\192.168.1.63\XR18-Drive`. Recordings are inside the `recordings` folder. This is a writable guest share: no account/password is required, and anyone on the allowed local subnet can read, create, rename and delete files. If Windows initially offers your login credentials, connect as `guest` with an empty password (`net use \\xr18-soundengineer.local\XR18-Drive "" /user:guest /persistent:no`). Copy completed takes after Stop; do not edit/delete active recordings or their metadata. SMB file operations are independent of the studio transport.
+
+The installer preserves the drive's filesystem and file permissions, checks its UUID, and uses the existing `xr18-studio` identity for share file access. It installs Samba with SMB2/SMB3, restricts this share to the Pi's Ethernet/Wi-Fi IPv4 subnets, saves the previous Samba configuration, and couples `smbd` to the drive mount. A per-connection UUID check refuses access if the intended recording drive is missing. It does not enable SMB1 or change Windows client settings. Re-running the installer preserves an existing disabled sharing preference.
+
+Settings uses a dedicated socket-activated helper, restricted by socket permissions and peer UID to the studio service/root. The helper accepts only status or a boolean enable/disable request and controls only `smbd.service`. The recorder keeps its unprivileged identity and `NoNewPrivileges` restriction. Install the share helper before using this setting; without it the switch is disabled with an explanation.
+
+Some Windows versions block guest SMB access or require signing, which guest sessions cannot provide. See [Microsoft's guest-access documentation](https://learn.microsoft.com/en-gb/troubleshoot/windows-server/networking/guest-access-in-smb2-is-disabled-by-default) if the share is rejected. On the Windows machine used for this project, guest access was already enabled and signing was not required when checked on 22 October 2026. Other Windows machines may differ.
+
+## Development and automated verification
+
+Linux (including WSL) is required for ALSA and the Unix socket engine. Windows Python alone cannot run the native engine.
+
+```sh
+sudo apt-get install g++ cmake pkg-config libasound2-dev libsndfile1-dev nlohmann-json3-dev python3-venv ffmpeg
+cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build -j2
+python3 -m venv .venv
+.venv/bin/pip install -e '.[test]'
+.venv/bin/python -m pytest -q
+.venv/bin/python scripts/demo.py
+```
+
+The demo binds to `127.0.0.1:8080` and uses a real compiled engine generating synthetic input without opening an audio device. It explicitly disables mount/UUID enforcement and creates `/tmp/xr18-demo-drive/` by default (override with `--drive`). Use a native Linux filesystem; WSL mounts backed by Windows/OneDrive can stall on synchronous writes and overflow the capture queue. These demo defaults must never be used for actual recording. Native tests are skipped unless the compiled Linux engine is available. CI compiles it and runs the full suite.
+
+The engine uses a fixed single-producer/single-consumer capture queue (128 blocks of 1,024 frames), an independent disk writer, and a separate buffered playback reader. File I/O stays outside the capture loop. At 48 kHz, the queue holds approximately 2.7 seconds of input; it absorbs short storage stalls, not persistent slow disks. The engine reports overruns explicitly and does not silently resume a damaged take.
+
+### API
+
+All POST requests use `Content-Type: application/json` and `X-Studio-Client: 1`. Errors return `{ "error": "..." }`, normally HTTP 409 for transport/readiness conflicts or 400 for invalid input.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/status`, `GET /ws` | Current transport, meters, drive status, errors, and rendering state |
+| `GET /api/sessions` | Existing session names |
+| `GET /api/sessions/{session}/takes` | Takes and incomplete attempts |
+| `GET /api/takes/{session}/{take}` | Saved take, mix, and preview metadata |
+| `POST /api/arm` | `{mode: "new" or "overwrite", session, take?, channels: [{input: 1..18, name}], sync_names?: true}`; automatic names use the latest successful mixer snapshot |
+| `POST /api/refresh-names` | `{}`; refresh XR18 channel labels while idle |
+| `POST /api/routing` | `{mode: "recording", "playback" or "restore"}`; save, apply and verify routing while idle |
+| `POST /api/refresh-routing` | `{}`; read routing while idle |
+| `POST /api/sharing` | `{enabled: true or false}`; enable/disable the Windows guest share and its startup preference |
+| `POST /api/start`, `/api/disarm`, `/api/stop` | Recording/transport controls with `{}` |
+| `POST /api/load` | `{session, take}`; loads without arming |
+| `POST /api/play` | `{mode: "multitrack" or "stereo"}`; resumes if paused |
+| `POST /api/pause`, `/api/seek` | `{}` or `{seconds}` |
+| `POST /api/mix` | `{session, take, mix: {master_db, channels: [{input, gain_db, pan, mute, solo}]}}` |
+| `POST /api/render` | `{session, take}`; render/queue saved mix |
+| `GET /api/files/{session}/{take}/{filename}` | Range-aware audio delivery; append `?download=1` for attachment |
+| `GET /api/archive/{session}/{take}` | Stream committed tracks and metadata as a tar archive |
+
+Session names and path components are validated, and recording paths reject symlinks. The engine socket is private to the service account. Its protocol is newline-delimited JSON, one request/response per connection; only the Python service supplies filesystem paths.
+
+## Automatic input names
+
+Set `mixer_ip = "192.168.1.97"` (replace with your mixer's LAN IPv4 address) in `/etc/xr18-studio.toml`, then restart `xr18-web`. Prefer a DHCP reservation so that address stays fixed. No extra Python packages are needed.
+
+The web service reads names over UDP port 10024 on startup and every ten seconds while idle. It sends argument-free OSC queries for `/xinfo`, `/ch/01/config/name` through `/ch/16/config/name`, and `/rtn/aux/config/name`. It requires a complete response from a device identifying as XR18 before replacing the cached names. Network work runs outside the transport lock and audio engine. A failed read keeps previous names and shows a message; recording remains available if the USB device and drive are ready.
+
+The browser defaults to **Use XR18 names**. **Refresh names** requests an immediate update. Editing any input name switches that browser to manual names; checking the box restores automatic names. Blank mixer labels become `Input N`. A named stereo Aux gets `L` and `R` suffixes on inputs 17 and 18. Duplicate labels are preserved. Arming freezes the selected labels in the take metadata, including across browser reconnects. Later mixer edits never rename recorded takes. Manual mode preference is remembered in that browser, but unsaved manual labels are not persisted across a page reload.
+
+These are mixer channel labels. Arm and **Recording routing** configure matching dry USB sends. Label syncing alone never changes mixer settings. An unavailable network connection does not interrupt an existing USB recording, but a new Arm/Play/Resume requires successful routing verification when the mixer is configured.
+
+## Hardware acceptance test
+
+Before relying on the recorder:
+
+1. Run signal through all 18 inputs and confirm selected track/channel mapping and levels.
+2. Record all 18 channels continuously for **at least two hours** at the intended rate. Check the reported `xruns` count remains zero, verify equal frame counts across tracks, listen for gaps, and inspect Pi temperature/power warnings.
+3. Close/reopen the browser during capture and confirm transport continuity.
+4. Test Arm new, successful overwrite, and an interrupted overwrite using expendable test takes. Confirm the previously committed take survives failure and only the selected take changes after success.
+5. Test the disk reserve on a disposable test filesystem, and missing drive/device behaviour. Do not fill or disconnect a drive containing valuable recordings for this test.
+6. Load the take and verify all 18 USB returns. Test pause/resume, seek, stereo preview, stereo USB 17–18, and downloads on desktop/mobile browsers.
+7. Reboot and confirm the drive mounts, both services start, and the transport is unarmed.
+
+Useful diagnostics:
+
+```sh
+systemctl status xr18-engine xr18-web
+journalctl -u xr18-engine -u xr18-web -n 100 --no-pager
+findmnt /mnt/xr18
+cat /proc/asound/cards
+vcgencmd get_throttled
+```
+
+For repeatable hardware checks, the supplied scripts create uniquely named, expendable validation sessions. Run them while the installed recorder is idle:
+
+```sh
+python3 scripts/check_drive.py --uuid YOUR-UUID
+python3 scripts/hardware_test.py --duration 600 --silent-playback --report hardware-10min.json
+python3 scripts/overwrite_test.py --report overwrite-report.json
+```
+
+The recording check uses all 18 real inputs. Its optional playback stage renders a fully muted stereo mix, so it verifies USB playback transport without testing audible routing. To perform the longer acceptance test later, change `--duration` to `7200`. Test recordings are retained for inspection.
+
+Sources for the underlying interfaces: [Behringer XR18](https://www.behringer.com/en/products/0605-AAD), [ALSA PCM](https://www.alsa-project.org/alsa-doc/alsa-lib/pcm.html), [libsndfile API](https://libsndfile.github.io/libsndfile/api.html), [Raspberry Pi external storage](https://www.raspberrypi.com/documentation/computers/configuration.html), [kernel NTFS3 driver](https://docs.kernel.org/filesystems/ntfs3.html), [aiohttp server reference](https://docs.aiohttp.org/en/stable/web_reference.html), [OSC channel source controls in xair-api-python](https://github.com/onyx-and-iris/xair-api-python/blob/main/xair_api/shared.py), and [XAir wire protocol notes](https://github.com/stblassitude/xair-api-go/blob/main/WIRE_PROTOCOL.md). Routing parameters and zero-based assignments were also read back on the connected XR18 before deployment.

@@ -1,0 +1,14 @@
+[Unit]
+Description=XR18 Windows sharing service controller
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/libexec/xr18-share-control.py
+User=root
+Group=root
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX
+Restart=on-failure

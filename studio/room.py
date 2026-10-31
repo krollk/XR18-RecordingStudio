@@ -1,0 +1,338 @@
+"""Server-owned room mixes. Console changes and document history stay separate."""
+import asyncio
+import contextlib
+import copy
+import hashlib
+import time
+from uuid import uuid4
+from .edits import Document, EditConflict
+from .gestures import Leases
+from .storage import StudioError
+from .room_transport import RoomTransport
+from .room_math import from_wire, wire, same, effective, edit, regroup, validate_controls, ICONS, number
+
+
+def input_path(i): return f"/ch/{i:02d}" if i<=16 else "/rtn/aux"
+def level_paths(destination):
+    return [input_path(i)+(f"/mix/{int(destination):02d}/level" if destination!="main" else "/mix/fader") for i in range(1,18)]
+def master_path(destination): return "/lr/mix/fader" if destination=="main" else f"/bus/{int(destination)}/mix/fader"
+def destination(value):
+    if value not in ("main","1","2","3","4","5","6"): raise StudioError("Choose Main LR or Aux 1–6",400)
+    return value
+
+
+class Room:
+    def __init__(self, studio, factory=RoomTransport):
+        self.studio=studio; self.factory=factory
+        self.directory=studio.config.routing_backup.parent/"room-control"
+        self.client=None; self.task=None; self.lock=asyncio.Lock(); self.leases=Leases()
+        self.rooms={}; self.error=None; self.epoch=0
+        self.last_poll=0; self.last_identity=0
+
+    async def close(self):
+        if self.task:
+            self.task.cancel()
+            with contextlib.suppress(asyncio.CancelledError): await self.task
+        if self.client: self.client.close()
+
+    def suspend(self):
+        self.epoch+=1; self.leases.clear()
+        if self.client: self.client.pending.clear(); self.client.epoch+=1
+        for r in self.rooms.values(): r["ready"]=False
+
+    async def connect(self):
+        console=self.studio.console
+        if not console.ip: raise StudioError("Connect the XR18 in Setup first")
+        if self.client and self.client.host==console.ip and self.client.transport: return
+        if self.client: self.client.close()
+        self.client=self.factory(console.ip,console.expected)
+        try: await self.client.open()
+        except OSError as error:
+            self.client.close(); raise StudioError(str(error)) from error
+        self.rooms={}; self.error=None
+        if not self.task or self.task.done(): self.task=asyncio.create_task(self.poll())
+
+    def document(self,dest,default=None):
+        key=hashlib.sha256(self.client.device.encode()).hexdigest()[:24]
+        return Document(self.directory/f"{key}-{dest}.json",default or {})
+
+    async def snapshot_room(self,dest):
+        old=self.rooms.get(dest)
+        # A browser refresh cannot erase a gesture owned by another browser.
+        if old and old.get("dirty") and old.get("ready"):
+            if self.leases.active(dest): return old
+            await self.verify(dest,old)
+            self.save(old,"Complete interrupted room gesture")
+        c=self.client
+        levels=level_paths(dest)
+        links=[f"/config/chlink/{i}-{i+1}" for i in range(1,16,2)]
+        paths=levels+[master_path(dest),"/config/linkcfg/fdrmute"]+links
+        paths += [input_path(i)+suffix for i in range(1,18) for suffix in ("/config/name","/config/color")]
+        paths += [f"/bus/{i}/config/name" for i in range(1,7)]
+        if dest!="main":
+            a=(int(dest)-1)//2*2+1
+            paths += [f"/config/buslink/{a}-{a+1}",f"/routing/aux/{int(dest):02d}"]
+        guards=[p for p in paths if p.startswith("/config/") or p.startswith("/routing/")]
+        raw=await c.read(paths)
+        actual=[number(raw[p][0],0,1) for p in levels]
+        pairs=[(i,i+1) for i in range(1,16,2) if raw[links[(i-1)//2]][0]==1 and raw["/config/linkcfg/fdrmute"][0]==1] if dest=="main" else []
+        problem=None
+        if dest!="main":
+            routing=raw[f"/routing/aux/{int(dest):02d}"]
+            if raw[f"/config/buslink/{a}-{a+1}"][0]!=0: problem="This Aux is stereo linked. Use an unlinked mono Aux in Room Control."
+            elif len(routing)<2 or routing[:2]!=[25+int(dest),10]: problem="This Aux output is not routed from its bus post-fader. Review routing in X AIR."
+        names=[str(raw[input_path(i)+"/config/name"][0]).strip()[:80] or (f"Input {i}" if i<=16 else "Aux 17/18") for i in range(1,18)]
+        colors=[raw[input_path(i)+"/config/color"][0] for i in range(1,18)]
+        labels={"main":"Main LR",**{str(i):str(raw[f"/bus/{i}/config/name"][0]).strip() or f"Aux {i}" for i in range(1,7)}}
+        old=self.rooms.get(dest)
+        if old and old.get("dirty") and old.get("ready"):
+            value=old["value"]; doc=old["doc"]; history=old["history"]
+        else:
+            initial={"bases":[from_wire(v) for v in actual],"groups":[],"gains":{},"icons":{},"presets":[]}
+            doc=self.document(dest,initial); history=doc.read()
+            value=history["value"]
+            if not value:
+                value={"bases":[from_wire(v) for v in actual],"groups":[],"gains":{},"icons":{},"presets":[]}
+            else:
+                validate_controls(value)
+                # X AIR may have linked channels since this document was saved.
+                # Adopt its current faders and join the pair's membership, without
+                # sending levels or discarding the other saved groups.
+                reconciled=copy.deepcopy(value)
+                for a,b in pairs:
+                    left=next((g["id"] for g in reconciled["groups"] if a in g["members"]),None)
+                    for g in reconciled["groups"]:
+                        g["members"]=[i for i in g["members"] if i!=b]
+                        if g["id"]==left: g["members"].append(b)
+                reconciled["groups"]=[g for g in reconciled["groups"] if g["members"]]
+                linked_changed=reconciled["groups"]!=value["groups"] or any(abs(value["bases"][a-1]-value["bases"][b-1])>.1 for a,b in pairs)
+                if linked_changed:
+                    value=regroup(reconciled,reconciled["groups"],pairs)
+                wanted=[wire(v,dest!="main") for v in effective(value)]
+                if linked_changed or not same(actual,wanted):
+                    # Reading external state never writes audio back to the console.
+                    value={**value,"bases":[from_wire(v) for v in actual],"gains":{},"restore_gains":{}}
+                    self.directory.mkdir(parents=True,exist_ok=True)
+                    history=doc.change(history["revision"],value,label="Read current console levels")
+                if any(abs(value["bases"][a-1]-value["bases"][b-1])>.1 for a,b in pairs):
+                    problem="Linked input faders differ. Match the linked pair in X AIR, then read console again."
+        self.rooms[dest]={"value":value,"history":history,"doc":doc,"actual":actual,"master":from_wire(number(raw[master_path(dest)][0],0,1)),
+                          "names":names,"colors":colors,"labels":labels,"pairs":pairs,"ready":not problem,"error":problem,
+                          "touch":time.monotonic(),"read_at":time.monotonic(),"dirty":False,"candidate":None,"guards":{p:raw[p] for p in guards}}
+        if old and old.get("preview") and old["history"]["revision"]==history["revision"]:
+            self.rooms[dest]["preview"]=old["preview"]
+        return self.rooms[dest]
+
+    def view(self,dest):
+        r=self.rooms.get(dest)
+        if not r: return {"destination":dest,"ready":False,"error":self.error or "Reading console…"}
+        c=self.client
+        return {**r["history"],"value":copy.deepcopy(r["value"]),"destination":dest,"identity":c.device,"epoch":self.epoch,
+                "ready":r["ready"] and self.studio.state not in ("routing","maintenance","backing-up"),"error":r["error"] or self.error,
+                "names":r["names"],"colors":r["colors"],"labels":r["labels"],"pairs":r["pairs"],"master_db":r["master"],
+                "actual_db":[from_wire(v) for v in r["actual"]],"meters":c.meters if time.monotonic()-c.meter_at<2 else [0.]*17,
+                "editing":self.leases.active(dest)}
+
+    def brief(self):
+        return {d:{"revision":r["history"]["revision"],"ready":r["ready"],"epoch":self.epoch} for d,r in self.rooms.items()}
+
+    def meter_frame(self):
+        # Read the latest UDP sample without taking a control/readback lock.
+        # Identity and epoch prevent a reconnect from displaying another desk's data.
+        c=self.client
+        if not c: return None
+        fresh=bool(c.transport and c.device and c.meter_at and time.monotonic()-c.meter_at<1)
+        return {"type":"room-meters","identity":c.device,"epoch":self.epoch,
+                "sequence":c.meter_sequence,"fresh":fresh,"levels":c.meters if fresh else [0.]*17}
+
+    def require(self,dest,payload):
+        r=self.rooms[dest]
+        if not r["ready"] or self.studio.state in ("routing","maintenance","backing-up"): raise StudioError(r["error"] or "Wait for a fresh console read")
+        if payload.get("identity")!=self.client.device or payload.get("epoch")!=self.epoch: raise StudioError("Console connection changed. Reload Room Control.",409)
+        self.leases.claim(dest,payload,r["history"]["revision"])
+        return r
+
+    def targets(self,dest,r):
+        wanted=[wire(v,dest!="main") for v in effective(r["value"])]
+        previous=r.get("targets",r["actual"])
+        for path,a,b in zip(level_paths(dest),previous,wanted):
+            if abs(a-b)>1e-7: self.client.queue(path,b)
+        r["targets"]=wanted
+
+    def invalidate_edit(self,dest,r):
+        # A failed gesture must never be replayed over an external console edit.
+        # The next read adopts actual levels and makes the destination usable again.
+        r["ready"]=False; r["dirty"]=False; r["candidate"]=None
+        r.pop("targets",None); r.pop("preview",None)
+        self.client.pending.clear(); self.leases.release(dest)
+
+    async def verify(self,dest,r):
+        try:
+            await self._verify(dest,r)
+        except (OSError,StudioError,ValueError,KeyError,IndexError):
+            self.invalidate_edit(dest,r)
+            raise
+
+    async def _verify(self,dest,r):
+        epoch=self.epoch
+        await self.client.flush()
+        paths=level_paths(dest)
+        for _ in range(2):
+            values=await self.client.read(paths+list(r["guards"]))
+            if any(values[p]!=v for p,v in r["guards"].items()):
+                r["ready"]=False; self.client.pending.clear()
+                raise StudioError("Console links or routing changed. Read console again.",409)
+            actual=[number(values[p][0],0,1) for p in paths]
+            if epoch!=self.epoch: raise StudioError("Console routing changed during the edit",409)
+            if not same(actual,r.get("targets",actual)):
+                r["ready"]=False;r["dirty"]=False;self.client.pending.clear()
+                raise StudioError("XR18 did not confirm all room levels. Reload to read its current mix.")
+            await asyncio.sleep(.05)
+        r["actual"]=actual
+
+    def save(self,r,label):
+        self.directory.mkdir(parents=True,exist_ok=True)
+        r["history"]=r["doc"].change(r["history"]["revision"],r["value"],label=label)
+        r["dirty"]=False
+
+    async def command(self,payload):
+        dest=destination(payload.get("destination","main")); action=payload.get("action","get")
+        # The USB transaction holds the room lock through restoration. Reply to
+        # browser reads immediately instead of queueing stale controls behind it.
+        if self.studio.usb_audio.active or self.studio.state == "maintenance":
+            message = "Wait for USB audio checking or maintenance to finish."
+            if action == "get": return {**self.view(dest), "ready":False, "error":message}
+            raise StudioError(message)
+        async with self.lock:
+            if self.studio.stereo_return.active or self.studio.usb_audio.active or self.studio.state in ("routing", "maintenance"):
+                message = "Wait for USB audio checking or maintenance to finish, or stop Mix & Export playback before editing the console."
+                if action == "get":
+                    return {**self.view(dest), "ready":False, "error":message}
+                raise StudioError(message)
+            await self.connect()
+            if dest not in self.rooms or (action=="get" and (payload.get("refresh") or not self.rooms[dest]["ready"])):
+                await self.snapshot_room(dest)
+            r=self.rooms[dest]; r["touch"]=time.monotonic()
+            if action=="get": return self.view(dest)
+            if r["dirty"] and not self.leases.active(dest):
+                await self.verify(dest,r); self.save(r,"Complete interrupted room gesture")
+            r=self.require(dest,payload)
+            if action=="level":
+                if payload.get("kind")=="master":
+                    r["master"]=number(payload.get("db"),-90,10)
+                    self.client.queue(master_path(dest),wire(r["master"],False))
+                else:
+                    r["value"]=edit(r["value"],payload.get("kind"),payload.get("target"),payload.get("db"),r["pairs"])
+                    r["dirty"]=True; self.targets(dest,r)
+                if payload.get("commit"):
+                    await self.verify(dest,r)
+                    try:
+                        raw=await self.client.read([master_path(dest)])
+                        actual=from_wire(raw[master_path(dest)][0])
+                        if abs(wire(actual,False)-wire(r["master"],False))>.0015:
+                            raise StudioError("XR18 did not confirm the output master")
+                    except (OSError,StudioError,ValueError,KeyError,IndexError):
+                        self.invalidate_edit(dest,r)
+                        raise
+                    r["master"]=actual
+                    if r["dirty"]: self.save(r,"Adjust room level")
+                    self.leases.release(dest)
+            elif action=="groups":
+                r["value"]=regroup(r["value"],payload.get("groups"),r["pairs"])
+                r["dirty"]=True; self.targets(dest,r)
+                await self.verify(dest,r); self.save(r,"Edit input groups"); self.leases.release(dest)
+            elif action=="icons":
+                value={**r["value"],"icons":payload.get("icons")}
+                r["value"]=validate_controls(value,r["pairs"])
+                self.save(r,"Change input pictures"); self.leases.release(dest)
+            elif action=="save-preset":
+                name=payload.get("name","")
+                if not isinstance(name,str) or not 1<=len(name.strip())<=80: raise StudioError("Give the saved mix a name",400)
+                if len(r["value"]["presets"])>=50: raise StudioError("Remove a saved mix before adding another")
+                controls={k:copy.deepcopy(r["value"][k]) for k in ("bases","groups","gains","icons")}
+                if "restore_gains" in r["value"]:
+                    controls["restore_gains"]=copy.deepcopy(r["value"]["restore_gains"])
+                r["value"]["presets"].append({"id":uuid4().hex,"name":name.strip(),"names":r["names"],"controls":controls})
+                self.save(r,"Save room mix"); self.leases.release(dest)
+            elif action=="delete-preset":
+                r["value"]["presets"]=[p for p in r["value"]["presets"] if p["id"]!=payload.get("id")]
+                self.save(r,"Delete saved room mix"); self.leases.release(dest)
+            elif action in ("preview","preview-main","preview-undo","preview-redo"):
+                if action=="preview-main":
+                    if dest=="main": raise StudioError("Choose an Aux to copy Main levels")
+                    values=await self.client.read(level_paths("main"))
+                    controls={**r["value"],"bases":[from_wire(values[p][0]) for p in level_paths("main")],"gains":{},"restore_gains":{}}
+                    name="Main input faders"; names=r["names"]
+                elif action in ("preview-undo","preview-redo"):
+                    state=r["doc"].state(); cursor=state["cursor"]+(-1 if action=="preview-undo" else 1)
+                    if not 0<=cursor<len(state["entries"]): raise StudioError("No further history")
+                    controls=state["entries"][cursor]["value"]; name=action.removeprefix("preview-").title(); names=r["names"]
+                else:
+                    p=next((p for p in r["value"]["presets"] if p["id"]==payload.get("id")),None)
+                    if not p: raise StudioError("Saved mix no longer exists",404)
+                    controls=p["controls"]; name=p["name"]; names=p["names"]
+                controls=validate_controls(controls,r["pairs"])
+                token=uuid4().hex
+                r["preview"]={"token":token,"revision":r["history"]["revision"],"controls":controls,"epoch":self.epoch,"action":action,"expires":time.monotonic()+120}
+                self.leases.release(dest)
+                return {"token":token,"name":name,"names":names,"levels":effective(controls),"current":r["names"],"before":[from_wire(v) for v in r["actual"]]}
+            elif action=="apply":
+                p=r.get("preview")
+                if not p or p["token"]!=payload.get("token") or p["revision"]!=r["history"]["revision"] or p["epoch"]!=self.epoch or p["expires"]<time.monotonic(): raise EditConflict()
+                before=copy.deepcopy(r["value"])
+                r["value"]={**p["controls"],"presets":r["value"]["presets"]}
+                self.targets(dest,r)
+                try: await self.verify(dest,r)
+                except BaseException:
+                    r["value"]=before; r["ready"]=False
+                    raise
+                if p["action"] in ("preview-undo","preview-redo"):
+                    r["history"]=r["doc"].change(r["history"]["revision"],action=p["action"].removeprefix("preview-"))
+                    r["value"]=r["history"]["value"]
+                else: self.save(r,"Apply saved room mix")
+                r.pop("preview",None); self.leases.release(dest)
+            else: raise StudioError("Unknown Room Control action",400)
+            return self.view(dest)
+
+    async def poll(self):
+        while True:
+            await asyncio.sleep(.03)
+            if self.studio.stereo_return.active or self.studio.state in ("routing","maintenance","backing-up"):
+                self.client.pending.clear(); continue
+            try:
+                self.client.subscribe()
+                await self.client.flush()
+                now=time.monotonic()
+                if now-self.last_poll<1 or now-self.client.last_write<.6: continue
+                self.last_poll=now
+                async with self.lock:
+                    if self.studio.stereo_return.active or self.studio.state == "routing": continue
+                    if now-self.last_identity>5:
+                        info=(await self.client.read(["/xinfo"]))["/xinfo"]
+                        if info[1]!=self.client.device or not info[2].startswith("XR18"): raise OSError("The console identity changed")
+                        self.last_identity=now
+                    for dest,r in list(self.rooms.items()):
+                        if now-r["touch"]>120 or self.leases.active(dest): continue
+                        if not r["ready"] or (now-r["read_at"]>10 and not r["dirty"] and r["candidate"] is None):
+                            await self.snapshot_room(dest); continue
+                        if r["dirty"]:
+                            await self.verify(dest,r); self.save(r,"Complete interrupted room gesture")
+                        paths=level_paths(dest)+[master_path(dest)]
+                        raw=await self.client.read(paths+list(r["guards"]))
+                        if any(raw[p]!=v for p,v in r["guards"].items()):
+                            r["ready"]=False; self.client.pending.clear(); self.leases.release(dest)
+                            continue
+                        actual=[number(raw[p][0],0,1) for p in paths[:-1]]
+                        r["master"]=from_wire(raw[paths[-1]][0])
+                        expected=[wire(v,dest!="main") for v in effective(r["value"])]
+                        if not same(actual,expected):
+                            if r["candidate"] is not None and same(r["candidate"],actual):
+                                r["value"]={**r["value"],"bases":[from_wire(v) for v in actual],"gains":{},"restore_gains":{}}
+                                r["actual"]=actual; r.pop("targets",None)
+                                self.save(r,"Read external console adjustment"); r["candidate"]=None
+                            else: r["candidate"]=actual
+                        else: r["actual"]=actual; r["candidate"]=None
+            except (OSError,StudioError,ValueError,KeyError,IndexError) as error:
+                self.error=str(error); self.suspend()
+                if self.client: self.client.close()
+                break

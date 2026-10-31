@@ -1,0 +1,211 @@
+export type Selection = { session: string; take: string; pending?: boolean };
+export type Channel = { input: number; name: string; filename?: string };
+export type Loop = { enabled: boolean; start: number; end: number };
+export type Marker = { name: string; seconds: number; end_seconds?: number };
+export type Revision = {
+  revision: string;
+  can_undo: boolean;
+  can_redo: boolean;
+  history: { id: string; at: string | null; label: string; current: boolean }[];
+};
+export type Annotations = Revision & {
+  markers: Marker[];
+  notes: string;
+  favourite: boolean;
+  tags?: string[];
+};
+export type Mix = {
+  groups?: RoomGroup[];
+  gains?: Record<string, number>;
+  restore_gains?: Record<string, number>;
+  icons?: Record<string, string>;
+  master_db: number;
+  channels: {
+    input: number;
+    gain_db: number;
+    pan: number;
+    mute: boolean;
+    solo: boolean;
+    off?: boolean;
+  }[];
+};
+export type Take = Selection & {
+  generation: string;
+  status: string;
+  frames: number;
+  sample_rate: number;
+  channels: Channel[];
+  created_at?: string;
+  mix: Mix;
+  mix_history: Revision;
+  annotations: Annotations;
+  preview_ready: boolean;
+  preview?: { attenuation_db: number };
+  attempts?: { generation: string; error?: string; created_at?: string }[];
+};
+export type Status = {
+  usb_check?: {
+    state: "not-checked" | "running" | "passed" | "failed" | "simulated";
+    message: string;
+    checked_at?: string;
+    recovery_required?: boolean;
+  };
+  stereo_return_active?: boolean;
+  playback_mode?: "multitrack" | "stereo" | "audition";
+  playback_generation?: string;
+  room?: Record<string, { revision: string; ready: boolean; epoch: number }>;
+  backups?: BackupStatus;
+  state: string;
+  loaded: Selection | null;
+  armed: (Selection & { mode: string; channels: Channel[] }) | null;
+  active: (Selection & { channels: Channel[] }) | null;
+  error?: string;
+  storage_error?: string;
+  free_bytes: number;
+  reserve_bytes?: number;
+  health?: {
+    temperature_c: number | null;
+    power: string;
+    usb?: string;
+    load: number | null;
+    uptime_seconds: number | null;
+  };
+  appliance?: {
+    available?: boolean;
+    clock?: {
+      available: boolean;
+      unix_ms: number;
+      timezone?: string;
+      ntp_enabled?: boolean;
+      source?: "internet" | "device" | "unverified";
+      error?: string;
+    };
+    current?: string;
+    previous?: string;
+    releases?: { id: string; label: string }[];
+    network?: { interface: string; address: string }[];
+    job?: { state: string; message: string };
+  };
+  sample_rate: number;
+  engine_online: boolean;
+  engine: {
+    seconds: number;
+    meters: number[];
+    xruns: number;
+    mode: string;
+    mix_meters?: number[];
+    gain_reduction_db?: number;
+    simulated?: boolean;
+    peak_hold?: number[];
+    clipped_samples?: number[];
+  };
+  mixer: { channels: Channel[]; ip: string; error?: string };
+  routing: { mode: string; error?: string; backup_available: boolean };
+  console: {
+    state?: string;
+    status?: string;
+    ip?: string;
+    device?: string;
+    error?: string;
+  };
+  soundcheck: {
+    active: boolean;
+    return_available: boolean;
+    error?: string;
+    loop: Loop;
+    live_inputs?: number[];
+    transition_ms?: number;
+  };
+  sharing: {
+    enabled: boolean;
+    available?: boolean;
+    path?: string;
+    error?: string;
+  };
+  render: { state: string; error?: string; attenuation_db?: number };
+  library_change?: { at: string; before: Selection; after: Selection };
+};
+export type RoomGroup = {
+  id: string;
+  name: string;
+  members: number[];
+  icon: string;
+};
+export type RoomControls = {
+  bases: number[];
+  groups: RoomGroup[];
+  gains: Record<string, number>;
+  restore_gains?: Record<string, number>;
+  icons: Record<string, string>;
+};
+export type RoomPreset = {
+  id: string;
+  name: string;
+  names: string[];
+  controls: RoomControls;
+};
+export type RoomState = Revision & {
+  destination: string;
+  identity: string;
+  epoch: number;
+  ready: boolean;
+  error?: string;
+  value: RoomControls & { presets: RoomPreset[] };
+  names: string[];
+  colors: number[];
+  labels: Record<string, string>;
+  pairs: number[][];
+  master_db: number;
+  actual_db: number[];
+  meters: number[];
+  editing: boolean;
+};
+export type RoomPreview = {
+  token: string;
+  name: string;
+  names: string[];
+  current: string[];
+  levels: number[];
+  before: number[];
+};
+export type Peaks = {
+  generation: string;
+  channels: { input: number; peaks: number[] }[];
+};
+export type BackupStatus = {
+  enabled: boolean;
+  path: string;
+  available: boolean;
+  message: string;
+  checked_at: string | null;
+  free_bytes?: number;
+  job: {
+    state: string;
+    action?: string;
+    message?: string;
+    copied_bytes?: number;
+    total_bytes?: number;
+    result?: { session?: string; take?: string; verified_at?: string };
+    at?: string;
+  };
+};
+export type ShowTarget = Selection & {
+  generation: string;
+  start: number;
+  end: number;
+};
+export type ShowItem = {
+  id: string;
+  name: string;
+  notes: string;
+  status: "pending" | "checked" | "issue";
+  target?: ShowTarget;
+};
+export type Show = {
+  id: string;
+  name: string;
+  date: string;
+  notes: string;
+  items: ShowItem[];
+};
+export type ShowDocument = Revision & { shows: Show[] };

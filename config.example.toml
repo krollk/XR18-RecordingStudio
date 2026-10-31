@@ -1,0 +1,24 @@
+[studio]
+host = "0.0.0.0"
+port = 8080
+drive = "/mnt/xr18"
+require_mount = true
+# Set this to the UUID of the recording filesystem. Required in production.
+drive_uuid = "REPLACE-WITH-RECORDING-DRIVE-UUID"
+socket = "/run/xr18-studio/engine.sock"
+engine = "/opt/xr18-studio/build/xr18-engine"
+device = "hw:CARD=XR18,DEV=0"
+sample_rate = 48000
+# Space remaining at which recording stops; Start reserves at least this plus
+# minimum_minutes of selected 24-bit channels. Existing takes already consume
+# space and are never counted as reclaimable during an overwrite.
+reserve_bytes = 536870912
+minimum_minutes = 10
+# Mixer LAN IPv4 address for automatic channel names. Empty disables network reads.
+# Labels assume USB sends match channels 1–16 and stereo Aux 17–18.
+mixer_ip = ""
+# Durable original-routing backup, outside the USB recording drive.
+routing_backup = "/var/lib/xr18-studio/routing-backup.json"
+# Installed by deploy/share-drive.py; Settings is disabled if this is unavailable.
+sharing_socket = "/run/xr18-share-control.sock"
+

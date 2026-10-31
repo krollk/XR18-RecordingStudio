@@ -1,0 +1,335 @@
+import asyncio
+import contextlib
+import copy
+import struct
+import time
+from dataclasses import replace
+import pytest
+from studio.service import Studio
+from studio.room import Room, level_paths, master_path, input_path
+from studio.room_transport import RoomTransport
+from studio.room_math import effective, edit, regroup, wire, from_wire, to_wire, same, validate_controls
+from studio.mixer import osc_string
+from studio.routing import parse
+from studio.storage import StudioError
+from studio.edits import EditConflict
+
+
+def controls():
+    return {"bases":[-20.,-10.]+[-90.]*15,"groups":[{"id":"drums","name":"Drums","members":[1,2],"icon":"drums"}],"gains":{},"icons":{},"presets":[]}
+
+
+def meter_packet(db):
+    blob=struct.pack("<I",len(db))+struct.pack("<"+"h"*len(db),*(round(v*256) for v in db))
+    return osc_string("/meters/1")+osc_string(",b")+struct.pack(">I",len(blob))+blob
+
+
+async def test_meter_frames_are_independent_of_room_controls_and_expire(room):
+    room,peer=room
+    assert room.meter_frame() is None
+    v=await room.command({"destination":"main"})
+    c=room.client
+    async with room.lock:
+        async with c.read_lock:
+            c.receive(meter_packet([-12]*16+[-18,-6]))
+            f=room.meter_frame()
+            assert f["type"]=="room-meters" and f["identity"]==v["identity"] and f["epoch"]==v["epoch"]
+            assert f["sequence"]==1 and f["fresh"]
+            assert f["levels"]==pytest.approx([10**(-12/20)]*16+[10**(-6/20)])
+            c.receive(meter_packet([-24]*18))
+            assert room.meter_frame()["sequence"]==2
+            c.receive(meter_packet([-2]*18)[:-1])
+            assert room.meter_frame()["sequence"]==2
+            c.meter_at=time.monotonic()-1.1
+            assert not room.meter_frame()["fresh"] and room.meter_frame()["levels"]==[0]*17
+            c.receive(meter_packet([-1]*18));c.close()
+            assert not room.meter_frame()["fresh"] and c.meter_at==0 and c.meters==[0]*17
+    assert not peer.writes
+
+
+def test_independent_group_balance_off_and_headroom():
+    c=controls(); raised=edit(c,"group","drums",12)
+    assert raised["bases"]==c["bases"] and effective(raised)[:2]==[-8,2]
+    off=edit(raised,"group","drums",-60)
+    assert effective(off)[:2]==[-90,-90]
+    altered=edit(off,"input",1,-25)
+    restored=edit(altered,"group","drums",6)
+    assert effective(restored)[:2]==[-19,-4] and effective(restored)[2]==-90
+    loud=edit(restored,"input",2,10)
+    assert loud["bases"][1]==4 and effective(loud)[1]==10
+    capped=edit(loud,"group","drums",12)
+    assert capped["gains"]["drums"]==6
+
+
+def test_groups_move_delete_and_linked_inputs():
+    c=edit(controls(),"group","drums",-4)
+    d=regroup(c,[{"id":"solo","name":"First","members":[1],"icon":"auto"}])
+    assert d["bases"]==c["bases"] and effective(d)[:2]==[-20,-10]
+    with pytest.raises(StudioError,match="Linked"): regroup(c,d["groups"],[(1,2)])
+    d=edit(c,"input",1,-14,[(1,2)])
+    assert d["bases"][:2]==[-14,-14]
+    with pytest.raises(StudioError): regroup(c,[c["groups"][0],{"id":"x","name":"X","members":[2]}])
+
+
+def test_group_restore_remembers_adjustment_and_all_off_inputs_stay_off():
+    c=edit(controls(),"group","drums",-4)
+    off=edit(c,"group","drums",-60)
+    off=edit(off,"group","drums",-60)
+    assert off["restore_gains"]=={"drums":-4}
+    restored=edit(off,"group","drums",off["restore_gains"]["drums"])
+    assert effective(restored)==effective(c) and restored["bases"]==c["bases"]
+    c["bases"]=[-90]*17
+    assert effective(edit(c,"group","drums",12))==[-90]*17
+    moved=regroup(off,[])
+    assert "drums" not in moved["restore_gains"]
+    with pytest.raises(StudioError): validate_controls({**off,"restore_gains":{"drums":-60}})
+    with pytest.raises(StudioError): validate_controls({**off,"restore_gains":{"missing":0}})
+
+
+async def test_group_restore_survives_presets_history_and_readback(room):
+    room,peer=room
+    v=await room.command({"destination":"main"})
+    v=await room.command(request(v,action="groups",groups=controls()["groups"]))
+    v=await room.command(request(v,action="level",kind="group",target="drums",db=-4,commit=True))
+    v=await room.command(request(v,action="level",kind="group",target="drums",db=-60,commit=True))
+    v=await room.command(request(v,action="save-preset",name="Off balance"))
+    preset=v['value']['presets'][-1]
+    assert preset['controls']['restore_gains']['drums']==-4
+    v=await room.command({"destination":"main","refresh":True})
+    assert v['value']['restore_gains']['drums']==-4
+    v=await room.command(request(v,action="level",kind="group",target="drums",db=-4,commit=True))
+    p=await room.command(request(v,action="preview",id=preset['id']))
+    v=await room.command(request(v,action="apply",token=p['token']))
+    assert v['value']['gains']['drums']==-60 and v['value']['restore_gains']['drums']==-4
+    p=await room.command(request(v,action="preview-undo"))
+    v=await room.command(request(v,action="apply",token=p['token']))
+    assert v['value']['gains']['drums']==-4 and v['value']['restore_gains']['drums']==-4
+
+
+@pytest.mark.parametrize("db",[-90,-87,-60,-30,-10,0,10])
+def test_wire_curve_and_sends(db):
+    assert from_wire(to_wire(db))==pytest.approx(db)
+    assert wire(db,True)*160==pytest.approx(round(wire(db,True)*160))
+    if db>-90: assert wire(db,True)>0
+    assert not same([0],[.001])
+
+
+class Console(asyncio.DatagramProtocol):
+    def __init__(self):
+        self.values={"/xinfo":["127.0.0.1","Test console","XR18V2","1.26"],"/config/linkcfg/fdrmute":[1]}
+        self.writes=[];self.reject=None;self.missing=None
+        for d in ["main","1","2","3","4","5","6"]:
+            self.values.update({p:[.5] for p in level_paths(d)+[master_path(d)]})
+        for i in range(1,18):
+            self.values[input_path(i)+"/config/name"]=[f"Input {i}"]
+            self.values[input_path(i)+"/config/color"]=[i%8]
+        for i in range(1,16,2): self.values[f"/config/chlink/{i}-{i+1}"]=[0]
+        for i in range(1,7):
+            self.values[f"/bus/{i}/config/name"]=[f"Monitor {i}"]
+            self.values[f"/routing/aux/{i:02d}"]=[25+i,10]
+        for i in (1,3,5):self.values[f"/config/buslink/{i}-{i+1}"]=[0]
+    def connection_made(self,transport): self.transport=transport
+    def datagram_received(self,data,addr):
+        path,args=parse(data)
+        if path in ("/xremote","/meters"):return
+        if path==self.missing:return
+        if args:
+            assert path in {p for d in ("main","1","2","3","4","5","6") for p in level_paths(d)+[master_path(d)]}
+            self.writes.append((path,args[0]))
+            if path!=self.reject:self.values[path]=args
+            self.transport.sendto(data,addr)
+        else:
+            values=self.values[path]
+            tags="".join("s" if isinstance(v,str) else "i" if type(v) is int else "f" for v in values)
+            packet=osc_string(path)+osc_string(","+tags)
+            for v,t in zip(values,tags): packet+=osc_string(v) if t=="s" else struct.pack(">"+t,v)
+            self.transport.sendto(packet,addr)
+
+
+@pytest.fixture
+async def room(config,fake_engine):
+    peer=Console()
+    transport,_=await asyncio.get_running_loop().create_datagram_endpoint(lambda:peer,local_addr=("127.0.0.1",0))
+    studio=Studio(replace(config,mixer_ip="127.0.0.1"),fake_engine)
+    port=transport.get_extra_info("sockname")[1]
+    studio.room=Room(studio,lambda host,expected:RoomTransport(host,expected,port))
+    yield studio.room,peer
+    await studio.room.close();transport.close()
+
+
+def request(view,**action):
+    return {"destination":view["destination"],"identity":view["identity"],"epoch":view["epoch"],"revision":view["revision"],"owner":"test-browser-one",**action}
+
+
+async def test_room_read_groups_stream_commit_presets_and_other_destination(room):
+    room,peer=room
+    view=await room.command({"destination":"1"})
+    assert view["ready"] and not peer.writes
+    groups=controls()["groups"]
+    view=await room.command(request(view,action="groups",groups=groups))
+    old=copy.deepcopy(view)
+    view=await room.command(request(view,action="level",kind="group",target="drums",db=-4))
+    await asyncio.sleep(.3)
+    assert peer.writes and view["value"]["bases"]==old["value"]["bases"]
+    view=await room.command(request(view,action="level",kind="group",target="drums",db=-4,commit=True))
+    assert view["revision"]!=old["revision"] and view["actual_db"][:2]==pytest.approx([-14,-14],abs=.25)
+    assert peer.values[level_paths("2")[0]]==[.5]
+    view=await room.command(request(view,action="save-preset",name="Drums"))
+    p=await room.command(request(view,action="preview",id=view["value"]["presets"][0]["id"]))
+    view=await room.command({"destination":"1","refresh":True})
+    master=peer.values[master_path("1")]
+    view=await room.command(request(view,action="apply",token=p["token"]))
+    assert peer.values[master_path("1")]==master
+    assert view["can_undo"]
+
+
+async def test_two_browser_leases_stale_revision_and_read_only_reconnect(room):
+    room,peer=room; v=await room.command({"destination":"main"})
+    await room.command(request(v,action="level",kind="input",target=1,db=-15))
+    with pytest.raises(StudioError,match="Another browser"):
+        await room.command(request(v,action="level",kind="input",target=2,db=-20,owner="test-browser-two"))
+    newer=await room.command(request(v,action="level",kind="input",target=1,db=-15,commit=True))
+    with pytest.raises(EditConflict):await room.command(request(v,action="save-preset",name="Old"))
+    peer.writes.clear();room.suspend()
+    refreshed=await room.command({"destination":"main","refresh":True})
+    assert not peer.writes and refreshed["value"]["bases"][0]==-15
+    with pytest.raises(StudioError,match="connection changed"):
+        await room.command(request(newer,action="level",kind="input",target=1,db=-2))
+
+
+async def test_unconfirmed_write_and_linked_aux_are_blocked(room):
+    room,peer=room;v=await room.command({"destination":"1"})
+    peer.reject=level_paths("1")[0]
+    with pytest.raises(StudioError,match="confirm"):
+        await room.command(request(v,action="level",kind="input",target=1,db=-20,commit=True))
+    assert not room.view("1")["ready"]
+    assert peer.values[level_paths("1")[0]]==[.5]
+    peer.values["/config/buslink/3-4"]=[1]
+    v=await room.command({"destination":"3"})
+    assert not v["ready"] and "stereo" in v["error"]
+
+
+async def test_external_change_reads_baseline_without_writing(room):
+    room,peer=room;v=await room.command({"destination":"main"})
+    v=await room.command(request(v,action="groups",groups=controls()["groups"]))
+    v=await room.command(request(v,action="level",kind="group",target="drums",db=-4,commit=True))
+    peer.writes.clear();peer.values[level_paths("main")[0]]=[.7]
+    await asyncio.sleep(3)
+    v=room.view("main")
+    assert not peer.writes and not v["value"]["gains"]
+    assert v["value"]["bases"][0]==pytest.approx(-2)
+
+
+async def test_external_change_during_gesture_recovers_without_replaying(room):
+    room,peer=room
+    v=await room.command({"destination":"main"})
+    v=await room.command(request(v,action="groups",groups=controls()["groups"]))
+    v=await room.command(request(v,action="level",kind="input",target=1,db=-15))
+    # A second controller moves another input before our gesture is committed.
+    peer.values[level_paths("main")[1]]=[.7]
+    with pytest.raises(StudioError,match="confirm"):
+        await room.command(request(v,action="level",kind="input",target=1,db=-15,commit=True))
+    r=room.rooms["main"]
+    assert not r["ready"] and not r["dirty"] and not room.leases.active("main")
+    assert "targets" not in r and not room.client.pending
+    peer.writes.clear()
+    # The normal browser poll is sufficient: no page reload or audio write.
+    recovered=await room.command({"destination":"main"})
+    assert recovered["ready"] and not peer.writes
+    assert recovered["value"]["bases"][:2]==pytest.approx([-15,-2])
+    assert recovered["value"]["groups"]==v["value"]["groups"]
+    await room.command(request(recovered,action="level",kind="input",target=1,db=-16,commit=True))
+    assert peer.values[level_paths("main")[1]]==[.7]
+    assert {p for p,_ in peer.writes}=={level_paths("main")[0]}
+
+
+@pytest.mark.parametrize("kind",["input","master"])
+async def test_rejected_level_recovers_in_background_and_allows_other_browser(room,kind):
+    room,peer=room;v=await room.command({"destination":"1"})
+    peer.reject=master_path("1") if kind=="master" else level_paths("1")[0]
+    with pytest.raises(StudioError,match="confirm"):
+        await room.command(request(v,action="level",kind=kind,target=1,db=-20,commit=True))
+    assert not room.leases.active("1") and not room.rooms["1"]["dirty"]
+    peer.reject=None;peer.writes.clear()
+    deadline=time.monotonic()+4
+    while not room.view("1")["ready"] and time.monotonic()<deadline:
+        await asyncio.sleep(.05)
+    v=room.view("1")
+    assert v["ready"] and not peer.writes
+    await room.command(request(v,action="level",kind=kind,target=1,db=-18,commit=True,owner="test-browser-two"))
+    assert peer.values[master_path("1") if kind=="master" else level_paths("1")[0]][0]==pytest.approx(wire(-18,kind!="master"))
+
+
+async def test_missing_readback_discards_failed_gesture_before_fresh_read(room):
+    room,peer=room;v=await room.command({"destination":"main"})
+    # Inject the timeout into gesture verification, not a concurrent status poll.
+    room.task.cancel()
+    with contextlib.suppress(asyncio.CancelledError): await room.task
+    peer.missing=level_paths("main")[0]
+    with pytest.raises(OSError,match="did not answer"):
+        await room.command(request(v,action="level",kind="input",target=1,db=-20,commit=True))
+    assert not room.leases.active("main") and not room.rooms["main"]["dirty"]
+    assert not room.client.pending and not room.view("main")["ready"]
+    peer.missing=None;peer.writes.clear()
+    v=await room.command({"destination":"main","refresh":True})
+    assert v["ready"] and not peer.writes and v["value"]["bases"][0]==-10
+
+
+async def test_main_import_preview_and_linked_input_pair(room):
+    room,peer=room
+    peer.values["/config/chlink/1-2"]=[1]
+    v=await room.command({"destination":"main"})
+    assert v["pairs"]==[(1,2)]
+    v=await room.command(request(v,action="level",kind="input",target=1,db=-12,commit=True))
+    assert peer.values[level_paths("main")[0]]==peer.values[level_paths("main")[1]]
+    aux=await room.command({"destination":"2"})
+    preview=await room.command(request(aux,action="preview-main"))
+    assert preview["levels"][:2]==pytest.approx([-12,-12])
+    assert peer.values[level_paths("2")[0]]==[.5]
+
+
+async def test_refresh_preserves_active_gesture_and_link_change_adopts_console(room):
+    room,peer=room
+    v=await room.command({"destination":"main"})
+    v=await room.command(request(v,action="groups",groups=[{"id":"left","name":"Left","members":[1],"icon":"auto"}]))
+    v=await room.command(request(v,action="level",kind="input",target=1,db=-15))
+    refreshed=await room.command({"destination":"main","refresh":True})
+    assert refreshed["value"]["bases"][0]==-15 and room.rooms["main"]["dirty"]
+    v=await room.command(request(v,action="level",kind="input",target=1,db=-15,commit=True))
+    peer.values["/config/chlink/1-2"]=[1]
+    peer.values[level_paths("main")[1]]=peer.values[level_paths("main")[0]]
+    peer.writes.clear();room.suspend()
+    v=await room.command({"destination":"main","refresh":True})
+    assert v["ready"] and not peer.writes
+    assert v["value"]["groups"][0]["members"]==[1,2]
+    assert v["value"]["bases"][:2]==[-15,-15]
+
+
+async def test_connection_identity_change_and_queued_write_discard(room):
+    room,peer=room
+    await room.command({"destination":"main"})
+    client=room.client
+    client.queue(level_paths('main')[0],.2)
+    client.close()
+    await client.open();await client.flush()
+    assert not peer.writes and not client.pending
+    client.close();client.expected='Test console'
+    peer.values['/xinfo'][1]='Different console'
+    with pytest.raises(OSError,match='different mixer'):await client.open()
+    assert client.transport is None and not client.pending
+
+
+async def test_unsupported_aux_routing_and_failed_recall_preserve_master(room):
+    room,peer=room
+    peer.values['/routing/aux/03']=[0,10]
+    view=await room.command({'destination':'3'})
+    assert not view['ready'] and 'routed' in view['error']
+    v=await room.command({'destination':'1'})
+    v=await room.command(request(v,action='save-preset',name='Original'))
+    preset=v['value']['presets'][0]['id']
+    v=await room.command(request(v,action='level',kind='input',target=1,db=-20,commit=True))
+    p=await room.command(request(v,action='preview',id=preset))
+    peer.reject=level_paths('1')[0];master=copy.deepcopy(peer.values[master_path('1')])
+    with pytest.raises(StudioError,match='confirm'):
+        await room.command(request(v,action='apply',token=p['token']))
+    assert not room.view('1')['ready'] and peer.values[master_path('1')]==master

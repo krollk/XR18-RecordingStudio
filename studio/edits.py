@@ -1,0 +1,95 @@
+"""Revision checks and durable bounded undo, retaining old-reader JSON compatibility."""
+import copy
+import hashlib
+import json
+from uuid import uuid4
+from .storage import StudioError, atomic_json, read_json, utcnow
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+
+
+class EditConflict(StudioError):
+    def __init__(self):
+        super().__init__("This was changed elsewhere. Your draft has been kept. Reload the latest version before applying your changes.", 409)
+
+
+class Document:
+    LIMIT = 50
+
+    def __init__(self, path, default, safe=lambda p: p):
+        self.path, self.default, self.safe = path, default, safe
+        self.journal = path.with_name("." + path.stem + ".history.json")
+
+    def state(self):
+        raw = read_json(self.safe(self.path)) if self.path.exists() else copy.deepcopy(self.default)
+        if not self.journal.exists():
+            token = digest(raw)
+            return {"revision": token, "cursor": 0, "base_hash": token,
+                    "entries": [{"id": token, "at": None, "label": "Original", "value": raw}]}
+        state = read_json(self.safe(self.journal))
+        value = state["entries"][state["cursor"]]["value"]
+        # The journal is the commit point. A legacy mirror may still contain
+        # its preceding value after a power loss. A different value is an
+        # external/older-app edit, which gets a new revision and undo entry.
+        if digest(raw) not in (digest(value), state["base_hash"]):
+            token = digest([state["revision"], raw])
+            entries = state["entries"][:state["cursor"]+1] + [{"id": token, "at": None, "label": "External edit", "value": raw}]
+            state = {"revision": token, "cursor": len(entries[-self.LIMIT:])-1,
+                     "base_hash": digest(raw), "entries": entries[-self.LIMIT:]}
+        return state
+
+    def read(self):
+        state = self.state()
+        return {"value": copy.deepcopy(state["entries"][state["cursor"]]["value"]),
+                "revision": state["revision"], "can_undo": state["cursor"] > 0,
+                "can_redo": state["cursor"] < len(state["entries"])-1,
+                "history": [{k:v for k,v in entry.items() if k != "value"} | {"current": i == state["cursor"]}
+                            for i,entry in enumerate(state["entries"])]}
+
+    def change(self, expected, value=None, *, action="save", label="Edit"):
+        state = self.state()
+        if not isinstance(expected, str) or expected != state["revision"]:
+            raise EditConflict()
+        old = copy.deepcopy(state["entries"][state["cursor"]]["value"])
+        if action == "save":
+            if len(json.dumps(value, ensure_ascii=False).encode()) > 512*1024:
+                raise StudioError("This collection is too large. Shorten notes or remove unused entries", 400)
+            if value == old:
+                return self.read()
+            entries = state["entries"][:state["cursor"]+1]
+            entries.append({"id": uuid4().hex, "at": utcnow(), "label": label, "value": value})
+            state["entries"] = entries[-self.LIMIT:]
+            sizes = [len(json.dumps(e, ensure_ascii=False).encode()) for e in state["entries"]]
+            total = sum(sizes)
+            while len(state["entries"])>2 and total>8*1024*1024:
+                total -= sizes.pop(0)
+                state["entries"].pop(0)
+            state["cursor"] = len(state["entries"])-1
+        elif action in ("undo", "redo"):
+            cursor = state["cursor"] + (-1 if action == "undo" else 1)
+            if not 0 <= cursor < len(state["entries"]):
+                raise StudioError("No further edit to " + action)
+            state["cursor"] = cursor
+        else:
+            raise StudioError("Unknown history action", 400)
+        state.update(revision=uuid4().hex, base_hash=digest(old))
+        atomic_json(self.safe(self.journal), state)
+        # This mirror allows older installed releases to read the current data.
+        # A failed mirror write never invalidates the committed journal.
+        atomic_json(self.safe(self.path), state["entries"][state["cursor"]]["value"])
+        # Clear the interrupted-mirror allowance after a successful mirror.
+        # A later external edit back to the previous value is still a new edit.
+        state["base_hash"] = digest(state["entries"][state["cursor"]]["value"])
+        atomic_json(self.safe(self.journal), state)
+        return self.read()
+
+
+def annotations_document(storage, directory):
+    return Document(directory / "annotations.json", {"markers": [], "notes": "", "favourite": False, "tags": []}, storage.safe)
+
+
+def annotation_view(document):
+    view = document.read()
+    return {**view.pop("value"), **view}

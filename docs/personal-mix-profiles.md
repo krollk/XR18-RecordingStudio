@@ -1,0 +1,52 @@
+# Personal mix profiles
+
+Installed on the Pi with the Library-style member screen as **studio-20261031-members-ui** on 31 October 2026. Previous release **studio-20261031-profiles** remains available for rollback.
+
+Studio stores named mixes for each band member independently of sessions and recordings. XR Personal Mix retains its direct connection to the XR18. Studio is optional for normal mixing.
+
+## Use
+
+1. In Studio, open **Room Control → Member profiles** and choose **New member**. The member list works like Library: choose a member on the left, browse/search their **Saved mixes** in the centre, and inspect the selected mix on the right. The details show source mixer, More Me, Me inputs, group gains, remembered Restore gains and input settings. Use **Paired phones → Pair a phone** to generate a pairing code. Rename/delete controls are beside the selected member or mix; phone revocation is in **Paired phones**. Browsing and searching do not recall settings.
+2. In XR Personal Mix, open **Settings → Studio Engineer integration**, switch it on and enter the reachable Studio address and a valid pairing code. Codes expire after five minutes and work once. The engineer can pair additional phones or revoke individual pairings. New installations have the integration off; existing pairings remain enabled but require fresh authenticated contact.
+3. Once paired and reachable, **Mixes → Retrieve mix from Studio** appears alongside local mix cards. Use it to browse saved Studio mixes, or choose **Save to Studio…** to save the current setup or upload a local XR18 mix. Uploading a local mix again updates its Studio copy using the same ID; current-mix saves create separate entries. **Refresh mixes** checks for changes; rejected edits are not silently retried. The card disappears after a failed contact check. Switching the integration off stops checks and retains its pairing; Forget pairing removes it. Direct mixer control and local mixes remain independent.
+4. **Retrieve to device** creates a new local copy with its full groups, input pictures, Me selections, More Me balance and remembered Off-group gains. Retrieval sends no mixer commands.
+5. To recall, select the destination Aux on the phone or in Studio, then **Preview recall → Apply**. Review the current Aux name, mixer identity, input names and before/after levels. Changed names are highlighted; inputs are matched by number. The output master volume is preserved.
+
+Studio can rename members/mixes, delete mixes/profiles and revoke phones. Personal control layouts and More Me are edited in the mobile app. Both apps recall through Studio, which applies the effective send levels and verifies readback. Room Control adopts a neutral baseline for those levels; saved personal control layers are retained separately. A phone initiating recall installs those layers only after its own fresh mixer readback matches. Other controllers adopt the change using their usual external-change behaviour.
+
+Pairing, browsing, uploads, retrieval, service restart and reconnection never recall levels. A failed recall may have changed some sends; the saved profile is retained, unsent writes are discarded and the mixer must be read again. No uncertain recall is automatically repeated. XR18 writes are sequential, so another direct OSC controller can still interfere during recall.
+
+Version 1 supports XR18/XR18V2 mixes and Studio's supported unlinked mono Aux destinations. Cross-mixer recalls are refused. Other mixer models remain available in XR Personal Mix's normal local workflow. Existing Studio saved mixes and local mobile mixes keep their formats and behaviour.
+
+## Persistence and access
+
+Profile JSON and bounded document history live in `personal-mixes/` beside Studio's configured routing backup. They are included in existing verified backups under `.personal-mixes/`; recording restore does not restore or apply them automatically. They can be recovered manually while the service is stopped. No separate profile-restore UI is introduced. The existing backup workflow still requires completed recordings.
+
+Pairing-token hashes and the installation identity live separately in `personal-mix-credentials.json` and are excluded from backups. Restored profiles therefore require new pairing on another installation. Codes and recall previews are memory-only and expire on restart. The Android app remembers its binding in app-private preferences; Android backup remains disabled.
+
+The member API scopes a bearer credential to one profile. Bearer credentials are refused on engineer and recorder endpoints. The existing Studio engineer interface still trusts the local network; pairing does not add authentication to that interface or restrict direct XR18 OSC access. Use this feature on the same trusted recording LAN as Studio. The current HTTP installation and direct OSC connection do not provide encrypted transport.
+
+## HTTP contract
+
+All paths are under `/api/personal-mix/v1/`. Mutating requests require JSON and `X-Studio-Client: 1`; existing same-origin browser checks are retained. Errors use Studio's existing `{error, code}` response.
+
+| Endpoint | Behaviour |
+| --- | --- |
+| `GET capabilities` | Returns version, persistent `studio_id`, supported model and Aux destinations. No token required. |
+| `POST manage` | Engineer operations: `list`, `create`, `rename-profile`, `delete-profile`, `pair-code`, `revoke`; saved-mix actions below also accept a `profile` ID. |
+| `POST pair` | `{code, device}` returns `{token, studio_id, profile}`. Pairing attempts are bounded. |
+| `POST member` | Requires `Authorization: Bearer …`; derives profile from the token. `get`, `save`, `rename`, `delete`, `preview`, `apply` are supported. |
+
+A profile contains `id`, `name`, `revision`, and `mixes: [{id, name, mix}]`. Mix mutations require the current profile `revision`. `save` supplies a stable mix `id`, `name`, and payload. Conflicts return HTTP 409; refresh before resubmitting an explicit edit.
+
+The v1 payload contains `version: 1`, `source: {name, model}`, `inputNames`, `levels`, `groups: [{id, name, members, icon}]`, `me`, `meGroups`, `inputIcons`, and `controls: {baseLevels, groupGains, groupRestoreGains, balance}`. Input lists contain 17 entries. Membership, Me and icon indices are **zero-based**: indices 0–15 are mono inputs and 16 is the stereo Aux 17/18 strip. Icons use lowercase identifiers. Studio's OSC adapter converts index 0 to channel 01 and index 16 to `/rtn/aux`. Masters, EQ, dynamics, routing and console mutes are outside this payload.
+
+Studio recomputes effective levels from the layers and rejects inconsistent, non-finite, out-of-range or unsupported data. Group Off and individual silence remain independent of More Me. Both centred and active More Me levels must fit the supported range. The shared TSV fixture checks the Kotlin/Python calculations and XR18 send quantisation.
+
+`preview` requires `id`, `revision`, `destination` (string `1`–`6`), and a stable per-client `owner`. It returns a short-lived `token`, input names, before/after levels, destination label and mixer identity. `apply` supplies the same fields and token. Previews are bound to profile, saved mix, destination, owner, console identity/epoch, room revision, names, routing/link guards and current levels. A preview can be applied only once.
+
+## Verification
+
+In the Recording Studio checkout, run `pytest tests/test_personal_mix.py` for protocol validation, pairing expiry/revocation, restart persistence, profile isolation, backup inclusion, stale previews, destination isolation, preserved masters and partial-write recovery. Existing Room Control tests cover transport/readback and gesture recovery. Mobile `:engine:jvmTest` includes profile round trips, readback-gated layer restoration, no duplicate OSC writes and no automatic retry after an uncertain recall. `StudioFixtureTest` consumes the same `personal-mix-v1.tsv` fixture as Python.
+
+See `verification.md` for the checks actually completed. Simulated checks do not constitute fresh hardware verification.

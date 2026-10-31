@@ -1,0 +1,278 @@
+"""Member-owned personal mixes. Storage operations never send OSC commands.
+
+Version 1 uses zero-based mobile input indices; only the Room adapter is one-based.
+Credentials are deliberately outside the backed-up document directory.
+"""
+import asyncio
+import copy
+import hashlib
+import re
+import secrets
+import time
+from uuid import uuid4
+
+from .edits import Document, EditConflict
+from .room_math import ICONS, number, same, wire
+from .storage import StudioError, atomic_json, read_json, utcnow
+
+PERSONAL_ICONS = set(ICONS) - {"toms", "cymbals", "strings", "winds"}
+
+
+def text(value, limit=80):
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= limit:
+        raise StudioError(f"Use a name containing 1–{limit} characters", 400)
+    return value.strip()
+
+
+def indices(value):
+    if not isinstance(value, list) or len(value) > 17 or any(type(i) is not int or i not in range(17) for i in value) or len(set(value)) != len(value):
+        raise StudioError("Invalid personal mix input indices", 400)
+    return sorted(value)
+
+
+def validate_mix(value):
+    if not isinstance(value, dict) or type(value.get("version")) is not int or value["version"] != 1:
+        raise StudioError("Unsupported personal mix version", 400)
+    source = value.get("source", {})
+    if not isinstance(source, dict) or source.get("model") not in ("XR18", "XR18V2"):
+        raise StudioError("Studio personal mixes support XR18 only", 400)
+    source_name = source.get("name")
+    text(source_name)  # Validate without normalising the console's identity.
+    source = {"model": source["model"], "name": source_name}
+    names = value.get("inputNames")
+    if not isinstance(names, list) or len(names) != 17 or any(not isinstance(n, str) or len(n) > 80 for n in names):
+        raise StudioError("A personal mix needs 17 input names", 400)
+    controls = value.get("controls")
+    if not isinstance(controls, dict) or not isinstance(controls.get("baseLevels"), list) or len(controls["baseLevels"]) != 17:
+        raise StudioError("A personal mix needs 17 input levels", 400)
+    bases = [number(v, -90, 10) for v in controls["baseLevels"]]
+    groups = value.get("groups")
+    if not isinstance(groups, list) or len(groups) > 17:
+        raise StudioError("Invalid personal mix groups", 400)
+    used, keys, output = set(), set(), []
+    for g in groups:
+        if not isinstance(g, dict): raise StudioError("Invalid personal mix group", 400)
+        key = g.get("id")
+        if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key) or key == "ungrouped" or key in keys:
+            raise StudioError("Invalid personal mix group identifier", 400)
+        members = indices(g.get("members"))
+        icon = g.get("icon", "auto")
+        if used.intersection(members) or icon not in PERSONAL_ICONS:
+            raise StudioError("Invalid group membership or picture", 400)
+        used.update(members); keys.add(key)
+        output.append({"id": key, "name": text(g.get("name"), 24), "members": members, "icon": icon})
+    remaining = sorted(set(range(17)) - used)
+    all_groups = output + ([{"id": "ungrouped", "members": remaining}] if remaining else [])
+    allowed = {g["id"] for g in all_groups}
+    gains, restore = controls.get("groupGains", {}), controls.get("groupRestoreGains", {})
+    if not isinstance(gains, dict) or set(gains) - allowed or not isinstance(restore, dict) or set(restore) - allowed:
+        raise StudioError("Invalid personal mix group gains", 400)
+    gains = {k: number(v, -60, 12) for k, v in gains.items()}
+    restore = {k: number(v, -60, 12) for k, v in restore.items()}
+    if any(v <= -60 or gains.get(k, 0) > -60 for k, v in restore.items()):
+        raise StudioError("Invalid remembered personal group gain", 400)
+    me = indices(value.get("me", [])); me_groups = value.get("meGroups", [])
+    if not isinstance(me_groups, list) or any(not isinstance(k, str) for k in me_groups) or len(set(me_groups)) != len(me_groups) or set(me_groups) - allowed:
+        raise StudioError("Invalid Me groups", 400)
+    selected = set(me) | {i for g in all_groups if g["id"] in me_groups for i in g["members"]}
+    balance = number(controls.get("balance", 0), -1, 1)
+    if balance and (not selected or len(selected) == 17):
+        raise StudioError("More Me needs both Me and band inputs", 400)
+    additions = {i: gains.get(g["id"], 0) for g in all_groups for i in g["members"]}
+    def levels(amount):
+        result = []
+        for i, base in enumerate(bases):
+            gain = additions[i]
+            level = -90. if base <= -90 or gain <= -60 else base + gain + amount * (12 if i in selected else -12)
+            if not -90.0001 <= level <= 10.0001: raise StudioError("Personal mix exceeds available headroom", 400)
+            result.append(max(-90., min(10., level)))
+        return result
+    effective = levels(balance); levels(0)
+    supplied = value.get("levels")
+    if not isinstance(supplied, list) or len(supplied) != 17 or any(abs(number(a, -90, 10) - b) > .001 for a, b in zip(supplied, effective)):
+        raise StudioError("Personal mix levels do not match its control layers", 400)
+    icons = value.get("inputIcons", {})
+    if not isinstance(icons, dict) or any(k not in {str(i) for i in range(17)} or v not in PERSONAL_ICONS for k, v in icons.items()):
+        raise StudioError("Invalid personal input pictures", 400)
+    return {"version": 1, "source": source, "inputNames": names, "groups": output,
+            "me": me, "meGroups": sorted(me_groups), "inputIcons": icons, "levels": effective,
+            "controls": {"baseLevels": bases, "groupGains": gains, "balance": balance, "groupRestoreGains": restore}}
+
+
+class PersonalMixes:
+    def __init__(self, studio):
+        self.studio = studio
+        self.directory = studio.config.routing_backup.parent / "personal-mixes"
+        self.credentials_path = studio.config.routing_backup.parent / "personal-mix-credentials.json"
+        self.lock = asyncio.Lock()
+        self.codes = {}; self.attempts = {}; self.previews = {}
+
+    def credentials(self):
+        if self.credentials_path.exists(): return read_json(self.credentials_path)
+        value = {"studio_id": uuid4().hex, "tokens": {}}
+        self.write_credentials(value)
+        return value
+
+    def write_credentials(self, value):
+        self.credentials_path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(self.credentials_path, value)
+        self.credentials_path.chmod(0o600)
+
+    def capabilities(self):
+        return {"version": 1, "studio_id": self.credentials()["studio_id"], "model": "XR18", "destinations": [str(i) for i in range(1, 7)]}
+
+    def document(self, key):
+        if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key): raise StudioError("Invalid member profile", 400)
+        doc = Document(self.directory / f"{key}.json", {})
+        if not doc.path.exists(): raise StudioError("Member profile no longer exists", 404)
+        return doc
+
+    def view(self, key):
+        result = self.document(key).read()
+        if result["value"].get("deleted"): raise StudioError("Member profile no longer exists", 404)
+        return {"id": key, "revision": result["revision"], **result["value"]}
+
+    def authenticate(self, token):
+        if not isinstance(token, str) or not 32 <= len(token) <= 128: raise StudioError("Pair this phone with Studio", 401)
+        entry = self.credentials()["tokens"].get(hashlib.sha256(token.encode()).hexdigest())
+        if not entry: raise StudioError("Studio pairing expired or was revoked", 401)
+        self.view(entry["profile"])
+        return entry["profile"]
+
+    async def pair(self, payload, remote):
+        async with self.lock:
+            now = time.monotonic()
+            self.attempts = {k: v for k, v in self.attempts.items() if v[0] > now - 60}
+            count = self.attempts.get(remote, (now, 0))
+            if count[1] >= 5 or sum(v[1] for v in self.attempts.values()) >= 30:
+                raise StudioError("Too many pairing attempts. Wait a minute", 429)
+            self.attempts[remote] = (count[0], count[1] + 1)
+            code = payload.get("code")
+            entry = self.codes.get(code) if isinstance(code, str) else None
+            if not entry or entry[1] < now: raise StudioError("Pairing code is invalid or expired", 401)
+            key = entry[0]; self.view(key)
+            label = text(payload.get("device", "Phone"))
+            value = self.credentials(); secret = secrets.token_urlsafe(32)
+            if len(value["tokens"]) >= 256: raise StudioError("Revoke unused phone pairings first")
+            value["tokens"][hashlib.sha256(secret.encode()).hexdigest()] = {"id": uuid4().hex, "profile": key, "device": label, "at": utcnow()}
+            self.write_credentials(value)
+            del self.codes[code]
+            return {"token": secret, "studio_id": value["studio_id"], "profile": self.view(key)}
+
+    async def manage(self, payload):
+        async with self.lock:
+            action = payload.get("action", "list")
+            if action == "list":
+                profiles = [self.view(p.stem) for p in sorted(self.directory.glob("[!.]*.json")) if not read_json(p).get("deleted")]
+                tokens = list(self.credentials()["tokens"].values())
+                return {"profiles": profiles, "pairings": tokens}
+            if action == "create":
+                if self.studio.state == "backing-up": raise StudioError("Wait for the backup operation before editing profiles")
+                self.directory.mkdir(parents=True, exist_ok=True)
+                key = uuid4().hex
+                doc = Document(self.directory / f"{key}.json", {})
+                doc.change(doc.read()["revision"], {"name": text(payload.get("name")), "mixes": []}, label="Create member profile")
+                return self.view(key)
+            key = payload.get("profile"); current = self.view(key)
+            if action == "pair-code":
+                self.codes = {c: e for c, e in self.codes.items() if e[0] != key and e[1] > time.monotonic()}
+                code = f"{secrets.randbelow(1000000):06d}"
+                while code in self.codes: code = f"{secrets.randbelow(1000000):06d}"
+                self.codes[code] = (key, time.monotonic() + 300)
+                return {"code": code, "expires_in": 300}
+            if action == "revoke":
+                value = self.credentials()
+                value["tokens"] = {h: t for h, t in value["tokens"].items() if not (t["profile"] == key and (not payload.get("pairing") or t["id"] == payload["pairing"]))}
+                self.write_credentials(value)
+                self.codes = {c: e for c, e in self.codes.items() if e[0] != key}
+                self.previews.clear()
+                return current
+            if action in ("rename-profile", "delete-profile"):
+                if self.studio.state == "backing-up": raise StudioError("Wait for the backup operation before editing profiles")
+                value = {"name": text(payload.get("name")), "mixes": current["mixes"]} if action == "rename-profile" else {"name": current["name"], "mixes": [], "deleted": True}
+                self.document(key).change(payload.get("revision"), value, label=action)
+                if action == "delete-profile":
+                    credentials = self.credentials()
+                    credentials["tokens"] = {h: t for h, t in credentials["tokens"].items() if t["profile"] != key}
+                    self.write_credentials(credentials)
+                    self.codes = {c: e for c, e in self.codes.items() if e[0] != key}
+                return {"deleted": True} if action == "delete-profile" else self.view(key)
+        return await self.member(key, payload)
+
+    async def member(self, key, payload, credential=None):
+        async with self.lock:
+            # Recheck after acquiring the lock; a revocation may have won the race.
+            if credential and self.authenticate(credential) != key: raise StudioError("Wrong member profile", 403)
+            current = self.view(key); action = payload.get("action", "get")
+            if action == "get": return current
+            if action not in ("preview", "apply") and self.studio.state == "backing-up":
+                raise StudioError("Wait for the backup operation before editing profiles")
+            if payload.get("revision") != current["revision"]: raise EditConflict()
+            value = {"name": current["name"], "mixes": copy.deepcopy(current["mixes"])}
+            mix = next((m for m in value["mixes"] if m["id"] == payload.get("id")), None)
+            if action == "save":
+                mix_id = payload.get("id")
+                if not isinstance(mix_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", mix_id): raise StudioError("Invalid saved mix identifier", 400)
+                entry = {"id": mix_id, "name": text(payload.get("name"), 40), "mix": validate_mix(payload.get("mix"))}
+                if mix: value["mixes"][value["mixes"].index(mix)] = entry
+                else:
+                    if len(value["mixes"]) >= 50: raise StudioError("Remove a saved mix before adding another")
+                    value["mixes"].append(entry)
+            elif action in ("rename", "delete"):
+                if not mix: raise StudioError("Saved mix no longer exists", 404)
+                if action == "rename": mix["name"] = text(payload.get("name"), 40)
+                else: value["mixes"].remove(mix)
+            elif action in ("preview", "apply"):
+                if not mix: raise StudioError("Saved mix no longer exists", 404)
+                return await self.recall(key, current, mix, payload)
+            else: raise StudioError("Unknown personal mix action", 400)
+            self.document(key).change(current["revision"], value, label=f"{action.title()} personal mix")
+            return self.view(key)
+
+    async def recall(self, key, current, mix, payload):
+        dest = payload.get("destination")
+        if dest not in tuple(str(i) for i in range(1, 7)): raise StudioError("Choose Aux 1–6", 400)
+        room = self.studio.room
+        owner = payload.get("owner")
+        if not isinstance(owner, str) or not 8 <= len(owner) <= 80: raise StudioError("Invalid control owner", 400)
+        # Room's lock also serializes gestures and reads. No nesting of command locks.
+        async with room.lock:
+            if self.studio.stereo_return.active or self.studio.usb_audio.active or self.studio.state in ("routing", "maintenance", "backing-up"):
+                raise StudioError("Console controls are temporarily unavailable")
+            await room.connect()
+            if room.leases.active(dest): raise StudioError("Another controller is adjusting this Aux", 409)
+            await room.snapshot_room(dest)
+            r = room.rooms[dest]
+            view = room.view(dest)
+            args = {"identity": view["identity"], "epoch": view["epoch"], "revision": view["revision"], "owner": owner}
+            room.require(dest, args)
+            try:
+                source = mix["mix"]["source"]
+                if source["name"] != view["identity"]: raise StudioError("This mix belongs to a different XR18. Check the connected mixer", 409)
+                stamp = {"profile": key, "revision": current["revision"], "mix": mix["id"], "destination": dest,
+                         "identity": view["identity"], "epoch": view["epoch"], "room_revision": view["revision"],
+                         "before": r["actual"][:], "guards": copy.deepcopy(r["guards"]), "names": r["names"][:], "owner": owner}
+                if payload["action"] == "preview":
+                    now = time.monotonic()
+                    self.previews = {k: p for k, p in self.previews.items() if p["expires"] > now}
+                    if len(self.previews) >= 128: raise StudioError("Too many open recall previews; wait and retry")
+                    token = secrets.token_urlsafe(24)
+                    self.previews[token] = {**stamp, "expires": now + 120}
+                    return {"token": token, "id": mix["id"], "name": mix["name"], "destination": dest, "label": view["labels"][dest],
+                            "before": view["actual_db"], "levels": mix["mix"]["levels"], "names": mix["mix"]["inputNames"], "current": view["names"],
+                            "revision": current["revision"], "identity": view["identity"]}
+                preview = self.previews.pop(payload.get("token"), None)
+                if not preview or preview["expires"] < time.monotonic() or any(preview[k] != v for k, v in stamp.items()): raise EditConflict()
+                previous = copy.deepcopy(r["value"])
+                r["value"] = {"bases": mix["mix"]["levels"][:], "groups": [], "gains": {}, "icons": {}, "presets": previous.get("presets", [])}
+                try:
+                    room.targets(dest, r)
+                    await room.verify(dest, r)
+                    room.save(r, f"Recall {current['name']}: {mix['name']}")
+                except BaseException:
+                    r["value"] = previous
+                    room.invalidate_edit(dest, r)
+                    raise
+                return {"applied": True, "destination": dest, "identity": view["identity"], "levels": room.view(dest)["actual_db"], "revision": current["revision"]}
+            finally:
+                room.leases.release(dest)

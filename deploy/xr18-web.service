@@ -1,0 +1,29 @@
+[Unit]
+Description=XR18 Studio browser controller
+Requires=xr18-engine.service
+After=xr18-engine.service network.target
+PartOf=xr18-engine.service
+RequiresMountsFor=@DRIVE@
+
+[Service]
+Type=simple
+User=xr18-studio
+Group=xr18-studio
+WorkingDirectory=/opt/xr18-studio
+ExecStart=/opt/xr18-studio/.venv/bin/xr18-studio --config /etc/xr18-studio.toml
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+UMask=0027
+StateDirectory=xr18-studio
+StateDirectoryMode=0750
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=@DRIVE@ /run/xr18-studio
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
+

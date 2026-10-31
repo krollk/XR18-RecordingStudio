@@ -1,0 +1,1269 @@
+import asyncio
+import contextlib
+import copy
+import hashlib
+import json
+import math
+from pathlib import Path
+import shutil
+import secrets
+import time
+
+from .storage import Storage, StudioError, atomic_json, read_json, utcnow, track_filename
+from .mixer import read_names
+from .routing import read_routing, apply_routing, profile, identify, validate, RoutingFailure, live_inputs, hybrid_profile
+from .console import ConsoleLink
+from .sharing import Sharing
+from .library import Library
+from .health import read_health
+from .appliance import Appliance
+from .edits import Document, EditConflict, annotations_document, annotation_view
+from .gestures import Leases
+from .room import Room
+from .shows import Shows
+from .backups import Backups
+from .mix_groups import normalize as normalize_mix, validate_layers, audio_mix
+from .stereo_return import StereoReturn
+from .personal_mix import PersonalMixes
+from .usb_audio import UsbAudioCheck, measure as measure_usb_audio
+
+
+def valid_channels(value):
+    if not isinstance(value, list) or not 1 <= len(value) <= 18:
+        raise StudioError("Select between 1 and 18 inputs", 400)
+    result = []
+    for item in value:
+        number = item.get("input") if isinstance(item, dict) else None
+        if type(number) is not int or not 1 <= number <= 18:
+            raise StudioError("Input numbers must be 1–18", 400)
+        name = item.get("name", f"Input {number}")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+            raise StudioError("Channel names must contain 1–80 characters", 400)
+        result.append({"input": number, "name": name.strip()})
+    if len({c["input"] for c in result}) != len(result):
+        raise StudioError("Inputs must be unique", 400)
+    return sorted(result, key=lambda c: c["input"])
+
+
+def default_mix(manifest):
+    return {"master_db": 0, "channels": [{"input": c["input"], "gain_db": 0, "pan": 0,
+            "mute": False, "solo": False} for c in manifest["channels"]]}
+
+
+def valid_mix(mix, manifest):
+    if not isinstance(mix, dict):
+        raise StudioError("Invalid stereo mix", 400)
+    def number(value, low, high):
+        if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
+            raise StudioError("Mix value outside supported range", 400)
+        return value
+    master = number(mix.get("master_db"), -60, 12)
+    channels = mix.get("channels")
+    expected = {c["input"] for c in manifest["channels"]}
+    if not isinstance(channels, list) or len(channels) != len(expected):
+        raise StudioError("Mix must contain each recorded input exactly once", 400)
+    output = []
+    for c in channels:
+        if not isinstance(c, dict) or type(c.get("input")) is not int or c["input"] not in expected:
+            raise StudioError("Invalid mix input", 400)
+        expected.remove(c["input"])
+        if type(c.get("mute")) is not bool or type(c.get("solo")) is not bool:
+            raise StudioError("Mute and solo must be boolean", 400)
+        if type(c.get("off", False)) is not bool:
+            raise StudioError("Input Off must be boolean", 400)
+        output.append({"input": c["input"], "gain_db": number(c.get("gain_db"), -60, 12),
+                       "pan": number(c.get("pan"), -1, 1), "mute": c["mute"], "solo": c["solo"]})
+        if c.get("off", False):
+            output[-1]["off"] = True
+    return {"master_db": master, "channels": sorted(output, key=lambda c: c["input"]), **validate_layers(mix, output)}
+
+
+class Studio:
+    def __init__(self, config, engine):
+        self.config = config
+        self.storage = Storage(config)
+        self.library = Library(self.storage)
+        self.shows = Shows(self.storage)
+        self.backups = Backups(self.storage, config.routing_backup.parent)
+        self.backup_task = None
+        self.backup_poll = None
+        self.backup_check_task = None
+        self.health = {}
+        self.health_task = None
+        self.live_inputs = []
+        self.transition_ms = 0
+        self.appliance = Appliance(config.appliance_socket)
+        self.engine = engine
+        self.lock = asyncio.Lock()
+        self.state = "idle"
+        self.armed = None
+        self.active = None
+        self.loaded = None
+        self.playback_loop = {"enabled": False, "start": 0, "end": 0}
+        self.playback_mode = "multitrack"
+        self.playback_generation = None
+        self.mix_leases = Leases()
+        self.mix_drafts = {}
+        self.live_path = config.routing_backup.with_name("soundcheck-live.json")
+        self.live_backup = None
+        self.live_error = None
+        try:
+            if self.live_path.exists():
+                self.live_backup = read_json(self.live_path)
+                if self.live_backup:
+                    validate(self.live_backup["values"])
+                    if not isinstance(self.live_backup.get("device"), str):
+                        raise ValueError("Missing console identity")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.live_error = str(error)
+        self.library_change = None
+        self.delete_requests = {}
+        self.error = None
+        self.engine_status = {}
+        self.render_task = None
+        self.render_request = None
+        self.render_status = {"state": "idle"}
+        self.monitor_task = None
+        self.engine_online = False
+        self.recovered = False
+        self.mixer = {"ip": config.mixer_ip, "channels": [], "updated_at": None,
+                      "error": None, "enabled": bool(config.mixer_ip)}
+        self.mixer_task = None
+        self.mixer_lock = asyncio.Lock()
+        self.routing = {"mode": "unknown", "error": None, "updated_at": None,
+                        "backup_available": False, "device": None}
+        self.routing_backup = None
+        self.sharing = Sharing(config.sharing_socket)
+        self.sharing_task = None
+        try:
+            if config.routing_backup.exists():
+                backup = read_json(config.routing_backup)
+                if backup:
+                    validate(backup["values"])
+                    if not isinstance(backup.get("device"), str):
+                        raise ValueError("Saved routing has no mixer identity")
+                    self.routing_backup = backup
+                    self.routing["backup_available"] = True
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.routing["error"] = f"Cannot read saved routing: {error}"
+            self.routing_backup_error = str(error)
+        else:
+            self.routing_backup_error = None
+        self.console = ConsoleLink(config.mixer_ip, config.routing_backup.with_name("console-connection.json"),
+                                   self.routing_backup["device"] if self.routing_backup else None)
+        self.mixer["ip"] = self.console.ip
+        self.mixer["enabled"] = bool(self.console.ip)
+        self.room = Room(self)
+        self.personal_mixes = PersonalMixes(self)
+        self.stereo_return = StereoReturn(config.routing_backup.with_name("stereo-return.json"))
+        self.usb_audio = UsbAudioCheck(config.routing_backup.with_name("usb-check-recovery.json"))
+        self.usb_check_task = None
+
+    async def startup(self):
+        # Clear orphan engine activity before recovering disk state. A web-service
+        # restart must not leave capture running without a transaction owner.
+        try:
+            await self.engine.call("stop")
+            self.engine_online = True
+            if self.usb_audio.active:
+                await asyncio.to_thread(self.usb_audio.restore, self.console.ip, self.console.expected)
+            if self.stereo_return.active:
+                await self._stereo_restore()
+        except (StudioError, OSError, ValueError) as error:
+            self.error = str(error)
+        try:
+            await asyncio.to_thread(self.storage.recover)
+            if self.library.trash.exists():
+                await asyncio.to_thread(self.storage.cleanup_deletions, self.library.trash)
+            self.recovered = True
+        except (OSError, ValueError, StudioError) as error:
+            self.error = str(error)
+        self.monitor_task = asyncio.create_task(self._monitor())
+        self.sharing_task = asyncio.create_task(self._poll_sharing())
+        self.health_task = asyncio.create_task(self._poll_health())
+        self.backup_poll = asyncio.create_task(self._poll_backups())
+        if self.console.ip:
+            self.mixer_task = asyncio.create_task(self._poll_names())
+
+    async def close(self):
+        if self.usb_check_task and not self.usb_check_task.done():
+            await asyncio.shield(self.usb_check_task)
+        await self.room.close()
+        if self.backup_poll:
+            self.backup_poll.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.backup_poll
+        if self.backup_task:
+            self.backups.cancel.set()
+            await self.backup_task
+        if self.health_task:
+            self.health_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.health_task
+        if self.sharing_task:
+            self.sharing_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.sharing_task
+        if self.mixer_task:
+            self.mixer_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.mixer_task
+        if self.monitor_task:
+            self.monitor_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.monitor_task
+        async with self.lock:
+            with contextlib.suppress(StudioError, OSError):
+                self._flush_mix_drafts(force=True)
+            with contextlib.suppress(StudioError):
+                if self.state == "recording":
+                    await self._stop()
+                else:
+                    await self.engine.call("stop")
+                    await self._stereo_restore()
+        if self.render_task:
+            self.render_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.render_task
+
+    def snapshot(self):
+        storage_error, free = None, None
+        try:
+            free = self.storage.check()
+        except (OSError, StudioError) as error:
+            storage_error = str(error)
+        return {"state": self.state, "armed": self.armed, "active": self.active,
+                "playback_mode": self.playback_mode, "playback_generation": self.playback_generation,
+                "room": self.room.brief(),
+                "loaded": self.loaded, "error": self.error, "engine": self.engine_status,
+                "engine_online": self.engine_online, "storage_error": storage_error,
+                "free_bytes": free, "sample_rate": self.config.sample_rate,
+                "reserve_bytes": self.config.reserve_bytes, "health": self.health,
+                "appliance": self.appliance.state,
+                "backups": self.backups.status(),
+                "render": self.render_status, "mixer": self.mixer, "library_change": self.library_change,
+                "routing": {**self.routing, "automatic": bool(self.console.ip)},
+                "sharing": self.sharing.state, "console": dict(self.console.state),
+                "stereo_return_active": self.stereo_return.active,
+                "usb_check": {**self.usb_audio.result, "recovery_required": self.usb_audio.active},
+                "soundcheck": {"active": self._live_candidate() is not None,
+                               "return_available": self._live_candidate() is not None or self.stereo_return.active or self.usb_audio.active,
+                               "live_inputs": self.live_inputs, "transition_ms": self.transition_ms,
+                               "error": self.live_error, "loop": self.playback_loop}}
+
+    async def _poll_health(self):
+        while True:
+            self.health = await asyncio.to_thread(read_health, self.config.device)
+            with contextlib.suppress(StudioError):
+                await self.appliance.call("status")
+                if self.appliance.state.get("power") not in (None, "Unavailable"):
+                    self.health["power"] = self.appliance.state["power"]
+                if self.state == "maintenance" and not (self.usb_check_task and not self.usb_check_task.done()) and self.appliance.state.get("job", {}).get("state") == "failed":
+                    self.state = "idle"
+                    self.error = self.appliance.state["job"].get("message", "Maintenance failed")
+            await asyncio.sleep(10)
+
+    async def _poll_backups(self):
+        while True:
+            await self._check_backups()
+            await asyncio.sleep(30)
+
+    async def _check_backups(self):
+        if self.backup_check_task is None or self.backup_check_task.done():
+            self.backup_check_task = asyncio.create_task(asyncio.to_thread(self.backups.refresh))
+        try:
+            return await asyncio.wait_for(asyncio.shield(self.backup_check_task), 5)
+        except TimeoutError:
+            self.backups.availability = {"available":False, "message":"Backup storage did not respond. Check its connection", "checked_at":utcnow()}
+            return self.backups.status()
+
+    async def _backup_job(self, action, payload):
+        try:
+            await asyncio.to_thread(self.backups.run, action, payload)
+        finally:
+            async with self.lock:
+                self.state = "idle"
+                if action == "restore" and self.backups.job["state"] == "complete":
+                    self.library_change = {"at": utcnow(), "before": {"session":"", "take":""}, "after": {"session":"", "take":""}}
+                self._dispatch_render()
+
+    def _live_candidate(self):
+        if self.live_backup:
+            return self.live_backup
+        # Upgrade path: the previous release may already have put the console
+        # in USB playback. Its verified original snapshot remains usable.
+        if self.routing["mode"] == "playback" and self.routing_backup and not all(
+            v for k, v in self.routing_backup["values"].items() if k.endswith("/rtnsw")
+        ):
+            return self.routing_backup
+        return None
+
+    async def _console_call(self, function, *args):
+        try:
+            result = await asyncio.to_thread(function, self.console.ip, *args)
+        except RoutingFailure:
+            # A write/rollback failure is uncertain: never rediscover and repeat writes.
+            raise
+        except OSError as error:
+            self.console.offline(error)
+            await self.console.recover(error)
+            self.mixer["ip"] = self.console.ip
+            try:
+                result = await asyncio.to_thread(function, self.console.ip, *args)
+            except OSError as failure:
+                self.console.offline(failure)
+                raise
+        self.console.online(result.get("device") if isinstance(result, dict) else None)
+        self.mixer["ip"] = self.console.ip
+        return result
+
+    async def _poll_sharing(self):
+        while True:
+            with contextlib.suppress(StudioError):
+                await self.sharing.refresh()
+            await asyncio.sleep(5)
+
+    def _routing_result(self, result):
+        self.routing = {**self.routing, "mode": identify(result["values"]),
+                        "device": result["device"], "updated_at": utcnow(), "error": None}
+
+    async def refresh_routing(self):
+        async with self.mixer_lock:
+            async with self.lock:
+                self._require_idle()
+                if not self.console.ip:
+                    raise StudioError("Set mixer_ip to control XR18 routing")
+            try:
+                result = await self._console_call(read_routing)
+            except (OSError, ValueError) as error:
+                async with self.lock:
+                    self.routing = {**self.routing, "mode": "unknown", "error": str(error)}
+                raise StudioError(str(error)) from error
+            async with self.lock:
+                self._require_idle()
+                self._routing_result(result)
+
+    async def set_routing(self, mode):
+        async with self.mixer_lock, self.lock:
+            return await self._set_routing_locked(mode)
+
+    async def _set_routing_locked(self, mode, *, resume=False, dispatch=True):
+        if self.stereo_return.active:
+            raise StudioError("Stop stereo playback or use Return Live before changing input routing")
+        if mode not in ("recording", "playback", "restore"):
+            raise StudioError("Choose recording, playback or restore routing", 400)
+        # Same lock order as label/status polling. Routing is only changed while
+        # idle; the transport lock serialises browsers for the entire transaction.
+        previous_state = self.state
+        if not (resume and previous_state == "paused"):
+            self._require_idle()
+        if not self.console.ip:
+            raise StudioError("Set mixer_ip to control XR18 routing")
+        if self.routing_backup_error:
+            raise StudioError(f"Repair the routing backup before switching: {self.routing_backup_error}")
+        backup = self.routing_backup
+        if mode == "restore" and not backup:
+            raise StudioError("No saved routing to restore")
+        target = backup["values"] if mode == "restore" else profile(mode)
+
+        def save_before(before):
+            if mode == "playback":
+                if self.live_error:
+                    raise ValueError(f"Repair saved live routing: {self.live_error}")
+                if self.live_backup is None:
+                    live = before
+                    switches = [v for k, v in before["values"].items() if k.endswith("/rtnsw")]
+                    if all(switches):
+                        live = self.routing_backup
+                        if not live or all(v for k, v in live["values"].items() if k.endswith("/rtnsw")):
+                            raise ValueError("Set live input routing in X AIR before entering soundcheck")
+                    if live["device"] != before["device"]:
+                        raise ValueError("Saved live routing belongs to a different mixer")
+                    atomic_json(self.live_path, live)
+                    self.live_backup = copy.deepcopy(live)
+                if self.live_inputs:
+                    target.update(hybrid_profile(self.live_inputs, self.live_backup["values"]))
+            if self.routing_backup is None:
+                value = {**before, "ip": self.console.ip, "saved_at": utcnow()}
+                # systemd creates the state directory; no recording-drive writes.
+                atomic_json(self.config.routing_backup, value)
+                self.routing_backup = value
+
+        self.state = "routing"
+        worker = asyncio.create_task(self._console_call(
+            apply_routing, target, save_before,
+            backup["device"] if backup else self.console.expected))
+        try:
+            # Finish verification/rollback even if the requesting browser leaves.
+            try:
+                result = await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                result = await worker
+                self._routing_result(result)
+                raise
+            self._routing_result(result)
+            if mode in ("recording", "restore") and self.live_backup:
+                await asyncio.to_thread(atomic_json, self.live_path, None)
+                self.live_backup = None
+                self.live_inputs = []
+            if mode == "restore":
+                await asyncio.to_thread(atomic_json, self.config.routing_backup, None)
+                self.routing_backup = None
+        except (OSError, ValueError) as error:
+            self.routing = {**self.routing, "mode": "unknown", "error": str(error)}
+            raise StudioError(str(error)) from error
+        finally:
+            self.routing["backup_available"] = self.routing_backup is not None
+            self.state = previous_state
+            if dispatch:
+                self._dispatch_render()
+        return self.snapshot()
+
+    async def _return_live(self):
+        if self.state not in ("idle", "playing", "paused"):
+            raise StudioError("Stop recording or disarm before returning live")
+        if self.stereo_return.active:
+            await self.engine.call("stop")
+            self.state = "idle"
+            await self._stereo_restore()
+            if not self._live_candidate():
+                self.error = None
+                return
+        if self.live_error:
+            raise StudioError(f"Cannot read saved live routing: {self.live_error}")
+        if not self._live_candidate():
+            raise StudioError("No saved live routing; check routing in X AIR")
+        if not self.live_backup:
+            atomic_json(self.live_path, self._live_candidate())
+            self.live_backup = copy.deepcopy(self._live_candidate())
+        # Stop audio first, but retain the durable recovery snapshot on any error.
+        await self.engine.call("stop")
+        self.state = "routing"
+        try:
+            current = await self._console_call(read_routing)
+            target = dict(current["values"])
+            target.update({k: v for k, v in self.live_backup["values"].items() if not k.startswith("/routing/usb/")})
+            result = await self._console_call(apply_routing, target, lambda before: None, self.live_backup["device"])
+            self._routing_result(result)
+            atomic_json(self.live_path, None)
+            self.live_backup = None
+            self.live_inputs = []
+            self.error = None
+        except (OSError, ValueError) as error:
+            self.routing.update(mode="unknown", error=str(error))
+            raise StudioError(str(error)) from error
+        finally:
+            self.state = "idle"
+
+    async def _stereo_operation(self, operation):
+        previous = self.state
+        self.state = "routing"
+        async def work():
+            async with self.room.lock:
+                if not self.stereo_return.active:
+                    for dest, room in self.room.rooms.items():
+                        if room.get("dirty"):
+                            await self.room.verify(dest,room)
+                            self.room.save(room,"Complete room gesture before stereo playback")
+                self.room.suspend()
+                return await self._console_call(operation, self.console.expected)
+        worker = asyncio.create_task(work())
+        try:
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                await worker
+                raise
+        except (OSError,ValueError) as error:
+            self.error = str(error)
+            raise StudioError(str(error)) from error
+        finally:
+            self.state = previous
+
+    async def _stereo_restore(self):
+        if self.stereo_return.active:
+            await self._stereo_operation(self.stereo_return.restore)
+
+    async def refresh_names(self):
+        # Network waits run outside the transport lock and outside the audio engine.
+        async with self.lock:
+            self._require_idle()
+            if not self.console.ip:
+                raise StudioError("Set mixer_ip in the studio configuration to sync XR18 names")
+        try:
+            channels = await self._console_call(read_names)
+        except OSError as error:
+            async with self.lock:
+                self.mixer = {**self.mixer, "error": str(error)}
+            raise StudioError(str(error)) from error
+        async with self.lock:
+            # A browser may have armed while the network read was in flight.
+            self._require_idle()
+            self.mixer = {**self.mixer, "channels": channels, "updated_at": utcnow(), "error": None}
+
+    async def _poll_names(self):
+        while True:
+            for refresh in (self.refresh_names, self.refresh_routing):
+                try:
+                    await refresh()
+                except StudioError:
+                    pass
+            await asyncio.sleep(self.console.state["retry_seconds"] or 10)
+
+    def _require_idle(self):
+        if self.state != "idle":
+            raise StudioError("Stop or disarm before changing the recording destination")
+        if self.render_task and not self.render_task.done():
+            raise StudioError("Wait for the stereo preview to finish")
+        if self.usb_audio.active:
+            raise StudioError("Use Return Live to recover the USB audio check before continuing")
+
+    async def _run_usb_check(self):
+        async with self.mixer_lock, self.lock, self.room.lock:
+            report = None
+            problem = None
+            try:
+                for dest, room in self.room.rooms.items():
+                    if room.get("dirty") and room.get("ready"):
+                        await self.room.verify(dest, room)
+                        self.room.save(room, "Complete room gesture before USB check")
+                self.room.suspend()
+                self.usb_audio.result = {"state": "running", "message": "Preparing USB loopback…"}
+                device = await asyncio.to_thread(self.usb_audio.prepare, self.console.ip, self.console.expected)
+                self.usb_audio.result.update(message="Checking audio through the XR18…", device=device)
+                report = await measure_usb_audio(self.engine, self.config.device, self.config.sample_rate,
+                                                 self.config.routing_backup.parent)
+                self.usb_audio.result.update(message="Restoring console routing…")
+            except Exception as error:
+                problem = str(error) or "USB audio check could not finish. Check the console connection and try again."
+            finally:
+                try:
+                    await asyncio.to_thread(self.usb_audio.restore, self.console.ip, self.console.expected)
+                except (OSError, ValueError) as error:
+                    problem = f"USB check routing recovery failed: {error}. Use Return Live."
+                self.state = "idle"
+                self.room.suspend()
+            passed = report is not None and report.get("ok") and not problem
+            self.usb_audio.result = {"state": "passed" if passed else "failed", "checked_at": utcnow(),
+                "message": "USB audio passed. Console routing restored." if passed else problem or
+                    "USB audio did not match the test signal. Stop playback, power-cycle the XR18 and check again.",
+                **({"details": report} if report else {})}
+
+    def _space(self, channels):
+        return self.config.reserve_bytes + len(channels) * self.config.sample_rate * 3 * 60 * self.config.minimum_minutes
+
+    async def command(self, command, payload):
+        if command == "room":
+            return await self.room.command(payload)
+        if command in ("arm", "play", "return-live", "routing", "console", "appliance") and not (
+            command == "play" and payload.get("mode", self.playback_mode if self.state == "paused" else "multitrack") in ("audition", "stereo")
+        ):
+            self.room.suspend()
+        if command == "backup-check":
+            return await self._check_backups()
+        if command == "backup-cancel":
+            self.backups.cancel.set()
+            return self.backups.status()
+        if self.state == "backing-up":
+            raise StudioError("Wait for the backup operation to finish, or cancel it in Setup")
+        if self.state == "maintenance":
+            raise StudioError("Maintenance is in progress; wait for the recorder to reconnect")
+        if command == "clock":
+            requested_ns = time.monotonic_ns()
+            if payload.get("confirmed") is not True or type(payload.get("unix_ms")) is not int:
+                raise StudioError("Review and confirm this device's date and time", 400)
+            async def update_clock():
+                async with self.lock:
+                    self._require_idle()
+                    if self.render_request or self.storage.pins:
+                        raise StudioError("Wait for rendering and downloads before setting the clock")
+                    if self._live_candidate() or self.stereo_return.active:
+                        raise StudioError("Use Return Live before setting the clock")
+                    self.state = "maintenance"
+                    try:
+                        await self.appliance.call("clock", unix_ms=payload["unix_ms"], requested_ns=requested_ns)
+                    finally:
+                        self.state = "idle"
+                    return self.snapshot()
+            operation = asyncio.create_task(update_clock())
+            try:
+                return await asyncio.shield(operation)
+            except asyncio.CancelledError:
+                await operation
+                raise
+        if command == "appliance":
+            async with self.lock:
+                self._require_idle()
+                if self.render_request or self.storage.pins:
+                    raise StudioError("Wait for rendering and downloads before maintenance")
+                action = payload.get("action")
+                if action not in ("shutdown", "eject", "update", "rollback") or payload.get("confirmed") is not True:
+                    raise StudioError("Review and confirm the appliance action", 400)
+                if self._live_candidate() or self.stereo_return.active:
+                    raise StudioError("Use Return Live before appliance maintenance")
+                self.state = "maintenance"
+                operation = asyncio.create_task(self.appliance.call(action, release=payload.get("release", "")))
+                try:
+                    return await asyncio.shield(operation)
+                except asyncio.CancelledError:
+                    try:
+                        await operation
+                    except BaseException:
+                        self.state = "idle"
+                        raise
+                    raise
+                except BaseException:
+                    self.state = "idle"
+                    raise
+        if command == "diagnostics":
+            async with self.mixer_lock, self.lock:
+                self._require_idle()
+                checks = []
+                for name, function in (("Recording drive", lambda: asyncio.to_thread(self.storage.check)),
+                                       ("USB audio", lambda: self.engine.call("probe", rate=self.config.sample_rate, direction="capture")),
+                                       ("Console routing", lambda: self._console_call(read_routing))):
+                    try:
+                        await function()
+                        checks.append({"name": name, "ok": True, "message": "Passed"})
+                    except (StudioError, OSError, ValueError) as error:
+                        checks.append({"name": name, "ok": False, "message": str(error)})
+                with contextlib.suppress(StudioError):
+                    await self.appliance.call("status")
+                return {"checks": checks, "health": self.health, "appliance": self.appliance.state}
+        if command == "return-live":
+            # Complete the restoration even if the browser drops the request.
+            async def restore():
+                async with self.mixer_lock, self.lock:
+                    if self.usb_audio.active:
+                        await asyncio.to_thread(self.usb_audio.restore, self.console.ip, self.console.expected)
+                        self.usb_audio.result = {"state": "failed", "message": "Previous USB check settings restored. Run Check USB audio again."}
+                        if not self._live_candidate() and not self.stereo_return.active:
+                            self.error = None
+                            return self.snapshot()
+                    await self._return_live()
+                    return self.snapshot()
+            worker = asyncio.create_task(restore())
+            try:
+                return await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                await worker
+                raise
+        if command == "usb-check":
+            async with self.lock:
+                self._require_idle()
+                if self.render_request or self.storage.pins:
+                    raise StudioError("Wait for rendering and downloads before checking USB audio")
+                if self._live_candidate() or self.stereo_return.active:
+                    raise StudioError("Use Return Live before checking USB audio")
+                if not self.console.ip or self.console.state.get("state") != "online":
+                    raise StudioError("Connect the XR18 before checking USB audio")
+                engine = await self.engine.call("status")
+                if engine.get("mode") != "idle":
+                    raise StudioError("Stop the audio engine before checking USB audio")
+                if engine.get("simulated"):
+                    self.usb_audio.result = {"state": "simulated", "message": "Demo mode: no physical USB audio was tested."}
+                    return self.snapshot()
+                self.state = "maintenance"
+                self.usb_audio.result = {"state": "running", "message": "Preparing USB loopback…"}
+                self.usb_check_task = asyncio.create_task(self._run_usb_check())
+            return self.snapshot()
+        if command == "console":
+            async with self.mixer_lock, self.lock:
+                self._require_idle()
+                hint = payload.get("ip")
+                if hint is not None and not isinstance(hint, str):
+                    raise StudioError("Enter a valid mixer IPv4 address", 400)
+                try:
+                    await self.console.recover(hint=hint or None, force=True)
+                    self.mixer["ip"] = self.console.ip
+                    self._routing_result(await self._console_call(read_routing))
+                    self.mixer.update(channels=await self._console_call(read_names), updated_at=utcnow(), error=None, enabled=True)
+                    if not self.mixer_task:
+                        self.mixer_task = asyncio.create_task(self._poll_names())
+                except (OSError, ValueError) as error:
+                    raise StudioError(str(error)) from error
+                return self.snapshot()
+        if command == "sharing":
+            async with self.lock:
+                if self.state == "maintenance":
+                    raise StudioError("Wait for maintenance to finish")
+                await self.sharing.set_enabled(payload.get("enabled"))
+            return self.snapshot()
+        if command == "routing":
+            return await self.set_routing(payload.get("mode"))
+        if command == "refresh-routing":
+            await self.refresh_routing()
+            return self.snapshot()
+        if command == "refresh-names":
+            await self.refresh_names()
+            return self.snapshot()
+        if command in ("arm", "play"):
+            # One transaction includes validation, mixer verification and engine
+            # startup. Another browser cannot change routing between these steps.
+            async with self.mixer_lock, self.lock:
+                result = await self._command(command, payload)
+                return result if result is not None else self.snapshot()
+        async def serial():
+            async with self.lock:
+                if self.state == "maintenance":
+                    raise StudioError("Wait for maintenance to finish")
+                result = await self._command(command, payload)
+                return result if result is not None else self.snapshot()
+        worker = asyncio.create_task(serial())
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # In particular, a disk recovery thread must retain the transport
+            # lock until it finishes, even when the requesting browser leaves.
+            await worker
+            raise
+
+    async def _command(self, command, payload):
+        if self.state == "backing-up":
+            raise StudioError("Wait for the backup operation to finish, or cancel it in Setup")
+        if command in ("backup-settings", "backup-check", "backup-list", "backup"):
+            self._require_idle()
+            if command == "backup-check":
+                return await asyncio.to_thread(self.backups.refresh)
+            if command == "backup-settings":
+                return await asyncio.to_thread(self.backups.configure, payload.get("path"), payload.get("enabled"))
+            if command == "backup-list":
+                return {"snapshots": await asyncio.to_thread(self.backups.list)}
+            if not self.backups.settings["enabled"]:
+                raise StudioError("Enable backups in Setup first")
+            if self.render_request or self.storage.pins:
+                raise StudioError("Wait for rendering and downloads before a backup operation")
+            action = payload.get("action")
+            if action not in ("create", "verify", "restore"):
+                raise StudioError("Unknown backup action", 400)
+            if action == "restore" and payload.get("confirmed") is not True:
+                raise StudioError("Confirm restoring a new copy", 400)
+            await asyncio.to_thread(self.backups.destination)
+            self.backups.cancel.clear()
+            self.backups.job = {"state":"running", "action":action, "message":"Preparing backup operation"}
+            self.state = "backing-up"
+            self.backup_task = asyncio.create_task(self._backup_job(action, payload))
+            return self.backups.status()
+        if command == "shows":
+            if payload.get("action", "read") == "read":
+                return self.shows.read()
+            if self.state not in ("idle", "playing", "paused"):
+                raise StudioError("Stop recording before editing show checklists")
+            return self.shows.save(payload.get("shows"), payload.get("revision"), payload.get("action", "save"))
+        if command == "show-section":
+            self._require_idle()
+            target = payload.get("target", {})
+            manifest = self.storage.manifest(target.get("session"), target.get("take"))
+            if target.get("generation") != manifest["generation"]:
+                raise StudioError("This recording has been replaced. Update the checklist section before opening it")
+            loop = self._valid_loop({"enabled": True, "start": target.get("start"), "end": target.get("end")}, manifest["frames"] / manifest["sample_rate"])
+            self.loaded = {"session": manifest["session"], "take": manifest["take"]}
+            return {"selection": self.loaded, "loop": loop}
+        if command in ("library", "recovery-info", "trash", "playlists"):
+            if command == "library":
+                return await asyncio.to_thread(self.library.catalog)
+            if command == "trash":
+                return await asyncio.to_thread(self.library.trash_list)
+            if command == "playlists":
+                self._require_idle()
+                return self.library.save_playlists(payload.get("playlists"), payload.get("revision"), payload.get("action", "save"))
+            self._require_idle()
+            return await asyncio.to_thread(self.library.recovery_info, payload.get("session"), payload.get("take"), payload.get("generation"))
+        elif command in ("restore-trash", "recover-take", "prepare-purge", "purge"):
+            self._require_idle()
+            if self.render_request:
+                raise StudioError("Wait for queued rendering before changing the library")
+            if command == "restore-trash":
+                result = await asyncio.to_thread(self.library.restore, payload.get("id"))
+            elif command == "recover-take":
+                if payload.get("confirmed") is not True:
+                    raise StudioError("Review recovery before creating a copy", 400)
+                self.state = "recovering"
+                try:
+                    result = await asyncio.to_thread(self.library.recover_copy, payload.get("session"), payload.get("take"), payload.get("generation"))
+                finally:
+                    self.state = "idle"
+            elif command == "prepare-purge":
+                result = await asyncio.to_thread(self.library.purge_summary, payload.get("id"))
+                token = secrets.token_urlsafe(24)
+                self.delete_requests = {k: v for k, v in self.delete_requests.items() if time.monotonic() - v["time"] < 300}
+                if len(self.delete_requests) >= 64:
+                    self.delete_requests.pop(next(iter(self.delete_requests)))
+                self.delete_requests[token] = {**result, "time": time.monotonic(), "operation": "purge"}
+                return {k: v for k, v in {**result, "token": token}.items() if k != "fingerprint"}
+            else:
+                token = payload.get("token")
+                prepared = self.delete_requests.get(token) if isinstance(token, str) else None
+                if payload.get("confirmed") is not True or not prepared or prepared.get("operation") != "purge" or prepared.get("id") != payload.get("id") or time.monotonic() - prepared["time"] >= 300:
+                    raise StudioError("Review and confirm permanent deletion", 400)
+                result = await asyncio.to_thread(self.library.purge, payload["id"], prepared["fingerprint"])
+                self.delete_requests.pop(token, None)
+            self.library_change = {"at": utcnow(), "before": {"session": "", "take": ""}, "after": {"session": "", "take": ""}}
+            return result
+        elif command == "clear-meters":
+            return await self.engine.call("clear-meters")
+        elif command == "transition":
+            value = payload.get("milliseconds")
+            if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 20:
+                raise StudioError("Transition fade must be 0–20 milliseconds", 400)
+            if self.state not in ("idle", "playing", "paused"):
+                raise StudioError("Stop recording before changing soundcheck options")
+            await self.engine.call("transition", milliseconds=value)
+            self.transition_ms = value
+        elif command == "annotations":
+            if self.state not in ("idle", "playing", "paused"):
+                raise StudioError("Stop recording before editing take markers")
+            manifest = self.storage.manifest(payload.get("session"), payload.get("take"))
+            directory = self.storage.generation(manifest["session"], manifest["take"], manifest)
+            if payload.get("generation") != manifest["generation"]:
+                raise EditConflict()
+            value = payload.get("annotations", {})
+            document = annotations_document(self.storage, directory)
+            revision = payload.get("revision", value.get("revision"))
+            if payload.get("action", "save") != "save":
+                document.change(revision, action=payload["action"])
+                return annotation_view(document)
+            markers = value.get("markers", [])
+            if not isinstance(markers, list) or len(markers) > 200:
+                raise StudioError("Use up to 200 markers", 400)
+            duration = manifest["frames"] / manifest["sample_rate"]
+            for marker in markers:
+                if not isinstance(marker, dict) or not isinstance(marker.get("name"), str) or not 1 <= len(marker["name"]) <= 80:
+                    raise StudioError("Markers need a name of 1–80 characters", 400)
+                n = marker.get("seconds")
+                if type(n) not in (int, float) or not math.isfinite(n) or not 0 <= n <= duration:
+                    raise StudioError("Marker lies outside the take", 400)
+                if "end_seconds" in marker:
+                    end = marker["end_seconds"]
+                    if type(end) not in (int, float) or not math.isfinite(end) or not n < end <= duration:
+                        raise StudioError("Marker end must be after its start and within the take", 400)
+            notes, favourite = value.get("notes", ""), value.get("favourite", False)
+            if not isinstance(notes, str) or len(notes) > 10000 or type(favourite) is not bool:
+                raise StudioError("Invalid take notes", 400)
+            tags = value.get("tags", [])
+            if not isinstance(tags, list) or len(tags) > 20 or any(not isinstance(t, str) or not 1 <= len(t.strip()) <= 40 for t in tags):
+                raise StudioError("Use up to 20 tags, each 1–40 characters", 400)
+            value = {"markers": sorted(markers, key=lambda m: m["seconds"]), "notes": notes, "favourite": favourite, "tags": list(dict.fromkeys(t.strip() for t in tags))}
+            document.change(revision, value, label="Sections & take notes")
+            return annotation_view(document)
+        elif command == "waveform":
+            manifest = self.storage.manifest(payload.get("session"), payload.get("take"))
+            directory = self.storage.generation(manifest["session"], manifest["take"], manifest)
+            cache = self.storage.safe(directory / "waveform.json")
+            if cache.exists():
+                return read_json(cache)
+            self._require_idle()
+            process = None
+            self.state = "analysing"
+            try:
+                job = {"tracks": [{"input": c["input"], "path": str(self.storage.safe(directory / track_filename(c)))} for c in manifest["channels"]]}
+                path = self.storage.safe(directory / "waveform-job.json")
+                atomic_json(path, job)
+                process = await asyncio.create_subprocess_exec(self.config.engine, "--waveform", str(path), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                stdout, stderr = await process.communicate()
+                if process.returncode:
+                    raise StudioError(stderr.decode(errors="replace")[-1000:] or "Waveform generation failed")
+                value = {**json.loads(stdout), "generation": manifest["generation"]}
+                atomic_json(cache, value)
+                return value
+            finally:
+                if process and process.returncode is None:
+                    process.kill()
+                    await process.wait()
+                self.state = "idle"
+        elif command == "arm":
+            self._require_idle()
+            mode = payload.get("mode")
+            if mode not in ("new", "overwrite"):
+                raise StudioError("Choose new or overwrite", 400)
+            channels = valid_channels(payload.get("channels"))
+            if payload.get("sync_names") is True and self.mixer["channels"]:
+                names = {c["input"]: c["name"] for c in self.mixer["channels"]}
+                channels = [{**c, "name": names[c["input"]]} for c in channels]
+            from .storage import component
+            session = component(payload.get("session"))
+            self.storage.check(self._space(channels))
+            if not self.recovered:
+                await asyncio.to_thread(self.storage.recover)
+                self.recovered = True
+            if mode == "overwrite":
+                take = payload.get("take")
+                self.storage.manifest(session, take)
+            else:
+                take = self.storage.next_take(session)
+            if self.console.ip:
+                await self._set_routing_locked("recording", dispatch=False)
+            await self.engine.call("monitor", rate=self.config.sample_rate)
+            self.armed = {"mode": mode, "session": session, "take": take,
+                          "channels": channels, "sample_rate": self.config.sample_rate}
+            self.state, self.error = "armed", None
+        elif command == "disarm":
+            if self.state != "armed":
+                raise StudioError("Recorder is not armed")
+            await self.engine.call("stop")
+            self.armed, self.state = None, "idle"
+            self._dispatch_render()
+        elif command == "start":
+            if self.state != "armed":
+                raise StudioError("Arm the recorder before Start")
+            self.storage.check(self._space(self.armed["channels"]))
+            armed = copy.deepcopy(self.armed)
+            await self.engine.call("stop")
+            attempt = None
+            try:
+                await self.engine.call("probe", rate=self.config.sample_rate, direction="capture")
+                attempt = self.storage.begin(armed)
+                directory = self.storage.generation(attempt["session"], attempt["take"], attempt)
+                await self.engine.call("record", rate=self.config.sample_rate,
+                                       directory=str(directory), channels=attempt["channels"],
+                                       reserve_bytes=self.config.reserve_bytes)
+            except Exception as error:
+                if attempt:
+                    with contextlib.suppress(OSError, StudioError):
+                        self.storage.fail(attempt, error)
+                self.state, self.armed, self.error = "idle", None, str(error)
+                self._dispatch_render()
+                raise
+            self.active, self.armed, self.state = attempt, None, "recording"
+        elif command == "stop":
+            await self._stop()
+        elif command == "load":
+            self._require_idle()
+            manifest = self.storage.manifest(payload.get("session"), payload.get("take"))
+            self.loaded = {"session": manifest["session"], "take": manifest["take"]}
+            self.playback_loop = {"enabled": False, "start": 0, "end": manifest["frames"] / manifest["sample_rate"]}
+            return self.take_detail(**self.loaded)
+        elif command == "rename":
+            self._require_idle()
+            if self.render_request:
+                raise StudioError("Wait for the queued preview before renaming")
+            session, take = payload.get("session"), payload.get("take")
+            result = self.storage.rename(session, payload.get("name"), take)
+            self.library.renamed(session, take, result)
+            self.shows.renamed(session, take, result)
+            if self.loaded and self.loaded["session"] == session and (take is None or self.loaded["take"] == take):
+                self.loaded = {"session": result["session"], "take": result.get("take", self.loaded["take"])}
+            self.library_change = {"at": utcnow(), "before": {"session": session, "take": take}, "after": result}
+            return result
+        elif command in ("prepare-delete", "delete"):
+            self._require_idle()
+            if self.render_request:
+                raise StudioError("Wait for the queued preview before deleting")
+            session, take = payload.get("session"), payload.get("take")
+            now = time.monotonic()
+            self.delete_requests = {k: v for k, v in self.delete_requests.items() if now - v["time"] < 300}
+            if command == "prepare-delete":
+                summary = await asyncio.to_thread(self.storage.deletion_summary, session, take)
+                token = secrets.token_urlsafe(24)
+                if len(self.delete_requests) >= 64:
+                    self.delete_requests.pop(next(iter(self.delete_requests)))
+                self.delete_requests[token] = {**summary, "time": now}
+                return {k: v for k, v in {**summary, "token": token}.items() if k != "fingerprint"}
+            token = payload.get("token")
+            prepared = self.delete_requests.get(token) if isinstance(token, str) else None
+            if payload.get("confirmed") is not True or not prepared or prepared["session"] != session or prepared["take"] != take:
+                raise StudioError("Review and confirm this session or take before deleting", 400)
+            result = await asyncio.to_thread(self.library.move_to_trash, session, take, prepared["fingerprint"])
+            self.delete_requests.pop(token, None)
+            if self.loaded and self.loaded["session"] == session and (take is None or self.loaded["take"] == take):
+                self.loaded = None
+            self.library_change = {"at": utcnow(), "kind": "delete", "before": {"session": session, "take": take},
+                                   "after": {"session": session if take is not None else "", "take": ""}}
+            return result
+        elif command == "play":
+            if self.state == "paused":
+                if self.console.ip:
+                    if self.playback_mode in ("audition","stereo"):
+                        await self._stereo_operation(self.stereo_return.prepare)
+                    else:
+                        await self._set_routing_locked("playback", resume=True, dispatch=False)
+                await self.engine.call("resume")
+                self.state = "playing"
+                return
+            self._require_idle()
+            try:
+                requested_live = live_inputs(payload.get("live_inputs", []))
+            except ValueError as error:
+                raise StudioError(str(error), 400) from error
+            if requested_live and (not self.console.ip or payload.get("mode", "multitrack") != "multitrack"):
+                raise StudioError("Live inputs require a connected console and multitrack soundcheck")
+            # A selected take is resolved under the same lock as Play, so another
+            # browser cannot swap the loaded take between a separate Load and Play.
+            if "session" in payload or "take" in payload:
+                selected = self.storage.manifest(payload.get("session"), payload.get("take"))
+                self.loaded = {"session": selected["session"], "take": selected["take"]}
+            if not self.loaded:
+                raise StudioError("Load a take first")
+            manifest = self.storage.manifest(**self.loaded)
+            directory = self.storage.generation(**self.loaded, manifest=manifest)
+            mode = payload.get("mode", "multitrack")
+            if mode not in ("multitrack", "stereo", "audition"):
+                raise StudioError("Invalid playback mode", 400)
+            if self.stereo_return.active:
+                raise StudioError("Use Return Live to restore the previous stereo return before playing again")
+            if mode == "stereo":
+                path = self.preview_path(**self.loaded, filename="mix.wav")
+                tracks = [{"path": str(path), "outputs": [17, 18]}]
+            else:
+                tracks = [{"path": str(directory / track_filename(c)), "outputs": [c["input"]]} for c in manifest["channels"]]
+            for track in tracks:
+                self.storage.safe(Path(track["path"]))
+            duration = manifest["frames"] / manifest["sample_rate"]
+            seconds = payload.get("seconds", 0)
+            if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 <= seconds < duration:
+                raise StudioError("Start position is outside the take", 400)
+            loop = self._valid_loop(payload.get("loop", {"enabled": False, "start": 0, "end": duration}), duration)
+            if self.console.ip:
+                if mode in ("audition","stereo") and self._live_candidate():
+                    raise StudioError("Use Return Live to finish Soundcheck before starting the Main LR mix")
+                previous_live = self.live_inputs
+                self.live_inputs = requested_live
+                try:
+                    if mode in ("audition","stereo"):
+                        await self._stereo_operation(self.stereo_return.prepare)
+                    else:
+                        await self._set_routing_locked("playback", dispatch=False)
+                except BaseException:
+                    self.live_inputs = previous_live
+                    raise
+            try:
+                await self.engine.call("play", rate=manifest["sample_rate"], tracks=tracks,
+                                       frames=manifest["frames"], seconds=seconds, loop=loop, transition_ms=self.transition_ms,
+                                       **({"mix":audio_mix(self.mix(**self.loaded))} if mode=="audition" else {}))
+            except BaseException:
+                await self.engine.call("stop")
+                await self._stereo_restore()
+                raise
+            self.playback_mode, self.playback_generation = mode, manifest["generation"]
+            self.playback_loop = loop
+            self.state, self.error = "playing", None
+        elif command == "loop":
+            if self.state not in ("playing", "paused") or not self.loaded:
+                raise StudioError("Start playback before changing its loop")
+            manifest = self.storage.manifest(**self.loaded)
+            loop = self._valid_loop(payload, manifest["frames"] / manifest["sample_rate"])
+            restart = payload.get("restart", False)
+            if type(restart) is not bool or (restart and not loop["enabled"]):
+                raise StudioError("Restart requires an enabled loop", 400)
+            extra = {"restart": True} if restart else {}
+            self.engine_status = await self.engine.call("loop", **loop, **extra)
+            self.playback_loop = loop
+        elif command == "pause":
+            if self.state != "playing":
+                raise StudioError("Nothing is playing")
+            await self.engine.call("pause")
+            self.state = "paused"
+        elif command == "seek":
+            if self.state not in ("playing", "paused"):
+                raise StudioError("Start playback before seeking")
+            seconds = payload.get("seconds")
+            if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:
+                raise StudioError("Invalid seek time", 400)
+            await self.engine.call("seek", seconds=seconds)
+        elif command in ("mix", "mix-update"):
+            if self.state not in ("idle", "playing", "paused"):
+                raise StudioError("Finish recording before editing the stereo mix")
+            session, take = payload.get("session"), payload.get("take")
+            manifest = self.storage.manifest(session, take)
+            directory = self.storage.generation(session, take, manifest)
+            if payload.get("generation") != manifest["generation"]:
+                raise StudioError("This take was replaced. Reload before editing its mix.",409)
+            doc=Document(directory / "mix.json",default_mix(manifest),self.storage.safe)
+            view=doc.read()
+            self.mix_leases.claim(str(directory),payload,view["revision"])
+            action=payload.get("action","save")
+            if command=="mix-update":
+                if self.playback_mode!="audition" or self.state not in ("playing","paused") or self.loaded!={"session":session,"take":take} or self.playback_generation!=manifest["generation"]:
+                    raise StudioError("Start audition for this take before changing its live mix")
+                if payload.get("revision")!=view["revision"]: raise EditConflict()
+                mix=valid_mix(payload.get("mix",{}),manifest)
+                await self.engine.call("mix-update",mix=audio_mix(mix))
+                self.mix_drafts[str(directory)]={"session":session,"take":take,"generation":manifest["generation"],
+                    "revision":view["revision"],"mix":mix,"due":time.monotonic()+1}
+                return {"mix":mix,**{k:v for k,v in view.items() if k!="value"}}
+            mix=valid_mix(payload.get("mix",{}),manifest) if action=="save" else None
+            view=doc.change(payload.get("revision"),mix,action=action,label="Adjust stereo mix")
+            self.mix_drafts.pop(str(directory),None)
+            mix=normalize_mix(view.pop("value"))
+            if self.playback_mode=="audition" and self.state in ("playing","paused") and self.loaded=={"session":session,"take":take} and self.playback_generation==manifest["generation"]:
+                await self.engine.call("mix-update",mix=audio_mix(mix))
+            self.mix_leases.release(str(directory))
+            return {"mix":mix,"mix_history":view,"preview_ready":self._preview_ready(directory,mix)}
+        elif command == "render":
+            if self.render_request or (self.render_task and not self.render_task.done()):
+                raise StudioError("A preview is already queued or rendering")
+            if self.state not in ("idle", "recording", "armed"):
+                raise StudioError("Stop playback before generating a preview")
+            session, take = payload.get("session"), payload.get("take")
+            manifest = self.storage.manifest(session, take)
+            self.render_request = {"session": session, "take": take, "generation": manifest["generation"]}
+            self.render_status = {"state": "queued", **self.render_request}
+            self._dispatch_render()
+        else:
+            raise StudioError("Unknown command", 404)
+
+    async def _stop(self):
+        if self.state == "armed":
+            await self.engine.call("stop")
+            self.armed, self.state = None, "idle"
+        elif self.state == "recording":
+            self.state = "finalising"
+            attempt = self.active
+            try:
+                result = await self.engine.call("stop")
+                if result.get("error"):
+                    raise StudioError(result["error"])
+                await asyncio.to_thread(self.storage.commit, attempt, result["frames"])
+                self.loaded = {"session": attempt["session"], "take": attempt["take"]}
+            except Exception as error:
+                self.error = str(error)
+                with contextlib.suppress(OSError, StudioError):
+                    self.storage.fail(attempt, error)
+                raise
+            finally:
+                self.active, self.state = None, "idle"
+                self._dispatch_render()
+        else:
+            await self.engine.call("stop")
+            self.state = "idle"
+            await self._stereo_restore()
+        self._dispatch_render()
+
+    def mix(self, session, take):
+        manifest = self.storage.manifest(session, take)
+        directory = self.storage.generation(session, take, manifest)
+        return normalize_mix(Document(directory / "mix.json",default_mix(manifest),self.storage.safe).read()["value"])
+
+    @staticmethod
+    def _mix_hash(mix):
+        return hashlib.sha256(json.dumps(audio_mix(mix), sort_keys=True).encode()).hexdigest()
+
+    def _preview_ready(self, directory, mix):
+        path = self.storage.safe(directory / "preview.json")
+        return path.exists() and read_json(path).get("mix_hash") == self._mix_hash(mix)
+
+    def take_detail(self, session, take):
+        manifest = self.storage.manifest(session, take)
+        directory = self.storage.generation(session, take, manifest)
+        mix = self.mix(session, take)
+        return {**manifest, "mix": mix, "preview_ready": self._preview_ready(directory, mix),
+                "mix_history":{k:v for k,v in Document(directory / "mix.json",default_mix(manifest),self.storage.safe).read().items() if k!="value"},
+                "annotations": self.annotations(directory),
+                "preview": read_json(directory / "preview.json") if (directory / "preview.json").exists() else None}
+
+    def annotations(self, directory):
+        return annotation_view(annotations_document(self.storage, directory))
+
+    @staticmethod
+    def _valid_loop(value, duration):
+        if not isinstance(value, dict) or type(value.get("enabled")) is not bool:
+            raise StudioError("Invalid loop", 400)
+        a, b = value.get("start"), value.get("end")
+        if any(type(v) not in (int, float) or not math.isfinite(v) for v in (a, b)) or not 0 <= a <= b <= duration or (value["enabled"] and b-a < .05):
+            raise StudioError("Choose loop points within the take, at least 0.05 seconds apart", 400)
+        return {"enabled": value["enabled"], "start": a, "end": b}
+
+    def preview_path(self, session, take, filename):
+        if filename not in ("mix.wav", "preview.mp3"):
+            raise StudioError("Invalid preview file", 404)
+        directory = self.storage.generation(session, take)
+        if not self._preview_ready(directory, self.mix(session, take)):
+            raise StudioError("Generate a preview for the current mix first")
+        return self.storage.safe(directory / "renders" / filename)
+
+    def _dispatch_render(self):
+        if self.state == "idle" and self.render_request and (not self.render_task or self.render_task.done()):
+            request, self.render_request = self.render_request, None
+            self.render_task = asyncio.create_task(self._render(request))
+
+    async def _render(self, request):
+        process = None
+        try:
+            self.render_status = {"state": "rendering", **request}
+            manifest = self.storage.manifest(request["session"], request["take"])
+            if manifest["generation"] != request["generation"]:
+                raise StudioError("Take changed before rendering; generate its preview again")
+            directory = self.storage.generation(request["session"], request["take"], manifest)
+            mix = self.mix(request["session"], request["take"])
+            for channel in manifest["channels"]:
+                self.storage.safe(directory / track_filename(channel))
+            # Float intermediate plus 24-bit stereo master, MP3, and margin.
+            self.storage.check(self.config.reserve_bytes + manifest["frames"] * 16)
+            renders = self.storage.safe(directory / "renders")
+            renders.mkdir(exist_ok=True)
+            (directory / "preview.json").unlink(missing_ok=True)
+            job = {"rate": manifest["sample_rate"], "frames": manifest["frames"],
+                   "directory": str(directory), "mix": audio_mix(mix), "output": str(renders / "mix.wav"),
+                   "files": {str(c["input"]): track_filename(c) for c in manifest["channels"]}}
+            atomic_json(directory / "render-job.json", job)
+            process = await asyncio.create_subprocess_exec(self.config.engine, "--render", str(directory / "render-job.json"),
+                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            stdout, stderr = await process.communicate()
+            if process.returncode:
+                raise StudioError(stderr.decode(errors="replace")[-1000:] or "Stereo render failed")
+            stats = json.loads(stdout)
+            process = await asyncio.create_subprocess_exec("ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(renders / "mix.wav"),
+                        "-codec:a", "libmp3lame", "-b:a", "192k", str(renders / "preview.mp3"),
+                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            _, stderr = await process.communicate()
+            if process.returncode:
+                raise StudioError(stderr.decode(errors="replace")[-1000:] or "MP3 preview failed")
+            atomic_json(directory / "preview.json", {**stats, "mix_hash": self._mix_hash(mix), "created_at": utcnow()})
+            self.render_status = {"state": "complete", **request, **stats}
+        except asyncio.CancelledError:
+            if process and process.returncode is None:
+                process.kill()
+                await process.wait()
+            raise
+        except Exception as error:
+            self.render_status = {"state": "error", **request, "error": str(error)}
+
+    def _flush_mix_drafts(self,force=False):
+        for key,draft in list(self.mix_drafts.items()):
+            if not force and draft["due"]>time.monotonic(): continue
+            self.mix_drafts.pop(key,None)
+            manifest=self.storage.manifest(draft["session"],draft["take"])
+            if manifest["generation"]!=draft["generation"]: continue
+            directory=self.storage.generation(draft["session"],draft["take"],manifest)
+            doc=Document(directory/"mix.json",default_mix(manifest),self.storage.safe)
+            doc.change(draft["revision"],draft["mix"],label="Complete interrupted mix gesture")
+            self.mix_leases.release(key)
+
+    async def _monitor(self):
+        while True:
+            await asyncio.sleep(0.2)
+            if self.state in ("maintenance", "backing-up"):
+                continue
+            async with self.lock:
+                try: self._flush_mix_drafts()
+                except (StudioError,OSError) as error: self.error=str(error)
+                try:
+                    status = await self.engine.call("status")
+                    self.engine_status, self.engine_online = status, True
+                    if self.state == "recording":
+                        self.storage.check(self.config.reserve_bytes)
+                        if status.get("error") or status.get("mode") != "recording":
+                            raise StudioError(status.get("error") or "Recording engine stopped unexpectedly")
+                    elif self.state == "armed" and (status.get("error") or status.get("mode") != "monitoring"):
+                        raise StudioError(status.get("error") or "Input monitoring stopped; arm again")
+                    elif self.state in ("playing", "paused"):
+                        if status.get("error"):
+                            raise StudioError(status["error"])
+                        if status.get("mode") == "idle":
+                            self.state = "idle"
+                            await self._stereo_restore()
+                            self._dispatch_render()
+                except (StudioError, OSError) as error:
+                    self.error = str(error)
+                    if "engine unavailable" in str(error).lower():
+                        self.engine_online = False
+                    with contextlib.suppress(StudioError):
+                        await self.engine.call("stop")
+                    if self.active:
+                        with contextlib.suppress(StudioError, OSError):
+                            self.storage.fail(self.active, error)
+                    self.active, self.armed, self.state = None, None, "idle"
+                    with contextlib.suppress(StudioError):
+                        await self._stereo_restore()
+                    self._dispatch_render()
+

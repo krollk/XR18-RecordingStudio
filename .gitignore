@@ -1,0 +1,14 @@
+.venv/
+.venv-linux/
+.deps/
+build/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+demo-drive/
+*.sock
+config.local.toml
+artifacts/
+
+frontend/node_modules/
+frontend/*.tsbuildinfo

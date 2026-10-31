@@ -1,0 +1,28 @@
+[Unit]
+Description=XR18 Studio audio engine
+After=sound.target
+Wants=xr18-web.service
+RequiresMountsFor=@DRIVE@
+
+[Service]
+Type=simple
+User=xr18-studio
+Group=xr18-studio
+SupplementaryGroups=audio
+RuntimeDirectory=xr18-studio
+RuntimeDirectoryMode=0750
+ExecStart=/opt/xr18-studio/build/xr18-engine --socket /run/xr18-studio/engine.sock --device @DEVICE@
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+UMask=0027
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=@DRIVE@ /run/xr18-studio
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
+

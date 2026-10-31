@@ -1,0 +1,845 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  AudioLines,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Smartphone,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
+import { api } from "./api";
+import { Modal } from "./Modal";
+import { dbText } from "./DeskControls";
+import { balanceText, type SavedPersonalMix } from "./personal-mix";
+import { SavedPersonalMixDetails } from "./SavedPersonalMix";
+
+type Profile = {
+  id: string;
+  name: string;
+  revision: string;
+  mixes: SavedPersonalMix[];
+};
+type Pairing = { id: string; profile: string; device: string; at: string };
+type Listing = { profiles: Profile[]; pairings: Pairing[] };
+const phoneCount = (count: number) =>
+  `${count} ${count === 1 ? "phone" : "phones"}`;
+type Target = { profile: string; revision: string };
+type Edit = Target & {
+  action: "create" | "rename-profile" | "rename";
+  id?: string;
+  name: string;
+};
+type Removal = Target & {
+  action: "delete-profile" | "delete" | "revoke";
+  id?: string;
+  name: string;
+};
+type Preview = {
+  token: string;
+  id: string;
+  name: string;
+  destination: string;
+  label: string;
+  revision: string;
+  identity: string;
+  before: number[];
+  levels: number[];
+  names: string[];
+  current: string[];
+};
+
+export function MemberProfiles({
+  onBack,
+  destinations = {},
+}: {
+  onBack: () => void;
+  destinations?: Record<string, string>;
+}) {
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [pairings, setPairings] = useState<Pairing[]>([]);
+  const [selected, setSelected] = useState("");
+  const [selectedMix, setSelectedMix] = useState("");
+  const [memberSearch, setMemberSearch] = useState("");
+  const [mixSearch, setMixSearch] = useState("");
+  const [sort, setSort] = useState("name");
+  const [view, setView] = useState<"mixes" | "phones">("mixes");
+  const [dest, setDest] = useState("1");
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [code, setCode] = useState<{
+    code: string;
+    expires: number;
+    name: string;
+  } | null>(null);
+  const [preview, setPreview] = useState<
+    (Preview & { profile: string }) | null
+  >(null);
+  const [edit, setEdit] = useState<Edit | null>(null);
+  const [remove, setRemove] = useState<Removal | null>(null);
+  const owner = useRef(
+    `member-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  const working = useRef(false);
+  const profile = profiles.find((p) => p.id === selected);
+  const target = { profile: selected, revision: profile?.revision ?? "" };
+  const phones = pairings.filter((p) => p.profile === selected);
+  const members = profiles
+    .filter((p) => p.name.toLowerCase().includes(memberSearch.toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const mixes = (profile?.mixes ?? [])
+    .filter((m) => m.name.toLowerCase().includes(mixSearch.toLowerCase()))
+    .slice()
+    .sort((a, b) =>
+      sort === "groups"
+        ? b.mix.groups.length - a.mix.groups.length ||
+          a.name.localeCompare(b.name)
+        : a.name.localeCompare(b.name),
+    );
+  const mix = mixes.find((m) => m.id === selectedMix) ?? mixes[0];
+  async function reload() {
+    const result = await api<Listing>("personal-mix/v1/manage", {
+      action: "list",
+    });
+    setProfiles(result.profiles);
+    setPairings(result.pairings);
+    setSelected((previous) =>
+      result.profiles.some((p) => p.id === previous)
+        ? previous
+        : (result.profiles
+            .slice()
+            .sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? ""),
+    );
+  }
+  useEffect(() => {
+    reload()
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, []);
+  useEffect(() => {
+    if (!code) return;
+    const timer = setTimeout(
+      () => {
+        setCode(null);
+        setMessage(
+          "Pairing code expired. Generate a new code to pair a phone.",
+        );
+      },
+      Math.max(0, code.expires - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [code]);
+  async function run<T = unknown>(payload: Record<string, unknown>) {
+    if (working.current) return null;
+    working.current = true;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await api<T>("personal-mix/v1/manage", {
+        ...target,
+        owner: owner.current,
+        ...payload,
+      });
+      try {
+        await reload();
+      } catch (e) {
+        setError(
+          `Operation completed, but profiles could not be refreshed: ${(e as Error).message}`,
+        );
+      }
+      return result;
+    } catch (e) {
+      setError((e as Error).message);
+      return null;
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+  function selectMember(id: string) {
+    setSelected(id);
+    setSelectedMix("");
+    setMixSearch("");
+    setMessage("");
+  }
+  async function pairPhone() {
+    const r = await run<{ code: string; expires_in: number }>({
+      action: "pair-code",
+    });
+    if (r)
+      setCode({
+        code: r.code,
+        expires: Date.now() + r.expires_in * 1000,
+        name: profile?.name ?? "",
+      });
+  }
+  const errorNotice = error && (
+    <p className="error-text" role="alert">
+      {error}
+    </p>
+  );
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">PERSONAL MIX LIBRARY</span>
+          <h1>Member profiles</h1>
+        </div>
+        <div className="actions">
+          <button disabled={busy} onClick={onBack}>
+            <ArrowLeft size={16} /> Live controls
+          </button>
+          <button
+            disabled={busy || loading}
+            onClick={async () => {
+              setError("");
+              setBusy(true);
+              setPreview(null);
+              try {
+                await reload();
+              } catch (e) {
+                setError((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <RefreshCw size={16} /> Refresh
+          </button>
+          <button
+            className="primary"
+            disabled={busy || loading}
+            onClick={() => {
+              setError("");
+              setEdit({
+                action: "create",
+                profile: "",
+                revision: "",
+                name: "",
+              });
+            }}
+          >
+            <Plus size={16} /> New member
+          </button>
+        </div>
+      </div>
+      {!edit && !remove && !preview && errorNotice}
+      {message && (
+        <p className="member-notice" role="status">
+          {message}
+        </p>
+      )}
+      <div
+        className="library-layout member-library"
+        aria-busy={busy || loading}
+      >
+        <section className="session-list member-list" aria-label="Members">
+          <div className="section-heading">
+            <h2>Members</h2>
+            <span>{profiles.length}</span>
+          </div>
+          <input
+            className="session-search"
+            aria-label="Find member"
+            placeholder="Find member…"
+            value={memberSearch}
+            onChange={(e) => setMemberSearch(e.target.value)}
+          />
+          {members.map((p) => (
+            <button
+              key={p.id}
+              disabled={busy}
+              className={p.id === selected ? "chosen" : ""}
+              aria-pressed={p.id === selected}
+              onClick={() => selectMember(p.id)}
+            >
+              <Users size={17} />
+              <span>
+                <strong>{p.name}</strong>
+                <small>
+                  {p.mixes.length} {p.mixes.length === 1 ? "mix" : "mixes"} ·{" "}
+                  {phoneCount(
+                    pairings.filter((phone) => phone.profile === p.id).length,
+                  )}
+                </small>
+              </span>
+            </button>
+          ))}
+          {!members.length && (
+            <p className="hint">
+              {loading
+                ? "Loading members…"
+                : profiles.length
+                  ? "No matching members."
+                  : "Create a member to start their mix library."}
+            </p>
+          )}
+        </section>
+        <section
+          className="take-list member-mixes"
+          aria-label={profile ? `${profile.name} library` : "Member library"}
+        >
+          {profile ? (
+            <>
+              <div className="section-heading">
+                <div>
+                  <span className="eyebrow">MEMBER</span>
+                  <h2>{profile.name}</h2>
+                </div>
+                <div className="actions">
+                  <button
+                    disabled={busy}
+                    aria-label="Rename member"
+                    title="Rename member"
+                    onClick={() => {
+                      setError("");
+                      setEdit({
+                        ...target,
+                        action: "rename-profile",
+                        name: profile.name,
+                      });
+                    }}
+                  >
+                    <Pencil size={16} />
+                  </button>
+                  <button
+                    disabled={busy}
+                    aria-label="Delete member"
+                    title="Delete member"
+                    onClick={() => {
+                      setError("");
+                      setRemove({
+                        ...target,
+                        action: "delete-profile",
+                        name: profile.name,
+                      });
+                    }}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              </div>
+              <nav
+                className="workspace-tabs member-tabs"
+                aria-label="Member views"
+              >
+                <button
+                  aria-pressed={view === "mixes"}
+                  onClick={() => setView("mixes")}
+                >
+                  Saved mixes <span>{profile.mixes.length}</span>
+                </button>
+                <button
+                  aria-pressed={view === "phones"}
+                  onClick={() => setView("phones")}
+                >
+                  Paired phones <span>{phones.length}</span>
+                </button>
+              </nav>
+              {view === "mixes" ? (
+                <>
+                  <div className="searchbar">
+                    <Search size={17} />
+                    <input
+                      aria-label="Search saved mixes"
+                      placeholder="Search saved mixes…"
+                      value={mixSearch}
+                      onChange={(e) => setMixSearch(e.target.value)}
+                    />
+                    {mixSearch && (
+                      <button
+                        aria-label="Clear mix search"
+                        className="icon"
+                        onClick={() => setMixSearch("")}
+                      >
+                        <X size={15} />
+                      </button>
+                    )}
+                    <select
+                      aria-label="Sort saved mixes"
+                      value={sort}
+                      onChange={(e) => setSort(e.target.value)}
+                    >
+                      <option value="name">Name</option>
+                      <option value="groups">Groups</option>
+                    </select>
+                  </div>
+                  <div
+                    className="table-scroll"
+                    role="region"
+                    aria-label="Saved mixes"
+                    tabIndex={0}
+                  >
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Mix</th>
+                          <th>Inputs</th>
+                          <th>Groups</th>
+                          <th>More Me</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {mixes.map((m) => (
+                          <tr
+                            key={m.id}
+                            className={mix?.id === m.id ? "chosen" : ""}
+                          >
+                            <td>
+                              <button
+                                aria-pressed={mix?.id === m.id}
+                                disabled={busy}
+                                onClick={() => setSelectedMix(m.id)}
+                              >
+                                <AudioLines size={17} />
+                                {m.name}
+                              </button>
+                            </td>
+                            <td>{m.mix.inputNames.length}</td>
+                            <td>{m.mix.groups.length}</td>
+                            <td>
+                              <span className="member-balance">
+                                {balanceText(m.mix.controls.balance)}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {!mixes.length && (
+                    <div className="member-empty">
+                      <AudioLines size={30} />
+                      <h3>
+                        {mixSearch
+                          ? "No matching mixes"
+                          : "Their mixes live here"}
+                      </h3>
+                      <p>
+                        {mixSearch
+                          ? "Try another name or clear the search."
+                          : "In XR Personal Mix, open Mixes → Studio to upload a current or local mix to this member’s profile."}
+                      </p>
+                      {!mixSearch && (
+                        <button disabled={busy} onClick={pairPhone}>
+                          <Smartphone size={16} />
+                          Pair a phone
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="member-phone-heading">
+                    <p className="hint">
+                      Phones with access to this member’s saved mixes.
+                    </p>
+                    <button
+                      className="primary"
+                      disabled={busy}
+                      onClick={pairPhone}
+                    >
+                      <Plus size={16} />
+                      Pair a phone
+                    </button>
+                  </div>
+                  {phones.length ? (
+                    <div
+                      className="table-scroll"
+                      role="region"
+                      aria-label="Paired phones"
+                      tabIndex={0}
+                    >
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Device</th>
+                            <th>Paired</th>
+                            <th>Access</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {phones.map((p) => (
+                            <tr key={p.id}>
+                              <td>
+                                <Smartphone size={16} /> {p.device}
+                              </td>
+                              <td>
+                                {Number.isNaN(Date.parse(p.at))
+                                  ? "—"
+                                  : new Date(p.at).toLocaleDateString()}
+                              </td>
+                              <td>
+                                <button
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setError("");
+                                    setRemove({
+                                      ...target,
+                                      action: "revoke",
+                                      id: p.id,
+                                      name: p.device,
+                                    });
+                                  }}
+                                >
+                                  Revoke…
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="member-empty">
+                      <Smartphone size={30} />
+                      <h3>No paired phones</h3>
+                      <p>
+                        Generate a code for {profile.name}, then enter it in the
+                        Studio area of XR Personal Mix.
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+            </>
+          ) : (
+            <div className="member-empty">
+              <Users size={32} />
+              <h2>
+                {loading
+                  ? "Loading profiles…"
+                  : "A home for every member’s mixes"}
+              </h2>
+              <p>
+                Create member profiles, pair their phones and keep their saved
+                personal mixes together.
+              </p>
+            </div>
+          )}
+        </section>
+        <aside
+          className="take-detail member-detail"
+          aria-label="Selected mix details"
+        >
+          {view === "mixes" && mix && profile ? (
+            <>
+              <span className="eyebrow">SELECTED MIX</span>
+              <h2>{mix.name}</h2>
+              <p className="member-detail-subtitle">
+                {profile.name} · {mix.mix.inputNames.length} inputs ·{" "}
+                {mix.mix.groups.length} groups
+              </p>
+              <label className="member-destination">
+                Recall destination
+                <select
+                  aria-label="Recall destination"
+                  value={dest}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setDest(e.target.value);
+                    setPreview(null);
+                  }}
+                >
+                  {[1, 2, 3, 4, 5, 6].map((d) => (
+                    <option key={d} value={String(d)}>
+                      Aux {d}
+                      {destinations[String(d)]
+                        ? ` · ${destinations[String(d)]}`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="primary wide"
+                disabled={busy}
+                onClick={async () => {
+                  const r = await run<Preview>({
+                    action: "preview",
+                    id: mix.id,
+                    destination: dest,
+                  });
+                  if (r) setPreview({ ...r, profile: selected });
+                }}
+              >
+                <AudioLines size={17} />
+                Preview recall…
+              </button>
+              <div className="actions">
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setError("");
+                    setEdit({
+                      ...target,
+                      action: "rename",
+                      id: mix.id,
+                      name: mix.name,
+                    });
+                  }}
+                >
+                  <Pencil size={15} />
+                  Rename
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setError("");
+                    setRemove({
+                      ...target,
+                      action: "delete",
+                      id: mix.id,
+                      name: mix.name,
+                    });
+                  }}
+                >
+                  <Trash2 size={15} />
+                  Delete…
+                </button>
+              </div>
+              <SavedPersonalMixDetails
+                key={`${profile.id}/${mix.id}`}
+                mix={mix.mix}
+              />
+              <p className="hint">
+                Edit personal groups and More Me on the phone. Recall uses the
+                saved sends and keeps the Aux master volume.
+              </p>
+            </>
+          ) : (
+            <>
+              <span className="eyebrow">MEMBER PROFILE</span>
+              <h2>{profile?.name ?? "Select a member"}</h2>
+              <p>
+                {profile
+                  ? `${profile.mixes.length} saved ${profile.mixes.length === 1 ? "mix" : "mixes"} · ${phoneCount(phones.length)} paired`
+                  : "Choose a member to browse their saved mixes and phone access."}
+              </p>
+              {profile && (
+                <>
+                  <button
+                    className="primary wide"
+                    disabled={busy}
+                    onClick={pairPhone}
+                  >
+                    <Smartphone size={17} />
+                    Pair a phone
+                  </button>
+                  <p className="hint">
+                    Use Mixes → Studio in XR Personal Mix. Pairing and saving do
+                    not change the live mix.
+                  </p>
+                  {view === "mixes" && (
+                    <p className="hint">
+                      Select a saved mix to inspect its personal settings and
+                      preview a recall.
+                    </p>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </aside>
+      </div>
+      {code && (
+        <Modal
+          title={`Pair a phone for ${code.name}`}
+          onClose={() => setCode(null)}
+        >
+          <p>
+            In XR Personal Mix, open <strong>Mixes → Studio</strong> and enter:
+          </p>
+          <label>
+            Studio address
+            <input readOnly value={location.origin} />
+          </label>
+          <div className="member-pair-code">
+            <span className="eyebrow">PAIRING CODE</span>
+            <strong>{code.code}</strong>
+          </div>
+          <p className="hint">
+            Single use. Expires five minutes after generation. The phone will
+            have access to {code.name}’s saved mixes.
+          </p>
+          <div className="dialog-actions">
+            <button className="primary" onClick={() => setCode(null)}>
+              Done
+            </button>
+          </div>
+        </Modal>
+      )}
+      {preview && (
+        <Modal
+          title={`Recall ${preview.name}`}
+          onClose={() => !busy && setPreview(null)}
+        >
+          <div className="member-recall-target">
+            <span className="eyebrow">RECALL DESTINATION</span>
+            <h3>
+              Aux {preview.destination} · {preview.label}
+            </h3>
+            <p>{preview.identity}</p>
+          </div>
+          <p>
+            Review sends by input number. The Aux master volume stays unchanged.
+          </p>
+          {errorNotice}
+          <div
+            className="table-scroll"
+            role="region"
+            aria-label="Recall level comparison"
+            tabIndex={0}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th>Input</th>
+                  <th>Current</th>
+                  <th>Saved</th>
+                </tr>
+              </thead>
+              <tbody>
+                {preview.levels.map((v, i) => (
+                  <tr key={i}>
+                    <td>
+                      {i + 1}. {preview.current[i]}
+                      {preview.current[i] !== preview.names[i] && (
+                        <strong className="member-name-change">
+                          Saved as {preview.names[i]}
+                        </strong>
+                      )}
+                    </td>
+                    <td>{dbText(preview.before[i])}</td>
+                    <td>{dbText(v)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="dialog-actions">
+            <button disabled={busy} onClick={() => setPreview(null)}>
+              Cancel
+            </button>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={async () => {
+                const p = preview;
+                setPreview(null);
+                const r = await run({
+                  action: "apply",
+                  profile: p.profile,
+                  id: p.id,
+                  destination: p.destination,
+                  token: p.token,
+                  revision: p.revision,
+                });
+                if (r)
+                  setMessage(
+                    `Recalled ${p.name} to Aux ${p.destination} · ${p.label}.`,
+                  );
+              }}
+            >
+              Apply to Aux {preview.destination}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {edit && (
+        <Modal
+          title={
+            edit.action === "create"
+              ? "New member"
+              : edit.action === "rename-profile"
+                ? "Rename member"
+                : "Rename saved mix"
+          }
+          onClose={() => !busy && setEdit(null)}
+        >
+          <form
+            className="member-edit-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const r = await run<Profile>(edit);
+              if (r) {
+                if (edit.action === "create") {
+                  selectMember(r.id);
+                  setMemberSearch("");
+                  setView("mixes");
+                }
+                setEdit(null);
+              }
+            }}
+          >
+            <label>
+              {edit.action === "rename" ? "Mix name" : "Member name"}
+              <input
+                required
+                maxLength={edit.action === "rename" ? 40 : 80}
+                value={edit.name}
+                onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+              />
+            </label>
+            {errorNotice}
+            <div className="dialog-actions">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setEdit(null)}
+              >
+                Cancel
+              </button>
+              <button className="primary" disabled={busy || !edit.name.trim()}>
+                {edit.action === "create" ? "Create member" : "Save name"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {remove && (
+        <Modal
+          title={`${remove.action === "revoke" ? "Revoke access for" : "Delete"} ${remove.name}?`}
+          onClose={() => !busy && setRemove(null)}
+        >
+          <p>
+            {remove.action === "revoke"
+              ? "This phone will lose access to this member’s Studio profile. Its direct mixer control continues."
+              : remove.action === "delete-profile"
+                ? "This removes the member’s saved mixes and revokes their paired phones. The live mixer levels stay unchanged."
+                : "This removes the saved mix from this member’s profile. The live mixer levels stay unchanged."}
+          </p>
+          {errorNotice}
+          <div className="dialog-actions">
+            <button disabled={busy} onClick={() => setRemove(null)}>
+              Cancel
+            </button>
+            <button
+              className="danger"
+              disabled={busy}
+              onClick={async () => {
+                if (await run({ ...remove, pairing: remove.id })) {
+                  setRemove(null);
+                  setMessage(
+                    remove.action === "revoke"
+                      ? `Revoked ${remove.name}’s Studio access.`
+                      : `Deleted ${remove.name}.`,
+                  );
+                }
+              }}
+            >
+              {remove.action === "revoke" ? "Revoke access" : "Delete"}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}

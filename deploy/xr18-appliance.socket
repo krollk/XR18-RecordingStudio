@@ -1,0 +1,10 @@
+[Unit]
+Description=XR18 appliance maintenance socket
+[Socket]
+ListenStream=/run/xr18-appliance.sock
+SocketUser=root
+SocketGroup=xr18-studio
+SocketMode=0660
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

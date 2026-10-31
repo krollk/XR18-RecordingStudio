@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "source": {
+    "model": "XR18V2",
+    "name": "Test console"
+  },
+  "inputNames": [
+    "Input 1",
+    "Input 2",
+    "Input 3",
+    "Input 4",
+    "Input 5",
+    "Input 6",
+    "Input 7",
+    "Input 8",
+    "Input 9",
+    "Input 10",
+    "Input 11",
+    "Input 12",
+    "Input 13",
+    "Input 14",
+    "Input 15",
+    "Input 16",
+    "Input 17"
+  ],
+  "groups": [
+    {
+      "id": "drums",
+      "name": "Drums",
+      "members": [
+        0,
+        1
+      ],
+      "icon": "drums"
+    },
+    {
+      "id": "off",
+      "name": "Off group",
+      "members": [
+        3
+      ],
+      "icon": "keys"
+    }
+  ],
+  "me": [
+    0
+  ],
+  "meGroups": [
+    "drums"
+  ],
+  "inputIcons": {
+    "0": "vocals",
+    "16": "playback"
+  },
+  "controls": {
+    "baseLevels": [
+      -20,
+      -24,
+      -30,
+      -12,
+      -90,
+      -80,
+      -1,
+      -90,
+      -90,
+      -90,
+      -90,
+      -90,
+      -90,
+      -90,
+      -90,
+      -90,
+      -90
+    ],
+    "groupGains": {
+      "drums": 2,
+      "off": -60,
+      "ungrouped": -6
+    },
+    "groupRestoreGains": {
+      "off": -4
+    },
+    "balance": 0.25
+  },
+  "levels": [
+    -15.0,
+    -19.0,
+    -39.0,
+    -90,
+    -90,
+    -89.0,
+    -10.0,
+    -90,
+    -90,
+    -90,
+    -90,
+    -90,
+    -90,
+    -90,
+    -90,
+    -90,
+    -90
+  ]
+}

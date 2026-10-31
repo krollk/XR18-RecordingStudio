@@ -1,0 +1,105 @@
+"""Persistent XR18 control connection. Writes are explicitly queued, never replayed."""
+import asyncio
+import struct
+import time
+from .mixer import osc_string, query
+from .routing import parse
+
+
+class Receiver(asyncio.DatagramProtocol):
+    def __init__(self, client): self.client=client
+    def datagram_received(self,data,addr): self.client.receive(data)
+    def error_received(self,error): self.client.error=str(error)
+
+
+class RoomTransport:
+    def __init__(self, host, expected, port=10024):
+        self.host,self.expected,self.port=host,expected,port
+        self.transport=None
+        self.values={}
+        self.counts={}
+        self.meters=[0.]*17
+        self.meter_at=0
+        self.meter_sequence=0
+        self.pending={}
+        self.read_lock=asyncio.Lock()
+        self.error=None
+        self.device=None
+        self.epoch=0
+        self.last_write=0
+        self.last_subscription=0
+
+    async def open(self):
+        self.transport,_=await asyncio.get_running_loop().create_datagram_endpoint(lambda:Receiver(self),remote_addr=(self.host,self.port))
+        info=(await self.read(["/xinfo"]))["/xinfo"]
+        if len(info)<3 or not isinstance(info[2],str) or not info[2].startswith("XR18") or (self.expected and info[1]!=self.expected):
+            self.close()
+            raise OSError("Room Control found a different mixer; reconnect the verified XR18")
+        self.device=info[1]
+
+    def close(self):
+        self.pending.clear(); self.epoch+=1
+        self.meters=[0.]*17; self.meter_at=0
+        if self.transport: self.transport.close()
+        self.transport=None
+
+    def receive(self,data):
+        try:
+            if data.startswith(osc_string("/meters/1")):
+                offset=len(osc_string("/meters/1"))+len(osc_string(",b"))
+                if data[len(osc_string("/meters/1")):offset]!=osc_string(",b"): return
+                size=struct.unpack_from(">I",data,offset)[0]
+                blob=data[offset+4:offset+4+size]
+                count=struct.unpack_from("<I",blob)[0]
+                if not 18<=count<=256 or len(blob)<4+count*2: return
+                db=struct.unpack_from("<"+"h"*count,blob,4)
+                self.meters=[10**(v/256/20) for v in db[:16]]+[10**(max(db[16:18])/256/20)]
+                self.meter_at=time.monotonic()
+                self.meter_sequence+=1
+                return
+            path,values=parse(data)
+            self.values[path]=values
+            self.counts[path]=self.counts.get(path,0)+1
+        except (ValueError,UnicodeError,struct.error,IndexError,OverflowError): pass
+
+    def send(self,path,value=None):
+        if not self.transport: raise OSError("Room Control is disconnected")
+        data=query(path) if value is None else osc_string(path)+osc_string(",s" if isinstance(value,str) else ",f")+(osc_string(value) if isinstance(value,str) else struct.pack(">f",value))
+        self.transport.sendto(data)
+
+    async def read(self,paths):
+        async with self.read_lock:
+            epoch=self.epoch
+            before={p:self.counts.get(p,0) for p in paths}
+            pending=set(paths)
+            for _ in range(3):
+                for p in sorted(pending):
+                    if epoch!=self.epoch: raise OSError("Room Control connection changed")
+                    self.send(p)
+                    await asyncio.sleep(.002)
+                deadline=time.monotonic()+.55
+                while pending and time.monotonic()<deadline:
+                    pending={p for p in pending if self.counts.get(p,0)<=before[p]}
+                    if pending: await asyncio.sleep(.01)
+                if not pending: return {p:self.values[p] for p in paths}
+            raise OSError("XR18 did not answer Room Control: "+", ".join(sorted(pending)[:3]))
+
+    def queue(self,path,value):
+        self.pending[path]=value
+        self.last_write=time.monotonic()
+
+    async def flush(self):
+        epoch=self.epoch
+        # Pop the newest target immediately before transmission. Never snapshot
+        # values into a delayed batch while faders are still moving.
+        while self.pending and epoch==self.epoch:
+            path=next(iter(self.pending))
+            value=self.pending.pop(path)
+            self.send(path,value)
+            await asyncio.sleep(.008)
+
+    def subscribe(self):
+        if time.monotonic()-self.last_subscription>4:
+            self.send("/xremote")
+            self.send("/meters","/meters/1")
+            self.last_subscription=time.monotonic()

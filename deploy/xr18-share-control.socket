@@ -1,0 +1,12 @@
+[Unit]
+Description=XR18 Windows sharing control socket
+
+[Socket]
+ListenStream=/run/xr18-share-control.sock
+SocketUser=root
+SocketGroup=xr18-studio
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

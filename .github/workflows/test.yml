@@ -1,0 +1,14 @@
+name: Verify recorder
+on: [push, pull_request]
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y cmake g++ pkg-config libasound2-dev libsndfile1-dev nlohmann-json3-dev ffmpeg
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build -j2
+      - run: python -m pip install -e '.[test]'
+      - run: python -m pytest -q
