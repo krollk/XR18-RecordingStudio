@@ -1143,6 +1143,7 @@ try {
   await byButton(reviewPage, timingSong.title).click();
   const lyricWarning = byButton(reviewPage, "Review lyric timing for section 2, Edited verse");
   const chordWarning = byButton(reviewPage, "Review chord timing for section 2, Edited verse");
+  await lyricWarning.waitFor();
   // Clean sections expose both lanes, too.
   assert.equal(await reviewPage.getByRole("button", { name: /Edit .* timing for section 4/ }).count(), 2);
   await lyricWarning.press("Enter");

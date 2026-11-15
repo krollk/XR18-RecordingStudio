@@ -407,6 +407,29 @@ function Workbench({
       ),
     [data.segments, start, end],
   );
+  // Keep the overview legible on narrow screens. Grid lines and snapping
+  // retain every beat; labels appear only when there is room for them.
+  const tickLabels = new Map<number, string>();
+  const occupied: { left: number; right: number }[] = [];
+  for (const barsOnly of [true, false]) {
+    for (const { pos, t } of visibleTicks) {
+      const bar = Math.abs(pos - Math.round(pos)) < 1e-6;
+      if (bar !== barsOnly || (!bar && zoom < 2)) continue;
+      const label = bar
+        ? pos < 0 ? "Pickup" : `Bar ${Math.round(pos) + 1}`
+        : `${Number((1 + (pos - Math.floor(pos)) * data.pulses).toFixed(1))}`;
+      const left = x(t) + 3, right = left + label.length * 8;
+      if (right > width || occupied.some((r) => left < r.right + 8 && right + 8 > r.left)) continue;
+      tickLabels.set(pos, label);
+      occupied.push({ left, right });
+    }
+  }
+  function labelWidth(rows: { start: number | null }[], index: number) {
+    const origin = rows[index].start!;
+    const next = Math.min(end, ...rows.flatMap((row, i) =>
+      i % 2 === index % 2 && row.start !== null && row.start > origin ? [row.start] : []));
+    return Math.max(0, x(next) - x(origin) - 10);
+  }
   const loopShown =
     drag && !drag.id
       ? {
@@ -590,15 +613,7 @@ function Workbench({
                 Math.abs(pos - Math.round(pos)) < 1e-6 ? "tw-bar" : "tw-beat"
               }
             />
-            <text x={x(t) + 3} y="18">
-              {Math.abs(pos - Math.round(pos)) < 1e-6
-                ? pos < 0
-                  ? "Pickup"
-                  : `Bar ${Math.round(pos) + 1}`
-                : zoom >= 2
-                  ? `${Number((1 + (pos - Math.floor(pos)) * data.pulses).toFixed(1))}`
-                  : ""}
-            </text>
+            {tickLabels.has(pos) && <text className="tw-tick-label" x={x(t) + 3} y="18">{tickLabels.get(pos)}</text>}
           </g>
         ))}
         <path d={wave} className="tw-peaks" />
@@ -647,9 +662,10 @@ function Workbench({
                   className="tw-hit"
                 />
                 <line x1={x(c.start)} x2={x(c.start)} y1="150" y2="198" />
-                <text x={x(c.start) + 5} y={i % 2 ? 190 : 169}>
-                  {c.chord}
-                </text>
+                <svg x={x(c.start) + 5} y={i % 2 ? 176 : 155}
+                  width={labelWidth(shown.chords, i)} height="20" className="tw-marker-label">
+                  <text x="0" y="14">{c.chord}</text>
+                </svg>
                 <title>
                   {c.chord} · {musicalLabel(c.start, data)} · {c.note}
                 </title>
@@ -684,9 +700,10 @@ function Workbench({
                   className="tw-hit"
                 />
                 <line x1={x(l.start)} x2={x(l.start)} y1="228" y2="276" />
-                <text x={x(l.start) + 5} y={i % 2 ? 270 : 244}>
-                  {l.index + 1}. {l.text.slice(0, 30)}
-                </text>
+                <svg x={x(l.start) + 5} y={i % 2 ? 256 : 230}
+                  width={labelWidth(shown.lyrics, i)} height="20" className="tw-marker-label">
+                  <text x="0" y="14">{l.index + 1}. {l.text.slice(0, 30)}</text>
+                </svg>
                 <title>
                   {l.text} · {musicalLabel(l.start, data)}
                 </title>

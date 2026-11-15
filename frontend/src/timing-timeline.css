@@ -59,6 +59,10 @@
   font: 12px system-ui;
   pointer-events: none;
 }
+.tw-marker-label {
+  overflow: hidden;
+  pointer-events: none;
+}
 .tw-wave .tw-lane-name {
   fill: #91a7b5;
   font-size: 10px;
