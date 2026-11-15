@@ -19,15 +19,25 @@ Reproduce: install the frontend dependencies and make Playwright with Chromium a
 
 ## Installed Pi verification, 15 November 2026
 
-The Pi now serves `studio-20261115-song-accessibility` from [55fed45](https://github.com/krollk/XR18-RecordingStudio/commit/55fed45cf75a21253db63ce126d7c6ae3239923a). The guarded update, rollback to `studio-20261115-song-recovery-r2` and reinstall passed. All seven served UI files matched their manifest. The engine and backend, saved library and pending timing reviews matched the predeployment state. Both services were active; the physical engine was online and idle.
+The initial rollout installed `studio-20261115-song-accessibility` from [55fed45](https://github.com/krollk/XR18-RecordingStudio/commit/55fed45cf75a21253db63ce126d7c6ae3239923a). The guarded update, rollback to `studio-20261115-song-recovery-r2` and reinstall passed. All seven served UI files matched their manifest. The engine and backend, saved library and pending timing reviews matched the predeployment state. Both services were active; the physical engine was online and idle.
 
 The desktop correction loop passed in Edge with portable NVDA 2026.3.1 active and a disposable song on the installed Pi. The edit moved Verse to bar 13 in the draft while the original saved value stayed at 10 bars; the saved replay used 12 bars. NVDA reported the named disclosures and their expanded or collapsed state. Its speech log included the initial draft section, the Verse transition, Saved and saved replay. There was no repeated beat speech, and the browser recorded no live-region changes on beat ticks. Stop retained keyboard focus at the section change. The test muted the app's click and spoken cues, created no take, removed only the disposable song and confirmed that the original songs matched and the engine returned idle.
 
-The original installed build showed **Playback stopped** but NVDA did not announce it. The follow-up keeps the operation status region mounted so it can announce changes to its text. The production build, 72 frontend tests and the browser matrix passed with the fix, including a check that the same live region receives the Stop message. See the subsequent installed results for native speech retest and mobile coverage.
+The original installed build showed **Playback stopped** but NVDA did not announce it. The follow-up keeps the operation status region mounted so it can announce changes to its text. The production build, 72 frontend tests and the browser matrix passed with the fix, including a check that the same live region receives the Stop message.
 
-## Predeployment scorecard for XRSM-9
+The follow-up release, `studio-20261115-song-accessibility-r2` from [0b232db](https://github.com/krollk/XR18-RecordingStudio/commit/0b232db0874cb039f595604db1bbce99eb0df3e7), is installed. Update, rollback to the initial Phase 3 release and reinstall passed. The seven served UI files verified again, and the engine, backend, original songs and pending timing reviews matched the pre-update state.
 
-Scores are rubric judgments for the correction workflow and the sampled states. The original 62/120 baseline scored 12 dimensions. The 107/140 and 120/140 phase projections and final 140/140 target are planning figures. The predeployment result for Phase 3 was **123/140**.
+| Installed r2 check | Observed result |
+| --- | --- |
+| Desktop Edge with NVDA 2026.3.1 | The full keyboard correction and saved replay passed, with Stop focus stable through the section change. NVDA output captured the name, expanded state and the initial and next draft sections. A separate native Enter on Stop returned the engine to idle, but the verification harness timed out at its handoff and did not capture spoken Stop confirmation. |
+| Android Chrome with TalkBack | The full correction and saved replay passed in native Chrome 145 on the Android emulator with TalkBack 17 active. The native speech overlay showed the Verse transition and Saved. Screenshots captured visible TalkBack focus on the expanded row and on Stop across the playhead change. The actual expanded-state and Stop announcements were not captured. No physical handset or iOS VoiceOver was tested. |
+| Test cleanup | The silent runs created no take. Their disposable songs were removed, original songs matched their snapshots, and the physical engine returned idle. Raw local evidence is under `artifacts/xrsm-12-deploy/`. |
+
+Further accessibility testing was stopped at the owner's direction. The remaining speech coverage stays open in [XRSM-12](https://kelvinkroll.atlassian.net/browse/XRSM-12).
+
+## Scorecard for XRSM-9
+
+Scores are rubric judgments for the correction workflow and the sampled states. The original 62/120 baseline scored 12 dimensions. The 107/140 and 120/140 phase projections and final 140/140 target are planning figures. The installed score is **124/140**, up from 123/140 before deployment. The native screen-reader evidence raises Accessibility by one point; the other 13 scores stand.
 
 | Dimension | Score / 10 | Evidence and limit |
 | --- | ---: | --- |
@@ -43,5 +53,5 @@ Scores are rubric judgments for the correction workflow and the sampled states. 
 | User context and language | 9 | Play draft, Saved, specific missing fields, and estimated timing distinguish workflow states from confirmation by ear. |
 | Perceived performance | 8 | Delayed prepare shows pending feedback while library filtering works, and recovery explains uncertain results. Physical Pi latency and response-time distributions were not measured. |
 | Onboarding and learnability | 9 | The first section has a clear starting action with focus on its name. A partial result points directly to the missing inputs. No first-time user study was performed. |
-| Accessibility | 7 | Keyboard, accessible names and states, focus position, scaling, and quiet live-region behavior passed browser checks. Native desktop and mobile screen-reader announcements remain unverified. |
+| Accessibility | 8 | The browser checks passed, and native NVDA and TalkBack confirmed focus or announcements in the installed workflow. Spoken Stop confirmation and the mobile spoken disclosure state were not verified. |
 | Responsiveness and adaptation | 9 | Desktop and phone correction loops plus three scaled rehearsal viewports. Touch was emulated; physical handsets, on-screen keyboards and system font scaling were not qualified. |
