@@ -52,4 +52,8 @@ The owner tested the lyrics and fullscreen toggle on the Pi, confirmed both work
 
 The subsequent layout change shows all lyric rows for the section in their saved order. Timed and untimed rows use the same layout. A timed cue bolds its row in place and the bold clears during a gap. Text scales to fit the available space. Very long sections can scroll within the lyric area, which keeps the active row in view when following timing.
 
-The build, 30 timing tests, and Chromium checks at four viewport sizes passed. The browser checks cover all rows in both timing modes, stable row positions at and between cues, overflow, and fullscreen. The new layout is pending Pi deployment.
+The build, 30 timing tests, and Chromium checks at four viewport sizes passed. The browser checks cover all rows in both timing modes, stable row positions at and between cues, overflow, and fullscreen.
+
+On 15 November 2026 the Pi was updated to `studio-20261115-showtime-r3` from [884f637](https://github.com/krollk/XR18-RecordingStudio/commit/884f637694356571bc9bdaf05121391c3cce232b). The guarded update, rollback to `studio-20261115-showtime-r2` and reinstall passed. The served browser files matched their release hashes. The Pi finished idle with the engine online, and the backend, engine, saved songs and pending reviews matched the pre-update baseline.
+
+Installed Chromium loaded the new lyric styles and passed Showtime entry, fullscreen switching and exit. Live playback of the new layout on the Pi is pending the owner's test.
