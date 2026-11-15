@@ -1,0 +1,150 @@
+- main:
+  - heading "Touch control checks" [level=1]
+  - paragraph: Local controls only · no console connection
+  - button "Open dedicated test window"
+  - button "Run touch regressions" [active]
+  - button "Reset controls"
+  - status: touch · synthetic · Changes 0 · Commits 0 · Scroll 0px
+  - generic "12/12 passed"
+  - list:
+    - listitem: "PASS: Tap does not change or commit"
+    - listitem: "PASS: Horizontal swipe and cancellation do not change or commit"
+    - listitem: "PASS: Diagonal swipe stays scrolling"
+    - listitem: "PASS: Double tap does not reset to unity"
+    - listitem: "PASS: Vertical drag updates, commits exactly once and blur does not repeat it"
+    - listitem: "PASS: Cancelled deliberate drag saves its last audible level once"
+    - listitem: "PASS: Second finger is ignored"
+    - listitem: "PASS: Dragging into Off sets an explicit Off flag"
+    - listitem: "PASS: Dragging up from Off restores a finite level"
+    - listitem: "PASS: Disabled control ignores a touch drag"
+    - listitem: "PASS: A swipe over inline pan leaves pan unchanged and its editor closed"
+    - listitem: "PASS: A touch tap opens pan editing without changing the mix"
+  - paragraph: Swipe sideways across a fader; then drag it vertically. Tap Pan to edit on touch devices.
+  - button "Open Test 1 controls":
+    - generic: INPUT 1
+    - strong: Test 1
+  - button "Test 1 instrument picture" [disabled]:
+  - generic: Centre
+  - slider "Test 1 pan": "0"
+  - spinbutton "Test 1 level in dB": "-12"
+  - button "Lower Test 1 by 0.1 dB": −
+  - button "Raise Test 1 by 0.1 dB": +
+  - generic: "12"
+  - generic: "0"
+  - generic: "-10"
+  - generic: "-20"
+  - generic: "-30"
+  - generic: "Off"
+  - slider "Test 1 fader": "488"
+  - button "Open Test 2 controls":
+    - generic: INPUT 2
+    - strong: Test 2
+  - button "Test 2 instrument picture" [disabled]:
+  - generic: Centre
+  - slider "Test 2 pan": "0"
+  - spinbutton "Test 2 level in dB": "-18"
+  - button "Lower Test 2 by 0.1 dB": −
+  - button "Raise Test 2 by 0.1 dB": +
+  - generic: "12"
+  - generic: "0"
+  - generic: "-10"
+  - generic: "-20"
+  - generic: "-30"
+  - generic: "Off"
+  - slider "Test 2 fader": "415"
+  - button "Open Test 3 controls":
+    - generic: INPUT 3
+    - strong: Test 3
+  - button "Test 3 instrument picture" [disabled]:
+  - generic: Centre
+  - slider "Test 3 pan": "0"
+  - spinbutton "Test 3 level in dB": "-18"
+  - button "Lower Test 3 by 0.1 dB": −
+  - button "Raise Test 3 by 0.1 dB": +
+  - generic: "12"
+  - generic: "0"
+  - generic: "-10"
+  - generic: "-20"
+  - generic: "-30"
+  - generic: "Off"
+  - slider "Test 3 fader": "415"
+  - button "Open Test 4 controls":
+    - generic: INPUT 4
+    - strong: Test 4
+  - button "Test 4 instrument picture" [disabled]:
+  - generic: Centre
+  - slider "Test 4 pan": "0"
+  - spinbutton "Test 4 level in dB": "-18"
+  - button "Lower Test 4 by 0.1 dB": −
+  - button "Raise Test 4 by 0.1 dB": +
+  - generic: "12"
+  - generic: "0"
+  - generic: "-10"
+  - generic: "-20"
+  - generic: "-30"
+  - generic: "Off"
+  - slider "Test 4 fader": "415"
+  - button "Open Test 5 controls":
+    - generic: INPUT 5
+    - strong: Test 5
+  - button "Test 5 instrument picture" [disabled]:
+  - generic: Centre
+  - slider "Test 5 pan": "0"
+  - spinbutton "Test 5 level in dB": "-18"
+  - button "Lower Test 5 by 0.1 dB": −
+  - button "Raise Test 5 by 0.1 dB": +
+  - generic: "12"
+  - generic: "0"
+  - generic: "-10"
+  - generic: "-20"
+  - generic: "-30"
+  - generic: "Off"
+  - slider "Test 5 fader": "415"
+  - button "Open Test 6 controls":
+    - generic: INPUT 6
+    - strong: Test 6
+  - button "Test 6 instrument picture" [disabled]:
+  - generic: Centre
+  - slider "Test 6 pan": "0"
+  - spinbutton "Test 6 level in dB": "-18"
+  - button "Lower Test 6 by 0.1 dB": −
+  - button "Raise Test 6 by 0.1 dB": +
+  - generic: "12"
+  - generic: "0"
+  - generic: "-10"
+  - generic: "-20"
+  - generic: "-30"
+  - generic: "Off"
+  - slider "Test 6 fader": "415"
+  - button "Open Test 7 controls":
+    - generic: INPUT 7
+    - strong: Test 7
+  - button "Test 7 instrument picture" [disabled]:
+  - generic: Centre
+  - slider "Test 7 pan": "0"
+  - spinbutton "Test 7 level in dB": "-18"
+  - button "Lower Test 7 by 0.1 dB": −
+  - button "Raise Test 7 by 0.1 dB": +
+  - generic: "12"
+  - generic: "0"
+  - generic: "-10"
+  - generic: "-20"
+  - generic: "-30"
+  - generic: "Off"
+  - slider "Test 7 fader": "415"
+  - button "Open Test 8 controls":
+    - generic: INPUT 8
+    - strong: Test 8
+  - button "Test 8 instrument picture" [disabled]:
+  - generic: Centre
+  - slider "Test 8 pan": "0"
+  - spinbutton "Test 8 level in dB": "-18"
+  - button "Lower Test 8 by 0.1 dB": −
+  - button "Raise Test 8 by 0.1 dB": +
+  - generic: "12"
+  - generic: "0"
+  - generic: "-10"
+  - generic: "-20"
+  - generic: "-30"
+  - generic: "Off"
+  - slider "Test 8 fader": "415"

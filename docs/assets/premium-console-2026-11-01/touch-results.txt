@@ -1,0 +1,12 @@
+PASS: Tap does not change or commit
+PASS: Horizontal swipe and cancellation do not change or commit
+PASS: Diagonal swipe stays scrolling
+PASS: Double tap does not reset to unity
+PASS: Vertical drag updates, commits exactly once and blur does not repeat it
+PASS: Cancelled deliberate drag saves its last audible level once
+PASS: Second finger is ignored
+PASS: Dragging into Off sets an explicit Off flag
+PASS: Dragging up from Off restores a finite level
+PASS: Disabled control ignores a touch drag
+PASS: A swipe over inline pan leaves pan unchanged and its editor closed
+PASS: A touch tap opens pan editing without changing the mix

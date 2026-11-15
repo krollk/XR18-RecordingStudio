@@ -18,8 +18,9 @@ class EditConflict(StudioError):
 class Document:
     LIMIT = 50
 
-    def __init__(self, path, default, safe=lambda p: p):
+    def __init__(self, path, default, safe=lambda p: p, *, max_bytes=512*1024):
         self.path, self.default, self.safe = path, default, safe
+        self.max_bytes = max_bytes
         self.journal = path.with_name("." + path.stem + ".history.json")
 
     def state(self):
@@ -54,7 +55,7 @@ class Document:
             raise EditConflict()
         old = copy.deepcopy(state["entries"][state["cursor"]]["value"])
         if action == "save":
-            if len(json.dumps(value, ensure_ascii=False).encode()) > 512*1024:
+            if len(json.dumps(value, ensure_ascii=False).encode()) > self.max_bytes:
                 raise StudioError("This collection is too large. Shorten notes or remove unused entries", 400)
             if value == old:
                 return self.read()

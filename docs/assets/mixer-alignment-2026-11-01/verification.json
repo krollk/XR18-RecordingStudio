@@ -1,0 +1,19 @@
+{
+  "current": "studio-20261101-mixer-alignment",
+  "previous": "studio-20261101-premium-console",
+  "state": "idle",
+  "changed_level_paths": [],
+  "unchanged_levels": 126,
+  "routing_identical": true,
+  "saved_libraries_identical": true,
+  "engine_online": true,
+  "xruns": 0,
+  "loaded": null,
+  "assets": {
+    "static/ui/index.html": "9ad70a95071693c2fc6ae0703c8ebce0aaad901d98b7aad3726b690f23c215e9",
+    "static/ui/Inter-LICENSE.txt": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+    "static/ui/assets/index-BQmp6yva.js": "df17f6757a3e3784cb59b5304f5fe2d1a02782385e83a5913fb2213f92359c80",
+    "static/ui/assets/index-CMNVSZnF.css": "0d90aba360219136179a33677384956dfdf1613ffa7abc6fa61423e1b0e86b78",
+    "static/ui/assets/InterVariable-DiVDrmQJ.woff2": "693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3"
+  }
+}

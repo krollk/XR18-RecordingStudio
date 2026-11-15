@@ -1,0 +1,149 @@
+[
+  {
+    "alerts": [],
+    "documentWidth": 1425,
+    "height": 1000,
+    "screen": "scenes",
+    "visiblePanels": [
+      "Scenarios",
+      "Scenes",
+      "Scene details"
+    ],
+    "width": 1440
+  },
+  {
+    "alerts": [],
+    "documentWidth": 1009,
+    "height": 768,
+    "screen": "scenes",
+    "visiblePanels": [
+      "Scenarios",
+      "Scenes",
+      "Scene details"
+    ],
+    "width": 1024
+  },
+  {
+    "alerts": [],
+    "documentWidth": 753,
+    "height": 1024,
+    "screen": "scenes",
+    "visiblePanels": [
+      "Scenarios",
+      "Scenes",
+      "Scene details"
+    ],
+    "width": 768
+  },
+  {
+    "alerts": [],
+    "documentWidth": 375,
+    "height": 844,
+    "screen": "scenes",
+    "visiblePanels": [
+      "Scene details"
+    ],
+    "width": 390
+  },
+  {
+    "alerts": [],
+    "documentWidth": 305,
+    "height": 640,
+    "screen": "scenes",
+    "visiblePanels": [
+      "Scene details"
+    ],
+    "width": 320
+  },
+  {
+    "documentWidth": 2200,
+    "height": 1100,
+    "heights": [
+      438
+    ],
+    "meterOffsets": [
+      109
+    ],
+    "meters": 18,
+    "screen": "record",
+    "width": 2200
+  },
+  {
+    "documentWidth": 1905,
+    "height": 1080,
+    "heights": [
+      438
+    ],
+    "meterOffsets": [
+      109
+    ],
+    "meters": 18,
+    "screen": "record",
+    "width": 1920
+  },
+  {
+    "documentWidth": 1425,
+    "height": 1000,
+    "heights": [
+      438
+    ],
+    "meterOffsets": [
+      109
+    ],
+    "meters": 18,
+    "screen": "record",
+    "width": 1440
+  },
+  {
+    "documentWidth": 1009,
+    "height": 768,
+    "heights": [
+      438
+    ],
+    "meterOffsets": [
+      109
+    ],
+    "meters": 18,
+    "screen": "record",
+    "width": 1024
+  },
+  {
+    "documentWidth": 753,
+    "height": 1024,
+    "heights": [
+      438
+    ],
+    "meterOffsets": [
+      109
+    ],
+    "meters": 18,
+    "screen": "record",
+    "width": 768
+  },
+  {
+    "documentWidth": 375,
+    "height": 844,
+    "heights": [
+      122
+    ],
+    "meterOffsets": [
+      66
+    ],
+    "meters": 18,
+    "screen": "record",
+    "width": 390
+  },
+  {
+    "documentWidth": 305,
+    "height": 640,
+    "heights": [
+      122
+    ],
+    "meterOffsets": [
+      66
+    ],
+    "meters": 18,
+    "screen": "record",
+    "width": 320
+  }
+]

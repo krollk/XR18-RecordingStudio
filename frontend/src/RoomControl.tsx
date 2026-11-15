@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { NavLink } from "react-router-dom";
-import { api, enc } from "./api";
+import { api } from "./api";
 import { useApp } from "./store";
+import { groupColor } from "./InstrumentIcon";
 import { Strip, instruments, picture, dbText } from "./DeskControls";
-import { DeskTransport } from "./DeskTransport";
+import { InputHardware } from "./InputHardware";
+import { MixingDesk } from "./MixingDesk";
 import { RoomMeter } from "./RoomMeter";
+import { RoomScenes } from "./RoomScenes";
 import { MemberProfiles } from "./MemberProfiles";
+import { RoomExport } from "./RoomExport";
+import { GroupOrder } from "./GroupOrder";
 import {
   absoluteGroupGain,
   clampGroupGain,
@@ -23,12 +27,11 @@ import {
   inputGroups,
   replaceGroup,
 } from "./GroupControls";
-import type { RoomGroup, RoomPreview, RoomState, Take } from "./types";
+import type { RoomGroup, RoomPreview, RoomState } from "./types";
 
 export function RoomControl() {
   const {
     status: s,
-    prefs,
     connected,
     live,
     setError,
@@ -36,6 +39,11 @@ export function RoomControl() {
     reloadVersion,
     roomMeters,
   } = useApp();
+  const clickTrack =
+    (s?.state === "songs" ||
+      s?.state === "playing" || s?.state === "paused" ||
+      (s?.state === "recording" && !!s.active?.song_run_id)) &&
+    s.click_return_active === true;
   const [dest, setDest] = useState(() => {
       try {
         return localStorage.getItem("xr18-room-destination") || "main";
@@ -44,7 +52,6 @@ export function RoomControl() {
       }
     }),
     [room, setRoom] = useState<RoomState | null>(null),
-    [take, setTake] = useState<Take | null>(null),
     [view, setView] = useState("groups"),
     [filter, setFilter] = useState<string | null>(null),
     [editor, setEditor] = useState<RoomGroup | null | undefined>(undefined),
@@ -56,7 +63,7 @@ export function RoomControl() {
     [iconInput, setIconInput] = useState<number | null>(null),
     [baseInput, setBaseInput] = useState<number | null>(null),
     [preview, setPreview] = useState<RoomPreview | null>(null),
-    [saveName, setSaveName] = useState(""),
+    [exportOpen, setExportOpen] = useState(false),
     [busy, setBusy] = useState(false),
     [failed, setFailed] = useState(false),
     [readError, setReadError] = useState("");
@@ -140,33 +147,20 @@ export function RoomControl() {
       clearInterval(id);
     };
   }, [dest, connected, reloadVersion]);
-  const selected = s?.loaded || prefs.selection;
-  useEffect(() => {
-    let current = true;
-    if (selected?.take)
-      api<Take>(`takes/${enc(selected.session)}/${enc(selected.take)}`)
-        .then((t) => {
-          if (current) setTake(t);
-        })
-        .catch(() => {
-          if (current) setTake(null);
-        });
-    else setTake(null);
-    return () => {
-      current = false;
-    };
-  }, [selected?.session, selected?.take, reloadVersion]);
   const body = (action: Record<string, unknown>) => ({
     ...action,
     destination: dest,
     identity: ref.current?.identity,
     epoch: ref.current?.epoch,
-    revision: ref.current?.revision,
+    revision: action.revision ?? ref.current?.revision,
     owner: owner.current,
   });
   async function command<T = RoomState>(
     action: Record<string, unknown>,
   ): Promise<T | undefined> {
+    if (working.current || gesture.current) return;
+    working.current = true;
+    revision.current++;
     setBusy(true);
     try {
       const result = await api<T>("room", body(action));
@@ -177,6 +171,7 @@ export function RoomControl() {
       if ((e as { code?: string }).code === "edit_conflict")
         setConflict({ command: "room", payload: body(action) });
     } finally {
+      working.current = false;
       setBusy(false);
     }
   }
@@ -299,12 +294,26 @@ export function RoomControl() {
       disabled={frozen}
       onChange={(n) => level("master", "master", n)}
       onCommit={(n) => level("master", "master", n, true)}
-      foot={<span>Console output master</span>}
-    >
-      <span className="master-label">
-        {dest === "main" ? "MAIN LR" : "MONITOR"}
-      </span>
-    </Strip>
+      foot={<span>Output</span>}
+    />
+  );
+  const destinationControl = room && (
+    <label className="room-destination">
+      <select
+        aria-label="Room mix destination"
+        value={dest}
+        disabled={busy || gesture.current || working.current}
+        onChange={(e) => setDest(e.target.value)}
+      >
+        {["main", "1", "2", "3", "4", "5", "6"].map((d) => (
+          <option key={d} value={d}>
+            {d === "main"
+              ? "Main LR"
+              : `Aux ${d}${room?.labels?.[d] && room.labels?.[d] !== `Aux ${d}` ? ` · ${room.labels?.[d]}` : ""}`}
+          </option>
+        ))}
+      </select>
+    </label>
   );
   async function showPreview(action: string, id?: string) {
     const p = await command<RoomPreview>({ action, id });
@@ -333,7 +342,7 @@ export function RoomControl() {
       />
     );
   return (
-    <>
+    <div className="room-screen">
       <div className="page-title">
         <div>
           <span className="eyebrow">LIVE CONSOLE MIXING</span>
@@ -342,40 +351,12 @@ export function RoomControl() {
         <div className="actions">
           <button
             disabled={busy || gesture.current || working.current}
-            onClick={() => setView("member profiles")}
+            onClick={() => setExportOpen(true)}
           >
-            Member profiles
-          </button>
-          <label className="destination-label">
-            Mix destination
-            <select
-              aria-label="Room mix destination"
-              value={dest}
-              disabled={busy || gesture.current || working.current}
-              onChange={(e) => setDest(e.target.value)}
-            >
-              {["main", "1", "2", "3", "4", "5", "6"].map((d) => (
-                <option key={d} value={d}>
-                  {d === "main"
-                    ? "Main LR"
-                    : `Aux ${d}${room?.labels?.[d] && room.labels?.[d] !== `Aux ${d}` ? ` · ${room.labels?.[d]}` : ""}`}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            disabled={!connected || busy || gesture.current || working.current}
-            onClick={reload}
-          >
-            Read console
+            {s?.state === "exporting" ? "Export progress…" : "Export Main LR…"}
           </button>
         </div>
       </div>
-      <p className="desk-context">
-        Live console levels · Changes remain when you Return Live · Exports keep
-        their own mix.
-      </p>
-      <DeskTransport take={take} />
       {(!room?.ready || failed || readError) && (
         <div className="notice actions" role="status" aria-live="polite">
           <div>
@@ -413,113 +394,121 @@ export function RoomControl() {
                 </button>
               ))}
             </div>
-            <div className="actions">
-              <button disabled={metadataFrozen} onClick={() => setEditor(null)}>
-                ＋ Create group
-              </button>
-              <button
-                disabled={metadataFrozen || !room.can_undo}
-                onClick={() => showPreview("preview-undo")}
-              >
-                Undo…
-              </button>
-              <button
-                disabled={metadataFrozen || !room.can_redo}
-                onClick={() => showPreview("preview-redo")}
-              >
-                Redo…
-              </button>
-              {dest !== "main" && (
+            {filter && (
+              <div className="room-filter actions">
+                <strong>{groups.find((g) => g.id === filter)?.name}</strong>
+                <button onClick={() => setFilter(null)}>All inputs</button>
+                {filter !== "ungrouped" && (
+                  <button
+                    disabled={metadataFrozen}
+                    onClick={() =>
+                      setEditor(groups.find((g) => g.id === filter)!)
+                    }
+                  >
+                    Edit group
+                  </button>
+                )}
+              </div>
+            )}
+            {destinationControl}
+            <details className="editing-tools">
+              <summary>Room tools</summary>
+              <div className="actions">
+                <button
+                  disabled={busy || gesture.current || working.current}
+                  onClick={() => setView("member profiles")}
+                >
+                  Member profiles
+                </button>
+                <button
+                  disabled={
+                    !connected || busy || gesture.current || working.current
+                  }
+                  onClick={reload}
+                >
+                  Read console
+                </button>
                 <button
                   disabled={metadataFrozen}
-                  onClick={() => showPreview("preview-main")}
+                  onClick={() => setEditor(null)}
                 >
-                  Copy Main levels…
+                  ＋ Create group
                 </button>
-              )}
-            </div>
+                <button
+                  disabled={metadataFrozen || !room.can_undo}
+                  onClick={() => showPreview("preview-undo")}
+                >
+                  Undo…
+                </button>
+                <button
+                  disabled={metadataFrozen || !room.can_redo}
+                  onClick={() => showPreview("preview-redo")}
+                >
+                  Redo…
+                </button>
+                {dest !== "main" && (
+                  <button
+                    disabled={metadataFrozen}
+                    onClick={() => showPreview("preview-main")}
+                  >
+                    Copy Main levels…
+                  </button>
+                )}
+              </div>
+              <p className="hint">
+                Room faders change the live console. Base is the retained input
+                level; group adjustments keep the balance between inputs.
+              </p>
+            </details>
           </div>
           {view === "saved mixes" ? (
             <div className="mixing-desk">
-              <section className="panel saved-mixes-panel">
-                <h2>Saved mixes · {room.labels[dest]}</h2>
-                <p>
-                  Preview recalls before applying them. The output master stays
-                  at its current level.
-                </p>
-                <form
-                  className="actions"
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (
-                      await command({ action: "save-preset", name: saveName })
-                    )
-                      setSaveName("");
-                  }}
-                >
-                  <input
-                    aria-label="Saved mix name"
-                    placeholder="Name this mix"
-                    value={saveName}
-                    maxLength={80}
-                    onChange={(e) => setSaveName(e.target.value)}
-                  />
-                  <button disabled={metadataFrozen || !saveName.trim()}>
-                    Save current mix
-                  </button>
-                </form>
-                {room.value.presets.length === 0 && <p>No saved mixes yet.</p>}
-                {room.value.presets.map((p) => (
-                  <div className="saved-room" key={p.id}>
-                    <strong>{p.name}</strong>
-                    <div className="actions">
-                      <button
-                        disabled={metadataFrozen}
-                        onClick={() => showPreview("preview", p.id)}
-                      >
-                        Preview
-                      </button>
-                      <button
-                        disabled={metadataFrozen}
-                        onClick={() =>
-                          setRemove({ kind: "preset", id: p.id, name: p.name })
-                        }
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </section>
+              <RoomScenes
+                key={dest}
+                room={room}
+                disabled={metadataFrozen}
+                command={command}
+                preview={(id) => showPreview("preview", id)}
+              />
               {outputMaster}
             </div>
           ) : (
             <>
-              {filter && (
-                <div className="actions">
-                  <strong>{groups.find((g) => g.id === filter)?.name}</strong>
-                  <button onClick={() => setFilter(null)}>All inputs</button>
-                  {filter !== "ungrouped" && (
-                    <button
-                      disabled={metadataFrozen}
-                      onClick={() =>
-                        setEditor(groups.find((g) => g.id === filter)!)
-                      }
-                    >
-                      Edit group
-                    </button>
-                  )}
-                </div>
-              )}
-              <div className="mixing-desk">
+              <MixingDesk className={`room-desk room-${view}`}>
                 <div
                   className="desk-bank"
                   tabIndex={0}
                   role="region"
                   aria-label="Room channel strips, scroll horizontally for more"
                 >
-                  {view === "groups"
-                    ? groups.map((g, i) => {
+                  {view === "groups" ? (
+                    <GroupOrder
+                      groups={groups}
+                      disabled={metadataFrozen}
+                      context={`${room.identity}:${room.epoch}:${dest}:${room.revision}`}
+                      onReorder={async (ordered) => {
+                        if (
+                          working.current ||
+                          gesture.current ||
+                          metadataFrozen
+                        )
+                          return false;
+                        const next = ordered.filter(
+                          (g) => g.id !== "ungrouped",
+                        );
+                        setRoom({
+                          ...room,
+                          value: { ...room.value, groups: next },
+                        });
+                        const saved = await command({
+                          action: "groups",
+                          groups: next,
+                        });
+                        if (!saved && ref.current) setRoom(ref.current);
+                        return !!saved;
+                      }}
+                    >
+                      {(g, orderHandle) => {
                         const summary = groupSummary(
                           members(room, g.id),
                           room.value.gains[g.id] ?? 0,
@@ -531,7 +520,8 @@ export function RoomControl() {
                           <GroupStrip
                             key={g.id}
                             group={g}
-                            color={i + 1}
+                            orderHandle={orderHandle}
+                            color={groupColor(g.name)}
                             room
                             displayLevel={summary.level}
                             highestName={
@@ -544,7 +534,11 @@ export function RoomControl() {
                             disabled={frozen}
                             editingDisabled={metadataFrozen}
                             memberLabel={(n) =>
-                              n === 17 ? "17/18" : String(n)
+                              n === 17
+                                ? clickTrack
+                                  ? "17/18 · Click track"
+                                  : "17/18"
+                                : String(n)
                             }
                             meter={
                               <RoomMeter
@@ -576,80 +570,131 @@ export function RoomControl() {
                             onEdit={() => setEditor(g)}
                           />
                         );
-                      })
-                    : room.names.map((name, i) => {
-                        const input = i + 1,
-                          pair = room.pairs.find((p) => p.includes(input));
-                        if (pair && pair[1] === input) return null;
-                        if (
-                          filter &&
-                          !groups
-                            .find((g) => g.id === filter)
-                            ?.members.includes(input)
-                        )
-                          return null;
-                        const g = groups.find((g) => g.members.includes(input));
-                        const shown = inputLevel(
-                          room.value.bases[i],
-                          room.value.gains[g?.id || "ungrouped"] ?? 0,
-                          room.value.bases[i] <= -90,
-                          gesture.current || working.current
-                            ? undefined
-                            : room.actual_db[i],
-                        );
-                        return (
-                          <Strip
-                            key={input}
-                            name={name}
-                            number={
-                              pair
-                                ? `INPUTS ${pair.join("/")}`
-                                : input === 17
-                                  ? "INPUTS 17/18"
-                                  : `INPUT ${input}`
-                            }
-                            icon={room.value.icons[String(input)] || "auto"}
-                            color={room.colors[i]}
-                            value={shown.off ? -90 : shown.level}
-                            meter={
-                              <RoomMeter
-                                feed={roomMeters}
-                                inputs={pair || [input]}
-                                identity={room.identity}
-                                epoch={room.epoch}
-                                name={name}
-                              />
-                            }
-                            disabled={frozen || shown.groupOff}
-                            onChange={(n) => inputTarget(input, n)}
-                            onCommit={(n) => inputTarget(input, n, true)}
-                            onPicture={() => setIconInput(input)}
-                            foot={
-                              <div>
-                                <span>
-                                  Base {dbText(room.value.bases[i])} dB
-                                </span>
-                                {shown.groupOff && (
-                                  <button
-                                    disabled={frozen}
-                                    onClick={() => setBaseInput(input)}
-                                  >
-                                    Edit base
-                                  </button>
-                                )}
+                      }}
+                    </GroupOrder>
+                  ) : (
+                    room.names.map((name, i) => {
+                      const input = i + 1,
+                        pair = room.pairs.find((p) => p.includes(input));
+                      if (pair && pair[1] === input) return null;
+                      if (
+                        filter &&
+                        !groups
+                          .find((g) => g.id === filter)
+                          ?.members.includes(input)
+                      )
+                        return null;
+                      const g = groups.find((g) => g.members.includes(input));
+                      const shown = inputLevel(
+                        room.value.bases[i],
+                        room.value.gains[g?.id || "ungrouped"] ?? 0,
+                        room.value.bases[i] <= -90,
+                        gesture.current || working.current
+                          ? undefined
+                          : room.actual_db[i],
+                      );
+                      return (
+                        <Strip
+                          key={input}
+                          name={
+                            input === 17 && clickTrack ? "Click track" : name
+                          }
+                          number={
+                            pair
+                              ? pair.join("/")
+                              : input === 17
+                                ? "Aux 17/18"
+                                : String(input)
+                          }
+                          icon={room.value.icons[String(input)] || "auto"}
+                          color={groupColor(g?.name || "Ungrouped")}
+                          value={shown.off ? -90 : shown.level}
+                          meter={
+                            <RoomMeter
+                              feed={roomMeters}
+                              inputs={pair || [input]}
+                              identity={room.identity}
+                              epoch={room.epoch}
+                              name={name}
+                            />
+                          }
+                          disabled={frozen || shown.groupOff}
+                          onChange={(n) => inputTarget(input, n)}
+                          onCommit={(n) => inputTarget(input, n, true)}
+                          onPicture={() => setIconInput(input)}
+                          inlineTools={
+                            input <= 16 ? (
+                              <div
+                                className={
+                                  pair ? "input-pair-tools" : undefined
+                                }
+                              >
+                                {(pair || [input]).map((channel) => (
+                                  <InputHardware
+                                    key={channel}
+                                    channel={channel}
+                                    identity={room.identity}
+                                    epoch={room.epoch}
+                                    compact
+                                    desk
+                                    showChannel={!!pair}
+                                  />
+                                ))}
                               </div>
-                            }
-                          >
-                            <span className="group-members">
-                              {g?.name || "Ungrouped"}
-                              {pair ? " · linked" : ""}
-                            </span>
-                          </Strip>
-                        );
-                      })}
+                            ) : clickTrack ? (
+                              <span className="click-track-mode" role="status">
+                                {s?.active?.song_run_id
+                                  ? `Recording 17/18 · ${dest === "main" ? "Main LR" : `Aux ${dest}`}`
+                                  : `USB → ${dest === "main" ? "Main LR" : `Aux ${dest}`}`}
+                              </span>
+                            ) : undefined
+                          }
+                          focusTools={
+                            input <= 16 ? (
+                              (pair || [input]).map((channel) => (
+                                <InputHardware
+                                  key={channel}
+                                  channel={channel}
+                                  identity={room.identity}
+                                  epoch={room.epoch}
+                                />
+                              ))
+                            ) : (
+                              <p className="hint">
+                                {clickTrack
+                                  ? `USB 17/18 carries click and spoken cues. This slider controls ${dest === "main" ? "the speaker mix" : `your Aux ${dest} mix`} only. Each member can choose their own Aux and level. Levels are kept across Stop and Play.`
+                                  : "Line inputs 17/18 have no mic preamp or phantom power."}
+                              </p>
+                            )
+                          }
+                          foot={
+                            <>
+                              <span className="strip-base">
+                                Base {dbText(room.value.bases[i])} dB
+                              </span>
+                              {shown.groupOff && (
+                                <button
+                                  className="edit-retained-base"
+                                  disabled={frozen}
+                                  onClick={() => setBaseInput(input)}
+                                >
+                                  Edit base
+                                </button>
+                              )}
+                            </>
+                          }
+                        >
+                          <span className="group-members">
+                            {g?.name || "Ungrouped"}
+                            {pair ? " · linked" : ""}
+                          </span>
+                        </Strip>
+                      );
+                    })
+                  )}
                 </div>
                 {outputMaster}
-              </div>
+              </MixingDesk>
             </>
           )}
           {baseInput !== null && (
@@ -752,8 +797,14 @@ export function RoomControl() {
               onClose={() => setPreview(null)}
             >
               <p>
-                Review the input levels for {room.labels[dest]}. The output
-                master is preserved.
+                Destination:{" "}
+                <strong>
+                  {dest === "main"
+                    ? "Main LR"
+                    : `Aux ${dest} · ${room.labels[dest]}`}
+                </strong>
+                . Review the input and group levels below. The output master
+                stays at {dbText(room.master_db)} dB.
               </p>
               <div className="room-preview">
                 <table>
@@ -799,11 +850,9 @@ export function RoomControl() {
           )}
         </>
       )}
-      <p className="desk-context">
-        <NavLink to="/soundcheck">Open full Soundcheck timeline</NavLink> ·
-        Input faders show effective console levels. Base shows the retained
-        input level; group adjustments keep the balance between inputs.
-      </p>
-    </>
+      {exportOpen && (
+        <RoomExport room={room} onClose={() => setExportOpen(false)} />
+      )}
+    </div>
   );
 }

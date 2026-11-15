@@ -1,0 +1,55 @@
+"""Reconcile cloud segments with the application's section and pickup rules."""
+import copy,math
+from bisect import bisect_right
+from studio.song_playability import form_from_cloud,grid_from
+
+def form(song,structure,lyrics,manifest):
+    clean=copy.deepcopy(structure);segments=[]
+    for segment in clean['segments']:
+        label=str(segment.get('label','section')).lower()
+        # The detector's terminal marker is an instant, not a one-bar section.
+        if label in ('end','silence'):continue
+        if label=='start':label='intro'
+        if label=='inst':label='instrumental'
+        current={**segment,'label':label}
+        if segments and segments[-1]['label']==label:
+            segments[-1]['end']=current.get('end')
+        else:segments.append(current)
+    clean['segments']=segments
+    plan=form_from_cloud(song,clean,lyrics,manifest)
+    sections=song['arrangement']['sections'];grid,_=grid_from(structure,manifest['decoded_duration_seconds'],song['meter'])
+    starts=[e['start_index'] for e in plan['sections']]
+    seconds=[grid[i] for i in starts]
+    rows=[r for s in sections for r in s['lyrics']]
+    for s in sections:s['lyrics']=[]
+    for row in rows:
+        t=row['start_seconds'];index=max(0,bisect_right(seconds,t)-1)
+        if index+1<len(sections):
+            following=index+1;bar=starts[following]
+            tolerance=min(1,(grid[bar+1]-grid[bar])/2)
+            if 0<seconds[following]-t<=tolerance and sections[following]['name'].lower().split()[0] not in ('intro','instrumental','solo'):
+                index=following;row['pickup_seconds']=round(seconds[index]-t,4)
+        sections[index]['lyrics'].append(row)
+    plan['limitations'].append('Vocal pickups within half a bar (maximum one second) belong to the following vocal section. A sustained ending may continue across an instrumental boundary; the lyric clock supports this.')
+    return plan
+
+def clock_coordinates(song):
+    """Map audio seconds to the clock actually used in playback, not a different grid."""
+    sections=song['arrangement']['sections']
+    def position(t):
+        for s in sections:
+            if s['start_seconds']<=t<=s['end_seconds']:
+                return s['start_bar']-1+(t-s['start_seconds'])*s['bars']/(s['end_seconds']-s['start_seconds'])
+        return None
+    for s in sections:
+        for row in s['lyrics']:
+            p=position(row.get('start_seconds',-1))
+            if p is not None:row.update(start_bar=math.floor(p)+1,start_beat=1+4*(p%1))
+        for i,event in enumerate(s['chords']):
+            p=position(event['start_seconds'])
+            if p is not None:
+                local=p-(s['start_bar']-1)
+                event.update(bar=math.floor(local)+1,beat=1+4*(local%1))
+                end=s['chords'][i+1]['start_seconds'] if i+1<len(s['chords']) else s['end_seconds']
+                event['duration_beats']=max(0,(end-event['start_seconds'])*s['bars']*4/(s['end_seconds']-s['start_seconds']))
+    return song

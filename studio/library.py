@@ -1,4 +1,4 @@
-"""Recoverable library operations. Original audio is never edited during recovery."""
+"""Recoverable library operations and copies of recorded audio."""
 import hashlib
 import json
 import os
@@ -199,33 +199,97 @@ class Library:
         source = self.storage.safe(self.storage.take_path(session, take) / generation_name(generation))
         attempt = self.storage.begin({"mode": "new", "session": session, "sample_rate": info["sample_rate"],
                                       "channels": [{"input": c["input"], "name": c["name"]} for c in info["channels"]]})
-        dest = self.storage.generation(session, attempt["take"], attempt)
         try:
-            for channel, output in zip(info["channels"], attempt["channels"]):
-                with self.storage.safe(source / track_filename(channel)).open("rb") as src:
-                    with self.storage.safe(dest / track_filename(output)).open("xb") as out:
-                        size = info["frames"] * 3
-                        out.write(rf64_header(size, info["sample_rate"]))
-                        src.seek(channel["offset"])
-                        left = size
-                        while left:
-                            data = src.read(min(left, 1048576))
-                            if not data:
-                                raise StudioError("Source audio changed during recovery")
-                            out.write(data)
-                            left -= len(data)
-                        if size % 2:
-                            out.write(b"\0")
-                        out.flush()
-                        os.fsync(out.fileno())
+            self._copy_audio_ranges(source, attempt, info["channels"], [(0, info["frames"])])
             attempt["recovered_from"] = {"take": take, "generation": generation}
             return self.storage.commit(attempt, info["frames"])
         except Exception as error:
             self.storage.fail(attempt, error)
             raise
 
+    def edit_copy(self, session, take, generation, operation, start, end):
+        """Publish the same audio edit on all tracks as a new numbered take."""
+        manifest = self.storage.manifest(session, take)
+        if generation != manifest["generation"]:
+            raise StudioError("This take was replaced. Reopen it before editing audio", 409)
+        total, rate = manifest["frames"], manifest["sample_rate"]
+        if operation not in ("trim", "cut") or type(start) is not int or type(end) is not int or not 0 <= start < end <= total:
+            raise StudioError("Choose a start and end within the take", 400)
+        if start == 0 and end == total:
+            raise StudioError("Choose a range that removes some audio and keeps some audio", 400)
+        spans = [(start, end)] if operation == "trim" else [(0, start), (end, total)]
+        spans = [(a, b) for a, b in spans if a < b]
+        frames = sum(b - a for a, b in spans)
 
-def pcm_layout(path):
+        source = self.storage.generation(session, take, manifest)
+        tracks = []
+        for channel in manifest["channels"]:
+            layout = pcm_layout(self.storage.safe(source / track_filename(channel)), complete=True)
+            if layout["frames"] != total or layout["rate"] != rate:
+                raise StudioError("The original tracks do not have matching lengths and sample rates")
+            tracks.append({**channel, **layout})
+        self.storage.check(frames * 3 * len(tracks) + self.storage.config.reserve_bytes + 1048576)
+        annotations = annotations_document(self.storage, source).read()["value"]
+        annotations["markers"] = remap_markers(annotations.get("markers", []), spans, total, rate)
+        mix = Document(source / "mix.json", None, self.storage.safe).read()["value"]
+        attempt = self.storage.begin({"mode": "new", "session": session, "sample_rate": rate,
+                                      "channels": manifest["channels"]})
+        attempt["edited_from"] = {"take": take, "generation": generation, "operation": operation,
+                                  "start_frame": start, "end_frame": end}
+        dest = self.storage.generation(session, attempt["take"], attempt)
+        try:
+            self._copy_audio_ranges(source, attempt, tracks, spans)
+            atomic_json(self.storage.safe(dest / "annotations.json"), annotations)
+            if mix is not None:
+                atomic_json(self.storage.safe(dest / "mix.json"), mix)
+            return self.storage.commit(attempt, frames)
+        except Exception as error:
+            self.storage.fail(attempt, error)
+            raise
+
+    def _copy_audio_ranges(self, source, attempt, tracks, spans):
+        dest = self.storage.generation(attempt["session"], attempt["take"], attempt)
+        size = sum(end - start for start, end in spans) * 3
+        for channel, output in zip(tracks, attempt["channels"]):
+            with (self.storage.safe(source / track_filename(channel)).open("rb") as src,
+                  self.storage.safe(dest / track_filename(output)).open("xb") as out):
+                out.write(rf64_header(size, attempt["sample_rate"]))
+                for start, end in spans:
+                    src.seek(channel["offset"] + start * 3)
+                    remaining = (end - start) * 3
+                    while remaining:
+                        data = src.read(min(remaining, 1048576))
+                        if not data:
+                            raise StudioError("Source audio ended before all samples could be copied")
+                        out.write(data)
+                        remaining -= len(data)
+                if size % 2:
+                    out.write(b"\0")
+                out.flush()
+                os.fsync(out.fileno())
+
+
+def remap_markers(markers, spans, total, rate):
+    """Intersect ranges with kept samples and move them onto the new timeline."""
+    result = []
+    for marker in markers:
+        start = round(marker["seconds"] * rate)
+        end = round(marker["end_seconds"] * rate) if "end_seconds" in marker else None
+        offset, kept = 0, []
+        for a, b in spans:
+            if end is None:
+                if a <= start < b or start == b == total:
+                    result.append({**marker, "seconds": (offset + start - a) / rate})
+                    break
+            elif max(a, start) < min(b, end):
+                kept.append((offset + max(a, start) - a, offset + min(b, end) - a))
+            offset += b - a
+        if kept:
+            result.append({**marker, "seconds": kept[0][0] / rate, "end_seconds": kept[-1][1] / rate})
+    return sorted(result, key=lambda marker: marker["seconds"])
+
+
+def pcm_layout(path, *, complete=False):
     """Accept a conservative checkpointed prefix; never guess damaged sample formats."""
     with path.open("rb") as f:
         head = f.read(12)
@@ -254,6 +318,8 @@ def pcm_layout(path):
                 declared = size64 if size == 0xffffffff else size
                 if declared is None or declared <= 0:
                     raise StudioError("No reliable audio checkpoint found; keep this attempt for manual recovery")
+                if complete and (declared % 3 or declared > length - start):
+                    raise StudioError("An original track has incomplete sample data")
                 return {"offset": start, "frames": min(declared, length - start) // 3, "rate": fmt[2]}
             if size > length - start:
                 break

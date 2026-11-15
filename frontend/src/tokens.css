@@ -1,0 +1,61 @@
+/* XR18 Studio — shared, offline studio-console design system. */
+@font-face {
+  font-family: "Inter";
+  src: url("./assets/InterVariable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --canvas: #0e1116;
+  --panel: #171d25;
+  --raised: #202936;
+  --inset: #0b1016;
+  --chrome: #12171e;
+  --hover: #2a3645;
+  --line: #303a47;
+  --control-line: #637386;
+  --text: #e8edf3;
+  --muted: #a9b6c6;
+  --accent: #66d9c3;
+  --accent-hover: #91e7d7;
+  --accent-ink: #0c2923;
+  --accent-surface: #1b3432;
+  --amber: #efbd65;
+  --warning-surface: #30271b;
+  --warning-line: #9b7840;
+  --danger: #ff9ba5;
+  --danger-surface: #512831;
+  --danger-solid: #a23546;
+  --signal-good: #70d0b2;
+  --signal-warm: #e5c86e;
+  --signal-hot: #f28b80;
+  --channel-neutral: #9caec4;
+  --channel-vocals: #ec8590;
+  --channel-guitars: #9dcea1;
+  --channel-bass: #e2c979;
+  --channel-drums: #8cb8ee;
+  --channel-effects: #c6a0df;
+  --channel-other: #7acacb;
+  --channel-master: #dce5ef;
+  --wave: #8cb8ee;
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --shadow-overlay: 0 24px 80px #0008, 0 0 0 1px #ffffff05;
+  --motion-fast: 120ms;
+  --font-ui: "Inter", "Segoe UI", Arial, sans-serif;
+  --font-numeric: "Inter", "Segoe UI", Arial, sans-serif;
+  --border: var(--line);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+  }
+}

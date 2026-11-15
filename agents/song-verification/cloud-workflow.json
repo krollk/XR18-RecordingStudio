@@ -1,0 +1,11 @@
+{
+  "id": "native-openai-song-research-v1",
+  "execution": "native_openai_apis",
+  "local_models": false,
+  "model_weight_uploads": false,
+  "containers": false,
+  "stages": ["discover_song", "retrieve_album_audio", "short_audio_check", "full_audio_check_if_passed", "validate_draft"],
+  "default_recording": "original_album",
+  "max_cost_usd": 5,
+  "short_test_required": true
+}

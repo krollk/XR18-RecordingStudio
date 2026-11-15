@@ -1,0 +1,22 @@
+{
+  "current": "studio-20261102-main-lr-export",
+  "previous": "studio-20261102-rehearsal-controls",
+  "state": "idle",
+  "changed_level_paths": [],
+  "unchanged_levels": 158,
+  "routing_identical": true,
+  "saved_libraries_identical": true,
+  "engine_online": true,
+  "xruns": 0,
+  "loaded": {
+    "session": "The hub",
+    "take": "take-0001"
+  },
+  "assets": {
+    "static/ui/index.html": "bc17acb93a0a4bbb445982eeccfe189408b433dfacbed9fe092b19cd55cee6c7",
+    "static/ui/Inter-LICENSE.txt": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+    "static/ui/assets/index-BtRrPR78.css": "833601d3c65abe6b825464580f10290ca3e0a9b974592c74a115450460927f7b",
+    "static/ui/assets/index-DQKDpfTL.js": "65acb08ab13735b5237e0a7a02757117c6e652e3a355491a43717d82bb248789",
+    "static/ui/assets/InterVariable-DiVDrmQJ.woff2": "693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3"
+  }
+}

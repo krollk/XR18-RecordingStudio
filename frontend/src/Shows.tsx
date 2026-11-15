@@ -31,6 +31,7 @@ export function Shows() {
     navigate = useNavigate();
   const [data, setData] = useState<ShowDocument | null>(null),
     [version, setVersion] = useState(0);
+  const [organizing, setOrganizing] = useState(false);
   const [hideChecked, setHideChecked] = useState(false);
   const [selected, setSelected] = useState(() => {
     try {
@@ -128,7 +129,7 @@ export function Shows() {
           New show
         </button>
       </div>
-      {data && (
+      {data && organizing && (
         <EditHistory
           value={data}
           disabled={disabled}
@@ -142,8 +143,32 @@ export function Shows() {
           }}
         />
       )}
-      <div className="shows-layout">
-        <section className="show-list">
+      <div className="show-selector">
+        <label>
+          Current show
+          <select
+            value={selected}
+            onChange={(e) => setSelected(e.target.value)}
+          >
+            <option value="">Choose a show</option>
+            {data?.shows.map((x) => (
+              <option value={x.id} key={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          aria-pressed={organizing}
+          onClick={() => setOrganizing((v) => !v)}
+        >
+          {organizing ? "Done organizing" : "Organize"}
+        </button>
+      </div>
+      <div
+        className={`shows-layout ${organizing ? "organizing" : "operating"}`}
+      >
+        <section className="show-list" hidden={!organizing}>
           <h2>Shows</h2>
           {data?.shows.map((x) => (
             <button
@@ -177,7 +202,7 @@ export function Shows() {
                   </span>
                   <h2>{show.name}</h2>
                 </div>
-                <div className="actions">
+                <div className="actions" hidden={!organizing}>
                   <button disabled={disabled} onClick={() => edit(show)}>
                     Edit show
                   </button>
@@ -230,7 +255,10 @@ export function Shows() {
                   Hide checked items
                 </label>
               </div>
-              <div className="actions">
+              <div
+                className="actions"
+                hidden={!organizing && !!show.items.length}
+              >
                 <button
                   className="primary"
                   disabled={disabled}
@@ -355,6 +383,7 @@ export function Shows() {
                           </button>
                         )}
                         <button
+                          hidden={!organizing}
                           disabled={disabled}
                           onClick={() => edit(show, item)}
                         >
@@ -363,6 +392,7 @@ export function Shows() {
                         {[-1, 1].map((n) => (
                           <button
                             key={n}
+                            hidden={!organizing}
                             aria-label={`${n < 0 ? "Move up" : "Move down"} ${item.name}`}
                             disabled={
                               disabled ||

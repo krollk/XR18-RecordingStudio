@@ -1,0 +1,19 @@
+{
+  "current": "studio-20261103-slider-alignment",
+  "previous": "studio-20261103-input-gain",
+  "state": "idle",
+  "changed_control_paths": [],
+  "unchanged_control_scalars": 261,
+  "routing_identical": true,
+  "saved_libraries_identical": true,
+  "engine_online": true,
+  "xruns": 0,
+  "loaded": null,
+  "assets": {
+    "static/ui/index.html": "0861e19a388ff5ff4fa1393c9df7f60906c7835ba52d4a51b3ad43abc1f2abca",
+    "static/ui/Inter-LICENSE.txt": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+    "static/ui/assets/index-C3kLY2Ip.js": "15c7c0881a1307d03d622d563410135cb20b6840f31720d9b937fae3d0a938fd",
+    "static/ui/assets/index-CsVyVD1s.css": "63fd772c7c41cfd940c126fd05d684ddc1bde0f7f104d54728a998271d51a620",
+    "static/ui/assets/InterVariable-DiVDrmQJ.woff2": "693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3"
+  }
+}

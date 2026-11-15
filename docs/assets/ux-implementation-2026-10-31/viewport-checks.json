@@ -1,0 +1,1550 @@
+[
+  {
+    "name": "desktop-record",
+    "controls": [
+      {
+        "class": "channel-strip selected",
+        "height": 325.78125,
+        "top": 480.140625
+      }
+    ],
+    "document": {
+      "height": 1267,
+      "scrollWidth": 1425,
+      "width": 1425
+    },
+    "headings": [
+      "Recording",
+      "Desk demo",
+      "Inputs 01—18"
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 921.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/record",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 1000,
+      "scrollWidth": 1440,
+      "width": 1440
+    },
+    "headings": [
+      "Soundcheck",
+      "Whole take"
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 921.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/soundcheck",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 250,
+        "top": 576.390625
+      }
+    ],
+    "document": {
+      "height": 1107,
+      "scrollWidth": 1425,
+      "width": 1425
+    },
+    "headings": [
+      "Room Control"
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 921.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/room",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-library",
+    "controls": [],
+    "document": {
+      "height": 1030,
+      "scrollWidth": 1425,
+      "width": 1425
+    },
+    "headings": [
+      "Library",
+      "Sessions",
+      "Desk demo",
+      "take-0001"
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 921.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/library",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-shows",
+    "controls": [],
+    "document": {
+      "height": 1000,
+      "scrollWidth": 1440,
+      "width": 1440
+    },
+    "headings": [
+      "Shows",
+      "UX acceptance"
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 921.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/shows",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 250,
+        "top": 675.28125
+      }
+    ],
+    "document": {
+      "height": 1172,
+      "scrollWidth": 1425,
+      "width": 1425
+    },
+    "headings": [
+      "Mix & Export"
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 921.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/mix",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-setup",
+    "controls": [],
+    "document": {
+      "height": 1090,
+      "scrollWidth": 1425,
+      "width": 1425
+    },
+    "headings": [
+      "Setup",
+      "Behringer XR18",
+      "Session diagnostics",
+      "USB audio check"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 921.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/setup",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-setup-system",
+    "controls": [],
+    "document": {
+      "height": 1294,
+      "scrollWidth": 1425,
+      "width": 1425
+    },
+    "headings": [
+      "Setup",
+      "Appliance & diagnostics",
+      "Editing recovery"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 921.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/setup?section=system",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "tablet-portrait-record",
+    "controls": [
+      {
+        "class": "channel-strip selected",
+        "height": 325.78125,
+        "top": 494.53125
+      }
+    ],
+    "document": {
+      "height": 1603,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "headings": [
+      "Recording",
+      "Desk demo",
+      "Inputs 01—18"
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 945.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/record",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 1024,
+      "scrollWidth": 768,
+      "width": 768
+    },
+    "headings": [
+      "Soundcheck",
+      "Whole take"
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 945.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/soundcheck",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 250,
+        "top": 554.6875
+      }
+    ],
+    "document": {
+      "height": 1125,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "headings": [
+      "Room Control"
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 945.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/room",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-library",
+    "controls": [],
+    "document": {
+      "height": 1346,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "headings": [
+      "Library",
+      "Sessions",
+      "Desk demo",
+      "take-0001"
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 945.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/library",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-shows",
+    "controls": [],
+    "document": {
+      "height": 1024,
+      "scrollWidth": 768,
+      "width": 768
+    },
+    "headings": [
+      "Shows",
+      "UX acceptance"
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 945.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/shows",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 250,
+        "top": 625.890625
+      }
+    ],
+    "document": {
+      "height": 1121,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "headings": [
+      "Mix & Export"
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 945.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/mix",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-setup",
+    "controls": [],
+    "document": {
+      "height": 1408,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "headings": [
+      "Setup",
+      "Behringer XR18",
+      "Session diagnostics",
+      "USB audio check"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 945.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/setup",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-setup-system",
+    "controls": [],
+    "document": {
+      "height": 1673,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "headings": [
+      "Setup",
+      "Appliance & diagnostics",
+      "Editing recovery"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 945.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/setup?section=system",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-landscape-record",
+    "controls": [
+      {
+        "class": "channel-strip selected",
+        "height": 308.390625,
+        "top": 536.140625
+      }
+    ],
+    "document": {
+      "height": 1604,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "headings": [
+      "Recording",
+      "Desk demo",
+      "Inputs 01—18"
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 689.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/record",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 798,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "headings": [
+      "Soundcheck",
+      "Whole take"
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 689.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/soundcheck",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 199.671875,
+        "top": 576.390625
+      }
+    ],
+    "document": {
+      "height": 1056,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "headings": [
+      "Room Control"
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 689.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/room",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-library",
+    "controls": [],
+    "document": {
+      "height": 1574,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "headings": [
+      "Library",
+      "Sessions",
+      "Desk demo",
+      "take-0001"
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 689.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/library",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-shows",
+    "controls": [],
+    "document": {
+      "height": 884,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "headings": [
+      "Shows",
+      "UX acceptance"
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 689.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/shows",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 199.671875,
+        "top": 675.28125
+      }
+    ],
+    "document": {
+      "height": 1122,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "headings": [
+      "Mix & Export"
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 689.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/mix",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-setup",
+    "controls": [],
+    "document": {
+      "height": 1186,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "headings": [
+      "Setup",
+      "Behringer XR18",
+      "Session diagnostics",
+      "USB audio check"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 689.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/setup",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-setup-system",
+    "controls": [],
+    "document": {
+      "height": 1655,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "headings": [
+      "Setup",
+      "Appliance & diagnostics",
+      "Editing recovery"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 689.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/setup?section=system",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "phone-record",
+    "controls": [
+      {
+        "class": "channel-strip selected",
+        "height": 85.390625,
+        "top": 563.515625
+      }
+    ],
+    "document": {
+      "height": 2354,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "headings": [
+      "Recording",
+      "Desk demo",
+      "Inputs 01—18"
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 762.125
+      }
+    ],
+    "url": "http://localhost:8088/#/record",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 971,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "headings": [
+      "Soundcheck",
+      "Whole take"
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 762.125
+      }
+    ],
+    "url": "http://localhost:8088/#/soundcheck",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 151.90625,
+        "top": 647.71875
+      }
+    ],
+    "document": {
+      "height": 1115,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "headings": [
+      "Room Control"
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 762.125
+      }
+    ],
+    "url": "http://localhost:8088/#/room",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-library",
+    "controls": [],
+    "document": {
+      "height": 844,
+      "scrollWidth": 390,
+      "width": 390
+    },
+    "headings": [
+      "Library",
+      "Desk demo"
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 762.125
+      }
+    ],
+    "url": "http://localhost:8088/#/library",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-shows",
+    "controls": [],
+    "document": {
+      "height": 1153,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "headings": [
+      "Shows",
+      "UX acceptance"
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 762.125
+      }
+    ],
+    "url": "http://localhost:8088/#/shows",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 151.90625,
+        "top": 672.78125
+      }
+    ],
+    "document": {
+      "height": 1063,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "headings": [
+      "Mix & Export"
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 762.125
+      }
+    ],
+    "url": "http://localhost:8088/#/mix",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-setup",
+    "controls": [],
+    "document": {
+      "height": 1617,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "headings": [
+      "Setup",
+      "Behringer XR18",
+      "Session diagnostics",
+      "USB audio check"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 762.125
+      }
+    ],
+    "url": "http://localhost:8088/#/setup",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-setup-system",
+    "controls": [],
+    "document": {
+      "height": 1912,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "headings": [
+      "Setup",
+      "Appliance & diagnostics",
+      "Editing recovery"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 762.125
+      }
+    ],
+    "url": "http://localhost:8088/#/setup?section=system",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "small-phone-record",
+    "controls": [
+      {
+        "class": "channel-strip selected",
+        "height": 85.390625,
+        "top": 582.109375
+      }
+    ],
+    "document": {
+      "height": 2373,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "headings": [
+      "Recording",
+      "Desk demo",
+      "Inputs 01—18"
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/record",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 1034,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "headings": [
+      "Soundcheck",
+      "Whole take"
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/soundcheck",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 120,
+        "top": 668.71875
+      }
+    ],
+    "document": {
+      "height": 1104,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "headings": [
+      "Room Control"
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/room",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-library",
+    "controls": [],
+    "document": {
+      "height": 814,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "headings": [
+      "Library",
+      "Desk demo"
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/library",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-shows",
+    "controls": [],
+    "document": {
+      "height": 1153,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "headings": [
+      "Shows",
+      "UX acceptance"
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/shows",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 120,
+        "top": 672.78125
+      }
+    ],
+    "document": {
+      "height": 1031,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "headings": [
+      "Mix & Export"
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/mix",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-setup",
+    "controls": [],
+    "document": {
+      "height": 1638,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "headings": [
+      "Setup",
+      "Behringer XR18",
+      "Session diagnostics",
+      "USB audio check"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/setup",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-setup-system",
+    "controls": [],
+    "document": {
+      "height": 2031,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "headings": [
+      "Setup",
+      "Appliance & diagnostics",
+      "Editing recovery"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/setup?section=system",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "phone-landscape-record",
+    "controls": [
+      {
+        "class": "channel-strip selected",
+        "height": 308.390625,
+        "top": 494.53125
+      }
+    ],
+    "document": {
+      "height": 1551,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "headings": [
+      "Recording",
+      "Desk demo",
+      "Inputs 01—18"
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 311.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/record",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 730,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "headings": [
+      "Soundcheck",
+      "Whole take"
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 311.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/soundcheck",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 150,
+        "top": 554.6875
+      }
+    ],
+    "document": {
+      "height": 1025,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "headings": [
+      "Room Control"
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 311.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/room",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-library",
+    "controls": [],
+    "document": {
+      "height": 1576,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "headings": [
+      "Library",
+      "Sessions",
+      "Desk demo",
+      "take-0001"
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 311.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/library",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-shows",
+    "controls": [],
+    "document": {
+      "height": 880,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "headings": [
+      "Shows",
+      "UX acceptance"
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 311.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/shows",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 150,
+        "top": 625.890625
+      }
+    ],
+    "document": {
+      "height": 1021,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "headings": [
+      "Mix & Export"
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 311.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/mix",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-setup",
+    "controls": [],
+    "document": {
+      "height": 1352,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "headings": [
+      "Setup",
+      "Behringer XR18",
+      "Session diagnostics",
+      "USB audio check"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 311.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/setup",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-setup-system",
+    "controls": [],
+    "document": {
+      "height": 1652,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "headings": [
+      "Setup",
+      "Appliance & diagnostics",
+      "Editing recovery"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78.984375,
+        "top": 311.015625
+      }
+    ],
+    "url": "http://localhost:8088/#/setup?section=system",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "reflow-record",
+    "controls": [
+      {
+        "class": "channel-strip selected",
+        "height": 102.78125,
+        "top": 629.953125
+      }
+    ],
+    "document": {
+      "height": 2734,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "headings": [
+      "Recording",
+      "Desk demo",
+      "Inputs 01—18"
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/record",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 1034,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "headings": [
+      "Soundcheck",
+      "Whole take"
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/soundcheck",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 120,
+        "top": 732.296875
+      }
+    ],
+    "document": {
+      "height": 1188,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "headings": [
+      "Room Control"
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/room",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-library",
+    "controls": [],
+    "document": {
+      "height": 866,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "headings": [
+      "Library",
+      "Desk demo"
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/library",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-shows",
+    "controls": [],
+    "document": {
+      "height": 1321,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "headings": [
+      "Shows",
+      "UX acceptance"
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/shows",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 120,
+        "top": 683.765625
+      }
+    ],
+    "document": {
+      "height": 1042,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "headings": [
+      "Mix & Export"
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/mix",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-setup",
+    "controls": [],
+    "document": {
+      "height": 1805,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "headings": [
+      "Setup",
+      "Behringer XR18",
+      "Session diagnostics",
+      "USB audio check"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/setup",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-setup-system",
+    "controls": [],
+    "document": {
+      "height": 2229,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "headings": [
+      "Setup",
+      "Appliance & diagnostics",
+      "Editing recovery"
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 81.875,
+        "top": 558.125
+      }
+    ],
+    "url": "http://localhost:8088/#/setup?section=system",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  }
+]

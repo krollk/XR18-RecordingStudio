@@ -1,0 +1,15 @@
+{
+  "release": "studio-20261103-input-gain",
+  "previous": "studio-20261102-main-lr-export",
+  "backup": "/var/lib/xr18-appliance/input-gain-install-kw3mepur/state-before.tar.gz",
+  "changed_files": [
+    "studio/preamp.py",
+    "studio/static/ui/assets/index-BcEK_dy4.js",
+    "studio/static/ui/assets/index-BtRrPR78.css",
+    "studio/static/ui/assets/index-D4X1LLxk.css",
+    "studio/static/ui/assets/index-DQKDpfTL.js",
+    "studio/static/ui/index.html"
+  ],
+  "engine_unchanged": true,
+  "prepared": true
+}

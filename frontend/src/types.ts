@@ -1,4 +1,40 @@
+import type { SongPosition } from "./song-types";
 export type Selection = { session: string; take: string; pending?: boolean };
+export type SoundcheckPassage = Selection & {
+  generation: string;
+  repeat?: boolean;
+  section: {
+    kind: "whole" | "marker" | "custom";
+    index?: number;
+    start: number;
+    end: number;
+  };
+  live_inputs: number[];
+};
+export type RoomExport = Selection & {
+  id: string;
+  generation: string;
+  created_at: string;
+  frames: number;
+  sample_rate: number;
+  section: { name: string; start: number; end: number };
+  peak: number;
+  clipped_samples: number;
+  simulated: boolean;
+};
+export type RoomExportStatus = {
+  state: string;
+  id?: string;
+  session?: string;
+  take?: string;
+  generation?: string;
+  section?: { name: string; start: number; end: number };
+  frames?: number;
+  total_frames?: number;
+  error?: string;
+  simulated?: boolean;
+  export?: RoomExport;
+};
 export type Channel = { input: number; name: string; filename?: string };
 export type Loop = { enabled: boolean; start: number; end: number };
 export type Marker = { name: string; seconds: number; end_seconds?: number };
@@ -44,6 +80,21 @@ export type Take = Selection & {
   attempts?: { generation: string; error?: string; created_at?: string }[];
 };
 export type Status = {
+  songs?: {
+    reference?: boolean;
+    run_id: string;
+    song_id: string;
+    title: string;
+    capture: boolean;
+    preview?: boolean;
+    stop_at_end?: boolean;
+    record_tail_seconds?: number;
+    warnings: string[];
+    lyric_offset_ms?: number;
+    click_enabled?: boolean | null;
+    voice_enabled?: boolean | null;
+  } | null;
+  room_export?: RoomExportStatus;
   usb_check?: {
     state: "not-checked" | "running" | "passed" | "failed" | "simulated";
     message: string;
@@ -51,14 +102,18 @@ export type Status = {
     recovery_required?: boolean;
   };
   stereo_return_active?: boolean;
+  click_return_active?: boolean;
+  click_recording_active?: boolean;
   playback_mode?: "multitrack" | "stereo" | "audition";
   playback_generation?: string;
   room?: Record<string, { revision: string; ready: boolean; epoch: number }>;
   backups?: BackupStatus;
   state: string;
   loaded: Selection | null;
-  armed: (Selection & { mode: string; channels: Channel[] }) | null;
-  active: (Selection & { channels: Channel[] }) | null;
+  armed:
+    | (Selection & { mode: string; channels: Channel[]; song_run_id?: string })
+    | null;
+  active: (Selection & { channels: Channel[]; song_run_id?: string }) | null;
   error?: string;
   storage_error?: string;
   free_bytes: number;
@@ -89,6 +144,14 @@ export type Status = {
   sample_rate: number;
   engine_online: boolean;
   engine: {
+    reference_frame?: number;
+    song_ending?: boolean;
+    song_auto_finished?: boolean;
+    song_recording?: boolean;
+    record_tail_remaining_seconds?: number;
+    song_position?: SongPosition | null;
+    song_run_id?: string;
+    song_pending_delta?: number;
     seconds: number;
     meters: number[];
     xruns: number;
@@ -143,6 +206,9 @@ export type RoomPreset = {
   name: string;
   names: string[];
   controls: RoomControls;
+  scenario?: string;
+  created_at?: string;
+  updated_at?: string;
 };
 export type RoomState = Revision & {
   destination: string;
@@ -150,7 +216,10 @@ export type RoomState = Revision & {
   epoch: number;
   ready: boolean;
   error?: string;
-  value: RoomControls & { presets: RoomPreset[] };
+  value: RoomControls & {
+    presets: RoomPreset[];
+    scenarios?: { id: string; name: string }[];
+  };
   names: string[];
   colors: number[];
   labels: Record<string, string>;

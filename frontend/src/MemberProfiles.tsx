@@ -59,6 +59,7 @@ export function MemberProfiles({
   onBack: () => void;
   destinations?: Record<string, string>;
 }) {
+  const [step, setStep] = useState<"sessions" | "takes" | "detail">("sessions");
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [pairings, setPairings] = useState<Pairing[]>([]);
   const [selected, setSelected] = useState("");
@@ -164,6 +165,7 @@ export function MemberProfiles({
   }
   function selectMember(id: string) {
     setSelected(id);
+    setStep("takes");
     setSelectedMix("");
     setMixSearch("");
     setMessage("");
@@ -236,9 +238,18 @@ export function MemberProfiles({
         </p>
       )}
       <div
-        className="library-layout member-library"
+        className={`library-layout member-library mobile-step-${step}`}
         aria-busy={busy || loading}
       >
+        <nav className="mobile-breadcrumb" aria-label="Member selection">
+          <button onClick={() => setStep("sessions")}>Members</button>
+          <button disabled={!profile} onClick={() => setStep("takes")}>
+            {view === "phones" ? "Phones" : "Mixes"}
+          </button>
+          <button disabled={!mix} onClick={() => setStep("detail")}>
+            Details
+          </button>
+        </nav>
         <section className="session-list member-list" aria-label="Members">
           <div className="section-heading">
             <h2>Members</h2>
@@ -395,7 +406,10 @@ export function MemberProfiles({
                               <button
                                 aria-pressed={mix?.id === m.id}
                                 disabled={busy}
-                                onClick={() => setSelectedMix(m.id)}
+                                onClick={() => {
+                                  setSelectedMix(m.id);
+                                  setStep("detail");
+                                }}
                               >
                                 <AudioLines size={17} />
                                 {m.name}

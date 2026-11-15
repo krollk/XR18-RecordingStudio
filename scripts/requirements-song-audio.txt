@@ -1,0 +1,7 @@
+# Isolated PC worker only; do not add these to the Pi web-service environment.
+# Also requires system ffmpeg. Versions exercised on 2026-11-11.
+yt-dlp==2026.10.26
+stable-ts==2.19.1
+demucs==4.1.0
+torch==2.15.0
+torchaudio==2.11.1

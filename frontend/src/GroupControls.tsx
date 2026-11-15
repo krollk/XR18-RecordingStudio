@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { Modal } from "./Modal";
+import { InstrumentIcon } from "./InstrumentIcon";
 import { Strip, Fader, instruments } from "./DeskControls";
 import type { RoomGroup } from "./types";
+export { replaceGroup } from "./group-order";
 
 export function inputGroups(groups: RoomGroup[], inputs: number[]) {
   const used = new Set(groups.flatMap((g) => g.members));
@@ -11,19 +13,6 @@ export function inputGroups(groups: RoomGroup[], inputs: number[]) {
     ...(rest.length
       ? [{ id: "ungrouped", name: "Ungrouped", icon: "auto", members: rest }]
       : []),
-  ];
-}
-
-export function replaceGroup(groups: RoomGroup[], group: RoomGroup) {
-  return [
-    ...groups
-      .filter((g) => g.id !== group.id)
-      .map((g) => ({
-        ...g,
-        members: g.members.filter((i) => !group.members.includes(i)),
-      }))
-      .filter((g) => g.members.length),
-    group,
   ];
 }
 
@@ -45,6 +34,7 @@ export function GroupStrip({
   onRestore,
   onOpen,
   onEdit,
+  orderHandle,
 }: {
   group: RoomGroup;
   displayLevel: number;
@@ -63,9 +53,12 @@ export function GroupStrip({
   onRestore: () => void;
   onOpen: () => void;
   onEdit: () => void;
+  orderHandle?: ReactNode;
 }) {
   return (
     <Strip
+      groupId={group.id}
+      headerAction={orderHandle}
       name={group.name}
       number={`${group.members.length} INPUTS`}
       icon={group.icon}
@@ -86,6 +79,7 @@ export function GroupStrip({
         atOff || (room && n <= -90) ? onOff(true) : onLevel(n, true)
       }
       onPicture={onOpen}
+      onOpen={onOpen}
       foot={
         <div className={`group-actions${allOff ? " stacked" : ""}`}>
           {allOff ? (
@@ -144,8 +138,8 @@ export function InputPicture({
       <div className="picture-grid">
         {Object.entries(instruments).map(([key, symbol]) => (
           <button key={key} disabled={disabled} onClick={() => onSelect(key)}>
-            <span>{symbol}</span>
-            {key.replaceAll("_", " ")}
+            <InstrumentIcon kind={key} />
+            {symbol}
           </button>
         ))}
       </div>
@@ -276,7 +270,7 @@ export function GroupEditor({
           >
             {Object.entries(instruments).map(([k, v]) => (
               <option key={k} value={k}>
-                {v} {k.replaceAll("_", " ")}
+                {v}
               </option>
             ))}
           </select>

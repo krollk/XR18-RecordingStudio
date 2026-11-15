@@ -43,15 +43,18 @@ def identity(client, expected):
     return info[1]
 
 
-def write(client, values):
+def write(client, values, selected=None):
     validate(values)
+    selected = set(values) if selected is None else set(selected)
+    if not selected or not selected <= set(TARGET):
+        raise ValueError("Invalid Aux return write scope")
     # Silence the return while changing its source and destinations. Unmute last.
     def send(path, value):
         tag = "i" if type(TARGET[path]) is int else "f"
         client.sock.sendto(osc_string(path)+osc_string(","+tag)+struct.pack(">"+tag,value),client.peer)
         time.sleep(.005)
     send(PREFIX+"mix/on",0)
-    paths = sorted(values, key=lambda p: (p==PREFIX+"mix/on", p.endswith("/rtnsw"),p))
+    paths = sorted(selected | {PREFIX+"mix/on"}, key=lambda p: (p==PREFIX+"mix/on", p.endswith("/rtnsw"),p))
     remaining = paths
     for _ in range(3):
         for p in remaining: send(p, values[p])
@@ -63,6 +66,7 @@ def write(client, values):
 
 
 class StereoReturn:
+    write_scope = None
     def __init__(self, path):
         self.path = path
         self.backup = None
@@ -79,6 +83,9 @@ class StereoReturn:
     def active(self):
         return bool(self.backup or self.error)
 
+    def target(self, client, values):
+        return dict(TARGET)
+
     def prepare(self, host, expected):
         if self.error: raise RoutingFailure(self.error)
         with RoutingClient(host) as client:
@@ -87,7 +94,7 @@ class StereoReturn:
             outputs = [f"/routing/aux/{i:02d}" for i in range(1,7)]
             routes = client.read(outputs)
             if any(routes[p][:2] != [26+i,10] for i,p in enumerate(outputs)):
-                raise RoutingFailure("Main-only playback needs Aux outputs 1–6 sourced from their monitor buses post-fader. Check X AIR routing.")
+                raise RoutingFailure("USB return playback needs Aux outputs 1–6 sourced from their monitor buses post-fader. Check X AIR routing.")
             # USB 17/18 must not also feed a live channel or an FX return.
             prefixes = [f"/ch/{i:02d}/" for i in range(1,17)] + [f"/rtn/{i}/" for i in range(1,5)]
             sources = client.read([p+s for p in prefixes for s in ("config/rtnsrc","preamp/rtnsw")])
@@ -96,11 +103,14 @@ class StereoReturn:
                     raise RoutingFailure("USB 17/18 also feeds another console input. Select its live source in X AIR before Main-only playback.")
             if not self.backup:
                 values = validate({p:v[0] for p,v in client.read(TARGET).items()})
+                target = self.target(client, values)
                 backup = {"device": device, "values":values}
                 atomic_json(self.path,backup)  # Durable before the first console write.
                 self.backup = backup
+            else:
+                target = self.target(client, self.backup["values"])
             try:
-                write(client,TARGET)
+                write(client,target,self.write_scope)
             except (OSError,ValueError) as error:
                 try: self.restore(host,device)
                 except (OSError,ValueError) as rollback:
@@ -114,7 +124,26 @@ class StereoReturn:
         with RoutingClient(host) as client:
             device = identity(client,self.backup["device"])
             if expected and expected != device: raise RoutingFailure("Mixer identity changed")
-            write(client,self.backup["values"])
+            values = dict(self.backup["values"])
+            if self.write_scope is not None:
+                # Only restore controls this route owns. Mix levels belong to
+                # the engineer and each member, including edits during playback.
+                current = client.read(TARGET)
+                values.update({p:v[0] for p,v in current.items() if p not in self.write_scope})
+            write(client,values,self.write_scope)
         atomic_json(self.path,None)
         self.backup = None
         return {"device":device}
+
+
+class ClickReturn(StereoReturn):
+    """USB click source shared by independently controlled room/monitor mixes."""
+
+    write_scope = {PREFIX+"config/rtnsrc", PREFIX+"preamp/rtnsw", PREFIX+"mix/on"}
+
+    def target(self, client, values):
+        target = dict(values)
+        target.update({PREFIX+"config/rtnsrc":8, PREFIX+"preamp/rtnsw":1, PREFIX+"mix/on":1})
+        # Never reset monitor sends, EQ, trim, LR assignment or the room fader.
+        # Pre-fader monitor sends continue to work with the speaker mix muted.
+        return target

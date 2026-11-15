@@ -87,7 +87,7 @@ export function DeskTransport({
                   ? "RENDERED STEREO"
                   : "MULTITRACK SOUNDCHECK"
               : mode === "audition"
-                ? "STEREO MIX → MAIN LR"
+                ? "Main LR · stereo audition"
                 : "MULTITRACK SOUNDCHECK"}
           </span>
           <strong>
@@ -112,12 +112,15 @@ export function DeskTransport({
               ? "Pause"
               : "Resume"
             : mode === "audition"
-              ? "▶ Audition mix"
-              : "▶ Soundcheck"}
+              ? "Audition mix"
+              : "Start soundcheck"}
         </button>
         <button disabled={!running || !!busy} onClick={() => run("stop")}>
           Stop
         </button>
+      </div>
+      <details className="playback-details">
+        <summary>Sections, seek &amp; loop</summary>
         <button
           aria-pressed={!!s?.soundcheck.loop.enabled && running}
           disabled={!running || !!busy || wrongMode}
@@ -130,45 +133,45 @@ export function DeskTransport({
         >
           {s?.soundcheck.loop.enabled && running ? "Loop on" : "Loop off"}
         </button>
-      </div>
-      <input
-        aria-label="Playback position"
-        type="range"
-        min={0}
-        max={Math.max(0, duration - 0.001)}
-        step="0.01"
-        value={running ? s?.engine.seconds || 0 : 0}
-        disabled={!running || !!busy || wrongMode}
-        onChange={(e) => run("seek", { seconds: +e.target.value })}
-      />
-      <div className="desk-sections">
-        <button
-          disabled={!take || duration <= 0 || disabled}
-          title="Play the whole take from the beginning, without looping"
-          className={running && !s?.soundcheck.loop.enabled ? "selected" : ""}
-          aria-pressed={running && !s?.soundcheck.loop.enabled}
-          onClick={playAll}
-        >
-          Play all
-        </button>
-        {take?.annotations.markers.map((m, i) => (
+        <input
+          aria-label="Playback position"
+          type="range"
+          min={0}
+          max={Math.max(0, duration - 0.001)}
+          step="0.01"
+          value={running ? s?.engine.seconds || 0 : 0}
+          disabled={!running || !!busy || wrongMode}
+          onChange={(e) => run("seek", { seconds: +e.target.value })}
+        />
+        <div className="desk-sections">
           <button
-            key={`${m.name}-${i}`}
-            disabled={disabled}
-            title={`${time(m.seconds)}${m.end_seconds !== undefined ? ` – ${time(m.end_seconds)}` : ""}`}
-            className={
-              running &&
-              s?.soundcheck.loop.enabled &&
-              Math.abs(s.soundcheck.loop.start - m.seconds) < 0.001
-                ? "selected"
-                : ""
-            }
-            onClick={() => start(m.seconds, m.end_seconds)}
+            disabled={!take || duration <= 0 || disabled}
+            title="Play the whole take from the beginning, without looping"
+            className={running && !s?.soundcheck.loop.enabled ? "selected" : ""}
+            aria-pressed={running && !s?.soundcheck.loop.enabled}
+            onClick={playAll}
           >
-            {m.name}
+            Play all
           </button>
-        ))}
-      </div>
+          {take?.annotations.markers.map((m, i) => (
+            <button
+              key={`${m.name}-${i}`}
+              disabled={disabled}
+              title={`${time(m.seconds)}${m.end_seconds !== undefined ? ` – ${time(m.end_seconds)}` : ""}`}
+              className={
+                running &&
+                s?.soundcheck.loop.enabled &&
+                Math.abs(s.soundcheck.loop.start - m.seconds) < 0.001
+                  ? "selected"
+                  : ""
+              }
+              onClick={() => start(m.seconds, m.end_seconds)}
+            >
+              {m.name}
+            </button>
+          ))}
+        </div>
+      </details>
       {children}
       {wrongMode && (
         <p className="notice">

@@ -64,7 +64,8 @@ class RoomTransport:
 
     def send(self,path,value=None):
         if not self.transport: raise OSError("Room Control is disconnected")
-        data=query(path) if value is None else osc_string(path)+osc_string(",s" if isinstance(value,str) else ",f")+(osc_string(value) if isinstance(value,str) else struct.pack(">f",value))
+        tag = "s" if isinstance(value,str) else "i" if type(value) is int else "f"
+        data=query(path) if value is None else osc_string(path)+osc_string(","+tag)+(osc_string(value) if tag=="s" else struct.pack(">"+tag,value))
         self.transport.sendto(data)
 
     async def read(self,paths):

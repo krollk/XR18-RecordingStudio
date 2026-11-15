@@ -1,0 +1,100 @@
+[
+  {
+    "bottom": 246,
+    "height": 41,
+    "name": "Start",
+    "top": 205,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 300,
+    "height": 40,
+    "name": "Start minus 10 milliseconds",
+    "top": 260,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 300,
+    "height": 40,
+    "name": "Start plus 10 milliseconds",
+    "top": 260,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 343,
+    "height": 35,
+    "name": "Set start at playhead",
+    "top": 308,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 420,
+    "height": 41,
+    "name": "End / stop",
+    "top": 379,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 474,
+    "height": 40,
+    "name": "End / stop minus 10 milliseconds",
+    "top": 434,
+    "visibleAtCenter": false
+  },
+  {
+    "bottom": 474,
+    "height": 40,
+    "name": "End / stop plus 10 milliseconds",
+    "top": 434,
+    "visibleAtCenter": false
+  },
+  {
+    "bottom": 487,
+    "height": 35,
+    "name": "Set end at playhead",
+    "top": 452,
+    "visibleAtCenter": false
+  },
+  {
+    "bottom": 258,
+    "height": 17,
+    "name": "checkbox",
+    "top": 241,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 330,
+    "height": 16,
+    "name": "Section dialog playhead",
+    "top": 314,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 479,
+    "height": 39,
+    "name": "Save section",
+    "top": 440,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 479,
+    "height": 39,
+    "name": "Cancel",
+    "top": 440,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 479,
+    "height": 39,
+    "name": "Delete section",
+    "top": 440,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 1881,
+    "height": 2325,
+    "name": "Skip to screen controlsXR18 STUDIORECORD · REFINE · PERFORMRecordSoundcheckRoom ControlLibraryShowsMix & ExportSetupRecorder connectedLOCAL RECORDING SYSTEMLIVE INPUTSXR18 · online48 kHz2962.3 GB freeReturn LiveVIRTUAL SOUNDCHECKtake-0001Desk demo · 18 recorded inputs · 48 kHzRoom controlsChoose takeREADYWhole take00:00:00.000/ 00:00:12.000Start soundcheckStopSECTIONSAdd sectionUndoRedoHistoryALLWhole take00:00:12.000 · no loop1Snare00:00:01.000 — 00:00:03.000Edit2Toms00:00:04.000 — 00:00:07.000Edit3Groove00:00:08.000 — 00:00:11.000Edit← Previous sectionNext section →Loop offKeys 1–9: section · [ / ]: previous / next · Space: play / pausePerformance timeline−5s+5sRefresh waveformsZoomWhole take2×4×8×16×32×Fit loopShow playhead00:00:00.000 — 00:00:12.000Scroll timelineDrag across a waveform to select a loop. Drag a section edge in the ruler to resize it. Click to seek.SECTIONS / LOOPSnareSnare startSnare endTomsToms startToms endGrooveGroove startGroove end01Pav VocalsUSB 1 · unity gain02Kelvin VocalUSB 2 · unity gain03Pav GuitarUSB 3 · unity gain04Mikey GuitarUSB 4 · unity gain05Rich GuitarUSB 5 · unity gain06K BassUSB 6 · unity gain07Input 7USB 7 · unity gain08Input 8USB 8 · unity gain09Kelvin FXUSB 9 · unity gain10Kelvin SnareUSB 10 · unity gain11Kelvin HiHatUSB 11 · unity gain12Kelvin CrashUSB 12 · unity gain13Kelvin Tom10USB 13 · unity gain14Kelvin Tom12USB 14 · unity gain15Kelvin Tom16USB 15 · unity gain16Kelvin KickUSB 16 · unity gain17Aux LeftUSB 17 · unity gain18Aux RightUSB 18 · unity gainCustom loop & playback optionsSelected passageLoop start−10 ms+10 msLoop end−10 ms+10 msStart at playheadEnd at playheadApply rangeSave range as sectionBoundary fadeOff · original transients3 ms5 ms10 ms20 msOptional fades soften loops and jumps. They affect every playback channel equally and do not alter saved audio.Edit section×Section nameStart−10 ms+10 msSet start at playheadEnd / stop−10 ms+10 msSet end at playheadPoint marker onlyPlayhead · 00:00:00.000Move the playhead here, or capture its current position during playback. Saving edits does not start playback.Save sectionCancelDelete sectionChannel matching & live microphones 16 name differencesEach track returns at unity gain to the matching USB input. Labels help identify changes; they do not prove that the physical patch is the same. Choose live inputs before starting. Aux 17–18 switch together.USB / inputRecorded nameConsole nowKeep live1Pav VocalsInput 12Kelvin VocalInput 23Pav GuitarInput 34Mikey GuitarInput 45Rich GuitarInput 56K BassInput 67Input 7Input 78Input 8Input 89Kelvin FXInput 910Kelvin SnareInput 1011Kelvin HiHatInput 1112Kelvin CrashInput 1213Kelvin Tom10Input 1314Kelvin Tom12Input 1415Kelvin Tom16Input 1516Kelvin KickInput 1617Aux LeftInput 17 L18Aux RightInput 17 RReturn Live restores the saved input routing, including these channels. EQ, dynamics and faders stay as you set them.Start virtual soundcheckDesk demo / take-000116 recorded names differ from the current console. Check Channel matching before continuing.All console inputs switch to USB playback. Unrecorded channels will be silent.Playback uses original track levels. Set listening levels in X AIR.CancelStart playbackREADYtake-0001Desk demo0 audio overrunsSIMULATED AUDIO",
+    "top": -444,
+    "visibleAtCenter": false
+  }
+]

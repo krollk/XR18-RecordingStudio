@@ -1,0 +1,6101 @@
+[
+  {
+    "view": "mix-inputs",
+    "documentOverflow": false,
+    "height": 1000,
+    "scrollY": 34,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 1Pav Vocals",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 2Kelvin Vocal",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 3Pav Guitar",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 4Mikey Guitar",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 5Rich Guitar",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 6K Bass",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 7Input 7",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 8Input 8",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 9Kelvin FX",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 795.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 751.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 10Kelvin Snare",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 795.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 751.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 11Kelvin HiHat",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 795.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 751.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 12Kelvin Crash",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 795.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 751.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 13Kelvin Tom10",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 795.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 751.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 14Kelvin Tom12",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 795.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 751.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 15Kelvin Tom16",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 795.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 751.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 16Kelvin Kick",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 17Aux Left",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 803.5
+          },
+          {
+            "bottom": 847.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 803.5
+          }
+        ],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "INPUT 18Aux Right",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      },
+      {
+        "buttons": [],
+        "foot": {
+          "bottom": 847.5,
+          "height": 104,
+          "top": 743.5
+        },
+        "name": "MAIN LRStereo master",
+        "readout": {
+          "bottom": 567.5,
+          "height": 44,
+          "top": 523.5
+        },
+        "track": {
+          "bottom": 727.5,
+          "height": 96,
+          "top": 631.5
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 1000,
+      "height": 79,
+      "top": 921
+    },
+    "width": 1440
+  },
+  {
+    "view": "mix-inputs",
+    "documentOverflow": false,
+    "height": 900,
+    "scrollY": 46,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 1Pav Vocals",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 2Kelvin Vocal",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 3Pav Guitar",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 4Mikey Guitar",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 5Rich Guitar",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 6K Bass",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 7Input 7",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 8Input 8",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 9Kelvin FX",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 672.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 628.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 10Kelvin Snare",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 672.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 628.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 11Kelvin HiHat",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 672.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 628.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 12Kelvin Crash",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 672.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 628.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 13Kelvin Tom10",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 672.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 628.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 14Kelvin Tom12",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 672.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 628.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 15Kelvin Tom16",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 672.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 628.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 16Kelvin Kick",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 17Aux Left",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 680.5
+          },
+          {
+            "bottom": 724.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 680.5
+          }
+        ],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "INPUT 18Aux Right",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      },
+      {
+        "buttons": [],
+        "foot": {
+          "bottom": 724.5,
+          "height": 104,
+          "top": 620.5
+        },
+        "name": "MAIN LRStereo master",
+        "readout": {
+          "bottom": 431.5,
+          "height": 44,
+          "top": 387.5
+        },
+        "track": {
+          "bottom": 612.5,
+          "height": 125,
+          "top": 487.5
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 900,
+      "height": 79,
+      "top": 821
+    },
+    "width": 1440
+  },
+  {
+    "view": "mix-inputs",
+    "documentOverflow": false,
+    "height": 768,
+    "scrollY": 149,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 1Pav Vocals",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 2Kelvin Vocal",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 3Pav Guitar",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 4Mikey Guitar",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 5Rich Guitar",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 6K Bass",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 7Input 7",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 8Input 8",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 9Kelvin FX",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 540.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 496.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 10Kelvin Snare",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 540.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 496.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 11Kelvin HiHat",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 540.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 496.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 12Kelvin Crash",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 540.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 496.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 13Kelvin Tom10",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 540.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 496.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 14Kelvin Tom12",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 540.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 496.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 15Kelvin Tom16",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 540.5,
+            "height": 44,
+            "label": "Edit base",
+            "top": 496.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 16Kelvin Kick",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 17Aux Left",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Mute",
+            "top": 548.5
+          },
+          {
+            "bottom": 592.5,
+            "height": 44,
+            "label": "Solo",
+            "top": 548.5
+          }
+        ],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "INPUT 18Aux Right",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      },
+      {
+        "buttons": [],
+        "foot": {
+          "bottom": 592.5,
+          "height": 104,
+          "top": 488.5
+        },
+        "name": "MAIN LRStereo master",
+        "readout": {
+          "bottom": 328.5,
+          "height": 44,
+          "top": 284.5
+        },
+        "track": {
+          "bottom": 480.5,
+          "height": 96,
+          "top": 384.5
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 768,
+      "height": 79,
+      "top": 689
+    },
+    "width": 1024
+  },
+  {
+    "view": "mix-inputs",
+    "documentOverflow": false,
+    "height": 1024,
+    "scrollY": 0,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 1Pav Vocals",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 2Kelvin Vocal",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 3Pav Guitar",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 4Mikey Guitar",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 5Rich Guitar",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 6K Bass",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 7Input 7",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 8Input 8",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 9Kelvin FX",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 799.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 755.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 10Kelvin Snare",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 799.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 755.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 11Kelvin HiHat",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 799.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 755.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 12Kelvin Crash",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 799.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 755.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 13Kelvin Tom10",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 799.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 755.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 14Kelvin Tom12",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 799.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 755.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 15Kelvin Tom16",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 799.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 755.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 16Kelvin Kick",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 17Aux Left",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 807.9
+          },
+          {
+            "bottom": 851.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 807.9
+          }
+        ],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "INPUT 18Aux Right",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      },
+      {
+        "buttons": [],
+        "foot": {
+          "bottom": 851.9,
+          "height": 104,
+          "top": 747.9
+        },
+        "name": "MAIN LRStereo master",
+        "readout": {
+          "bottom": 571.9,
+          "height": 44,
+          "top": 527.9
+        },
+        "track": {
+          "bottom": 731.9,
+          "height": 96,
+          "top": 635.9
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 1024,
+      "height": 79,
+      "top": 945
+    },
+    "width": 768
+  },
+  {
+    "view": "mix-inputs",
+    "documentOverflow": false,
+    "height": 844,
+    "scrollY": 273,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 1Pav Vocals",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 2Kelvin Vocal",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 3Pav Guitar",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 4Mikey Guitar",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 5Rich Guitar",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 6K Bass",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 7Input 7",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 8Input 8",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 9Kelvin FX",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 624.7,
+            "height": 44,
+            "label": "Edit base",
+            "top": 580.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 10Kelvin Snare",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 624.7,
+            "height": 44,
+            "label": "Edit base",
+            "top": 580.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 11Kelvin HiHat",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 624.7,
+            "height": 44,
+            "label": "Edit base",
+            "top": 580.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 12Kelvin Crash",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 624.7,
+            "height": 44,
+            "label": "Edit base",
+            "top": 580.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 13Kelvin Tom10",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 624.7,
+            "height": 44,
+            "label": "Edit base",
+            "top": 580.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 14Kelvin Tom12",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 624.7,
+            "height": 44,
+            "label": "Edit base",
+            "top": 580.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 15Kelvin Tom16",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 624.7,
+            "height": 44,
+            "label": "Edit base",
+            "top": 580.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 16Kelvin Kick",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 17Aux Left",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Mute",
+            "top": 632.7
+          },
+          {
+            "bottom": 676.7,
+            "height": 44,
+            "label": "Solo",
+            "top": 632.7
+          }
+        ],
+        "foot": {
+          "bottom": 676.7,
+          "height": 104,
+          "top": 572.7
+        },
+        "name": "INPUT 18Aux Right",
+        "readout": {
+          "bottom": 388.8,
+          "height": 44,
+          "top": 344.8
+        },
+        "track": {
+          "bottom": 556.7,
+          "height": 151.9,
+          "top": 404.8
+        }
+      },
+      {
+        "buttons": [],
+        "foot": null,
+        "name": "MAIN LRStereo master",
+        "readout": null,
+        "track": null
+      }
+    ],
+    "transport": {
+      "bottom": 844,
+      "height": 81.9,
+      "top": 762.1
+    },
+    "width": 390
+  },
+  {
+    "view": "mix-inputs",
+    "documentOverflow": false,
+    "height": 640,
+    "scrollY": 439,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 1Pav Vocals",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 2Kelvin Vocal",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 3Pav Guitar",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 4Mikey Guitar",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 5Rich Guitar",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 6K Bass",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 7Input 7",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 8Input 8",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 9Kelvin FX",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 426.8,
+            "height": 44,
+            "label": "Edit base",
+            "top": 382.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 10Kelvin Snare",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 426.8,
+            "height": 44,
+            "label": "Edit base",
+            "top": 382.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 11Kelvin HiHat",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 426.8,
+            "height": 44,
+            "label": "Edit base",
+            "top": 382.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 12Kelvin Crash",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 426.8,
+            "height": 44,
+            "label": "Edit base",
+            "top": 382.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 13Kelvin Tom10",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 426.8,
+            "height": 44,
+            "label": "Edit base",
+            "top": 382.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 14Kelvin Tom12",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 426.8,
+            "height": 44,
+            "label": "Edit base",
+            "top": 382.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 15Kelvin Tom16",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 426.8,
+            "height": 44,
+            "label": "Edit base",
+            "top": 382.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 16Kelvin Kick",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 17Aux Left",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Mute",
+            "top": 434.8
+          },
+          {
+            "bottom": 478.8,
+            "height": 44,
+            "label": "Solo",
+            "top": 434.8
+          }
+        ],
+        "foot": {
+          "bottom": 478.8,
+          "height": 104,
+          "top": 374.8
+        },
+        "name": "INPUT 18Aux Right",
+        "readout": {
+          "bottom": 222.8,
+          "height": 44,
+          "top": 178.8
+        },
+        "track": {
+          "bottom": 358.8,
+          "height": 120,
+          "top": 238.8
+        }
+      },
+      {
+        "buttons": [],
+        "foot": null,
+        "name": "MAIN LRStereo master",
+        "readout": null,
+        "track": null
+      }
+    ],
+    "transport": {
+      "bottom": 640,
+      "height": 81.9,
+      "top": 558.1
+    },
+    "width": 320
+  },
+  {
+    "view": "mix-inputs",
+    "documentOverflow": false,
+    "height": 390,
+    "scrollY": 506,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 1Pav Vocals",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 2Kelvin Vocal",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 3Pav Guitar",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 4Mikey Guitar",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 5Rich Guitar",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 6K Bass",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 7Input 7",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 8Input 8",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 9Kelvin FX",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 197.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 153.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 10Kelvin Snare",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 197.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 153.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 11Kelvin HiHat",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 197.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 153.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 12Kelvin Crash",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 197.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 153.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 13Kelvin Tom10",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 197.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 153.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 14Kelvin Tom12",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 197.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 153.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 15Kelvin Tom16",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 197.9,
+            "height": 44,
+            "label": "Edit base",
+            "top": 153.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 16Kelvin Kick",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 17Aux Left",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Mute",
+            "top": 205.9
+          },
+          {
+            "bottom": 249.9,
+            "height": 44,
+            "label": "Solo",
+            "top": 205.9
+          }
+        ],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "INPUT 18Aux Right",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      },
+      {
+        "buttons": [],
+        "foot": {
+          "bottom": 249.9,
+          "height": 104,
+          "top": 145.9
+        },
+        "name": "MAIN LRStereo master",
+        "readout": {
+          "bottom": -14.1,
+          "height": 44,
+          "top": -58.1
+        },
+        "track": {
+          "bottom": 137.9,
+          "height": 96,
+          "top": 41.9
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 390,
+      "height": 79,
+      "top": 311
+    },
+    "width": 844
+  },
+  {
+    "view": "room-groups",
+    "documentOverflow": false,
+    "height": 1000,
+    "scrollY": 78,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 792.5,
+            "height": 44,
+            "label": "Off",
+            "top": 748.5
+          },
+          {
+            "bottom": 792.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 748.5
+          }
+        ],
+        "foot": {
+          "bottom": 792.5,
+          "height": 80,
+          "top": 712.5
+        },
+        "name": "2 INPUTSVocals",
+        "readout": {
+          "bottom": 443.5,
+          "height": 44,
+          "top": 399.5
+        },
+        "track": {
+          "bottom": 696.5,
+          "height": 189,
+          "top": 507.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 792.5,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 748.5
+          },
+          {
+            "bottom": 792.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 748.5
+          }
+        ],
+        "foot": {
+          "bottom": 792.5,
+          "height": 80,
+          "top": 712.5
+        },
+        "name": "3 INPUTSGuitars",
+        "readout": {
+          "bottom": 443.5,
+          "height": 44,
+          "top": 399.5
+        },
+        "track": {
+          "bottom": 696.5,
+          "height": 189,
+          "top": 507.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 792.5,
+            "height": 44,
+            "label": "Off",
+            "top": 748.5
+          },
+          {
+            "bottom": 792.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 748.5
+          }
+        ],
+        "foot": {
+          "bottom": 792.5,
+          "height": 80,
+          "top": 712.5
+        },
+        "name": "1 INPUTSBass",
+        "readout": {
+          "bottom": 443.5,
+          "height": 44,
+          "top": 399.5
+        },
+        "track": {
+          "bottom": 696.5,
+          "height": 189,
+          "top": 507.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 792.5,
+            "height": 44,
+            "label": "Restore",
+            "top": 748.5
+          },
+          {
+            "bottom": 792.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 748.5
+          }
+        ],
+        "foot": {
+          "bottom": 792.5,
+          "height": 80,
+          "top": 712.5
+        },
+        "name": "7 INPUTSDrums and percussion",
+        "readout": {
+          "bottom": 443.5,
+          "height": 44,
+          "top": 399.5
+        },
+        "track": {
+          "bottom": 696.5,
+          "height": 189,
+          "top": 507.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 792.5,
+            "height": 44,
+            "label": "Off",
+            "top": 748.5
+          },
+          {
+            "bottom": 792.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 748.5
+          }
+        ],
+        "foot": {
+          "bottom": 792.5,
+          "height": 80,
+          "top": 712.5
+        },
+        "name": "1 INPUTSEffects",
+        "readout": {
+          "bottom": 443.5,
+          "height": 44,
+          "top": 399.5
+        },
+        "track": {
+          "bottom": 696.5,
+          "height": 189,
+          "top": 507.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 792.5,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 748.5
+          }
+        ],
+        "foot": {
+          "bottom": 792.5,
+          "height": 80,
+          "top": 712.5
+        },
+        "name": "3 INPUTSUngrouped",
+        "readout": {
+          "bottom": 443.5,
+          "height": 44,
+          "top": 399.5
+        },
+        "track": {
+          "bottom": 696.5,
+          "height": 189,
+          "top": 507.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 792.5,
+            "height": 44,
+            "label": "Main LRAux 1 · Monitor 1Aux 2 · Monitor 2Aux 3 · Monitor 3Aux 4 · Monitor 4Aux 5 · Monitor 5Aux 6 · Monitor 6",
+            "top": 748.5
+          }
+        ],
+        "foot": {
+          "bottom": 792.5,
+          "height": 80,
+          "top": 712.5
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": {
+          "bottom": 443.5,
+          "height": 44,
+          "top": 399.5
+        },
+        "track": {
+          "bottom": 696.5,
+          "height": 189,
+          "top": 507.5
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 1000,
+      "height": 79,
+      "top": 921
+    },
+    "width": 1440
+  },
+  {
+    "view": "room-groups",
+    "documentOverflow": false,
+    "height": 900,
+    "scrollY": 78,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 692.5,
+            "height": 44,
+            "label": "Off",
+            "top": 648.5
+          },
+          {
+            "bottom": 692.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 648.5
+          }
+        ],
+        "foot": {
+          "bottom": 692.5,
+          "height": 80,
+          "top": 612.5
+        },
+        "name": "2 INPUTSVocals",
+        "readout": {
+          "bottom": 335.5,
+          "height": 44,
+          "top": 291.5
+        },
+        "track": {
+          "bottom": 604.5,
+          "height": 213,
+          "top": 391.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 692.5,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 648.5
+          },
+          {
+            "bottom": 692.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 648.5
+          }
+        ],
+        "foot": {
+          "bottom": 692.5,
+          "height": 80,
+          "top": 612.5
+        },
+        "name": "3 INPUTSGuitars",
+        "readout": {
+          "bottom": 335.5,
+          "height": 44,
+          "top": 291.5
+        },
+        "track": {
+          "bottom": 604.5,
+          "height": 213,
+          "top": 391.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 692.5,
+            "height": 44,
+            "label": "Off",
+            "top": 648.5
+          },
+          {
+            "bottom": 692.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 648.5
+          }
+        ],
+        "foot": {
+          "bottom": 692.5,
+          "height": 80,
+          "top": 612.5
+        },
+        "name": "1 INPUTSBass",
+        "readout": {
+          "bottom": 335.5,
+          "height": 44,
+          "top": 291.5
+        },
+        "track": {
+          "bottom": 604.5,
+          "height": 213,
+          "top": 391.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 692.5,
+            "height": 44,
+            "label": "Restore",
+            "top": 648.5
+          },
+          {
+            "bottom": 692.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 648.5
+          }
+        ],
+        "foot": {
+          "bottom": 692.5,
+          "height": 80,
+          "top": 612.5
+        },
+        "name": "7 INPUTSDrums and percussion",
+        "readout": {
+          "bottom": 335.5,
+          "height": 44,
+          "top": 291.5
+        },
+        "track": {
+          "bottom": 604.5,
+          "height": 213,
+          "top": 391.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 692.5,
+            "height": 44,
+            "label": "Off",
+            "top": 648.5
+          },
+          {
+            "bottom": 692.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 648.5
+          }
+        ],
+        "foot": {
+          "bottom": 692.5,
+          "height": 80,
+          "top": 612.5
+        },
+        "name": "1 INPUTSEffects",
+        "readout": {
+          "bottom": 335.5,
+          "height": 44,
+          "top": 291.5
+        },
+        "track": {
+          "bottom": 604.5,
+          "height": 213,
+          "top": 391.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 692.5,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 648.5
+          }
+        ],
+        "foot": {
+          "bottom": 692.5,
+          "height": 80,
+          "top": 612.5
+        },
+        "name": "3 INPUTSUngrouped",
+        "readout": {
+          "bottom": 335.5,
+          "height": 44,
+          "top": 291.5
+        },
+        "track": {
+          "bottom": 604.5,
+          "height": 213,
+          "top": 391.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 692.5,
+            "height": 44,
+            "label": "Main LRAux 1 · Monitor 1Aux 2 · Monitor 2Aux 3 · Monitor 3Aux 4 · Monitor 4Aux 5 · Monitor 5Aux 6 · Monitor 6",
+            "top": 648.5
+          }
+        ],
+        "foot": {
+          "bottom": 692.5,
+          "height": 80,
+          "top": 612.5
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": {
+          "bottom": 335.5,
+          "height": 44,
+          "top": 291.5
+        },
+        "track": {
+          "bottom": 604.5,
+          "height": 213,
+          "top": 391.5
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 900,
+      "height": 79,
+      "top": 821
+    },
+    "width": 1440
+  },
+  {
+    "view": "room-groups",
+    "documentOverflow": false,
+    "height": 768,
+    "scrollY": 108,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 545.5,
+            "height": 44,
+            "label": "Off",
+            "top": 501.5
+          },
+          {
+            "bottom": 545.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 501.5
+          }
+        ],
+        "foot": {
+          "bottom": 545.5,
+          "height": 80,
+          "top": 465.5
+        },
+        "name": "2 INPUTSVocals",
+        "readout": {
+          "bottom": 305.5,
+          "height": 44,
+          "top": 261.5
+        },
+        "track": {
+          "bottom": 457.5,
+          "height": 96,
+          "top": 361.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 545.5,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 501.5
+          },
+          {
+            "bottom": 545.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 501.5
+          }
+        ],
+        "foot": {
+          "bottom": 545.5,
+          "height": 80,
+          "top": 465.5
+        },
+        "name": "3 INPUTSGuitars",
+        "readout": {
+          "bottom": 305.5,
+          "height": 44,
+          "top": 261.5
+        },
+        "track": {
+          "bottom": 457.5,
+          "height": 96,
+          "top": 361.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 545.5,
+            "height": 44,
+            "label": "Off",
+            "top": 501.5
+          },
+          {
+            "bottom": 545.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 501.5
+          }
+        ],
+        "foot": {
+          "bottom": 545.5,
+          "height": 80,
+          "top": 465.5
+        },
+        "name": "1 INPUTSBass",
+        "readout": {
+          "bottom": 305.5,
+          "height": 44,
+          "top": 261.5
+        },
+        "track": {
+          "bottom": 457.5,
+          "height": 96,
+          "top": 361.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 545.5,
+            "height": 44,
+            "label": "Restore",
+            "top": 501.5
+          },
+          {
+            "bottom": 545.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 501.5
+          }
+        ],
+        "foot": {
+          "bottom": 545.5,
+          "height": 80,
+          "top": 465.5
+        },
+        "name": "7 INPUTSDrums and percussion",
+        "readout": {
+          "bottom": 305.5,
+          "height": 44,
+          "top": 261.5
+        },
+        "track": {
+          "bottom": 457.5,
+          "height": 96,
+          "top": 361.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 545.5,
+            "height": 44,
+            "label": "Off",
+            "top": 501.5
+          },
+          {
+            "bottom": 545.5,
+            "height": 44,
+            "label": "Edit",
+            "top": 501.5
+          }
+        ],
+        "foot": {
+          "bottom": 545.5,
+          "height": 80,
+          "top": 465.5
+        },
+        "name": "1 INPUTSEffects",
+        "readout": {
+          "bottom": 305.5,
+          "height": 44,
+          "top": 261.5
+        },
+        "track": {
+          "bottom": 457.5,
+          "height": 96,
+          "top": 361.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 545.5,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 501.5
+          }
+        ],
+        "foot": {
+          "bottom": 545.5,
+          "height": 80,
+          "top": 465.5
+        },
+        "name": "3 INPUTSUngrouped",
+        "readout": {
+          "bottom": 305.5,
+          "height": 44,
+          "top": 261.5
+        },
+        "track": {
+          "bottom": 457.5,
+          "height": 96,
+          "top": 361.5
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 545.5,
+            "height": 44,
+            "label": "Main LRAux 1 · Monitor 1Aux 2 · Monitor 2Aux 3 · Monitor 3Aux 4 · Monitor 4Aux 5 · Monitor 5Aux 6 · Monitor 6",
+            "top": 501.5
+          }
+        ],
+        "foot": {
+          "bottom": 545.5,
+          "height": 80,
+          "top": 465.5
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": {
+          "bottom": 305.5,
+          "height": 44,
+          "top": 261.5
+        },
+        "track": {
+          "bottom": 457.5,
+          "height": 96,
+          "top": 361.5
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 768,
+      "height": 79,
+      "top": 689
+    },
+    "width": 1024
+  },
+  {
+    "view": "room-groups",
+    "documentOverflow": false,
+    "height": 1024,
+    "scrollY": 38,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 812.9,
+            "height": 44,
+            "label": "Off",
+            "top": 768.9
+          },
+          {
+            "bottom": 812.9,
+            "height": 44,
+            "label": "Edit",
+            "top": 768.9
+          }
+        ],
+        "foot": {
+          "bottom": 812.9,
+          "height": 80,
+          "top": 732.9
+        },
+        "name": "2 INPUTSVocals",
+        "readout": {
+          "bottom": 453.9,
+          "height": 44,
+          "top": 409.9
+        },
+        "track": {
+          "bottom": 716.9,
+          "height": 199,
+          "top": 517.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 812.9,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 768.9
+          },
+          {
+            "bottom": 812.9,
+            "height": 44,
+            "label": "Edit",
+            "top": 768.9
+          }
+        ],
+        "foot": {
+          "bottom": 812.9,
+          "height": 80,
+          "top": 732.9
+        },
+        "name": "3 INPUTSGuitars",
+        "readout": {
+          "bottom": 453.9,
+          "height": 44,
+          "top": 409.9
+        },
+        "track": {
+          "bottom": 716.9,
+          "height": 199,
+          "top": 517.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 812.9,
+            "height": 44,
+            "label": "Off",
+            "top": 768.9
+          },
+          {
+            "bottom": 812.9,
+            "height": 44,
+            "label": "Edit",
+            "top": 768.9
+          }
+        ],
+        "foot": {
+          "bottom": 812.9,
+          "height": 80,
+          "top": 732.9
+        },
+        "name": "1 INPUTSBass",
+        "readout": {
+          "bottom": 453.9,
+          "height": 44,
+          "top": 409.9
+        },
+        "track": {
+          "bottom": 716.9,
+          "height": 199,
+          "top": 517.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 812.9,
+            "height": 44,
+            "label": "Restore",
+            "top": 768.9
+          },
+          {
+            "bottom": 812.9,
+            "height": 44,
+            "label": "Edit",
+            "top": 768.9
+          }
+        ],
+        "foot": {
+          "bottom": 812.9,
+          "height": 80,
+          "top": 732.9
+        },
+        "name": "7 INPUTSDrums and percussion",
+        "readout": {
+          "bottom": 453.9,
+          "height": 44,
+          "top": 409.9
+        },
+        "track": {
+          "bottom": 716.9,
+          "height": 199,
+          "top": 517.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 812.9,
+            "height": 44,
+            "label": "Off",
+            "top": 768.9
+          },
+          {
+            "bottom": 812.9,
+            "height": 44,
+            "label": "Edit",
+            "top": 768.9
+          }
+        ],
+        "foot": {
+          "bottom": 812.9,
+          "height": 80,
+          "top": 732.9
+        },
+        "name": "1 INPUTSEffects",
+        "readout": {
+          "bottom": 453.9,
+          "height": 44,
+          "top": 409.9
+        },
+        "track": {
+          "bottom": 716.9,
+          "height": 199,
+          "top": 517.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 812.9,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 768.9
+          }
+        ],
+        "foot": {
+          "bottom": 812.9,
+          "height": 80,
+          "top": 732.9
+        },
+        "name": "3 INPUTSUngrouped",
+        "readout": {
+          "bottom": 453.9,
+          "height": 44,
+          "top": 409.9
+        },
+        "track": {
+          "bottom": 716.9,
+          "height": 199,
+          "top": 517.9
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 812.9,
+            "height": 44,
+            "label": "Main LRAux 1 · Monitor 1Aux 2 · Monitor 2Aux 3 · Monitor 3Aux 4 · Monitor 4Aux 5 · Monitor 5Aux 6 · Monitor 6",
+            "top": 768.9
+          }
+        ],
+        "foot": {
+          "bottom": 812.9,
+          "height": 80,
+          "top": 732.9
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": {
+          "bottom": 453.9,
+          "height": 44,
+          "top": 409.9
+        },
+        "track": {
+          "bottom": 716.9,
+          "height": 199,
+          "top": 517.9
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 1024,
+      "height": 79,
+      "top": 945
+    },
+    "width": 768
+  },
+  {
+    "view": "room-groups",
+    "documentOverflow": false,
+    "height": 844,
+    "scrollY": 348,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 592.3,
+            "height": 44,
+            "label": "Off",
+            "top": 548.3
+          },
+          {
+            "bottom": 592.3,
+            "height": 44,
+            "label": "Edit",
+            "top": 548.3
+          }
+        ],
+        "foot": {
+          "bottom": 592.3,
+          "height": 80,
+          "top": 512.3
+        },
+        "name": "2 INPUTSVocals",
+        "readout": {
+          "bottom": 328.4,
+          "height": 44,
+          "top": 284.4
+        },
+        "track": {
+          "bottom": 496.3,
+          "height": 151.9,
+          "top": 344.4
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.3,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 548.3
+          },
+          {
+            "bottom": 592.3,
+            "height": 44,
+            "label": "Edit",
+            "top": 548.3
+          }
+        ],
+        "foot": {
+          "bottom": 592.3,
+          "height": 80,
+          "top": 512.3
+        },
+        "name": "3 INPUTSGuitars",
+        "readout": {
+          "bottom": 328.4,
+          "height": 44,
+          "top": 284.4
+        },
+        "track": {
+          "bottom": 496.3,
+          "height": 151.9,
+          "top": 344.4
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.3,
+            "height": 44,
+            "label": "Off",
+            "top": 548.3
+          },
+          {
+            "bottom": 592.3,
+            "height": 44,
+            "label": "Edit",
+            "top": 548.3
+          }
+        ],
+        "foot": {
+          "bottom": 592.3,
+          "height": 80,
+          "top": 512.3
+        },
+        "name": "1 INPUTSBass",
+        "readout": {
+          "bottom": 328.4,
+          "height": 44,
+          "top": 284.4
+        },
+        "track": {
+          "bottom": 496.3,
+          "height": 151.9,
+          "top": 344.4
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.3,
+            "height": 44,
+            "label": "Restore",
+            "top": 548.3
+          },
+          {
+            "bottom": 592.3,
+            "height": 44,
+            "label": "Edit",
+            "top": 548.3
+          }
+        ],
+        "foot": {
+          "bottom": 592.3,
+          "height": 80,
+          "top": 512.3
+        },
+        "name": "7 INPUTSDrums and percussion",
+        "readout": {
+          "bottom": 328.4,
+          "height": 44,
+          "top": 284.4
+        },
+        "track": {
+          "bottom": 496.3,
+          "height": 151.9,
+          "top": 344.4
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.3,
+            "height": 44,
+            "label": "Off",
+            "top": 548.3
+          },
+          {
+            "bottom": 592.3,
+            "height": 44,
+            "label": "Edit",
+            "top": 548.3
+          }
+        ],
+        "foot": {
+          "bottom": 592.3,
+          "height": 80,
+          "top": 512.3
+        },
+        "name": "1 INPUTSEffects",
+        "readout": {
+          "bottom": 328.4,
+          "height": 44,
+          "top": 284.4
+        },
+        "track": {
+          "bottom": 496.3,
+          "height": 151.9,
+          "top": 344.4
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 592.3,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 548.3
+          }
+        ],
+        "foot": {
+          "bottom": 592.3,
+          "height": 80,
+          "top": 512.3
+        },
+        "name": "3 INPUTSUngrouped",
+        "readout": {
+          "bottom": 328.4,
+          "height": 44,
+          "top": 284.4
+        },
+        "track": {
+          "bottom": 496.3,
+          "height": 151.9,
+          "top": 344.4
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 194.4,
+            "height": 44,
+            "label": "Main LRAux 1 · Monitor 1Aux 2 · Monitor 2Aux 3 · Monitor 3Aux 4 · Monitor 4Aux 5 · Monitor 5Aux 6 · Monitor 6",
+            "top": 150.4
+          }
+        ],
+        "foot": {
+          "bottom": 194.4,
+          "height": 80,
+          "top": 114.4
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": null,
+        "track": null
+      }
+    ],
+    "transport": {
+      "bottom": 844,
+      "height": 81.9,
+      "top": 762.1
+    },
+    "width": 390
+  },
+  {
+    "view": "room-groups",
+    "documentOverflow": false,
+    "height": 640,
+    "scrollY": 545,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 428.8,
+            "height": 44,
+            "label": "Off",
+            "top": 384.8
+          },
+          {
+            "bottom": 428.8,
+            "height": 44,
+            "label": "Edit",
+            "top": 384.8
+          }
+        ],
+        "foot": {
+          "bottom": 428.8,
+          "height": 80,
+          "top": 348.8
+        },
+        "name": "2 INPUTSVocals",
+        "readout": {
+          "bottom": 196.8,
+          "height": 44,
+          "top": 152.8
+        },
+        "track": {
+          "bottom": 332.8,
+          "height": 120,
+          "top": 212.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 428.8,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 384.8
+          },
+          {
+            "bottom": 428.8,
+            "height": 44,
+            "label": "Edit",
+            "top": 384.8
+          }
+        ],
+        "foot": {
+          "bottom": 428.8,
+          "height": 80,
+          "top": 348.8
+        },
+        "name": "3 INPUTSGuitars",
+        "readout": {
+          "bottom": 196.8,
+          "height": 44,
+          "top": 152.8
+        },
+        "track": {
+          "bottom": 332.8,
+          "height": 120,
+          "top": 212.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 428.8,
+            "height": 44,
+            "label": "Off",
+            "top": 384.8
+          },
+          {
+            "bottom": 428.8,
+            "height": 44,
+            "label": "Edit",
+            "top": 384.8
+          }
+        ],
+        "foot": {
+          "bottom": 428.8,
+          "height": 80,
+          "top": 348.8
+        },
+        "name": "1 INPUTSBass",
+        "readout": {
+          "bottom": 196.8,
+          "height": 44,
+          "top": 152.8
+        },
+        "track": {
+          "bottom": 332.8,
+          "height": 120,
+          "top": 212.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 428.8,
+            "height": 44,
+            "label": "Restore",
+            "top": 384.8
+          },
+          {
+            "bottom": 428.8,
+            "height": 44,
+            "label": "Edit",
+            "top": 384.8
+          }
+        ],
+        "foot": {
+          "bottom": 428.8,
+          "height": 80,
+          "top": 348.8
+        },
+        "name": "7 INPUTSDrums and percussion",
+        "readout": {
+          "bottom": 196.8,
+          "height": 44,
+          "top": 152.8
+        },
+        "track": {
+          "bottom": 332.8,
+          "height": 120,
+          "top": 212.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 428.8,
+            "height": 44,
+            "label": "Off",
+            "top": 384.8
+          },
+          {
+            "bottom": 428.8,
+            "height": 44,
+            "label": "Edit",
+            "top": 384.8
+          }
+        ],
+        "foot": {
+          "bottom": 428.8,
+          "height": 80,
+          "top": 348.8
+        },
+        "name": "1 INPUTSEffects",
+        "readout": {
+          "bottom": 196.8,
+          "height": 44,
+          "top": 152.8
+        },
+        "track": {
+          "bottom": 332.8,
+          "height": 120,
+          "top": 212.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 428.8,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 384.8
+          }
+        ],
+        "foot": {
+          "bottom": 428.8,
+          "height": 80,
+          "top": 348.8
+        },
+        "name": "3 INPUTSUngrouped",
+        "readout": {
+          "bottom": 196.8,
+          "height": 44,
+          "top": 152.8
+        },
+        "track": {
+          "bottom": 332.8,
+          "height": 120,
+          "top": 212.8
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 62.8,
+            "height": 44,
+            "label": "Main LRAux 1 · Monitor 1Aux 2 · Monitor 2Aux 3 · Monitor 3Aux 4 · Monitor 4Aux 5 · Monitor 5Aux 6 · Monitor 6",
+            "top": 18.8
+          }
+        ],
+        "foot": {
+          "bottom": 62.8,
+          "height": 80,
+          "top": -17.2
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": null,
+        "track": null
+      }
+    ],
+    "transport": {
+      "bottom": 640,
+      "height": 81.9,
+      "top": 558.1
+    },
+    "width": 320
+  },
+  {
+    "view": "room-groups",
+    "documentOverflow": false,
+    "height": 390,
+    "scrollY": 489,
+    "strips": [
+      {
+        "buttons": [
+          {
+            "bottom": 178.9,
+            "height": 44,
+            "label": "Off",
+            "top": 134.9
+          },
+          {
+            "bottom": 178.9,
+            "height": 44,
+            "label": "Edit",
+            "top": 134.9
+          }
+        ],
+        "foot": {
+          "bottom": 178.9,
+          "height": 80,
+          "top": 98.9
+        },
+        "name": "2 INPUTSVocals",
+        "readout": {
+          "bottom": -61.1,
+          "height": 44,
+          "top": -105.1
+        },
+        "track": {
+          "bottom": 90.9,
+          "height": 96,
+          "top": -5.1
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 178.9,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 134.9
+          },
+          {
+            "bottom": 178.9,
+            "height": 44,
+            "label": "Edit",
+            "top": 134.9
+          }
+        ],
+        "foot": {
+          "bottom": 178.9,
+          "height": 80,
+          "top": 98.9
+        },
+        "name": "3 INPUTSGuitars",
+        "readout": {
+          "bottom": -61.1,
+          "height": 44,
+          "top": -105.1
+        },
+        "track": {
+          "bottom": 90.9,
+          "height": 96,
+          "top": -5.1
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 178.9,
+            "height": 44,
+            "label": "Off",
+            "top": 134.9
+          },
+          {
+            "bottom": 178.9,
+            "height": 44,
+            "label": "Edit",
+            "top": 134.9
+          }
+        ],
+        "foot": {
+          "bottom": 178.9,
+          "height": 80,
+          "top": 98.9
+        },
+        "name": "1 INPUTSBass",
+        "readout": {
+          "bottom": -61.1,
+          "height": 44,
+          "top": -105.1
+        },
+        "track": {
+          "bottom": 90.9,
+          "height": 96,
+          "top": -5.1
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 178.9,
+            "height": 44,
+            "label": "Restore",
+            "top": 134.9
+          },
+          {
+            "bottom": 178.9,
+            "height": 44,
+            "label": "Edit",
+            "top": 134.9
+          }
+        ],
+        "foot": {
+          "bottom": 178.9,
+          "height": 80,
+          "top": 98.9
+        },
+        "name": "7 INPUTSDrums and percussion",
+        "readout": {
+          "bottom": -61.1,
+          "height": 44,
+          "top": -105.1
+        },
+        "track": {
+          "bottom": 90.9,
+          "height": 96,
+          "top": -5.1
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 178.9,
+            "height": 44,
+            "label": "Off",
+            "top": 134.9
+          },
+          {
+            "bottom": 178.9,
+            "height": 44,
+            "label": "Edit",
+            "top": 134.9
+          }
+        ],
+        "foot": {
+          "bottom": 178.9,
+          "height": 80,
+          "top": 98.9
+        },
+        "name": "1 INPUTSEffects",
+        "readout": {
+          "bottom": -61.1,
+          "height": 44,
+          "top": -105.1
+        },
+        "track": {
+          "bottom": 90.9,
+          "height": 96,
+          "top": -5.1
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 178.9,
+            "height": 44,
+            "label": "Open inputs",
+            "top": 134.9
+          }
+        ],
+        "foot": {
+          "bottom": 178.9,
+          "height": 80,
+          "top": 98.9
+        },
+        "name": "3 INPUTSUngrouped",
+        "readout": {
+          "bottom": -61.1,
+          "height": 44,
+          "top": -105.1
+        },
+        "track": {
+          "bottom": 90.9,
+          "height": 96,
+          "top": -5.1
+        }
+      },
+      {
+        "buttons": [
+          {
+            "bottom": 178.9,
+            "height": 44,
+            "label": "Main LRAux 1 · Monitor 1Aux 2 · Monitor 2Aux 3 · Monitor 3Aux 4 · Monitor 4Aux 5 · Monitor 5Aux 6 · Monitor 6",
+            "top": 134.9
+          }
+        ],
+        "foot": {
+          "bottom": 178.9,
+          "height": 80,
+          "top": 98.9
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": {
+          "bottom": -61.1,
+          "height": 44,
+          "top": -105.1
+        },
+        "track": {
+          "bottom": 90.9,
+          "height": 96,
+          "top": -5.1
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 390,
+      "height": 79,
+      "top": 311
+    },
+    "width": 844
+  }
+]

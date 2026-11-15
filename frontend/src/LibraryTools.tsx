@@ -29,11 +29,23 @@ type Recovery = {
 export function LibraryTools({
   mode,
   revision,
+  currentSession = "",
+  initialQuery = "",
 }: {
   mode: "find" | "recovery";
   revision: number;
+  currentSession?: string;
+  initialQuery?: string;
 }) {
-  const { status: s, busy, run, setError, setPrefs, reloadVersion } = useApp(),
+  const {
+      status: s,
+      connected,
+      busy,
+      run,
+      setError,
+      setPrefs,
+      reloadVersion,
+    } = useApp(),
     navigate = useNavigate();
   const [data, setData] = useState<Catalog>({
       takes: [],
@@ -44,25 +56,41 @@ export function LibraryTools({
       can_redo: false,
       history: [],
     }),
-    [query, setQuery] = useState(""),
+    [query, setQuery] = useState(initialQuery),
     [favourites, setFavourites] = useState(false),
     [version, setVersion] = useState(0),
     [listName, setListName] = useState(""),
     [newName, setNewName] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [readError, setReadError] = useState("");
+  const [scope, setScope] = useState("all");
+  const [catalogView, setCatalogView] = useState("recordings");
   const [edit, setEdit] = useState<Take | null>(null),
     [tags, setTags] = useState("");
   const [recover, setRecover] = useState<Recovery | null>(null),
     [purge, setPurge] = useState<(Trash & { token: string }) | null>(null);
-  const frozen = !!busy || s?.state !== "idle";
+  const frozen = !connected || !!busy || s?.state !== "idle";
   useEffect(() => setEdit(null), [reloadVersion]);
   useEffect(() => {
     let valid = true;
+    setLoading(true);
+    setReadError("");
     api<Catalog>("library", {})
       .then((d) => {
-        if (valid) setData(d);
+        if (valid) {
+          setData(d);
+          setLoaded(true);
+        }
       })
       .catch((e) => {
-        if (valid) setError(e.message);
+        if (valid) {
+          setReadError(e.message);
+          setError(e.message);
+        }
+      })
+      .finally(() => {
+        if (valid) setLoading(false);
       });
     return () => {
       valid = false;
@@ -112,6 +140,7 @@ export function LibraryTools({
   const found = data.takes.filter(
     (t) =>
       t.status === "complete" &&
+      (scope === "all" || t.session === currentSession) &&
       (!favourites || t.annotations?.favourite) &&
       `${t.session} ${t.take} ${t.annotations?.notes || ""} ${(t.annotations?.tags || []).join(" ")}`
         .toLowerCase()
@@ -136,12 +165,54 @@ export function LibraryTools({
           Refresh
         </button>
       </div>
+      {loading && (
+        <p role="status">
+          {loaded ? "Refreshing recordings…" : "Reading recordings…"}
+        </p>
+      )}
+      {readError && (
+        <p className="notice" role="alert">
+          Recordings could not be refreshed.{" "}
+          {loaded
+            ? "Showing the previous results."
+            : "No result has been confirmed yet."}{" "}
+          <button onClick={refresh}>Try reading again</button>
+        </p>
+      )}
+      {mode === "find" && (
+        <nav
+          className="workspace-tabs catalog-mobile-tabs"
+          aria-label="Catalog workspace"
+        >
+          <button
+            aria-pressed={catalogView === "recordings"}
+            onClick={() => setCatalogView("recordings")}
+          >
+            Recordings
+          </button>
+          <button
+            aria-pressed={catalogView === "playlists"}
+            onClick={() => setCatalogView("playlists")}
+          >
+            Playlists{listName ? ` · ${listName}` : ""}
+          </button>
+        </nav>
+      )}
       {mode === "find" ? (
-        <div className="catalog-layout">
+        <div className={`catalog-layout catalog-view-${catalogView}`}>
           <section>
+            <label>
+              Search scope
+              <select value={scope} onChange={(e) => setScope(e.target.value)}>
+                <option value="all">All sessions</option>
+                <option value="session" disabled={!currentSession}>
+                  This session{currentSession ? ` · ${currentSession}` : ""}
+                </option>
+              </select>
+            </label>
             <div className="catalog-search">
               <label>
-                Search all sessions
+                Search recordings
                 <input
                   type="search"
                   placeholder="Take, session, notes or tag"
@@ -194,7 +265,7 @@ export function LibraryTools({
                       Tags & notes
                     </button>
                     <button disabled={frozen} onClick={() => open(t)}>
-                      Open
+                      Open in Soundcheck
                     </button>
                     <button
                       disabled={frozen || !selected}
@@ -219,7 +290,7 @@ export function LibraryTools({
                   </div>
                 </article>
               ))}
-              {!found.length && (
+              {!loading && !readError && loaded && !found.length && (
                 <p className="empty">No matching recordings.</p>
               )}
             </div>
@@ -364,7 +435,7 @@ export function LibraryTools({
         <div className="catalog-layout">
           <section>
             <h2>
-              Trash <span>{data.trash.length}</span>
+              Trash <span>{loaded ? data.trash.length : "…"}</span>
             </h2>
             <p className="hint">
               Audio stays on the drive until permanently deleted. Restore
@@ -404,7 +475,9 @@ export function LibraryTools({
                 </div>
               </article>
             ))}
-            {!data.trash.length && <p>Trash is empty.</p>}
+            {!loading && !readError && loaded && !data.trash.length && (
+              <p>Trash is empty.</p>
+            )}
           </section>
           <section>
             <h2>Incomplete recordings</h2>
@@ -436,9 +509,12 @@ export function LibraryTools({
                 </article>
               )),
             )}
-            {!data.takes.some((t) => t.attempts?.length) && (
-              <p>No incomplete recordings found.</p>
-            )}
+            {!loading &&
+              !readError &&
+              loaded &&
+              !data.takes.some((t) => t.attempts?.length) && (
+                <p>No incomplete recordings found.</p>
+              )}
           </section>
         </div>
       )}

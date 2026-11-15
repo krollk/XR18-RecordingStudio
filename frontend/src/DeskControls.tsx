@@ -2,103 +2,64 @@ import {
   memo,
   useEffect,
   useRef,
+  useState,
   type ReactNode,
   type CSSProperties,
 } from "react";
 import { deskPosition, deskDb } from "./fader";
 import { FaderTouch } from "./fader-touch";
+import { InstrumentIcon } from "./InstrumentIcon";
+import { Modal } from "./Modal";
 
 export const instruments: Record<string, string> = {
-  auto: "◈",
-  vocals: "🎤",
-  drums: "🥁",
-  kick: "◉",
-  snare: "🥁",
-  toms: "◉",
-  cymbals: "◎",
-  percussion: "◌",
-  guitar: "🎸",
-  bass: "🎸",
-  keys: "🎹",
-  strings: "🎻",
-  winds: "🎷",
-  playback: "▶",
-  mixer: "☷",
-  rack_tom: "🥁",
-  floor_tom: "🥁",
-  hi_hat: "◎",
-  cymbal: "◎",
-  ride: "◉",
-  overhead: "🎙",
-  congas: "🪘",
-  tambourine: "◌",
-  shaker: "🪇",
-  cowbell: "♧",
-  electric_guitar: "🎸",
-  ukulele: "🎸",
-  violin: "🎻",
-  cello: "🎻",
-  piano: "🎹",
-  trumpet: "🎺",
-  trombone: "🎺",
-  saxophone: "🎷",
-  flute: "🪈",
-  clarinet: "♩",
+  auto: "Auto",
+  vocals: "Vocals",
+  drums: "Drums",
+  kick: "Kick",
+  snare: "Snare",
+  toms: "Toms",
+  cymbals: "Cymbals",
+  percussion: "Percussion",
+  guitar: "Guitar",
+  bass: "Bass",
+  keys: "Keys",
+  strings: "Strings",
+  winds: "Winds",
+  playback: "Playback",
+  mixer: "Mixer",
+  rack_tom: "Rack tom",
+  floor_tom: "Floor tom",
+  hi_hat: "Hi hat",
+  cymbal: "Cymbal",
+  ride: "Ride",
+  overhead: "Overhead",
+  congas: "Congas",
+  tambourine: "Tambourine",
+  shaker: "Shaker",
+  cowbell: "Cowbell",
+  electric_guitar: "Electric guitar",
+  ukulele: "Ukulele",
+  violin: "Violin",
+  cello: "Cello",
+  piano: "Piano",
+  trumpet: "Trumpet",
+  trombone: "Trombone",
+  saxophone: "Saxophone",
+  flute: "Flute",
+  clarinet: "Clarinet",
 };
 export function picture(icon: string, name: string) {
-  if (icon !== "auto") return instruments[icon] || "◈";
-  const text = name.toLowerCase();
-  const specific: [RegExp, string][] = [
-    [/kick|\bbd\b|bass[ -]?drum/, "kick"],
-    [/snare|\bsnr\b/, "snare"],
-    [/hi[ -]?hat|\bhh\b/, "hi_hat"],
-    [/floor[ -]?tom|tom16/, "floor_tom"],
-    [/tom/, "rack_tom"],
-    [/overhead|\boh\b/, "overhead"],
-    [/ride/, "ride"],
-    [/cymbal|crash|splash|china/, "cymbal"],
-    [/conga|bongo/, "congas"],
-    [/tambourine|\btamb\b/, "tambourine"],
-    [/shaker|maraca/, "shaker"],
-    [/cowbell/, "cowbell"],
-    [/trumpet|\btpt\b/, "trumpet"],
-    [/trombone|\btbn\b/, "trombone"],
-    [/sax/, "saxophone"],
-    [/flute/, "flute"],
-    [/clarinet/, "clarinet"],
-    [/violin|fiddle/, "violin"],
-    [/cello/, "cello"],
-    [/ukulele|\buke\b/, "ukulele"],
-    [/electric|\begtr\b/, "electric_guitar"],
-    [/piano/, "piano"],
-    [/track|playback|click|sample/, "playback"],
-  ];
-  const found = specific.find(([pattern]) => pattern.test(text));
-  if (found) return instruments[found[1]];
-  const kind = /kick/.test(text)
-    ? "kick"
-    : /snare|drum|tom|hat|crash/.test(text)
-      ? "drums"
-      : /voc|vox|singer/.test(text)
-        ? "vocals"
-        : /bass/.test(text)
-          ? "bass"
-          : /guitar|gtr/.test(text)
-            ? "guitar"
-            : /key|piano/.test(text)
-              ? "keys"
-              : "mixer";
-  return instruments[kind];
+  return <InstrumentIcon kind={icon} name={name} />;
 }
 const palette = [
-  "#8295ad",
-  "#ec626d",
-  "#86c985",
-  "#e2c85e",
-  "#639ce0",
-  "#c284d6",
-  "#57c8c6",
-  "#cad5df",
+  "var(--channel-neutral)",
+  "var(--channel-vocals)",
+  "var(--channel-guitars)",
+  "var(--channel-bass)",
+  "var(--channel-drums)",
+  "var(--channel-effects)",
+  "var(--channel-other)",
+  "var(--channel-master)",
 ];
 export function stripColor(index: number) {
   return palette[Math.abs(index) % palette.length];
@@ -108,9 +69,11 @@ export const dbText = (value: number, off = -90) =>
 export const Meter = memo(function Meter({
   level = 0,
   label = "Signal level",
+  peak,
 }: {
   level?: number;
   label?: string;
+  peak?: number;
 }) {
   const db = level > 0 ? 20 * Math.log10(level) : -90;
   return (
@@ -121,13 +84,33 @@ export const Meter = memo(function Meter({
       aria-valuemin={-60}
       aria-valuemax={0}
       aria-valuenow={Math.max(-60, Math.min(0, db))}
+      aria-valuetext={level > 0 ? `${db.toFixed(1)} dBFS` : "No signal"}
+      style={
+        {
+          "--meter-level": Math.max(0, Math.min(1, (db + 60) / 60)),
+        } as CSSProperties
+      }
     >
       <span
         style={{
-          transform: `scaleY(${Math.max(0, Math.min(1, (db + 60) / 60))})`,
-          background: db > -3 ? "#ed6f62" : db > -12 ? "#d4c768" : "#70d0b2",
+          background:
+            db > -3
+              ? "var(--signal-hot)"
+              : db > -12
+                ? "var(--signal-warm)"
+                : "var(--signal-good)",
         }}
       />
+      {peak !== undefined && peak > 0 && (
+        <i
+          className="meter-peak"
+          style={
+            {
+              "--peak-position": `${Math.max(0, Math.min(100, ((20 * Math.log10(peak) + 60) / 60) * 100))}%`,
+            } as CSSProperties
+          }
+        />
+      )}
     </div>
   );
 });
@@ -193,6 +176,31 @@ export function Fader({
     // A cancelled swipe/tap has no edits and never acquires an editing lease.
     commit();
   };
+  const nudge = (amount: number) => {
+    if (offDetent && isOff && amount < 0) return;
+    const next = offDetent && isOff ? min : value + amount;
+    const n = Math.round(Math.max(min, Math.min(max, next)) * 10) / 10;
+    change(n, !offDetent && offAtMin && n <= min);
+    commit();
+  };
+  const stepButtons = (direction: 1 | -1) => (
+    <div
+      className={`level-nudges ${direction > 0 ? "level-up" : "level-down"}`}
+    >
+      {[0.1, 1].map((step) => (
+        <button
+          key={step}
+          type="button"
+          aria-label={`${direction > 0 ? "Raise" : "Lower"} ${name} by ${step.toFixed(1)} dB`}
+          disabled={disabled}
+          onClick={() => nudge(direction * step)}
+        >
+          {direction > 0 ? "+" : "−"}
+          {step.toFixed(1)}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <div className="fader-control">
       <input
@@ -216,6 +224,7 @@ export function Fader({
           if (e.key === "Enter") commit();
         }}
       />
+      {stepButtons(1)}
       <div className="fader-well">
         <div className="fader-scale" aria-hidden="true">
           {[max, 0, -10, -20, -30, min].map((n, i) => (
@@ -328,6 +337,7 @@ export function Fader({
           }}
         />
       </div>
+      {stepButtons(-1)}
     </div>
   );
 }
@@ -351,6 +361,12 @@ export function Strip({
   foot,
   onPicture,
   master = false,
+  persistentFoot = false,
+  onOpen,
+  focusTools,
+  inlineTools,
+  headerAction,
+  groupId,
 }: {
   name: string;
   number: string;
@@ -371,16 +387,17 @@ export function Strip({
   foot?: ReactNode;
   onPicture?: () => void;
   master?: boolean;
+  persistentFoot?: boolean;
+  onOpen?: () => void;
+  focusTools?: ReactNode;
+  inlineTools?: ReactNode;
+  headerAction?: ReactNode;
+  groupId?: string;
 }) {
-  return (
-    <section
-      className={`desk-strip ${master ? "desk-master" : ""}`}
-      style={{ "--strip-color": stripColor(color) } as CSSProperties}
-    >
-      <div className="strip-title">
-        <small>{number}</small>
-        <strong>{name}</strong>
-      </div>
+  const [focused, setFocused] = useState(false);
+  const controls = (
+    <>
+      {" "}
       <button
         className="strip-picture"
         aria-label={`${name} instrument picture${onPicture ? ", edit" : ""}`}
@@ -408,7 +425,89 @@ export function Strip({
             <Meter level={level} label={`${name} meter`} />
           ))}
       </div>
-      <div className="strip-foot">{foot}</div>
+      {(!persistentFoot || focused) && <div className="strip-foot">{foot}</div>}
+    </>
+  );
+  return (
+    <section
+      className={`desk-strip ${master ? "desk-master" : ""}`}
+      data-group-id={groupId}
+      style={
+        {
+          "--strip-color": master ? "var(--channel-master)" : stripColor(color),
+        } as CSSProperties
+      }
+    >
+      <div
+        className={
+          headerAction ? "strip-heading strip-heading-action" : "strip-heading"
+        }
+      >
+        <button
+          type="button"
+          className="strip-title"
+          aria-label={onOpen ? `Open ${name} inputs` : `Open ${name} controls`}
+          title={name}
+          onClick={onOpen ?? (() => setFocused(true))}
+        >
+          <small>{number}</small>
+          <strong>
+            {name}
+            {onOpen && (
+              <span className="strip-drill" aria-hidden="true">
+                {" "}
+                ›
+              </span>
+            )}
+          </strong>
+        </button>
+        {headerAction}
+      </div>
+      <output className="master-value">
+        {off || value <= (min ?? -90)
+          ? "Off"
+          : `${dbText(value, -Infinity)} dB`}
+      </output>
+      {master && (
+        <button className="focus-channel" onClick={() => setFocused(true)}>
+          Adjust master
+        </button>
+      )}
+      {!focused && <div className="strip-content">{controls}</div>}
+      {!focused && persistentFoot && (
+        <div className="strip-foot strip-persistent-foot">{foot}</div>
+      )}
+      {!focused && (
+        <div className="strip-inline-tools">
+          <div className="strip-inline-content">{inlineTools}</div>
+        </div>
+      )}
+      {focused && (
+        <Modal title={`${name} controls`} onClose={() => setFocused(false)}>
+          {focusTools}
+          <div
+            className="focused-channel"
+            style={
+              {
+                "--strip-color": master
+                  ? "var(--channel-master)"
+                  : stripColor(color),
+              } as CSSProperties
+            }
+          >
+            {disabled && (
+              <p className="notice">
+                These controls are locked. Check the group state or system
+                status before adjusting.
+              </p>
+            )}
+            {controls}
+          </div>
+          <div className="actions">
+            <button onClick={() => setFocused(false)}>Done</button>
+          </div>
+        </Modal>
+      )}
     </section>
   );
 }

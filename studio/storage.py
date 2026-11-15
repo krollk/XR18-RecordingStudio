@@ -342,6 +342,9 @@ class Storage:
         attempt = {"session": session, "take": take, "generation": gen,
                    "channels": [{**c, "filename": new_track_filename(c)} for c in armed["channels"]], "sample_rate": armed["sample_rate"],
                    "created_at": utcnow(), "status": "recording", "mode": armed["mode"]}
+        if armed.get('song_run_id'):
+            attempt['song_run_id'] = armed['song_run_id']
+            attempt['song'] = armed['song']
         atomic_json(dest / "attempt.json", attempt)
         return attempt
 

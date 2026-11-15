@@ -1,0 +1,303 @@
+{
+  "type": "object",
+  "properties": {
+    "song": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "artist": {
+          "type": "string"
+        },
+        "recording": {
+          "type": "string"
+        },
+        "duration_seconds": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "bpm": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time_signature": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "first_downbeat_seconds": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "title",
+        "artist",
+        "recording",
+        "duration_seconds",
+        "bpm",
+        "key",
+        "time_signature",
+        "first_downbeat_seconds"
+      ],
+      "additionalProperties": false
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "start_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "end_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "start_bar": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "end_bar": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "bar_count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lyrics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "start_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "end_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "start_bar": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "start_beat": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "line_number": {
+                  "type": "integer"
+                },
+                "cue_bar": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "text",
+                "start_seconds",
+                "end_seconds",
+                "start_bar",
+                "start_beat",
+                "line_number",
+                "cue_bar"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "chords": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "chord": {
+                  "type": "string"
+                },
+                "bar": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "beat": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "start_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "timing_basis": {
+                  "type": "string",
+                  "enum": [
+                    "transcription",
+                    "estimated"
+                  ]
+                },
+                "source_url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "duration_beats": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "chord",
+                "bar",
+                "beat",
+                "start_seconds",
+                "timing_basis",
+                "source_url",
+                "duration_beats"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "name",
+          "start_seconds",
+          "end_seconds",
+          "start_bar",
+          "end_bar",
+          "bar_count",
+          "lyrics",
+          "chords"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "timing_changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "start_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "start_bar": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "bpm": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "time_signature": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_seconds",
+          "start_bar",
+          "bpm",
+          "time_signature",
+          "description"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "url"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "verification_notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "song",
+    "sections",
+    "timing_changes",
+    "sources",
+    "verification_notes"
+  ],
+  "additionalProperties": false
+}

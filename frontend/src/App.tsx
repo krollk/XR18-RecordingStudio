@@ -1,6 +1,14 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   NavLink,
+  Navigate,
   Route,
   Routes,
   useNavigate,
@@ -28,29 +36,39 @@ import {
   Flag,
   Search,
   X,
+  Menu,
+  Activity,
+  Music2,
 } from "lucide-react";
 import { useApp } from "./store";
+import { Modal, Modal as Dialog } from "./Modal";
+import { ErrorNotice } from "./Feedback";
 import { api, enc, file, time } from "./api";
+import { InputHardware } from "./InputHardware";
 import { SoundcheckDesk } from "./SoundcheckDesk";
 import { HealthPanel } from "./HealthPanel";
 import { UsbAudioCheck } from "./UsbAudioCheck";
 import { LibraryTools } from "./LibraryTools";
 import { AppliancePanel } from "./AppliancePanel";
+import { OpenAISettings } from "./OpenAISettings";
 import { Shows } from "./Shows";
 import { TakeNotes } from "./TakeNotes";
 import { BackupsPanel, BackupNotice } from "./BackupsPanel";
 import { ConflictDialog, SavedDraft } from "./EditHistory";
-import { MixDesk } from "./MixDesk";
 import { RoomControl } from "./RoomControl";
+import { Meter } from "./DeskControls";
 import type { Annotations, Loop, Mix, Peaks, Selection, Take } from "./types";
 
+const Songs = lazy(() =>
+  import("./Songs").then((module) => ({ default: module.Songs })),
+);
 const pages = [
   ["/record", "Record", Disc3],
   ["/soundcheck", "Soundcheck", AudioLines],
   ["/room", "Room Control", SlidersHorizontal],
   ["/library", "Library", FolderOpen],
   ["/shows", "Shows", Flag],
-  ["/mix", "Mix & Export", SlidersHorizontal],
+  ["/songs", "Songs", Music2],
   ["/setup", "Setup", Settings],
 ] as const;
 function useTake() {
@@ -111,35 +129,25 @@ function Empty() {
     </div>
   );
 }
-function Dialog({
-  title,
-  children,
-  onClose,
-}: {
-  title: string;
-  children: React.ReactNode;
-  onClose: () => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-    return () => ref.current?.close();
-  }, []);
-  return (
-    <dialog ref={ref} onCancel={onClose}>
-      <header>
-        <h2>{title}</h2>
-        <button className="icon" aria-label="Close dialog" onClick={onClose}>
-          <X />
-        </button>
-      </header>
-      {children}
-    </dialog>
-  );
-}
 export function App() {
   const { status: s, connected, error, setError, busy, run } = useApp();
   const { pathname } = useLocation();
+  const [screensOpen, setScreensOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const currentScreen =
+    pages.find(([url]) => url === pathname)?.[1] || "Record";
+  const systemAttention =
+    !connected ||
+    !s?.engine_online ||
+    !!s?.storage_error ||
+    (s?.console.status || s?.console.state) !== "online";
+  const systemLabel = !connected
+    ? "Reconnecting…"
+    : !s?.engine_online
+      ? "Engine offline"
+      : systemAttention
+        ? "Check system"
+        : "System ready";
   const previousScreen = useRef(pathname);
   useEffect(() => {
     document.title = `${pages.find(([url]) => url === pathname)?.[1] || "Record"} · XR18 Studio`;
@@ -149,7 +157,7 @@ export function App() {
       previousScreen.current = pathname;
     }
   }, [pathname]);
-  const active = s?.soundcheck.active;
+  const active = s?.soundcheck.active || s?.stereo_return_active;
   return (
     <div className="app">
       <a
@@ -186,29 +194,37 @@ export function App() {
       </aside>
       <div className="workspace">
         <header className="topbar">
+          <button
+            className="screen-menu"
+            aria-label="Open screen menu"
+            aria-expanded={screensOpen}
+            onClick={() => setScreensOpen(true)}
+          >
+            <Menu size={20} />
+            <span>{currentScreen}</span>
+          </button>
           <div className={"mode " + (active ? "virtual" : "")}>
             <Radio size={16} />
             {active
               ? s?.routing.mode === "unknown"
                 ? "SOUNDCHECK · ROUTING UNVERIFIED"
-                : s?.playback_mode === "audition"
-                  ? "MIX AUDITION · USB 17–18"
+                : s?.stereo_return_active
+                  ? s?.playback_mode === "stereo"
+                    ? "STEREO PLAYBACK · MAIN LR"
+                    : "MIX AUDITION · MAIN LR"
                   : "VIRTUAL SOUNDCHECK"
               : s?.routing.mode === "recording"
                 ? "LIVE INPUTS"
                 : "ROUTING " + (s?.routing.mode || "UNKNOWN").toUpperCase()}
           </div>
-          <div className="health">
-            <span>
-              XR18 · {s?.console.status || s?.console.state || "checking"}
-            </span>
-            <span>{s?.sample_rate ? `${s.sample_rate / 1000} kHz` : ""}</span>
-            <span>
-              {s?.free_bytes != null
-                ? `${(s.free_bytes / 1e9).toFixed(1)} GB free`
-                : ""}
-            </span>
-          </div>
+          <button
+            className={`system-status ${systemAttention ? "status-warning" : ""}`}
+            aria-label={`System status: ${systemLabel}`}
+            onClick={() => setStatusOpen(true)}
+          >
+            <Activity size={18} />
+            <span>{systemLabel}</span>
+          </button>
           <button
             className="return-live"
             disabled={
@@ -225,8 +241,16 @@ export function App() {
         </header>
         <main id="main-content" tabIndex={-1}>
           {(error || s?.error || s?.storage_error || s?.soundcheck.error) && (
-            <div className="alert" role="alert">
-              {error || s?.error || s?.storage_error || s?.soundcheck.error}
+            <div className="alert">
+              <ErrorNotice
+                message={
+                  error ||
+                  s?.error ||
+                  s?.storage_error ||
+                  s?.soundcheck.error ||
+                  ""
+                }
+              />
               <button
                 className="icon"
                 aria-label="Dismiss notification"
@@ -248,14 +272,69 @@ export function App() {
             <Route path="/soundcheck" element={<Soundcheck />} />
             <Route path="/library" element={<Library />} />
             <Route path="/shows" element={<Shows />} />
-            <Route path="/mix" element={<MixDesk />} />
+            <Route
+              path="/songs"
+              element={
+                <Suspense fallback={<p role="status">Opening Songs…</p>}>
+                  <Songs />
+                </Suspense>
+              }
+            />
+            <Route path="/mix" element={<Navigate to="/room" replace />} />
             <Route path="/room" element={<RoomControl />} />
             <Route path="/setup" element={<Setup />} />
-            <Route path="*" element={<Record />} />
+            <Route path="*" element={<Navigate to="/record" replace />} />
           </Routes>
         </main>
         <Transport />
       </div>
+      {screensOpen && (
+        <Modal title="Studio screens" onClose={() => setScreensOpen(false)}>
+          <nav className="screen-menu-list" aria-label="Choose workspace">
+            {pages.map(([url, name, Icon]) => (
+              <NavLink key={url} to={url} onClick={() => setScreensOpen(false)}>
+                <Icon size={22} />
+                <span>{name}</span>
+                {pathname === url && <small>Current screen</small>}
+              </NavLink>
+            ))}
+          </nav>
+        </Modal>
+      )}
+      {statusOpen && (
+        <Modal title="System status" onClose={() => setStatusOpen(false)}>
+          <dl className="status-facts">
+            <dt>Recorder connection</dt>
+            <dd>
+              {connected
+                ? "Connected"
+                : "Reconnecting — transport continues on the Pi"}
+            </dd>
+            <dt>Console connection</dt>
+            <dd>{s?.console.status || s?.console.state || "Checking…"}</dd>
+            <dt>Input routing</dt>
+            <dd>{s?.routing.mode || "Unknown"}</dd>
+            <dt>Audio format</dt>
+            <dd>
+              {s?.sample_rate
+                ? `${s.sample_rate / 1000} kHz · 24-bit`
+                : "Checking…"}
+            </dd>
+            <dt>Audio source</dt>
+            <dd>
+              {s?.engine.simulated ? "Synthetic audio simulator" : "XR18 USB"}
+            </dd>
+          </dl>
+          <HealthPanel />
+          <NavLink
+            className="button"
+            to="/setup"
+            onClick={() => setStatusOpen(false)}
+          >
+            Open Setup
+          </NavLink>
+        </Modal>
+      )}
       <ConflictDialog />
     </div>
   );
@@ -280,36 +359,94 @@ function Title({
   );
 }
 function Transport() {
+  const footer = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = footer.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() =>
+      document.documentElement.style.setProperty(
+        "--transport-height",
+        `${el.getBoundingClientRect().height}px`,
+      ),
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const navigate = useNavigate();
   const screen = useLocation().pathname;
-  const hasPlaybackDesk = ["/mix", "/room", "/soundcheck"].includes(screen);
-  const { status: s, prefs, busy, connected, run } = useApp();
+  const hasPlaybackDesk = ["/room", "/soundcheck", "/songs"].includes(screen);
+  const {
+    status: s,
+    prefs,
+    busy,
+    connected,
+    run,
+    activityLabel,
+    operationTarget,
+  } = useApp();
   const running = s?.state === "playing",
     paused = s?.state === "paused";
   const recording = s?.state === "recording";
+  const exporting = s?.state === "exporting";
+  const songPlaying = s?.state === "songs";
   const transportTake =
-    s?.armed || s?.active || (running || paused ? s?.loaded : prefs.selection);
+    (exporting ? s.room_export : null) ||
+    (busy ? operationTarget : null) ||
+    s?.armed ||
+    s?.active ||
+    (running || paused ? s?.loaded : prefs.selection);
   return (
-    <footer className={"transport " + (recording ? "recording" : "")}>
+    <footer
+      ref={footer}
+      className={"transport " + (recording ? "recording" : "")}
+    >
       <div className="transport-label">
-        <span className="eyebrow">
-          {busy
-            ? busy.replaceAll("-", " ")
-            : s?.state === "idle"
-              ? "READY"
-              : s?.state || "CONNECTING"}
-        </span>
-        <strong>{transportTake?.take || "No take selected"}</strong>
+        <span className="eyebrow">{songPlaying && s?.songs?.reference ? 'Reference playback' : activityLabel}</span>
+        <strong>
+          {songPlaying
+            ? s.songs?.title || "Song playback"
+            : transportTake?.take || "No take selected"}
+        </strong>
         <small>
-          {transportTake?.session ||
-            prefs.selection?.session ||
-            "Choose a session in Library"}
+          {songPlaying
+            ? s.songs?.reference ? "Reference + mapped click · USB 17/18" : "Click + cues · USB 17/18"
+            : transportTake?.session ||
+              prefs.selection?.session ||
+              "Choose a session in Library"}
         </small>
       </div>
-      {(running || paused || recording) && (
-        <div className="transport-time">{time(s?.engine.seconds)}</div>
+      {(running || paused || recording || exporting || songPlaying) && (
+        <div className="transport-time">
+          {time(
+            exporting
+              ? s.room_export?.section
+                ? ((s.room_export.section.end - s.room_export.section.start) *
+                    (s.room_export.frames || 0)) /
+                  Math.max(1, s.room_export.total_frames || 1)
+                : 0
+              : songPlaying && s?.songs?.reference ? (s.engine.reference_frame || 0) / s.sample_rate : s?.engine.seconds,
+          )}
+        </div>
       )}
       <div className="actions">
+        {songPlaying && s?.songs?.reference && <button
+          className="reference-transport-pause"
+          disabled={!connected || !!busy}
+          onClick={()=>run('songs',{action:s.engine.mode==='paused'?'reference-resume':'reference-pause',run_id:s.songs?.run_id})}>
+          {s.engine.mode==='paused'?<Play size={18}/>:<Pause size={18}/>}
+          {s.engine.mode==='paused'?'Resume':'Pause'}
+        </button>}
+        {exporting && (
+          <button
+            disabled={!connected || !!busy}
+            onClick={() =>
+              run("room-export", { action: "cancel", id: s.room_export?.id })
+            }
+          >
+            <Square size={17} />
+            Cancel export
+          </button>
+        )}
         {(running ||
           paused ||
           (!hasPlaybackDesk &&
@@ -335,20 +472,32 @@ function Transport() {
             {running ? "Pause" : paused ? "Resume" : "Open Soundcheck"}
           </button>
         )}
-        {s && ["armed", "playing", "paused", "recording"].includes(s.state) && (
-          <button
-            disabled={
-              !connected ||
-              !!busy ||
-              !s ||
-              !["armed", "playing", "paused", "recording"].includes(s.state)
-            }
-            onClick={() => run("stop")}
-          >
-            <Square size={17} />
-            {s.state === "armed" ? "Disarm" : "Stop"}
-          </button>
-        )}
+        {s &&
+          ["armed", "playing", "paused", "recording", "songs"].includes(
+            s.state,
+          ) && (
+            <button
+              disabled={
+                !connected ||
+                !!busy ||
+                !s ||
+                !["armed", "playing", "paused", "recording", "songs"].includes(
+                  s.state,
+                )
+              }
+              onClick={() =>
+                run(
+                  "stop",
+                  songPlaying || s.active?.song_run_id
+                    ? { run_id: s.songs?.run_id }
+                    : {},
+                )
+              }
+            >
+              <Square size={17} />
+              {s.state === "armed" ? "Disarm" : "Stop"}
+            </button>
+          )}
       </div>
       <div className="transport-end">
         <span>{s?.engine.xruns || 0} audio overruns</span>
@@ -360,48 +509,63 @@ function Transport() {
   );
 }
 function Record() {
+  const [selectedOnly, setSelectedOnly] = useState(false);
+  const [nameEditor, setNameEditor] = useState<{
+    input: number;
+    name: string;
+  } | null>(null);
   const { status: s, prefs, setPrefs, busy, connected, run } = useApp();
-  const frozen = !!busy || s?.state !== "idle";
+  const [recordClick, setRecordClick] = useState(false);
+  const songAvailable =
+    s?.state === "songs" && !s.songs?.capture && !s.songs?.preview;
+  const armed = !!s?.armed;
+  const clickMode =
+    !!s?.armed?.song_run_id ||
+    !!s?.active?.song_run_id ||
+    (recordClick && songAvailable);
+  const frozen =
+    !connected ||
+    !!busy ||
+    (s?.state !== "idle" && !(songAvailable && clickMode && !armed));
   const names = new Map(s?.mixer.channels.map((c) => [c.input, c.name]));
-  const channels = prefs.inputs.map((input) => ({
+  const selectedInputs = clickMode
+    ? [...new Set([...prefs.inputs, 17, 18])].sort((a, b) => a - b)
+    : prefs.inputs;
+  const inputName = (input: number) =>
+    clickMode && input >= 17
+      ? `Click + cues ${input === 17 ? "L" : "R"}`
+      : prefs.names[input] || names.get(input) || `Input ${input}`;
+  const channels = selectedInputs.map((input) => ({
     input,
-    name: prefs.names[input] || names.get(input) || `Input ${input}`,
+    name: inputName(input),
   }));
   const arm = (mode: string) =>
-    run("arm", { ...prefs.selection, mode, channels });
+    run("arm", {
+      ...prefs.selection,
+      mode,
+      channels,
+      record_click: clickMode,
+      run_id: clickMode ? s?.songs?.run_id : undefined,
+    });
   const destination = s?.armed || s?.active;
   return (
-    <>
+    <div className="record-screen">
       <Title eyebrow="CAPTURE THE PERFORMANCE" title="Recording">
         <NavLink className="button" to="/library">
           <FolderOpen size={17} />
           Choose session
         </NavLink>
-        <button
-          disabled={frozen}
-          onClick={async () => {
-            const result = await run("refresh-names");
-            if (result)
-              setPrefs((p) => ({
-                ...p,
-                names: Object.fromEntries(
-                  result.mixer.channels.map((c) => [c.input, c.name]),
-                ),
-              }));
-          }}
-        >
-          <RefreshCw size={16} />
-          Sync names
-        </button>
       </Title>
       <section className="record-destination">
         <div>
           <span className="eyebrow">
-            {s?.state === "recording"
-              ? "RECORDING"
-              : s?.state === "armed"
-                ? "ARMED · READY TO START"
-                : "1. CHOOSE INPUTS · 2. ARM · 3. START"}
+            {s?.state === "finalising"
+              ? "Saving take…"
+              : s?.state === "recording"
+                ? "RECORDING"
+                : armed
+                  ? "ARMED · READY TO START"
+                  : "Recording destination"}
           </span>
           <h2>
             {(destination || prefs.selection)?.session ||
@@ -410,25 +574,25 @@ function Record() {
           <p>
             {destination
               ? `${destination.take} · ${s?.armed?.mode === "overwrite" ? "Overwrite existing audio" : s?.state === "recording" ? "Recording" : "New take"} · ${destination.channels.length} inputs`
-              : `${prefs.inputs.length} inputs selected · ${s?.sample_rate ? s.sample_rate / 1000 : 48} kHz / 24-bit`}
+              : `${selectedInputs.length} inputs selected · ${s?.sample_rate ? s.sample_rate / 1000 : 48} kHz / 24-bit`}
           </p>
-          {s?.state === "idle" && (
+          {s?.state === "idle" && !prefs.selection?.take && (
             <small>
               {!channels.length
                 ? "Select at least one input below."
                 : prefs.selection?.take
-                  ? `Overwrite target: ${prefs.selection.take}`
+                  ? `Replace existing audio: ${prefs.selection.take}`
                   : "Arm new prepares the next numbered take."}
             </small>
           )}
-          {s?.state === "armed" && (
+          {armed && (
             <small>
               Destination and inputs are locked. Disarm to make changes.
             </small>
           )}
         </div>
         <div className="actions">
-          {s?.state !== "armed" && s?.state !== "recording" && (
+          {!armed && s?.state !== "recording" && (
             <>
               <button
                 className="primary"
@@ -450,24 +614,30 @@ function Record() {
                   !prefs.selection?.take ||
                   !channels.length
                 }
+                className="overwrite-button"
                 onClick={() => arm("overwrite")}
               >
-                Arm overwrite
+                <span>Replace take</span>
+                <strong>{prefs.selection?.take || "Choose a take"}</strong>
               </button>
             </>
           )}
-          {s?.state === "armed" && (
+          {armed && (
             <>
               <button
-                disabled={!!busy || s?.state !== "armed"}
-                onClick={() => run("disarm")}
+                disabled={!!busy || !armed}
+                onClick={() =>
+                  run("disarm", clickMode ? { run_id: s?.songs?.run_id } : {})
+                }
               >
                 Disarm
               </button>
               <button
                 className="record-button"
-                disabled={!connected || !!busy || s?.state !== "armed"}
-                onClick={() => run("start")}
+                disabled={!connected || !!busy || !armed}
+                onClick={() =>
+                  run("start", clickMode ? { run_id: s?.songs?.run_id } : {})
+                }
               >
                 <Disc3 size={17} />
                 {s?.armed?.mode === "overwrite"
@@ -480,7 +650,9 @@ function Record() {
             <button
               className="record-button"
               disabled={!connected || !!busy}
-              onClick={() => run("stop")}
+              onClick={() =>
+                run("stop", clickMode ? { run_id: s?.songs?.run_id } : {})
+              }
             >
               <Square size={17} />
               Stop & save
@@ -488,100 +660,244 @@ function Record() {
           )}
         </div>
       </section>
+      <div className="record-readiness">
+        {s?.state === "idle" && (
+          <p>
+            To record the count-in and whole song, select your session and
+            inputs here, then open <NavLink to="/songs">Songs</NavLink> and
+            choose <strong>Record song from beginning</strong>. No need to arm
+            first.
+          </p>
+        )}
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={clickMode}
+            disabled={!songAvailable || armed || !!busy}
+            onChange={(e) => setRecordClick(e.target.checked)}
+          />
+          Record active song click + cues on 17/18
+        </label>
+        <p>
+          {clickMode
+            ? "Tracks 17/18 record the click and spoken cues instead of the physical Aux inputs. Arm, then Start recording; the song keeps its current position. Stop & save ends both."
+            : "Choose a session, start playback in Songs, then enable this option to record its click. Without it, 17/18 remain physical Aux inputs."}
+        </p>
+        <p>
+          {songAvailable
+            ? armed
+              ? "Ready to record the playing song. Live input meters begin when recording starts. Disarm keeps the click playing."
+              : clickMode
+                ? "Ready to arm the playing song."
+                : "Enable click recording to arm while the song plays."
+            : s?.state === "idle"
+              ? "Select inputs, then Arm to check their meters. Start recording creates the audio files."
+              : s?.state === "armed"
+                ? "Check the input meters. The destination and inputs are locked until you disarm."
+                : "Recording runs on the Pi even if this browser disconnects."}
+        </p>
+        {s?.appliance?.clock?.available &&
+          s.appliance.clock.source === "unverified" && (
+            <p className="notice">
+              Check the Pi's clock before recording offline.{" "}
+              <NavLink to="/setup?section=system">
+                Check date &amp; time
+              </NavLink>
+            </p>
+          )}
+      </div>
       <HealthPanel />
       <div className="section-heading">
         <h2>
           Inputs <span>01—18</span>
         </h2>
-        <button
-          disabled={frozen}
-          onClick={() =>
-            setPrefs((p) => ({
-              ...p,
-              inputs:
-                p.inputs.length === 18
-                  ? []
-                  : Array.from({ length: 18 }, (_, i) => i + 1),
-            }))
-          }
-        >
-          {prefs.inputs.length === 18 ? "Deselect all" : "Select all"}
-        </button>
-      </div>
-      <div className="input-bank">
-        {Array.from({ length: 18 }, (_, i) => i + 1).map((n) => (
-          <div
-            className={
-              "channel-strip " + (prefs.inputs.includes(n) ? "selected" : "")
-            }
-            key={n}
-          >
-            <div className="strip-top">
-              <b>{String(n).padStart(2, "0")}</b>
-              <input
-                type="checkbox"
-                aria-label={`Record input ${n}`}
-                disabled={frozen}
-                checked={prefs.inputs.includes(n)}
-                onChange={(e) =>
-                  setPrefs((p) => ({
-                    ...p,
-                    inputs: e.target.checked
-                      ? [...p.inputs, n].sort((a, b) => a - b)
-                      : p.inputs.filter((x) => x !== n),
-                  }))
-                }
-              />
-            </div>
-            <div className="meter">
-              <meter
-                min="0"
-                max="1"
-                low={0.7}
-                high={0.95}
-                optimum={0.5}
-                value={s?.engine.meters?.[n - 1] || 0}
-                aria-label={`Input ${n} level`}
-              />
-            </div>
-            <small
-              className={
-                (s?.engine.clipped_samples?.[n - 1] || 0) > 0
-                  ? "clip-alert"
-                  : "peak-readout"
-              }
-            >
-              Peak{" "}
-              {s?.engine.peak_hold?.[n - 1]
-                ? (20 * Math.log10(s.engine.peak_hold[n - 1])).toFixed(1) +
-                  " dBFS"
-                : "—"}
-              {(s?.engine.clipped_samples?.[n - 1] || 0) > 0 ? " · CLIP" : ""}
-            </small>
-            <input
-              className="channel-name"
-              aria-label={`Input ${n} name`}
+        <details className="input-tools">
+          <summary>Input tools</summary>
+          <div className="actions">
+            {" "}
+            <button
               disabled={frozen}
-              maxLength={80}
-              value={prefs.names[n] || names.get(n) || `Input ${n}`}
-              onChange={(e) =>
+              onClick={() =>
                 setPrefs((p) => ({
                   ...p,
-                  names: { ...p.names, [n]: e.target.value },
+                  inputs:
+                    p.inputs.length === 18
+                      ? []
+                      : Array.from({ length: 18 }, (_, i) => i + 1),
                 }))
               }
-            />
-            <small>
-              {prefs.inputs.includes(n) ? "RECORD ENABLED" : "NOT RECORDING"}
-            </small>
+            >
+              {prefs.inputs.length === 18 ? "Deselect all" : "Select all"}
+            </button>{" "}
+            <button
+              disabled={frozen || s?.state !== "idle"}
+              onClick={async () => {
+                const result = await run("refresh-names");
+                if (result)
+                  setPrefs((p) => ({
+                    ...p,
+                    names: Object.fromEntries(
+                      result.mixer.channels.map((c) => [c.input, c.name]),
+                    ),
+                  }));
+              }}
+            >
+              <RefreshCw size={16} />
+              Sync names
+            </button>
           </div>
-        ))}
+          <label className="toggle input-filter">
+            <input
+              type="checkbox"
+              checked={selectedOnly}
+              onChange={(e) => setSelectedOnly(e.target.checked)}
+            />
+            Show selected inputs only ({selectedInputs.length})
+          </label>
+        </details>
       </div>
-      <p className="hint">
+      <div className="input-bank">
+        {selectedOnly && !selectedInputs.length && (
+          <p className="empty compact">
+            No inputs selected.{" "}
+            <button onClick={() => setSelectedOnly(false)}>
+              Show all inputs
+            </button>
+          </p>
+        )}
+        {Array.from({ length: 18 }, (_, i) => i + 1)
+          .filter((n) => !selectedOnly || selectedInputs.includes(n))
+          .map((n) => (
+            <div
+              className={
+                "channel-strip " +
+                (selectedInputs.includes(n) ? "selected" : "")
+              }
+              key={n}
+            >
+              <label className="strip-top record-input-choice">
+                <b>{String(n).padStart(2, "0")}</b>
+                <input
+                  type="checkbox"
+                  aria-label={`Record input ${n}`}
+                  disabled={frozen || (clickMode && n >= 17)}
+                  checked={selectedInputs.includes(n)}
+                  onChange={(e) =>
+                    setPrefs((p) => ({
+                      ...p,
+                      inputs: e.target.checked
+                        ? [...p.inputs, n].sort((a, b) => a - b)
+                        : p.inputs.filter((x) => x !== n),
+                    }))
+                  }
+                />
+                <span className="record-input-name" title={inputName(n)}>
+                  {inputName(n)}
+                </span>
+              </label>
+              <div className="record-meter">
+                <div className="record-meter-scale" aria-hidden="true">
+                  {[0, -12, -24, -36, -48, -60].map((db) => (
+                    <span key={db}>{db}</span>
+                  ))}
+                </div>
+                <Meter
+                  level={s?.engine.meters?.[n - 1] || 0}
+                  peak={s?.engine.peak_hold?.[n - 1] || 0}
+                  label={`Input ${n} level`}
+                />
+              </div>
+              <small
+                className={
+                  (s?.engine.clipped_samples?.[n - 1] || 0) > 0
+                    ? "clip-alert"
+                    : "peak-readout"
+                }
+              >
+                <span>Peak</span>
+                <strong>
+                  {s?.engine.peak_hold?.[n - 1]
+                    ? (20 * Math.log10(s.engine.peak_hold[n - 1])).toFixed(1) +
+                      ""
+                    : "—"}
+                </strong>
+                <span>
+                  {(s?.engine.clipped_samples?.[n - 1] || 0) > 0
+                    ? "CLIP"
+                    : "dBFS"}
+                </span>
+              </small>
+              <button
+                className="edit-input-name"
+                disabled={frozen || (clickMode && n >= 17)}
+                aria-label={`Edit input ${n} name`}
+                onClick={() =>
+                  setNameEditor({
+                    input: n,
+                    name: prefs.names[n] || names.get(n) || `Input ${n}`,
+                  })
+                }
+              >
+                <Pencil size={14} />
+                Name
+              </button>
+              <small className="record-input-state">
+                {selectedInputs.includes(n)
+                  ? s?.state === "recording"
+                    ? "Recording"
+                    : armed
+                      ? "Armed"
+                      : "Selected"
+                  : "Not selected"}
+              </small>
+              {n <= 16 && <InputHardware channel={n} compact />}
+            </div>
+          ))}
+      </div>
+      {nameEditor && (
+        <Modal
+          title={`Input ${nameEditor.input} name`}
+          onClose={() => setNameEditor(null)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!frozen) {
+                setPrefs((p) => ({
+                  ...p,
+                  names: { ...p.names, [nameEditor.input]: nameEditor.name },
+                }));
+                setNameEditor(null);
+              }
+            }}
+          >
+            <label>
+              Input name
+              <input
+                autoFocus
+                maxLength={80}
+                value={nameEditor.name}
+                onChange={(e) =>
+                  setNameEditor({ ...nameEditor, name: e.target.value })
+                }
+              />
+            </label>
+            <div className="actions">
+              <button className="primary" disabled={frozen}>
+                Save name
+              </button>
+              <button type="button" onClick={() => setNameEditor(null)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      <p className="hint record-help-bottom">
         Arm prepares the destination and switches to recording inputs. Start
         creates the audio files. Input meters become active when armed.
       </p>
-    </>
+    </div>
   );
 }
 function Library() {
@@ -590,10 +906,13 @@ function Library() {
     prefs,
     setPrefs,
     status: s,
+    connected,
     busy,
     run,
     setError,
     reloadEdits,
+    finalizing,
+    operationTarget,
   } = useApp();
   const navigate = useNavigate();
   const [sessions, setSessions] = useState<string[]>([]),
@@ -614,7 +933,20 @@ function Library() {
   const [takesLoading, setTakesLoading] = useState(false);
   const selection = prefs.selection;
   const session = selection?.session || "";
-  const frozen = !!busy || s?.state !== "idle";
+  const [step, setStep] = useState<"sessions" | "takes" | "detail">(() =>
+    session ? "takes" : "sessions",
+  );
+  function selectTake(t: Take) {
+    setPrefs((p) => ({ ...p, selection: { session, take: t.take } }));
+    setStep("detail");
+  }
+  const takeState = (t: Take) =>
+    finalizing &&
+    operationTarget?.session === session &&
+    operationTarget.take === t.take
+      ? "Saving…"
+      : t.status;
+  const frozen = !connected || !!busy || s?.state !== "idle";
   useEffect(() => {
     let valid = true;
     setSessionsLoading(true);
@@ -736,9 +1068,36 @@ function Library() {
         ))}
       </nav>
       {tab !== "folders" ? (
-        <LibraryTools mode={tab} revision={revision} />
+        <LibraryTools
+          mode={tab}
+          revision={revision}
+          currentSession={session}
+          initialQuery={query}
+        />
       ) : (
-        <div className="library-layout">
+        <div className={`library-layout mobile-step-${step}`}>
+          <nav className="mobile-breadcrumb" aria-label="Library selection">
+            <button
+              aria-current={step === "sessions" ? "step" : undefined}
+              onClick={() => setStep("sessions")}
+            >
+              Sessions
+            </button>
+            <button
+              disabled={!session}
+              aria-current={step === "takes" ? "step" : undefined}
+              onClick={() => setStep("takes")}
+            >
+              Takes
+            </button>
+            <button
+              disabled={!selection?.take}
+              aria-current={step === "detail" ? "step" : undefined}
+              onClick={() => setStep("detail")}
+            >
+              Details
+            </button>
+          </nav>
           <section className="session-list">
             <div className="section-heading">
               <h2>Sessions</h2>
@@ -763,6 +1122,7 @@ function Library() {
                   key={x}
                   onClick={() => {
                     setQuery("");
+                    setStep("takes");
                     setPrefs((p) => ({
                       ...p,
                       selection: { session: x, take: "" },
@@ -804,28 +1164,41 @@ function Library() {
                     Record here
                   </NavLink>
                 )}
-                <button
-                  aria-label="Rename session"
-                  title="Rename session"
-                  disabled={frozen || !sessions.includes(session)}
-                  onClick={() => {
-                    setName(session);
-                    setModal({ kind: "rename" });
-                  }}
-                >
-                  <Pencil size={16} />
-                </button>
-                <button
-                  aria-label="Delete session"
-                  title="Delete session"
-                  disabled={frozen || !sessions.includes(session)}
-                  onClick={() => remove()}
-                >
-                  <Trash2 size={16} />
-                </button>
+                <details className="management-menu">
+                  <summary>Manage session</summary>
+                  <div className="actions">
+                    <button
+                      aria-label="Rename session"
+                      title="Rename session"
+                      disabled={frozen || !sessions.includes(session)}
+                      onClick={() => {
+                        setName(session);
+                        setModal({ kind: "rename" });
+                      }}
+                    >
+                      <Pencil size={16} />
+                    </button>
+                    <button
+                      aria-label="Delete session"
+                      title="Delete session"
+                      disabled={frozen || !sessions.includes(session)}
+                      onClick={() => remove()}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                </details>
               </div>
             </div>
             <div className="searchbar">
+              <select
+                aria-label="Search scope"
+                value="session"
+                onChange={() => setTab("find")}
+              >
+                <option value="session">This session</option>
+                <option value="all">All sessions</option>
+              </select>
               <Search size={17} />
               <input
                 aria-label="Search takes"
@@ -853,7 +1226,7 @@ function Library() {
               </select>
             </div>
             <div
-              className="table-scroll"
+              className="table-scroll desktop-takes"
               tabIndex={0}
               role="region"
               aria-label="Takes in selected session"
@@ -877,12 +1250,7 @@ function Library() {
                         <button
                           aria-pressed={selection?.take === t.take}
                           disabled={frozen || t.status !== "complete"}
-                          onClick={() =>
-                            setPrefs((p) => ({
-                              ...p,
-                              selection: { session, take: t.take },
-                            }))
-                          }
+                          onClick={() => selectTake(t)}
                         >
                           <AudioLines size={17} />
                           {t.take}
@@ -891,7 +1259,7 @@ function Library() {
                       <td>{time(t.frames / t.sample_rate)}</td>
                       <td>{t.channels?.length || "—"}</td>
                       <td>
-                        <span className="badge">{t.status}</span>
+                        <span className="badge">{takeState(t)}</span>
                         {t.status !== "complete" && (
                           <button
                             className="icon"
@@ -907,6 +1275,35 @@ function Library() {
                   ))}
                 </tbody>
               </table>
+            </div>
+            <div className="take-cards">
+              {list.map((t) => (
+                <article
+                  className={selection?.take === t.take ? "chosen" : ""}
+                  key={t.take}
+                >
+                  <button
+                    disabled={frozen || t.status !== "complete"}
+                    aria-pressed={selection?.take === t.take}
+                    onClick={() => selectTake(t)}
+                  >
+                    <AudioLines size={20} />
+                    <span>
+                      <strong>{t.take}</strong>
+                      <small>
+                        {time(t.frames / t.sample_rate)} ·{" "}
+                        {t.channels?.length || "—"} tracks
+                      </small>
+                    </span>
+                    <span className="badge">{takeState(t)}</span>
+                  </button>
+                  {t.status !== "complete" && (
+                    <NavLink to="/library" onClick={() => setTab("recovery")}>
+                      Inspect recovery
+                    </NavLink>
+                  )}
+                </article>
+              ))}
             </div>
             {!list.length && (
               <div className="empty compact">
@@ -940,25 +1337,31 @@ function Library() {
                   <AudioLines size={17} />
                   Open in Soundcheck
                 </button>
-                <NavLink className="button wide" to="/mix">
-                  Open in Mix & Export
+                <NavLink className="button wide" to="/room">
+                  Open Room Control &amp; export
                 </NavLink>
-                <div className="actions">
-                  <button
-                    disabled={frozen}
-                    onClick={() => {
-                      setName(detail.take);
-                      setModal({ kind: "rename", take: detail.take });
-                    }}
-                  >
-                    <Pencil size={15} />
-                    Rename
-                  </button>
-                  <button disabled={frozen} onClick={() => remove(detail.take)}>
-                    <Trash2 size={15} />
-                    Delete
-                  </button>
-                </div>
+                <details className="management-menu">
+                  <summary>Manage take</summary>
+                  <div className="actions">
+                    <button
+                      disabled={frozen}
+                      onClick={() => {
+                        setName(detail.take);
+                        setModal({ kind: "rename", take: detail.take });
+                      }}
+                    >
+                      <Pencil size={15} />
+                      Rename
+                    </button>
+                    <button
+                      disabled={frozen}
+                      onClick={() => remove(detail.take)}
+                    >
+                      <Trash2 size={15} />
+                      Move to Trash
+                    </button>
+                  </div>
+                </details>
                 <a
                   className="button wide"
                   href={`/api/archive/${enc(session)}/${enc(detail.take)}`}
@@ -1091,17 +1494,48 @@ function Setup() {
   const [setupParams, setSetupParams] = useSearchParams();
   const requestedView = setupParams.get("section");
   const view =
-    requestedView === "storage" || requestedView === "system"
+    requestedView === "storage" ||
+    requestedView === "system" ||
+    requestedView === "openai"
       ? requestedView
       : "connection";
   return (
     <>
       <Title eyebrow="SYSTEM & CONNECTIONS" title="Setup" />
+      <div className="setup-readiness" role="status">
+        <span>
+          Audio engine:{" "}
+          <strong>{s?.engine_online ? "Ready" : "Unavailable"}</strong>
+        </span>
+        <span>
+          Console:{" "}
+          <strong>
+            {s?.console.status || s?.console.state || "Checking…"}
+          </strong>
+        </span>
+        <span>
+          Recording drive:{" "}
+          <strong>
+            {s?.storage_error
+              ? "Needs attention"
+              : s
+                ? "Available"
+                : "Checking…"}
+          </strong>
+        </span>
+      </div>
+      {s?.state !== "idle" && (
+        <p className="notice">
+          Stop or disarm the transport before connection checks or maintenance.
+          Return Live restores input routing before system changes.
+        </p>
+      )}
       <nav className="workspace-tabs" aria-label="Setup sections">
         {[
           ["connection", "Console & audio"],
           ["storage", "Storage & backups"],
           ["system", "System & recovery"],
+          ["openai", "Song lookup"],
         ].map(([id, label]) => (
           <button
             key={id}
@@ -1216,6 +1650,7 @@ function Setup() {
       <div hidden={view !== "storage"}>
         <BackupsPanel />
       </div>
+      {view === "openai" && <OpenAISettings />}
       <div hidden={view !== "system"}>
         <AppliancePanel />
         <section>

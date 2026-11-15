@@ -1,0 +1,100 @@
+[
+  {
+    "bottom": 276.75,
+    "name": "Start",
+    "tag": "INPUT",
+    "top": 231.5625,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 334.75,
+    "name": "Start minus 10 milliseconds",
+    "tag": "BUTTON",
+    "top": 290.75,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 334.75,
+    "name": "Start plus 10 milliseconds",
+    "tag": "BUTTON",
+    "top": 290.75,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 367.75,
+    "name": "Set start at playhead",
+    "tag": "BUTTON",
+    "top": 323.75,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 267.125,
+    "name": "End / stop",
+    "tag": "INPUT",
+    "top": 221.9375,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 325.125,
+    "name": "End / stop minus 10 milliseconds",
+    "tag": "BUTTON",
+    "top": 281.125,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 325.125,
+    "name": "End / stop plus 10 milliseconds",
+    "tag": "BUTTON",
+    "top": 281.125,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 367.125,
+    "name": "Set end at playhead",
+    "tag": "BUTTON",
+    "top": 323.125,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 255.125,
+    "name": "",
+    "tag": "INPUT",
+    "top": 235.125,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 367.3125,
+    "name": "Section dialog playhead",
+    "tag": "INPUT",
+    "top": 323.3125,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 475,
+    "name": "Save section",
+    "tag": "BUTTON",
+    "top": 412.40625,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 465.703125,
+    "name": "Cancel",
+    "tag": "BUTTON",
+    "top": 421.703125,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 475,
+    "name": "Delete section",
+    "tag": "BUTTON",
+    "top": 412.40625,
+    "visibleAtCenter": true
+  },
+  {
+    "bottom": 1927.53125,
+    "name": "Skip to screen controlsXR18 STUDIORECORD · REFINE · PERFORMRecordSound",
+    "tag": "BODY",
+    "top": -558,
+    "visibleAtCenter": false
+  }
+]

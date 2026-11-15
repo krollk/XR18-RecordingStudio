@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import ts from '../frontend/node_modules/typescript/lib/typescript.js';
+const js=ts.transpileModule(readFileSync(new URL('../frontend/src/lyric-timeline.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
+const {lyricAt,lyricTimeline,advanceLyricPosition,chordAt,chordsForLine}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const section=(id,bars,extra={})=>({id,name:id,bars,bpm:null,meter:null,spoken_label:'',lyrics:[],...extra});
+const song=(sections,extra={})=>({id:'song',title:'Song',artist:'',recording:'',bpm:120,meter:'4/4',pulse:'dotted',arrangement:{sections,cues:[]},...extra});
+const at=(bar,beat=1,fraction=0,extra={})=>({phase:'song',song_bar:bar,beat,beat_fraction:fraction,beats:4,...extra});
+
+test('accepted repairs override obsolete source coordinates, including unresolved entries',()=>{
+  const t=lyricTimeline(song([section('intro',2),section('verse',2,{start_bar:69,start_seconds:123,end_seconds:145,
+    lyrics:[{text:'Moved',start_bar:81,start_beat:1,start_seconds:145,repair_position:{start:-.25,end:.5}},
+      {text:'Outside',start_bar:69,start_beat:1,repair_position:{start:null,end:null}}],
+    chords:[{chord:'A',bar:22,beat:1,repair_position:{start:1,end:null}}]})]));
+  assert.equal(lyricAt(t,at(2,4)),'verse:0');
+  assert.equal(lyricAt(t,at(3,3)),null);
+  assert.equal(t.lines[1].start,null);
+  assert.equal(chordAt(t,at(4)),'verse:chord:0');
+});
+test('fractional beat onsets and exclusive endings follow the audio position',()=>{
+  const value=song([section('verse',4,{lyrics:[{text:'One',start_bar:1,start_beat:2.5,start_seconds:1.75,end_seconds:2.25} ]})],{first_downbeat_seconds:1});
+  const t=lyricTimeline(value);
+  assert.equal(lyricAt(t,at(1,2,.49)),null);
+  assert.equal(lyricAt(t,at(1,2,.5)),'verse:0');
+  assert.equal(lyricAt(t,at(1,3,.49)),'verse:0');
+  assert.equal(lyricAt(t,at(1,3,.5)),null);
+});
+test('count-in and completion never invent a singing line; tempo offsets do not shift musical cues',()=>{
+  const t=lyricTimeline(song([section('verse',4,{lyrics:[{text:'Line',start_bar:1,start_beat:1}]})]));
+  assert.equal(lyricAt(t,at(1,1,0,{phase:'count-in'})),null);
+  assert.equal(lyricAt(t,at(1,1,0,{phase:'completed'})),null);
+  assert.equal(lyricAt(t,at(1,1,.1,{bpm:120,offset:0})),'verse:0');
+  assert.equal(lyricAt(t,at(1,1,.1,{bpm:121,offset:1})),'verse:0');
+});
+test('pickup remains with its verse but highlights before its first downbeat',()=>{
+  const t=lyricTimeline(song([section('intro',2),section('verse',2,{start_bar:3,lyrics:[{text:'Pickup',start_bar:2,start_beat:4.5}]})]));
+  assert.equal(lyricAt(t,at(2,4,.49)),null);
+  assert.equal(lyricAt(t,at(2,4,.5)),'verse:0');
+  assert.equal(lyricAt(t,at(3,1)),'verse:0');
+});
+test('reordered sections carry source-relative onsets and endings with them',()=>{
+  const verse=section('verse',2,{start_bar:3,bar_count:2,start_seconds:5,end_seconds:9,
+    lyrics:[{text:'Line',start_bar:3,start_beat:2,start_seconds:5.5,end_seconds:6.5}]});
+  const intro=section('intro',2,{start_bar:1,bar_count:2,start_seconds:1,end_seconds:5});
+  const t=lyricTimeline(song([verse,intro]));
+  assert.equal(t.lines[0].start,.25);assert.equal(t.lines[0].end,.75);
+  assert.equal(lyricAt(t,at(1,2)),'verse:0');assert.equal(lyricAt(t,at(3,2)),null);
+});
+test('timestamp-only maps integrate saved tempo and meter changes and first downbeat',()=>{
+  const t=lyricTimeline(song([section('intro',1),section('verse',2,{bpm:60,meter:'3/4',lyrics:[{text:'Line',start_seconds:4,end_seconds:5}]})],{first_downbeat_seconds:1}));
+  assert.equal(lyricAt(t,at(2,1,.99,{beats:3})),null);
+  assert.equal(lyricAt(t,at(2,2,0,{beats:3})),'verse:0');
+  assert.equal(lyricAt(t,at(2,3,0,{beats:3})),null);
+});
+test('repeated text has distinct identities and overlaps choose the incoming line',()=>{
+  const t=lyricTimeline(song([section('verse',2,{lyrics:[{text:'Repeat',start_bar:1,start_beat:1},{text:'Repeat',start_bar:1,start_beat:3}]} )]));
+  assert.equal(lyricAt(t,at(1,2)),'verse:0');assert.equal(lyricAt(t,at(1,3)),'verse:1');
+});
+test('missing timing, invalid structure and blank text stay unsynchronized',()=>{
+  let t=lyricTimeline(song([section('verse',2,{lyrics:[{text:'No timing'},{text:'Unknown downbeat',start_seconds:2},{text:null,start_bar:1,start_beat:1}]} )]));
+  assert.equal(t.lines.length,3);assert.equal(t.timed.length,0);assert.equal(lyricAt(t,at(1)),null);
+  t=lyricTimeline(song([section('bad',null)]));assert.equal(t.timed.length,0);
+});
+
+test('an unknown outro never hides lyrics in the known verse or the outro',()=>{
+  const t=lyricTimeline(song([section('verse',2,{lyrics:[{text:'Known',start_bar:1,start_beat:1}]}),section('outro',null,{lyrics:[{text:'Still visible',start_seconds:20}]})]));
+  assert.equal(t.lines.length,2);assert.equal(t.lines[1].line.text,'Still visible');
+  assert.equal(t.lines[1].start,null);assert.equal(t.sections.length,1);
+});
+
+test('section-relative chords follow reorder, half-bar changes and exclusive endings',()=>{
+  const chord=(symbol,bar,beat)=>({chord:symbol,bar,beat,start_seconds:null,timing_basis:'estimated',source_url:null});
+  const verse=section('verse',2,{start_bar:9,chords:[chord('E',1,1),chord('A',1,3),chord('B7',2,1)],lyrics:[{text:'Line',start_bar:9,start_beat:1}]});
+  const t=lyricTimeline(song([verse,section('intro',2)]));
+  assert.equal(chordAt(t,at(1,2,.9)),'verse:chord:0');
+  assert.equal(chordAt(t,at(1,3)),'verse:chord:1');
+  assert.equal(chordAt(t,at(2)),'verse:chord:2');
+  assert.equal(chordAt(t,at(3)),null);
+  assert.equal(chordAt(t,at(1,1,0,{phase:'count-in'})),null);
+  assert.deepEqual(chordsForLine(t,t.lines[0]).map(c=>c.chord.chord),['E','A','B7']);
+});
+
+test('unknown chord times stay visible but never highlight or get distributed over words',()=>{
+  const t=lyricTimeline(song([section('verse',1,{chords:[{chord:'Em',bar:null,beat:null,start_seconds:null,timing_basis:'estimated',source_url:null}],lyrics:[{text:'Line',start_bar:1,start_beat:1}]})]));
+  assert.equal(t.chords.length,1);assert.equal(t.timedChords.length,0);
+  assert.deepEqual(chordsForLine(t,t.lines[0]),[]);
+});
+
+test('partial chart coverage stops the last chord at its stated duration',()=>{
+  const t=lyricTimeline(song([section('outro',12,{chords:[{chord:'E7',bar:4,beat:1,start_seconds:null,timing_basis:'transcription',source_url:null,duration_beats:4}],lyrics:[{text:'Late phrase',start_bar:7,start_beat:1}]})]));
+  assert.equal(chordAt(t,at(4,4,.99)),'outro:chord:0');
+  assert.equal(chordAt(t,at(5)),null);
+  assert.deepEqual(chordsForLine(t,t.lines[0]),[]);
+});
+test('shortening a section does not silently move a late lyric into another section',()=>{
+  const t=lyricTimeline(song([section('verse',1,{start_bar:1,lyrics:[{text:'Too late',start_bar:2,start_beat:1}]}),section('outro',2)]));
+  assert.equal(t.lines[0].start,null);assert.equal(lyricAt(t,at(2)),null);
+});
+test('dotted compound meters retain their existing click pulse',()=>{
+  const t=lyricTimeline(song([section('verse',1,{meter:'6/8',lyrics:[{text:'Line',start_bar:1,start_beat:2}]} )]));
+  assert.equal(lyricAt(t,at(1,1,.99,{beats:2})),null);
+  assert.equal(lyricAt(t,at(1,2,0,{beats:2})),'verse:0');
+});
+test('known endings may sustain across a section boundary',()=>{
+  const t=lyricTimeline(song([section('verse',1,{lyrics:[{text:'Sustain',start_bar:1,start_beat:4,start_seconds:1.5,end_seconds:2.5}]}),section('instrumental',2)],{first_downbeat_seconds:0}));
+  assert.equal(lyricAt(t,at(2,1)),'verse:0');assert.equal(lyricAt(t,at(2,2)),null);
+});
+test('building a playback index never changes saved lyric data',()=>{
+  const value=song([section('verse',2,{lyrics:[{text:'Line',start_bar:1,start_beat:1}]} )]);
+  const before=JSON.stringify(value);lyricTimeline(value);assert.equal(JSON.stringify(value),before);
+});
+
+test('earlier lyric offset advances only lyrics in real milliseconds across a meter/tempo change',()=>{
+  const value=song([section('intro',1),section('verse',2,{bpm:60,meter:'3/4',lyrics:[{text:'Line',start_bar:2,start_beat:1.5}]})]);
+  const t=lyricTimeline(value),p=at(1,4,0,{section_id:'intro',bpm:120,offset:0});
+  const before=JSON.stringify([value,p]);
+  assert.equal(lyricAt(t,advanceLyricPosition(t,p,999)),null);
+  const next=advanceLyricPosition(t,p,1100);
+  assert.equal(lyricAt(t,next),'verse:0');assert.equal(next.section_id,'verse');
+  assert.ok(Math.abs(next.beat_fraction-.6)<1e-10);
+  assert.equal(JSON.stringify([value,p]),before);
+});
+test('earlier offset honors live BPM offset, count-in and completion',()=>{
+  const t=lyricTimeline(song([section('verse',2,{lyrics:[{text:'Line',start_bar:1,start_beat:1},{text:'Second',start_bar:1,start_beat:2}]})]));
+  let p=at(0,4,.9,{phase:'count-in',count_in_bar:4,count_in_bars:4,bpm:120,offset:0});
+  assert.equal(lyricAt(t,advanceLyricPosition(t,p,0)),null);
+  assert.equal(lyricAt(t,advanceLyricPosition(t,p,100)),'verse:0');
+  p=at(1,1,0,{section_id:'verse',bpm:150,offset:30});
+  assert.equal(lyricAt(t,advanceLyricPosition(t,p,399)),'verse:0');
+  assert.equal(lyricAt(t,advanceLyricPosition(t,p,400)),'verse:1');
+  assert.equal(lyricAt(t,advanceLyricPosition(t,p,10000)),null);
+  p={...p,phase:'completed'};assert.equal(advanceLyricPosition(t,p,100),p);
+});
+
+test('bypass changes projection tempo but preserves source lyric and chord coordinates',()=>{
+  const value=song([section('intro',1),section('verse',2,{bpm:60,meter:'3/4',
+    lyrics:[{text:'Line',start_seconds:4,end_seconds:5}],
+    chords:[{chord:'A',bar:1,beat:2}]})],{first_downbeat_seconds:1});
+  const original=JSON.stringify(value), normal=lyricTimeline(value), bypass=lyricTimeline(value,true);
+  assert.deepEqual(bypass.sections.map(s=>s.bpm),[120,120]);
+  assert.deepEqual(bypass.lines,normal.lines);
+  assert.deepEqual(bypass.chords,normal.chords);
+  const position=at(1,4,0,{section_id:'intro',bpm:120,offset:0});
+  assert.equal(advanceLyricPosition(bypass,position,1100).beat,2);
+  assert.equal(advanceLyricPosition(normal,position,1100).beat,1);
+  const nudged=advanceLyricPosition(bypass,at(2,1,0,{section_id:'verse',beats:3,bpm:121,offset:1}),500);
+  assert.equal(nudged.beat,2);
+  assert.equal(JSON.stringify(value),original);
+});

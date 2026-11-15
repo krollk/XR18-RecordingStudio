@@ -4,12 +4,15 @@ import contextlib
 import io
 import json
 import logging
+import math
 import os
+import ssl
+import signal
 from pathlib import Path
 import queue
 import tarfile
 import threading
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, quote
 
 from aiohttp import web, WSMsgType
 from .config import Config
@@ -17,6 +20,7 @@ from .engine import Engine
 from .service import Studio
 from .storage import StudioError, track_filename
 from .edits import EditConflict
+from .ai_settings import register_ai
 
 STATIC = Path(__file__).parent / "static"
 LOG = logging.getLogger(__name__)
@@ -47,13 +51,26 @@ async def boundaries(request, handler):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "same-origin"
     response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self'; frame-ancestors 'none'; base-uri 'none'"
-    if request.path.startswith("/api/"):
+    if request.path.startswith("/api/") or request.path in ("/", "/static/ui/index.html"):
         response.headers["Cache-Control"] = "no-store"
     return response
 
 
 async def status(request):
     return web.json_response(request.app[STUDIO].snapshot())
+
+
+async def timing_review_audio(request):
+    repair = request.app[STUDIO].songs.timing_repair
+    identifier = request.match_info['identifier']
+    clip = request.match_info['clip']
+    repair.read(identifier)
+    if len(clip) != 64 or any(c not in '0123456789abcdef' for c in clip):
+        raise StudioError('Invalid recording excerpt.', 404)
+    path = repair.path(identifier) / ('review-' + clip + '.wav')
+    if not path.is_file() or path.is_symlink():
+        raise StudioError('Listen to this change to prepare its excerpt.', 404)
+    return web.FileResponse(path, headers={'Content-Type':'audio/wav'})
 
 
 async def personal_mix(request):
@@ -90,6 +107,8 @@ async def take(request):
 
 
 async def command(request):
+    if request.match_info['command'] == 'songs':
+        request = request.clone(client_max_size=8*1024*1024)
     payload = await request.json()
     if not isinstance(payload, dict):
         raise StudioError("Request body must be an object", 400)
@@ -102,9 +121,11 @@ async def websocket(request):
     await ws.prepare(request)
     request.app[SOCKETS].add(ws)
     fast_meters=request.query.get("room_meters")=="1"
+    fast_songs=request.query.get("song_clock")=="1"
     async def updates():
         next_status=0
         last_meters=None
+        last_song=None
         clock=asyncio.get_running_loop().time
         while not ws.closed:
             # One bounded sender samples current state; it never queues old meter
@@ -114,6 +135,12 @@ async def websocket(request):
                     if clock()>=next_status:
                         await ws.send_json(request.app[STUDIO].snapshot())
                         next_status=clock()+.2
+                    if fast_songs:
+                        frame=request.app[STUDIO].song_clock_frame()
+                        key=(frame["run_id"],frame.get("sequence"))
+                        if key!=last_song:
+                            await ws.send_json(frame)
+                            last_song=key
                     meters=request.app[STUDIO].room.meter_frame() if fast_meters else None
                     if meters:
                         key=(meters["identity"],meters["epoch"],meters["sequence"],meters["fresh"])
@@ -123,7 +150,7 @@ async def websocket(request):
             except (TimeoutError,ConnectionError):
                 await ws.close()
                 return
-            await asyncio.sleep(.02 if fast_meters else .2)
+            await asyncio.sleep(.02 if fast_meters or fast_songs else .2)
     task = asyncio.create_task(updates())
     pending=set()
     async def execute(msg):
@@ -131,6 +158,12 @@ async def websocket(request):
         try:
             message=msg.json()
             if not isinstance(message,dict): raise StudioError("Invalid live command",400)
+            if fast_songs and message.get("type")=="song-clock-ping":
+                stamp=message.get("client_ms")
+                if type(stamp) not in (int,float) or not math.isfinite(stamp) or stamp<0:
+                    raise StudioError("Invalid display clock sample",400)
+                await ws.send_json({"type":"song-clock-sync","client_ms":stamp,"server_ms":asyncio.get_running_loop().time()*1000})
+                return
             request_id=message.get("id")
             if not isinstance(request_id,str) or not 1<=len(request_id)<=64:
                 request_id=None;raise StudioError("Invalid command id",400)
@@ -189,6 +222,26 @@ async def download(request):
     response = PinnedResponse(path)
     if request.query.get("download") == "1":
         response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+async def room_export_download(request):
+    studio = request.app[STUDIO]
+    fields = request.match_info
+    async with studio.lock:
+        if studio.state == 'backing-up': raise StudioError('Wait for the backup operation before downloading')
+        path,metadata = studio.room_exports.download(fields['session'],fields['take'],fields['generation'],fields['identifier'],fields['filename'])
+        directory = path.parent.parent.parent
+        studio.storage.pin(directory)
+    class ExportResponse(web.FileResponse):
+        async def prepare(self,req):
+            try: return await super().prepare(req)
+            finally: studio.storage.unpin(directory)
+    response = ExportResponse(path)
+    if request.query.get('download') == '1':
+        extension = path.suffix
+        name = f"{metadata['session']} - {metadata['take']} - {metadata['section']['name']} - Main LR{extension}"
+        response.headers['Content-Disposition'] = "attachment; filename*=UTF-8''"+quote(name,safe='')
     return response
 
 
@@ -261,10 +314,12 @@ def create_app(config, engine=None):
     studio = Studio(config, engine or Engine(config.socket))
     app[STUDIO] = studio
     app[SOCKETS] = set()
+    register_ai(app, config)
     async def close_browsers(app):
         await asyncio.gather(*(ws.close(code=1001, message=b"Studio restarting") for ws in tuple(app[SOCKETS])))
     app.on_shutdown.append(close_browsers)
     app.router.add_get("/api/status", status)
+    app.router.add_get('/api/timing-review-audio/{identifier}/{clip}', timing_review_audio)
     app.router.add_get("/api/personal-mix/v1/{action:capabilities}", personal_mix)
     app.router.add_post("/api/personal-mix/v1/{action:manage|pair|member}", personal_mix)
     app.router.add_get("/api/sessions", sessions)
@@ -272,6 +327,7 @@ def create_app(config, engine=None):
     app.router.add_get("/api/takes/{session}/{take}", take)
     app.router.add_get("/api/files/{session}/{take}/{filename}", download)
     app.router.add_get("/api/archive/{session}/{take}", archive)
+    app.router.add_get('/api/room-exports/{session}/{take}/{generation}/{identifier}/{filename}',room_export_download)
     app.router.add_post("/api/{command}", command)
     app.router.add_get("/ws", websocket)
     async def index(request):
@@ -299,13 +355,41 @@ def create_app(config, engine=None):
     return app
 
 
+async def start_web_sites(runner, config):
+    sites = [web.TCPSite(runner, config.host, config.port)]
+    if config.tls_cert and config.tls_key:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
+        tls.load_cert_chain(config.tls_cert, config.tls_key)
+        sites.append(web.TCPSite(runner, config.host, config.tls_port, ssl_context=tls))
+    for site in sites: await site.start()
+    return sites
+
+
+async def serve(config):
+    # Both listeners share one runner, one application and one engine owner.
+    runner = web.AppRunner(create_app(config))
+    stopped = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(signum, stopped.set)
+    try:
+        await runner.setup()
+        await start_web_sites(runner, config)
+        await stopped.wait()
+    finally:
+        await runner.cleanup()
+
+
 def main():
     parser = argparse.ArgumentParser(description="XR18 Studio web controller")
     parser.add_argument("--config", default="config.local.toml")
     args = parser.parse_args()
     config = Config.load(args.config)
     logging.basicConfig(level=logging.INFO)
-    web.run_app(create_app(config), host=config.host, port=config.port)
+    with contextlib.suppress(KeyboardInterrupt):
+        asyncio.run(serve(config))
 
 
 if __name__ == "__main__":

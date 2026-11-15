@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { useApp } from "./store";
 import { api, enc, file } from "./api";
+import { groupColor } from "./InstrumentIcon";
 import { Strip, dbText } from "./DeskControls";
 import { PanControl } from "./PanControl";
 import {
@@ -13,6 +14,7 @@ import {
   inputBase,
 } from "./group-levels";
 import { DeskTransport } from "./DeskTransport";
+import { MixingDesk } from "./MixingDesk";
 import { EditHistory } from "./EditHistory";
 import { Modal } from "./Modal";
 import {
@@ -44,6 +46,7 @@ export function MixDesk() {
     [loading, setLoading] = useState(true),
     [saving, setSaving] = useState(false),
     [failed, setFailed] = useState(false);
+  const [workspace, setWorkspace] = useState<"mix" | "export">("mix");
   const [view, setView] = useState("inputs"),
     [baseInput, setBaseInput] = useState<number | null>(null),
     [filter, setFilter] = useState<string | null>(null),
@@ -376,7 +379,7 @@ export function MixDesk() {
                 ? "Saving…"
                 : dirty.current
                   ? "Unsaved changes…"
-                  : "Mix saved"}
+                  : "Settings saved"}
           </span>
           <NavLink className="button" to="/library">
             Choose take
@@ -387,297 +390,340 @@ export function MixDesk() {
         Stereo mix → Main LR · Saved with this take · Live input levels stay
         unchanged.
       </p>
-      <DeskTransport take={take} mode="audition" beforePlay={flush}>
-        <details className="desk-export">
-          <summary>
-            Export & browser preview{" "}
-            <span className="badge">
-              {s?.render.state === "rendering" || s?.render.state === "queued"
-                ? "Generating…"
-                : take.preview_ready && !dirty.current
-                  ? "Up to date"
-                  : take.preview
-                    ? "Outdated"
-                    : "Not generated"}
-            </span>
-          </summary>
-          <div className="actions">
-            <button
-              disabled={
-                frozen ||
-                !!busy ||
-                s?.state !== "idle" ||
-                saving ||
-                ["queued", "rendering"].includes(s?.render.state || "")
-              }
-              onClick={async () => {
-                if (await flush())
-                  await run("render", {
+      <nav className="workspace-tabs" aria-label="Mix and export workspace">
+        <button
+          aria-pressed={workspace === "mix"}
+          onClick={() => setWorkspace("mix")}
+        >
+          Mix
+        </button>
+        <button
+          aria-pressed={workspace === "export"}
+          onClick={() => setWorkspace("export")}
+        >
+          Export
+          {!take.preview_ready || dirty.current
+            ? " · needs updating"
+            : " · ready"}
+        </button>
+      </nav>
+      <details className="desk-playback">
+        <summary>Audition &amp; sections · {take.take}</summary>
+        <DeskTransport take={take} mode="audition" beforePlay={flush} />
+      </details>
+      <section
+        className="desk-export export-workspace"
+        hidden={workspace !== "export"}
+      >
+        <h2>Export &amp; browser preview</h2>
+        <p>
+          Generate files from the saved stereo mix. Browser preview plays on
+          this device; console audition plays through Main LR.
+        </p>
+        <div className="export-state">
+          <span className="badge">
+            {s?.render.state === "rendering" || s?.render.state === "queued"
+              ? "Generating…"
+              : take.preview_ready && !dirty.current
+                ? "Export ready"
+                : take.preview
+                  ? "Export needs updating"
+                  : "Not generated"}
+          </span>
+        </div>
+        {s?.state !== "idle" && (
+          <p className="notice">
+            Stop or disarm the transport before generating an export.
+          </p>
+        )}
+        <div className="actions">
+          <button
+            disabled={
+              frozen ||
+              !!busy ||
+              s?.state !== "idle" ||
+              saving ||
+              ["queued", "rendering"].includes(s?.render.state || "")
+            }
+            onClick={async () => {
+              if (await flush())
+                await run("render", {
+                  session: take.session,
+                  take: take.take,
+                });
+            }}
+          >
+            Generate preview
+          </button>
+          {take.preview_ready && !dirty.current && (
+            <>
+              <a
+                className="button"
+                href={file(take.session, take.take, "mix.wav")}
+                download
+              >
+                Download WAV
+              </a>
+              <a
+                className="button"
+                href={file(take.session, take.take, "preview.mp3")}
+                download
+              >
+                Download MP3
+              </a>
+              <button
+                disabled={frozen || s?.state !== "idle" || !!busy}
+                onClick={() =>
+                  run("play", {
                     session: take.session,
                     take: take.take,
-                  });
-              }}
-            >
-              Generate preview
-            </button>
-            {take.preview_ready && !dirty.current && (
-              <>
-                <a
-                  className="button"
-                  href={file(take.session, take.take, "mix.wav")}
-                  download
-                >
-                  Download WAV
-                </a>
-                <a
-                  className="button"
-                  href={file(take.session, take.take, "preview.mp3")}
-                  download
-                >
-                  Download MP3
-                </a>
-                <button
-                  disabled={frozen || s?.state !== "idle" || !!busy}
-                  onClick={() =>
-                    run("play", {
-                      session: take.session,
-                      take: take.take,
-                      mode: "stereo",
-                    })
-                  }
-                >
-                  Play rendered stereo
-                </button>
-              </>
-            )}
-          </div>
-          <p className="preview-status">
-            {s?.render.state === "rendering" || s?.render.state === "queued"
-              ? "Generating your stereo preview…"
-              : take.preview_ready && !dirty.current
-                ? `Preview matches the saved mix. Export attenuation: ${take.preview?.attenuation_db.toFixed(2)} dB`
-                : take.preview
-                  ? "Preview outdated — generate again to include your latest edits."
-                  : "Generate a preview to export the current mix."}
-          </p>
-          {take.preview_ready && !dirty.current && (
-            <div className="desk-browser-preview">
-              <h3>Browser preview</h3>
-              <audio
-                controls
-                preload="none"
-                aria-label="Rendered mix browser preview"
-                src={file(take.session, take.take, "preview.mp3")}
-              />
-            </div>
+                    mode: "stereo",
+                  })
+                }
+              >
+                Play rendered stereo
+              </button>
+            </>
           )}
-        </details>
+        </div>
+        <p className="preview-status">
+          {s?.render.state === "rendering" || s?.render.state === "queued"
+            ? "Generating your stereo preview…"
+            : take.preview_ready && !dirty.current
+              ? `Preview matches the saved mix. Export attenuation: ${take.preview?.attenuation_db.toFixed(2)} dB`
+              : take.preview
+                ? "Preview outdated — generate again to include your latest edits."
+                : "Generate a preview to export the current mix."}
+        </p>
+        {take.preview_ready && !dirty.current && (
+          <div className="desk-browser-preview">
+            <h3>Browser preview</h3>
+            <audio
+              controls
+              preload="none"
+              aria-label="Rendered mix browser preview"
+              src={file(take.session, take.take, "preview.mp3")}
+            />
+          </div>
+        )}
         {s?.render.error && <p role="alert">{s.render.error}</p>}
-      </DeskTransport>
+      </section>
       {failed && (
         <div className="notice">
           The last edit was not saved. Your draft is still on screen.
           <button onClick={() => load(true)}>Reload latest</button>
         </div>
       )}
-      <div className="desk-toolbar">
-        <div className="segmented" role="group" aria-label="Mix views">
-          {["groups", "inputs"].map((v) => (
-            <button
-              key={v}
-              aria-pressed={view === v}
-              className={view === v ? "selected" : ""}
-              onClick={() => {
-                setView(v);
-                setFilter(null);
-              }}
-            >
-              {v}
-            </button>
-          ))}
+      <div hidden={workspace !== "mix"}>
+        <div className="desk-toolbar">
+          <div className="segmented" role="group" aria-label="Mix views">
+            {["groups", "inputs"].map((v) => (
+              <button
+                key={v}
+                aria-pressed={view === v}
+                className={view === v ? "selected" : ""}
+                onClick={() => {
+                  setView(v);
+                  setFilter(null);
+                }}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+          <details className="editing-tools">
+            <summary>Edit tools</summary>
+            <div className="actions">
+              <EditHistory
+                value={take.mix_history}
+                disabled={frozen || saving}
+                onAction={history}
+                onReload={() => load(true)}
+              />
+              <button disabled={metadataFrozen} onClick={() => setEditor(null)}>
+                ＋ Create group
+              </button>
+            </div>
+          </details>
         </div>
-        <div className="actions">
-          <EditHistory
-            value={take.mix_history}
-            disabled={frozen || saving}
-            onAction={history}
-            onReload={() => load(true)}
-          />
-          <button disabled={metadataFrozen} onClick={() => setEditor(null)}>
-            ＋ Create group
-          </button>
-        </div>
-      </div>
-      {filter && (
-        <div className="actions">
-          <strong>{groups.find((g) => g.id === filter)?.name}</strong>
-          <button onClick={() => setFilter(null)}>All inputs</button>
-          {filter !== "ungrouped" && (
-            <button
-              disabled={metadataFrozen}
-              onClick={() => setEditor(groups.find((g) => g.id === filter)!)}
-            >
-              Edit group
-            </button>
-          )}
-        </div>
-      )}
-      <div className="mixing-desk">
-        <div
-          className="desk-bank"
-          tabIndex={0}
-          role="region"
-          aria-label="Mix channel strips, scroll horizontally for more"
-        >
-          {view === "groups"
-            ? groups.map((g, i) => {
-                const summary = groupSummary(
-                  members(draft, g.id),
-                  draft.gains?.[g.id] ?? 0,
-                );
-                return (
-                  <GroupStrip
-                    key={g.id}
-                    group={g}
-                    color={i + 1}
-                    displayLevel={summary.level}
-                    highestName={
-                      take.channels.find(
-                        (c) => c.input === summary.highestInput,
-                      )?.name
-                    }
-                    allOff={summary.allOff}
-                    off={summary.off}
-                    disabled={frozen}
-                    editingDisabled={metadataFrozen}
-                    level={
-                      audition
-                        ? Math.max(
-                            0,
-                            ...g.members.map(
-                              (n) => s?.engine.mix_meters?.[n - 1] || 0,
-                            ),
-                          )
-                        : 0
-                    }
-                    onLevel={(n, commit) => groupLevel(g.id, n, commit)}
-                    onOff={(commit) => groupGain(g.id, -60, commit)}
-                    onRestore={() =>
-                      groupGain(
-                        g.id,
-                        draftRef.current?.restore_gains?.[g.id] ?? 0,
-                        true,
-                      )
-                    }
-                    onOpen={() => {
-                      setFilter(g.id);
-                      setView("inputs");
-                    }}
-                    onEdit={() => setEditor(g)}
-                  />
-                );
-              })
-            : take.channels.map((c, i) => {
-                const group = groups.find((g) => g.members.includes(c.input));
-                if (filter && group?.id !== filter) return null;
-                const m = draft.channels.find((v) => v.input === c.input)!;
-                const shown = inputLevel(
-                  m.gain_db,
-                  draft.gains?.[group?.id || "ungrouped"] ?? 0,
-                  !!m.off,
-                );
-                return (
-                  <Strip
-                    key={c.input}
-                    name={c.name}
-                    number={`INPUT ${c.input}`}
-                    color={i + 1}
-                    icon={draft.icons?.[String(c.input)] || "auto"}
-                    onPicture={() => setIconInput(c.input)}
-                    value={shown.level}
-                    min={-120}
-                    max={12}
-                    offDetent
-                    off={shown.off}
-                    level={audition ? s?.engine.mix_meters?.[c.input - 1] : 0}
-                    disabled={frozen || shown.groupOff}
-                    onChange={(n, off) => inputTarget(c.input, n, !!off)}
-                    onCommit={(n, off) => inputTarget(c.input, n, !!off, true)}
-                    foot={
-                      <>
-                        <span>Base {dbText(m.gain_db, -Infinity)} dB</span>
-                        {shown.groupOff && (
-                          <button
-                            disabled={frozen}
-                            onClick={() => setBaseInput(c.input)}
-                          >
-                            Edit base
-                          </button>
-                        )}
-                        <button
-                          className={m.mute ? "active mute" : ""}
-                          aria-pressed={m.mute}
-                          disabled={frozen}
-                          onClick={() =>
-                            channel(c.input, { mute: !m.mute }, true)
-                          }
-                        >
-                          Mute
-                        </button>
-                        <button
-                          className={m.solo ? "active solo" : ""}
-                          aria-pressed={m.solo}
-                          disabled={frozen}
-                          onClick={() =>
-                            channel(c.input, { solo: !m.solo }, true)
-                          }
-                        >
-                          Solo
-                        </button>
-                      </>
-                    }
-                  >
-                    <span
-                      className="group-members"
-                      title={group?.name || "Ungrouped"}
-                    >
-                      {group?.name || "Ungrouped"}
-                    </span>
-                    <PanControl
-                      name={c.name}
-                      value={m.pan}
+        {filter && (
+          <div className="actions">
+            <strong>{groups.find((g) => g.id === filter)?.name}</strong>
+            <button onClick={() => setFilter(null)}>All inputs</button>
+            {filter !== "ungrouped" && (
+              <button
+                disabled={metadataFrozen}
+                onClick={() => setEditor(groups.find((g) => g.id === filter)!)}
+              >
+                Edit group
+              </button>
+            )}
+          </div>
+        )}
+        <MixingDesk>
+          <div
+            className="desk-bank"
+            tabIndex={0}
+            role="region"
+            aria-label="Mix channel strips, scroll horizontally for more"
+          >
+            {view === "groups"
+              ? groups.map((g, i) => {
+                  const summary = groupSummary(
+                    members(draft, g.id),
+                    draft.gains?.[g.id] ?? 0,
+                  );
+                  return (
+                    <GroupStrip
+                      key={g.id}
+                      group={g}
+                      color={groupColor(g.name)}
+                      displayLevel={summary.level}
+                      highestName={
+                        take.channels.find(
+                          (c) => c.input === summary.highestInput,
+                        )?.name
+                      }
+                      allOff={summary.allOff}
+                      off={summary.off}
                       disabled={frozen}
-                      onChange={(n) => channel(c.input, { pan: n })}
-                      onCommit={(n) => channel(c.input, { pan: n }, true)}
+                      editingDisabled={metadataFrozen}
+                      level={
+                        audition
+                          ? Math.max(
+                              0,
+                              ...g.members.map(
+                                (n) => s?.engine.mix_meters?.[n - 1] || 0,
+                              ),
+                            )
+                          : 0
+                      }
+                      onLevel={(n, commit) => groupLevel(g.id, n, commit)}
+                      onOff={(commit) => groupGain(g.id, -60, commit)}
+                      onRestore={() =>
+                        groupGain(
+                          g.id,
+                          draftRef.current?.restore_gains?.[g.id] ?? 0,
+                          true,
+                        )
+                      }
+                      onOpen={() => {
+                        setFilter(g.id);
+                        setView("inputs");
+                      }}
+                      onEdit={() => setEditor(g)}
                     />
-                  </Strip>
-                );
-              })}
-        </div>
-        <Strip
-          master
-          name="Stereo master"
-          number="USB 17–18"
-          color={3}
-          value={draft.master_db}
-          min={-60}
-          max={12}
-          level={
-            audition ? Math.max(...(s?.engine.meters.slice(16) || [0])) : 0
-          }
-          disabled={frozen}
-          onChange={(n) => change({ ...draftRef.current!, master_db: n })}
-          onCommit={(n) => change({ ...draftRef.current!, master_db: n }, true)}
-          foot={
-            <span>
-              {audition && Number(s?.engine.gain_reduction_db) < -0.05
-                ? `Protection ${s?.engine.gain_reduction_db?.toFixed(1)} dB`
-                : "Peak protection ready"}
-            </span>
-          }
-        >
-          <span className="master-label">STEREO</span>
-        </Strip>
+                  );
+                })
+              : take.channels.map((c, i) => {
+                  const group = groups.find((g) => g.members.includes(c.input));
+                  if (filter && group?.id !== filter) return null;
+                  const m = draft.channels.find((v) => v.input === c.input)!;
+                  const shown = inputLevel(
+                    m.gain_db,
+                    draft.gains?.[group?.id || "ungrouped"] ?? 0,
+                    !!m.off,
+                  );
+                  return (
+                    <Strip
+                      key={c.input}
+                      name={c.name}
+                        number={String(c.input)}
+                      color={groupColor(group?.name || "Ungrouped")}
+                      icon={draft.icons?.[String(c.input)] || "auto"}
+                      onPicture={() => setIconInput(c.input)}
+                      value={shown.level}
+                      min={-120}
+                      max={12}
+                      offDetent
+                      off={shown.off}
+                      level={audition ? s?.engine.mix_meters?.[c.input - 1] : 0}
+                      disabled={frozen || shown.groupOff}
+                      onChange={(n, off) => inputTarget(c.input, n, !!off)}
+                      onCommit={(n, off) =>
+                        inputTarget(c.input, n, !!off, true)
+                      }
+                      foot={
+                        <>
+                          <span className="strip-base">
+                            Base {dbText(m.gain_db, -Infinity)} dB
+                          </span>
+                          {shown.groupOff && (
+                            <button
+                              className="edit-retained-base"
+                              disabled={frozen}
+                              onClick={() => setBaseInput(c.input)}
+                            >
+                              Edit base
+                            </button>
+                          )}
+                          <button
+                            className={m.mute ? "active mute" : ""}
+                            aria-pressed={m.mute}
+                            disabled={frozen}
+                            onClick={() =>
+                              channel(c.input, { mute: !m.mute }, true)
+                            }
+                          >
+                            Mute
+                          </button>
+                          <button
+                            className={m.solo ? "active solo" : ""}
+                            aria-pressed={m.solo}
+                            disabled={frozen}
+                            onClick={() =>
+                              channel(c.input, { solo: !m.solo }, true)
+                            }
+                          >
+                            Solo
+                          </button>
+                        </>
+                      }
+                    >
+                      <span
+                        className="group-members"
+                        title={group?.name || "Ungrouped"}
+                      >
+                        {group?.name || "Ungrouped"}
+                      </span>
+                      <PanControl
+                        name={c.name}
+                        value={m.pan}
+                        disabled={frozen}
+                        onChange={(n) => channel(c.input, { pan: n })}
+                        onCommit={(n) => channel(c.input, { pan: n }, true)}
+                      />
+                    </Strip>
+                  );
+                })}
+          </div>
+          <Strip
+            master
+            name="Stereo master"
+            number="MAIN LR"
+            color={3}
+            value={draft.master_db}
+            min={-60}
+            max={12}
+            level={
+              audition ? Math.max(...(s?.engine.meters.slice(16) || [0])) : 0
+            }
+            disabled={frozen}
+            onChange={(n) => change({ ...draftRef.current!, master_db: n })}
+            onCommit={(n) =>
+              change({ ...draftRef.current!, master_db: n }, true)
+            }
+            foot={
+              <span>
+                {audition && Number(s?.engine.gain_reduction_db) < -0.05
+                  ? `Protection ${s?.engine.gain_reduction_db?.toFixed(1)} dB`
+                  : "Peak protection ready"}
+              </span>
+            }
+          >
+            <span className="master-label">Stereo · USB 17–18</span>
+          </Strip>
+        </MixingDesk>
       </div>
       {baseInput !== null && (
         <InputBaseEditor

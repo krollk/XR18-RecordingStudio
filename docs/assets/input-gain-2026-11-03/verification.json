@@ -1,0 +1,217 @@
+{
+  "release": "studio-20261103-input-gain",
+  "previous": "studio-20261102-main-lr-export",
+  "engine_unchanged": true,
+  "all_release_hashes_match": true,
+  "levels_gains_trims_phantom_unchanged": true,
+  "routing_unchanged": true,
+  "captured_scalar_count": 261,
+  "input_readbacks": [
+    {
+      "channel": 1,
+      "physical_input": 1,
+      "usb": false,
+      "gain_db": 16.0,
+      "usb_trim_db": 3.3,
+      "phantom": false
+    },
+    {
+      "channel": 2,
+      "physical_input": 2,
+      "usb": false,
+      "gain_db": 13.0,
+      "usb_trim_db": 0.0,
+      "phantom": false
+    },
+    {
+      "channel": 3,
+      "physical_input": 3,
+      "usb": false,
+      "gain_db": 25.0,
+      "usb_trim_db": 0.0,
+      "phantom": false
+    },
+    {
+      "channel": 4,
+      "physical_input": 4,
+      "usb": false,
+      "gain_db": 24.5,
+      "usb_trim_db": 5.2,
+      "phantom": false
+    },
+    {
+      "channel": 5,
+      "physical_input": 5,
+      "usb": false,
+      "gain_db": 22.5,
+      "usb_trim_db": 11.5,
+      "phantom": false
+    },
+    {
+      "channel": 6,
+      "physical_input": 6,
+      "usb": false,
+      "gain_db": 17.5,
+      "usb_trim_db": 12.0,
+      "phantom": false
+    },
+    {
+      "channel": 7,
+      "physical_input": 7,
+      "usb": false,
+      "gain_db": -12.0,
+      "usb_trim_db": 0.0,
+      "phantom": false
+    },
+    {
+      "channel": 8,
+      "physical_input": 8,
+      "usb": false,
+      "gain_db": 0.0,
+      "usb_trim_db": 0.0,
+      "phantom": false
+    },
+    {
+      "channel": 9,
+      "physical_input": 9,
+      "usb": false,
+      "gain_db": 0.0,
+      "usb_trim_db": 0.0,
+      "phantom": false
+    },
+    {
+      "channel": 10,
+      "physical_input": 10,
+      "usb": false,
+      "gain_db": 25.0,
+      "usb_trim_db": -0.5,
+      "phantom": false
+    },
+    {
+      "channel": 11,
+      "physical_input": 11,
+      "usb": false,
+      "gain_db": 25.0,
+      "usb_trim_db": 0.0,
+      "phantom": false
+    },
+    {
+      "channel": 12,
+      "physical_input": 12,
+      "usb": false,
+      "gain_db": 25.0,
+      "usb_trim_db": 0.0,
+      "phantom": false
+    },
+    {
+      "channel": 13,
+      "physical_input": 13,
+      "usb": false,
+      "gain_db": 25.0,
+      "usb_trim_db": 0.0,
+      "phantom": false
+    },
+    {
+      "channel": 14,
+      "physical_input": 14,
+      "usb": false,
+      "gain_db": 25.0,
+      "usb_trim_db": 0.0,
+      "phantom": false
+    },
+    {
+      "channel": 15,
+      "physical_input": 15,
+      "usb": false,
+      "gain_db": 25.0,
+      "usb_trim_db": -9.5,
+      "phantom": false
+    },
+    {
+      "channel": 16,
+      "physical_input": 16,
+      "usb": false,
+      "gain_db": 25.0,
+      "usb_trim_db": -3.3,
+      "phantom": false
+    }
+  ],
+  "samples": [
+    {
+      "engine_online": true,
+      "state": "idle",
+      "console": "online",
+      "xruns": 0,
+      "input_count": 16
+    },
+    {
+      "engine_online": true,
+      "state": "idle",
+      "console": "online",
+      "xruns": 0,
+      "input_count": 16
+    },
+    {
+      "engine_online": true,
+      "state": "idle",
+      "console": "online",
+      "xruns": 0,
+      "input_count": 16
+    },
+    {
+      "engine_online": true,
+      "state": "idle",
+      "console": "online",
+      "xruns": 0,
+      "input_count": 16
+    },
+    {
+      "engine_online": true,
+      "state": "idle",
+      "console": "online",
+      "xruns": 0,
+      "input_count": 16
+    },
+    {
+      "engine_online": true,
+      "state": "idle",
+      "console": "online",
+      "xruns": 0,
+      "input_count": 16
+    },
+    {
+      "engine_online": true,
+      "state": "idle",
+      "console": "online",
+      "xruns": 0,
+      "input_count": 16
+    },
+    {
+      "engine_online": true,
+      "state": "idle",
+      "console": "online",
+      "xruns": 0,
+      "input_count": 16
+    },
+    {
+      "engine_online": true,
+      "state": "idle",
+      "console": "online",
+      "xruns": 0,
+      "input_count": 16
+    },
+    {
+      "engine_online": true,
+      "state": "idle",
+      "console": "online",
+      "xruns": 0,
+      "input_count": 16
+    }
+  ],
+  "services": {
+    "xr18-engine": true,
+    "xr18-web": true,
+    "xr18-appliance": true
+  },
+  "scope": "Read-only verification; no gain, USB trim or phantom write was sent to the physical mixer"
+}

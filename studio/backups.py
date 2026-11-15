@@ -204,16 +204,21 @@ class Backups:
         if profiles.is_dir() and not profiles.is_symlink():
             for path in sorted(profiles.glob("*.json")):
                 if path.is_file() and not path.is_symlink(): files[".personal-mixes/" + path.name] = path
-        for name in (".playlists.json", "..playlists.history.json", ".shows.json", "..shows.history.json"):
+        for name in (".playlists.json", "..playlists.history.json", ".shows.json", "..shows.history.json", ".songs.json", "..songs.history.json"):
             path = self.storage.safe(self.storage.root / name)
             if path.exists():
                 files[name] = path
+        references=self.storage.safe(self.storage.root/'.song-references')
+        if references.is_dir():
+            for path in sorted(references.glob('*/*')):
+                if path.is_file() and not path.is_symlink() and (path.name in ('reference.webm','manifest.json') or path.name.startswith('map-')):
+                    files[path.relative_to(self.storage.root).as_posix()]=self.storage.safe(path)
         return files, takes
 
     def create(self):
         files, takes = self.inventory()
-        if not takes:
-            raise StudioError("There are no completed recordings to back up")
+        if not files:
+            raise StudioError("There are no saved recordings or songs to back up")
         with self.mounted() as mount:
             root = safe(mount, self.DIRECTORY)
             root.mkdir(exist_ok=True)

@@ -1,0 +1,96 @@
+{
+  "wav": {
+    "frames": 9180719,
+    "seconds": 191.26497916666668,
+    "peak_dbfs": [
+      -3.121521529827988,
+      -3.1902140632669678
+    ],
+    "rms_dbfs": [
+      -23.325105843352073,
+      -23.891724929399146
+    ],
+    "clipped_samples": [
+      0,
+      0
+    ],
+    "exact_zero_stereo_frames": 117,
+    "mean": [
+      -3.420210169201631e-05,
+      -1.5063437244818634e-05
+    ]
+  },
+  "mp3": {
+    "frames": 9180719,
+    "seconds": 191.26497916666668,
+    "peak_dbfs": [
+      -3.3818299342098603,
+      -3.459512615154175
+    ],
+    "rms_dbfs": [
+      -23.58930269555252,
+      -24.155402885856173
+    ],
+    "clipped_samples": [
+      0,
+      0
+    ],
+    "exact_zero_stereo_frames": 0,
+    "mean": [
+      -3.1638958513891946e-05,
+      -1.47335464797745e-05
+    ]
+  },
+  "comparison": {
+    "decoded_mp3_lag_frames": 0,
+    "pearson_correlation_per_channel": [
+      0.9998472613877686,
+      0.9998250257989826
+    ],
+    "difference_rms_dbfs": [
+      -52.55557662602918,
+      -52.98016309746708
+    ],
+    "wav_left_right_correlation": 0.8084571401546705
+  },
+  "export": {
+    "id": "f259739963554e51b984075788746e34",
+    "session": "The hub",
+    "take": "take-0001",
+    "generation": "gen-84b310c7c4614907808a7a8807fd350c",
+    "section": {
+      "kind": "marker",
+      "name": "Song start",
+      "start": 39.50502083333333,
+      "end": 230.77,
+      "start_frame": 1896241,
+      "end_frame": 11076960
+    },
+    "created_at": "2026-11-02T20:53:12.153663+00:00",
+    "console_device": "XR18-32-9B-0F",
+    "source": "Main LR post-fader",
+    "alignment_frames": 4945,
+    "alignment_span_frames": 1,
+    "clipped_samples": 0,
+    "frames": 9180719,
+    "peak": 0.6981101036071777,
+    "sample_rate": 48000,
+    "simulated": false
+  },
+  "sha256": {
+    "wav": "d7e3d9260b810075191531c6c4a4c56ded2c150be4399228d158115e00055064",
+    "mp3": "a57f4a982e5188bba6f5c28d80cd5b4156ecbaa4877ac071e30125632a752f64"
+  },
+  "main_eq": {
+    "enabled": true,
+    "mode": "PEQ",
+    "parametric_band_gains_db": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  }
+}

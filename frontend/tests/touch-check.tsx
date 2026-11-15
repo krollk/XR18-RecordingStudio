@@ -5,7 +5,10 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { Strip } from "../src/DeskControls";
 import { PanControl } from "../src/PanControl";
+import "../src/tokens.css";
 import "../src/style.css";
+import "../src/ux.css";
+import "../src/record-inputs.css";
 
 function Check() {
   const [db, setDb] = useState(-12),
@@ -227,6 +230,42 @@ function Check() {
         ?.click(),
     );
     flushSync(reset);
+    for (const [direction, amount] of [
+      ["Raise", 0.1],
+      ["Raise", 1],
+      ["Lower", 0.1],
+      ["Lower", 1],
+    ] as const) {
+      check(
+        `${direction} ${amount.toFixed(1)} dB commits exactly one level step`,
+        () => {
+          flushSync(() =>
+            bank
+              .current!.querySelector<HTMLButtonElement>(
+                `button[aria-label="${direction} Test 1 by ${amount.toFixed(1)} dB"]`,
+              )!
+              .click(),
+          );
+        },
+        () =>
+          values.current.db ===
+            -12 + (direction === "Raise" ? amount : -amount) &&
+          values.current.changes === 1 &&
+          values.current.commits === 1,
+      );
+    }
+    check(
+      "The four step buttons respect a disabled fader",
+      () => {
+        flushSync(() => setDisabled(true));
+        for (const button of bank.current!.querySelectorAll<HTMLButtonElement>(
+          ".desk-strip:first-child .level-nudges button",
+        ))
+          flushSync(() => button.click());
+      },
+      untouched,
+    );
+    flushSync(reset);
     setResults(report);
   }
   return (
@@ -234,7 +273,17 @@ function Check() {
       <h1>Touch control checks</h1>
       <p>Local controls only · no console connection</p>
       <div className="actions">
-        <button onClick={() => window.open(location.href, "xr18-touch-check", "popup,width=1100,height=1000")?.focus()}>
+        <button
+          onClick={() =>
+            window
+              .open(
+                location.href,
+                "xr18-touch-check",
+                "popup,width=1100,height=1000",
+              )
+              ?.focus()
+          }
+        >
           Open dedicated test window
         </button>
         <button onClick={run}>Run touch regressions</button>

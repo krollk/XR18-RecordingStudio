@@ -1,0 +1,33 @@
+{
+  "project_id": "proj_6AaJeYo9tlpWAaFs5YvnsMal",
+  "agent_id": "agent_6af4f84cc1148191ae8ab01792871d23",
+  "name": "XR18 Album Research and Timing QC",
+  "model": "gpt-6.1-sol",
+  "previous_model": "gpt-6-astra",
+  "reasoning_effort": "medium",
+  "instructions_sha256": "da9f9e7cd266573eb3bb2d8eea377b976adfc50b61395afe4890b2894e80a5be",
+  "created_via": "OpenAI Platform UI",
+  "status": "Background Responses hosted-shell workaround passed real audio decoding with Sol 6.1 and Astra 6. Restricted cloud network allowlist saved after user approval. Pi automatically uploaded full reference and toolkit; saved agent instructions updated and confirmed. Cloud setup failed at the 1000-file limit and pinned model downloads returned proxy403. No acoustic timing measurement or new song import completed. User is considering additional test budget. Earlier Agents API internal_error remains unresolved.",
+  "environment_template_id": "envtmpl_6af4f8be48b881918edcfb7fa084102e",
+  "preflight_session_id": "sess_0593aa0870ca3864006af4fa87ed08819fb26e67fa7c6ffb01",
+  "preflight_result": "Dependencies imported; hosted YouTube access blocked by proxy; no audio timings verified",
+  "pi_reference_probe": {
+    "video_id": "uWepTCBBnLo",
+    "audio_sha256": "4749555b1f7d052f70402b19eb72ed12af30f706c940893043542b4d69aec0ea",
+    "decoded_duration_seconds": 378.161,
+    "bytes": 6813507
+  },
+  "installed_release": "studio-20261112-cloud-timing",
+  "cloud_job_id": "aa42a88c-bffc-4b95-95a7-a908826f1b3f",
+  "cloud_transport": "responses_hosted_shell",
+  "first_pi_session_id": "sess_00f9ee83c59a733c006af4ff7ced9481a0897f19088862074d",
+  "first_pi_job_id": "61d367ca-e696-4579-bc70-e45775e6b17a",
+  "active_pi_job_id": "6f65d844-6822-4fce-a1d6-2ec0ed728980",
+  "active_pi_session_id": "sess_051f79e1bd218217006af58a95ffbc819ca56b88538e85dc00",
+  "validation": {
+    "python_tests_passed": 58,
+    "playback_tests_passed": 17,
+    "frontend_build": "passed",
+    "pi_install_check": "passed"
+  }
+}

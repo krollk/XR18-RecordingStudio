@@ -1,0 +1,3054 @@
+[
+  {
+    "view": "room-groups-short-laptop",
+    "desk": {
+      "bottom": 664,
+      "height": 532,
+      "top": 132,
+      "width": 1263
+    },
+    "height": 740,
+    "scrollY": 0,
+    "strips": [
+      {
+        "down": {
+          "bottom": 590,
+          "height": 44,
+          "top": 546,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 646,
+          "height": 56,
+          "top": 590,
+          "width": 124
+        },
+        "name": "2 INPUTSVocals ›",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 534,
+          "height": 240,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 590,
+          "height": 44,
+          "top": 546,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 646,
+          "height": 56,
+          "top": 590,
+          "width": 124
+        },
+        "name": "3 INPUTSGuitars ›",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 534,
+          "height": 240,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 590,
+          "height": 44,
+          "top": 546,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 646,
+          "height": 56,
+          "top": 590,
+          "width": 124
+        },
+        "name": "7 INPUTSDrums ›",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 534,
+          "height": 240,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 590,
+          "height": 44,
+          "top": 546,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 646,
+          "height": 56,
+          "top": 590,
+          "width": 124
+        },
+        "name": "1 INPUTSEffects ›",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 534,
+          "height": 240,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 590,
+          "height": 44,
+          "top": 546,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 646,
+          "height": 56,
+          "top": 590,
+          "width": 124
+        },
+        "name": "1 INPUTSBass ›",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 534,
+          "height": 240,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 590,
+          "height": 44,
+          "top": 546,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 646,
+          "height": 56,
+          "top": 590,
+          "width": 124
+        },
+        "name": "3 INPUTSUngrouped ›",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 534,
+          "height": 240,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 590,
+          "height": 44,
+          "top": 546,
+          "width": 118
+        },
+        "foot": {
+          "bottom": 646,
+          "height": 56,
+          "top": 590,
+          "width": 124
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 118
+        },
+        "track": {
+          "bottom": 534,
+          "height": 240,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 118
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 740,
+      "height": 79,
+      "top": 661,
+      "width": 1311
+    },
+    "width": 1536
+  },
+  {
+    "view": "room-groups-laptop",
+    "desk": {
+      "bottom": 753,
+      "height": 621,
+      "top": 132,
+      "width": 1263
+    },
+    "height": 864,
+    "scrollY": 0,
+    "strips": [
+      {
+        "down": {
+          "bottom": 679,
+          "height": 44,
+          "top": 635,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 735,
+          "height": 56,
+          "top": 679,
+          "width": 124
+        },
+        "name": "2 INPUTSVocals ›",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 623,
+          "height": 329,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 679,
+          "height": 44,
+          "top": 635,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 735,
+          "height": 56,
+          "top": 679,
+          "width": 124
+        },
+        "name": "3 INPUTSGuitars ›",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 623,
+          "height": 329,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 679,
+          "height": 44,
+          "top": 635,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 735,
+          "height": 56,
+          "top": 679,
+          "width": 124
+        },
+        "name": "7 INPUTSDrums ›",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 623,
+          "height": 329,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 679,
+          "height": 44,
+          "top": 635,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 735,
+          "height": 56,
+          "top": 679,
+          "width": 124
+        },
+        "name": "1 INPUTSEffects ›",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 623,
+          "height": 329,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 679,
+          "height": 44,
+          "top": 635,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 735,
+          "height": 56,
+          "top": 679,
+          "width": 124
+        },
+        "name": "1 INPUTSBass ›",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 623,
+          "height": 329,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 679,
+          "height": 44,
+          "top": 635,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 735,
+          "height": 56,
+          "top": 679,
+          "width": 124
+        },
+        "name": "3 INPUTSUngrouped ›",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 623,
+          "height": 329,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 679,
+          "height": 44,
+          "top": 635,
+          "width": 118
+        },
+        "foot": {
+          "bottom": 735,
+          "height": 56,
+          "top": 679,
+          "width": 124
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 118
+        },
+        "track": {
+          "bottom": 623,
+          "height": 329,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 118
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 864,
+      "height": 79,
+      "top": 785,
+      "width": 1311
+    },
+    "width": 1536
+  },
+  {
+    "view": "room-vocal-inputs",
+    "desk": {
+      "bottom": 753,
+      "height": 621,
+      "top": 132,
+      "width": 1263
+    },
+    "height": 864,
+    "scrollY": 0,
+    "strips": [
+      {
+        "down": {
+          "bottom": 679,
+          "height": 44,
+          "top": 635,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 735,
+          "height": 56,
+          "top": 679,
+          "width": 124
+        },
+        "name": "1Pav Vocals",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 623,
+          "height": 329,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 679,
+          "height": 44,
+          "top": 635,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 735,
+          "height": 56,
+          "top": 679,
+          "width": 124
+        },
+        "name": "2Kelvin Vocal",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 103
+        },
+        "track": {
+          "bottom": 623,
+          "height": 329,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 679,
+          "height": 44,
+          "top": 635,
+          "width": 118
+        },
+        "foot": {
+          "bottom": 735,
+          "height": 56,
+          "top": 679,
+          "width": 124
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": {
+          "bottom": 238,
+          "height": 44,
+          "top": 194,
+          "width": 118
+        },
+        "track": {
+          "bottom": 623,
+          "height": 329,
+          "top": 294,
+          "width": 44
+        },
+        "up": {
+          "bottom": 286,
+          "height": 44,
+          "top": 242,
+          "width": 118
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 864,
+      "height": 79,
+      "top": 785,
+      "width": 1311
+    },
+    "width": 1536
+  },
+  {
+    "view": "room-inputs-phone",
+    "desk": {
+      "bottom": 506.2,
+      "height": 609,
+      "top": -102.8,
+      "width": 273
+    },
+    "height": 640,
+    "scrollY": 404,
+    "strips": [
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "1Pav Vocals",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "2Kelvin Vocal",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "3Pav Guitar",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "4Mikey Guitar",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "5Rich Guitar",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "6K Bass",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "7Input 7",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "8Input 8",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "9Kelvin FX",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "10Kelvin Snare",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "11Kelvin HiHat",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "12Kelvin Crash",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "13Kelvin Tom10",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "14Kelvin Tom12",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "15Kelvin Tom16",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "16Kelvin Kick",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": {
+          "bottom": 417.2,
+          "height": 44,
+          "top": 373.2,
+          "width": 107
+        },
+        "foot": {
+          "bottom": 473.2,
+          "height": 56,
+          "top": 417.2,
+          "width": 128
+        },
+        "name": "17/18Aux 17/18",
+        "readout": {
+          "bottom": 65.2,
+          "height": 44,
+          "top": 21.2,
+          "width": 107
+        },
+        "track": {
+          "bottom": 361.2,
+          "height": 240,
+          "top": 121.2,
+          "width": 44
+        },
+        "up": {
+          "bottom": 113.2,
+          "height": 44,
+          "top": 69.2,
+          "width": 107
+        }
+      },
+      {
+        "down": null,
+        "foot": null,
+        "name": "ROOM OUTPUTMain LR",
+        "readout": null,
+        "track": null,
+        "up": null
+      }
+    ],
+    "transport": {
+      "bottom": 640,
+      "height": 81.9,
+      "top": 558.1,
+      "width": 305
+    },
+    "width": 320
+  },
+  {
+    "view": "room-inputs",
+    "desk": {
+      "bottom": 597,
+      "height": 547,
+      "top": 50,
+      "width": 1263
+    },
+    "height": 740,
+    "scrollY": 82,
+    "strips": [
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "1Pav Vocals",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "2Kelvin Vocal",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "3Pav Guitar",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "4Mikey Guitar",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "5Rich Guitar",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "6K Bass",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "7Input 7",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "8Input 8",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "9Kelvin FX",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "10Kelvin Snare",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "11Kelvin HiHat",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "12Kelvin Crash",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "13Kelvin Tom10",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "14Kelvin Tom12",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "15Kelvin Tom16",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "16Kelvin Kick",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "17/18Aux 17/18",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 103
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 508,
+          "height": 44,
+          "top": 464,
+          "width": 118
+        },
+        "foot": {
+          "bottom": 564,
+          "height": 56,
+          "top": 508,
+          "width": 124
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": {
+          "bottom": 156,
+          "height": 44,
+          "top": 112,
+          "width": 118
+        },
+        "track": {
+          "bottom": 452,
+          "height": 240,
+          "top": 212,
+          "width": 44
+        },
+        "up": {
+          "bottom": 204,
+          "height": 44,
+          "top": 160,
+          "width": 118
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 740,
+      "height": 79,
+      "top": 661,
+      "width": 1311
+    },
+    "width": 1536
+  },
+  {
+    "view": "room-inputs",
+    "desk": {
+      "bottom": 893.4,
+      "height": 717,
+      "top": 176.4,
+      "width": 721
+    },
+    "height": 1024,
+    "scrollY": 34,
+    "strips": [
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "1Pav Vocals",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "2Kelvin Vocal",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "3Pav Guitar",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "4Mikey Guitar",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "5Rich Guitar",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "6K Bass",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "7Input 7",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "8Input 8",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "9Kelvin FX",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "10Kelvin Snare",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "11Kelvin HiHat",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "12Kelvin Crash",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "13Kelvin Tom10",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "14Kelvin Tom12",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "15Kelvin Tom16",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "16Kelvin Kick",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "17/18Aux 17/18",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 103
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 804.4,
+          "height": 44,
+          "top": 760.4,
+          "width": 118
+        },
+        "foot": {
+          "bottom": 860.4,
+          "height": 56,
+          "top": 804.4,
+          "width": 124
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": {
+          "bottom": 282.4,
+          "height": 44,
+          "top": 238.4,
+          "width": 118
+        },
+        "track": {
+          "bottom": 748.4,
+          "height": 410,
+          "top": 338.4,
+          "width": 44
+        },
+        "up": {
+          "bottom": 330.4,
+          "height": 44,
+          "top": 286.4,
+          "width": 118
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 1024,
+      "height": 79,
+      "top": 945,
+      "width": 753
+    },
+    "width": 768
+  },
+  {
+    "view": "room-inputs",
+    "desk": {
+      "bottom": 259.4,
+      "height": 547,
+      "top": -287.6,
+      "width": 797
+    },
+    "height": 390,
+    "scrollY": 498,
+    "strips": [
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "1Pav Vocals",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "2Kelvin Vocal",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "3Pav Guitar",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "4Mikey Guitar",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "5Rich Guitar",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "6K Bass",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "7Input 7",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "8Input 8",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "9Kelvin FX",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "10Kelvin Snare",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "11Kelvin HiHat",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "12Kelvin Crash",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "13Kelvin Tom10",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "14Kelvin Tom12",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "15Kelvin Tom16",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "16Kelvin Kick",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 103
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "17/18Aux 17/18",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 103
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 103
+        }
+      },
+      {
+        "down": {
+          "bottom": 170.4,
+          "height": 44,
+          "top": 126.4,
+          "width": 118
+        },
+        "foot": {
+          "bottom": 226.4,
+          "height": 56,
+          "top": 170.4,
+          "width": 124
+        },
+        "name": "ROOM OUTPUTMain LR",
+        "readout": {
+          "bottom": -181.6,
+          "height": 44,
+          "top": -225.6,
+          "width": 118
+        },
+        "track": {
+          "bottom": 114.4,
+          "height": 240,
+          "top": -125.6,
+          "width": 44
+        },
+        "up": {
+          "bottom": -133.6,
+          "height": 44,
+          "top": -177.6,
+          "width": 118
+        }
+      }
+    ],
+    "transport": {
+      "bottom": 390,
+      "height": 79,
+      "top": 311,
+      "width": 829
+    },
+    "width": 844
+  }
+]

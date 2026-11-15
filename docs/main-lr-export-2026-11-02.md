@@ -1,0 +1,41 @@
+# Main LR export in Room Control — 2 November 2026
+
+Release `studio-20261102-main-lr-export` is installed on the Pi through the guarded updater. The previous release, `studio-20261102-rehearsal-controls`, is retained for rollback. Installed runtime hashes, browser screens and independent console readbacks passed. Access from this PC is [192.168.1.63:8080](http://192.168.1.63:8080).
+
+## User workflow
+
+Choose a take and section in Soundcheck. Open **Room Control → Export Main LR**, check the section name and times, then choose **Replay & export selected section**. The existing loop stops; the section plays once through the console and speakers, then stops. WAV and MP3 downloads and browser listening appear in the same panel. The separate Mix & Export navigation entry is removed, and old `#/mix` bookmarks redirect to Room Control.
+
+The panel does not consume fader height. Room tools now contains member profiles, console readback and the existing group/history actions. Soundcheck section and live-input choices survive navigation and browser refresh. A renamed take/session updates the selection and resolves exported files at their current location.
+
+## Audio and recovery
+
+The new native `--print-main-lr` worker plays only the requested original-track frames to their original USB outputs. It captures USB inputs 17/18 as an unnormalised stereo 24-bit RF64 file, then encodes MP3 from that file. It does not apply the retired software mix, automatic gain or normalisation. Live inputs stay live. Room adjustments during the pass become part of the captured sound.
+
+The routing transaction owns exactly four USB-send parameters: sources 17/18 become Main L/R (36/37) at POST (10). The [X AIR source and tap enums](https://github.com/pmaillot/X32-Behringer/blob/master/XAirSetScene.h) are the protocol reference. The physical Main output must already use LR; unsupported speaker routing is rejected before playback stops or routing changes. Speaker routing, room levels, gains and phantom power are not written by this transaction. Starting from Live still requires the application's normal, reversible Soundcheck source-routing change.
+
+Original USB sends are saved durably before routing writes and verified on restoration. Existing Soundcheck source routing is preserved when exporting the same loaded generation. Return Live remains available afterward. Cancellation terminates the worker and restores the USB sends. A failed restore stays an error, including when Cancel was requested, retains its recovery snapshot and blocks playback/arming until recovered. On service restart, the child receives a parent-death signal, unfinished owned files are cleaned and routing restoration is retried.
+
+Only a completed capture whose routing has been restored and whose MP3 encoding succeeded is published atomically. A failed or cancelled capture is not offered as a download. Exports share their take generation's lifetime; a successful overwrite removes them with the old source audio. Downloads pin the generation until the range-aware response finishes. Existing software mix data and compatibility APIs are retained; no migration is performed.
+
+## Verification
+
+- Production TypeScript/Vite build passed. All 26 existing JavaScript tests and 17 touch/step fixture checks passed.
+- The final full Python/native suite passed **346 tests**, including the cancellation-recovery visibility fix. The 22 focused export/routing tests also passed.
+- Native sample checks at 44.1 and 48 kHz compared every exported sample against the expected bounded stereo section, with unchanged levels and exact frame counts. Invalid bounds, stale edits/generations, wrong console/speaker routing, cancellation, worker failure, restoration failure, restart cleanup, renamed files and HTTP range downloads were exercised.
+- The ARM release binary was built in a scratch Pi directory. Simulated tests passed exact stereo-sample checks at both supported rates and normal daemon playback/pause/seek/stop. Its SHA-256 is `3470d21f3529c83105fa670d39cfbb2f45096a982c9455efb364fc1a981329ae`.
+- Browser acceptance used an isolated loopback console and synthetic audio. A selected Toms section at 4–7 seconds produced a three-second stereo WAV/MP3, also when replacing an existing Soundcheck loop. The browser WAV download succeeded. Cancellation from the persistent transport returned idle and left existing exports available; a Room master adjustment remained usable during capture. Dialog focus returned to its opener.
+- All six workspaces were checked at 1536×864, 1536×740, 1024×768, 320×568 and 844×390: 30 route/viewport checks with no document-wide horizontal overflow or visible alerts. Laptop Room rails measured 329px and 240px respectively. The 320px layout retains the existing compact master. The export dialog fits each viewport with a scrolling body and visible close/footer controls; the export entry point is 44px high.
+- Read-only Pi checks captured 158 level/preamp controls and the relevant routing. Physical Main source was LR (0); USB 17/18 sources were 16/17 at tap 0. The recorder was idle with its existing Soundcheck routing retained. No production export, playback, recording, mic/preamp or room write was used for verification.
+
+Raw files are in ignored `artifacts/main-lr-export-20261102/`: baseline sources, native ARM smoke script, package manifest and archive, preparation/lifecycle scripts, responsive geometry, touch results and screenshots. Selected screenshots are retained under `docs/assets/main-lr-export-2026-11-02/`.
+
+## Installation and remaining limits
+
+The preparation script verified the active release, old backend hashes, old engine hash and archive hash, required idle/live routing and an online idle engine, then made the protected state/configuration backup at `/var/lib/xr18-appliance/main-lr-export-install-0svoaz8q/state-before.tar.gz`. It staged only the browser assets, five named Python files and the tested ARM engine. Other runtime files were copied from the verified active package. A completed legacy preview initially tripped an overly strict helper check; preparation now accepts terminal render states and still refuses running/queued rendering. The app's guarded updater performed activation. Playback restarted before the first baseline attempt; the guard refused it, and installation proceeded only after the user stopped playback and restored live routing again.
+
+Final independent readbacks matched all **158 captured level/gain/phantom parameters**, the complete source routing, the Main/USB export routing and saved libraries across all seven destinations plus member profiles. The previous `The hub / take-0001` selection was restored without playback. The recorder finished idle, disarmed, with live routing, an online engine, no recorder/storage/engine errors and zero reported overruns. The web, engine and appliance services were active. Live asset hashes and the installed ARM engine matched the tested package.
+
+The installed browser initially used cached HTML; reload loaded `index-DQKDpfTL.js`. The new navigation, old Mix bookmark redirect, enabled export panel and real Song start range **00:39.505–03:50.770** were verified without replaying it. All six installed workspaces passed another 30 viewport checks with no document-wide horizontal overflow or visible alerts. The export dialog fitted 320×568, retained its footer and restored focus to the opener. Browser warning/error logs were empty. Screenshot/geometry evidence is retained in `docs/assets/main-lr-export-2026-11-02/`. Temporary viewport overrides were reset, and local test servers were stopped.
+
+This release changes capture code as well as browser assets. A subsequent user-authorized **real 3:11.265 Main LR export passed** routing, WAV/MP3 decode and content checks; see [physical-export evidence](main-lr-physical-export-2026-11-02.md). Hardware timing uses ALSA playback/capture delay measurements with a bounded stability check; absolute sample alignment at the console is not independently calibrated. Speaker listening, a processing-bypass comparison and longer-session qualification remain separate acceptance work. A selected section has exact file length; effect tails beyond its end are not appended.

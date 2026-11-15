@@ -1,0 +1,42 @@
+"""Detect timing-invalidating edits without changing the saved arrangement."""
+from .edits import digest
+
+
+def signature(song, section):
+    return digest({'audio':(song.get('audio_quality') or {}).get('source_manifest'),
+        'bpm':song.get('bpm'),'meter':song.get('meter'),'pulse':song.get('pulse'),
+        'geometry':[(s['id'],s.get('bars'),s.get('meter'),s.get('bpm')) for s in (song.get('arrangement') or {}).get('sections',[])],
+        'lyrics':[r.get('text') for r in section.get('lyrics',[])],
+        'chords':[{k:r.get(k) for k in ('chord','bar','beat','start_seconds','duration_beats')} for r in section.get('chords',[])]})
+
+
+def health(song):
+    sections=[]
+    for s in (song.get('arrangement') or {}).get('sections',[]):
+        if not s.get('lyrics') and not s.get('chords'): continue
+        reasons=[];stamp=s.get('timing_checked_signature')
+        if stamp and stamp!=signature(song,s): reasons.append('Arrangement or content changed after timing research.')
+        if s.get('timing_invalidated'): reasons.append('Saved edits invalidated the previous timing.')
+        if any(r.get('text') and r.get('start_seconds') is None and r.get('start_bar') is None and not r.get('repair_position') for r in s.get('lyrics',[])):
+            reasons.append('Lyrics have missing timing.')
+        if not stamp and s.get('bar_count') and s.get('bars')!=s['bar_count']:
+            reasons.append('Edited length differs from the imported recording section.')
+        if any((r.get('bar') or 0)>(s.get('bars') or 0) for r in s.get('chords',[])):
+            reasons.append('Chord positions extend beyond this section.')
+        unresolved=s.get('timing_unresolved',[])
+        sections.append({'id':s['id'],'name':s['name'],'needs_research':bool(reasons),'reasons':reasons,'unresolved':unresolved})
+    return {'sections':sections,'affected_ids':[s['id'] for s in sections if s['needs_research']]}
+
+
+def invalidate(old, new):
+    previous={s['id']:s for s in (old.get('arrangement') or {}).get('sections',[])}
+    for section in (new.get('arrangement') or {}).get('sections',[]):
+        before=previous.get(section['id'])
+        if before and signature(old,before)==signature(new,section): continue
+        if not section.get('lyrics') and not section.get('chords'): continue
+        section['timing_invalidated']=True
+        # Preserve evidence, but do not keep highlighting with coordinates from
+        # an invalidated layout. Undo retains the complete preceding version.
+        for row in section.get('lyrics',[])+section.get('chords',[]):
+            row['repair_position']={'start':None,'end':None}
+

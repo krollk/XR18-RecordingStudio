@@ -1,0 +1,13 @@
+{
+  "previous": "studio-20261101-premium-console",
+  "release": "studio-20261101-mixer-alignment",
+  "changed_files": [
+    "studio/static/ui/assets/index-BQmp6yva.js",
+    "studio/static/ui/assets/index-C1p43c1o.css",
+    "studio/static/ui/assets/index-CMNVSZnF.css",
+    "studio/static/ui/assets/index-Du5yaOik.js",
+    "studio/static/ui/index.html"
+  ],
+  "engine_sha256": "f0190ec1952067b1c6098d191b33dec9721802ea969328eab3c8cf54211a38a4",
+  "ui_only": true
+}

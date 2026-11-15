@@ -9,7 +9,8 @@ from .edits import Document, EditConflict
 from .gestures import Leases
 from .storage import StudioError
 from .room_transport import RoomTransport
-from .room_math import from_wire, wire, same, effective, edit, regroup, validate_controls, ICONS, number
+from .room_library import ACTIONS as LIBRARY_ACTIONS, change_library
+from .room_math import from_wire, wire, same, effective, edit, regroup, validate_groups, validate_controls, ICONS, number
 
 
 def input_path(i): return f"/ch/{i:02d}" if i<=16 else "/rtn/aux"
@@ -199,13 +200,13 @@ class Room:
         dest=destination(payload.get("destination","main")); action=payload.get("action","get")
         # The USB transaction holds the room lock through restoration. Reply to
         # browser reads immediately instead of queueing stale controls behind it.
-        if self.studio.usb_audio.active or self.studio.state == "maintenance":
-            message = "Wait for USB audio checking or maintenance to finish."
+        if self.studio.usb_audio.active or self.studio.state == "maintenance" or (self.studio.click_return.active and not self.studio.song_running and self.studio.state not in ('playing','paused')):
+            message = "Use Return Live to restore the Aux click return." if self.studio.click_return.active else "Wait for USB audio checking or maintenance to finish."
             if action == "get": return {**self.view(dest), "ready":False, "error":message}
             raise StudioError(message)
         async with self.lock:
-            if self.studio.stereo_return.active or self.studio.usb_audio.active or self.studio.state in ("routing", "maintenance"):
-                message = "Wait for USB audio checking or maintenance to finish, or stop Mix & Export playback before editing the console."
+            if self.studio.stereo_return.active or self.studio.usb_audio.active or (self.studio.click_return.active and not self.studio.song_running and self.studio.state not in ('playing','paused')) or self.studio.state in ("routing", "maintenance"):
+                message = "Wait for USB audio checking or maintenance to finish, or stop stereo playback before editing the console."
                 if action == "get":
                     return {**self.view(dest), "ready":False, "error":message}
                 raise StudioError(message)
@@ -216,6 +217,10 @@ class Room:
             if action=="get": return self.view(dest)
             if r["dirty"] and not self.leases.active(dest):
                 await self.verify(dest,r); self.save(r,"Complete interrupted room gesture")
+            # Capture fresh console levels, including external X AIR adjustments.
+            # A changed revision asks the browser to review and retry the save.
+            if action in ("save-preset", "update-preset") and not self.leases.active(dest):
+                r=await self.snapshot_room(dest)
             r=self.require(dest,payload)
             if action=="level":
                 if payload.get("kind")=="master":
@@ -238,25 +243,31 @@ class Room:
                     if r["dirty"]: self.save(r,"Adjust room level")
                     self.leases.release(dest)
             elif action=="groups":
-                r["value"]=regroup(r["value"],payload.get("groups"),r["pairs"])
-                r["dirty"]=True; self.targets(dest,r)
-                await self.verify(dest,r); self.save(r,"Edit input groups"); self.leases.release(dest)
+                groups=validate_groups(payload.get("groups"),r["pairs"])
+                prior={g["id"]:g for g in r["value"]["groups"]}
+                if len(groups)==len(prior) and all(prior.get(g["id"])==g for g in groups):
+                    # Strip order is document metadata. Preserve every audible
+                    # layer exactly, and never resend faders for a layout edit.
+                    if groups!=r["value"]["groups"]:
+                        r["value"]={**r["value"],"groups":groups}
+                        self.save(r,"Reorder input groups")
+                else:
+                    r["value"]=regroup(r["value"],groups,r["pairs"])
+                    r["dirty"]=True; self.targets(dest,r)
+                    await self.verify(dest,r); self.save(r,"Edit input groups")
+                self.leases.release(dest)
             elif action=="icons":
                 value={**r["value"],"icons":payload.get("icons")}
                 r["value"]=validate_controls(value,r["pairs"])
                 self.save(r,"Change input pictures"); self.leases.release(dest)
-            elif action=="save-preset":
-                name=payload.get("name","")
-                if not isinstance(name,str) or not 1<=len(name.strip())<=80: raise StudioError("Give the saved mix a name",400)
-                if len(r["value"]["presets"])>=50: raise StudioError("Remove a saved mix before adding another")
-                controls={k:copy.deepcopy(r["value"][k]) for k in ("bases","groups","gains","icons")}
-                if "restore_gains" in r["value"]:
-                    controls["restore_gains"]=copy.deepcopy(r["value"]["restore_gains"])
-                r["value"]["presets"].append({"id":uuid4().hex,"name":name.strip(),"names":r["names"],"controls":controls})
-                self.save(r,"Save room mix"); self.leases.release(dest)
-            elif action=="delete-preset":
-                r["value"]["presets"]=[p for p in r["value"]["presets"] if p["id"]!=payload.get("id")]
-                self.save(r,"Delete saved room mix"); self.leases.release(dest)
+            elif action in LIBRARY_ACTIONS:
+                try:
+                    value=change_library(r["value"],r["names"],payload)
+                    self.directory.mkdir(parents=True,exist_ok=True)
+                    history=r["doc"].change(r["history"]["revision"],value,label=action.replace("-"," ").replace("preset","scene").capitalize())
+                    r["value"]=value; r["history"]=history
+                finally:
+                    self.leases.release(dest)
             elif action in ("preview","preview-main","preview-undo","preview-redo"):
                 if action=="preview-main":
                     if dest=="main": raise StudioError("Choose an Aux to copy Main levels")
@@ -280,7 +291,7 @@ class Room:
                 p=r.get("preview")
                 if not p or p["token"]!=payload.get("token") or p["revision"]!=r["history"]["revision"] or p["epoch"]!=self.epoch or p["expires"]<time.monotonic(): raise EditConflict()
                 before=copy.deepcopy(r["value"])
-                r["value"]={**p["controls"],"presets":r["value"]["presets"]}
+                r["value"]={**p["controls"],"presets":r["value"]["presets"],"scenarios":r["value"].get("scenarios",[])}
                 self.targets(dest,r)
                 try: await self.verify(dest,r)
                 except BaseException:
@@ -297,7 +308,7 @@ class Room:
     async def poll(self):
         while True:
             await asyncio.sleep(.03)
-            if self.studio.stereo_return.active or self.studio.state in ("routing","maintenance","backing-up"):
+            if self.studio.stereo_return.active or (self.studio.click_return.active and not self.studio.song_running and self.studio.state not in ('playing','paused')) or self.studio.state in ("routing","maintenance","backing-up"):
                 self.client.pending.clear(); continue
             try:
                 self.client.subscribe()
@@ -306,7 +317,7 @@ class Room:
                 if now-self.last_poll<1 or now-self.client.last_write<.6: continue
                 self.last_poll=now
                 async with self.lock:
-                    if self.studio.stereo_return.active or self.studio.state == "routing": continue
+                    if self.studio.stereo_return.active or (self.studio.click_return.active and not self.studio.song_running and self.studio.state not in ('playing','paused')) or self.studio.state == "routing": continue
                     if now-self.last_identity>5:
                         info=(await self.client.read(["/xinfo"]))["/xinfo"]
                         if info[1]!=self.client.device or not info[2].startswith("XR18"): raise OSError("The console identity changed")

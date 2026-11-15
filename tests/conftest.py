@@ -11,6 +11,13 @@ import pytest
 from studio.config import Config
 
 
+@pytest.fixture(autouse=True)
+def no_public_lyric_requests(monkeypatch):
+    # Integration tests must opt into a source fixture, never hit the public API.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr('studio.song_lookup.search_lyrics', AsyncMock(return_value=[]))
+
+
 @pytest.fixture
 def fake_mixer(monkeypatch):
     from studio import service

@@ -1,0 +1,160 @@
+import copy
+import hashlib
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock
+import pytest
+from studio.service import Studio
+from studio.storage import StudioError
+from studio.song_reference_store import structure
+from test_songs import song
+
+
+def fixture(studio):
+    value=song(); data=b'exact original provider bytes'
+    value['audio_quality']={'source_manifest':{'audio_sha256':hashlib.sha256(data).hexdigest(),
+        'decoded_duration_seconds':30,'url':'https://www.youtube.com/watch?v=abcdefghijk'}}
+    folder=studio.config.routing_backup.parent/'song-cloud-jobs'/'job'/'reference'
+    folder.mkdir(parents=True);(folder/'reference.webm').write_bytes(data)
+    sid=value['arrangement']['sections'][0]['id']
+    mapping={'audio_sha256':value['audio_quality']['source_manifest']['audio_sha256'],
+             'structure_sha256':structure(value),'verified':True,
+             'anchors':[{'seconds':.2,'section_id':sid,'bar':1,'beat':1},
+                        {'seconds':.81,'section_id':sid,'bar':1,'beat':2}]}
+    return value,mapping,folder
+
+
+def test_retained_bytes_survive_job_loss_and_reject_corruption(config,fake_engine):
+    studio=Studio(config,fake_engine);value,mapping,job=fixture(studio)
+    store=studio.songs.reference.store;folder=store.retain(value)
+    (job/'reference.webm').unlink()
+    assert store.retain(value)==folder
+    (folder/'reference.webm').write_bytes(b'wrong recording')
+    with pytest.raises(StudioError,match='fingerprint'):store.retain(value)
+
+
+def test_maps_reject_wrong_audio_and_structure_and_never_import_verified(config,fake_engine):
+    studio=Studio(config,fake_engine);value,mapping,_=fixture(studio);store=studio.songs.reference.store
+    assert store.import_map(value,mapping)['timing']=='unverified'
+    changed=copy.deepcopy(value);changed['arrangement']['sections'][0]['bars']+=1
+    assert store.status(changed)['timing']=='missing'
+    with pytest.raises(StudioError,match='arrangement'):store.import_map(changed,mapping)
+    mapping['audio_sha256']='0'*64
+    with pytest.raises(StudioError,match='different recording'):store.import_map(value,mapping)
+
+
+def test_explicit_bpm_grid_preserves_song_and_existing_maps(config,fake_engine):
+    studio=Studio(config,fake_engine);value,mapping,_=fixture(studio);store=studio.songs.reference.store
+    store.import_map(value,mapping)
+    original_path=store.map_path(value);original_bytes=original_path.read_bytes()
+    changed=copy.deepcopy(value);changed['arrangement']['sections'][0]['bars']+=1
+    snapshot=copy.deepcopy(changed)
+    assert store.status(changed)['timing']=='missing'
+    result=store.create_bpm_grid(changed)
+    assert result['timing']=='unverified' and result['anchors'][0]['seconds']==0
+    assert result['anchors'][1]['seconds']==pytest.approx(60/changed['bpm'])
+    assert all(a['seconds']<30 for a in result['anchors'])
+    assert 'not measured' in result['review']['summary']
+    assert changed==snapshot and original_path.read_bytes()==original_bytes
+    assert store.create_bpm_grid(value)['anchors']==mapping['anchors']
+
+
+@pytest.mark.parametrize('change',[lambda a:a.reverse(),lambda a:a.append(a[0]),
+    lambda a:a[0].update(seconds=float('nan')),lambda a:a[0].update(beat=99)])
+def test_invalid_anchors_cannot_start(config,fake_engine,change):
+    studio=Studio(config,fake_engine);value,mapping,_=fixture(studio);change(mapping['anchors'])
+    with pytest.raises(StudioError):studio.songs.reference.store.import_map(value,mapping)
+
+
+async def test_start_requires_idle_and_acknowledgement(config,fake_engine):
+    studio=Studio(config,fake_engine);value,_,_=fixture(studio)
+    studio.state='recording'
+    with pytest.raises(StudioError):await studio.songs.command({'action':'reference-start','song':value,'accept_unverified':True})
+    studio.state='idle'
+    with pytest.raises(StudioError,match='Acknowledge'):await studio.songs.command({'action':'reference-start','song':value})
+    assert not any(command=='play' for command,_ in fake_engine.calls)
+
+
+async def test_stale_reference_run_cannot_control_another_song(config,fake_engine):
+    studio=Studio(config,fake_engine);transport=studio.songs.reference
+    transport.run={'id':'old'};studio.state='songs';studio.songs.session={'run_id':'new','reference':False}
+    assert transport.position() is None
+    with pytest.raises(StudioError,match='ended or changed'):
+        await transport.command({'action':'reference-stop','run_id':'old'})
+
+
+def test_position_uses_same_sample_rounding_as_seek(config,fake_engine):
+    studio=Studio(config,fake_engine);transport=studio.songs.reference
+    anchors=[{'seconds':.2,'section_id':'intro','bar':1,'beat':1},
+             {'seconds':.810009,'section_id':'intro','bar':1,'beat':2},
+             {'seconds':1.4,'section_id':'intro','bar':1,'beat':3}]
+    transport.run={'id':'test','rate':48000,'song':{'id':'song'},'map':{'anchors':anchors}}
+    studio.state='songs';studio.songs.session={'run_id':'test','reference':True}
+    studio.engine_status={'reference_frame':round(.810009*48000),'mode':'paused'}
+    assert transport.position()['anchor']==anchors[1]
+
+
+def test_review_preserves_uncertainty_and_rejects_ranges_over_clicks(config,fake_engine):
+    studio=Studio(config,fake_engine);value,mapping,_=fixture(studio);store=studio.songs.reference.store
+    sid=value['arrangement']['sections'][0]['id']
+    mapping['review']={'summary':'Onset screened; bar phase uncertain.',
+        'sections':[{'section_id':sid,'note':'Section name remains estimated.'}],
+        'unmapped_ranges':[{'start':1.,'end':30.,'reason':'Unmeasured tail.'}]}
+    result=store.import_map(value,mapping)
+    assert result['timing']=='unverified' and result['review']['sections'][0]['note']=='Section name remains estimated.'
+    mapping['review']['unmapped_ranges'][0]['start']=.1
+    with pytest.raises(StudioError,match='contain click'):store.validate_map(value,mapping)
+
+
+def test_unmapped_gap_clears_musical_position(config,fake_engine):
+    studio=Studio(config,fake_engine);transport=studio.songs.reference
+    transport.run={'id':'test','rate':48000,'song':{'id':'song'},'map':{
+        'anchors':[{'seconds':0.,'section_id':'intro','bar':1,'beat':1},{'seconds':3.,'section_id':'intro','bar':2,'beat':1}],
+        'review':{'unmapped_ranges':[{'start':1.,'end':2.,'reason':'gap'}]}}}
+    studio.state='songs';studio.songs.session={'run_id':'test','reference':True}
+    studio.engine_status={'reference_frame':72000,'mode':'paused'}
+    assert transport.position()['anchor'] is None
+
+
+async def test_prepare_builds_cache_without_playing(config,fake_engine,monkeypatch):
+    studio=Studio(config,fake_engine);value,mapping,_=fixture(studio)
+    studio.songs.reference.store.import_map(value,mapping);studio.console.ip='127.0.0.1'
+    monkeypatch.setattr(studio.songs.reference.store,'prepare_live',lambda *args:(Path('reference.wav'),96000,mapping,{'anchors':mapping['anchors'],'cues':[]}))
+    result=await studio.songs.command({'action':'reference-prepare','song':value,'accept_unverified':True})
+    assert result['prepared'] and studio.state=='idle'
+    assert not any(command=='play' for command,_ in fake_engine.calls)
+
+
+def test_backup_includes_original_and_map_not_render_cache(config,fake_engine):
+    studio=Studio(config,fake_engine);value,mapping,_=fixture(studio);store=studio.songs.reference.store
+    store.import_map(value,mapping);folder,_=store.asset(value)
+    (folder/'play-derived.wav').write_bytes(b'derived')
+    files,_=studio.backups.inventory()
+    assert any(p.endswith('/reference.webm') for p in files)
+    assert any('/map-' in p for p in files)
+    assert not any('play-derived' in p for p in files)
+
+
+async def test_reference_transport_excludes_recording_and_controls_frozen_map(config,fake_engine,monkeypatch):
+    studio=Studio(config,fake_engine);value,mapping,_=fixture(studio)
+    studio.songs.reference.store.import_map(value,mapping)
+    studio.console.ip='127.0.0.1'
+    monkeypatch.setattr(studio,'_click_operation',AsyncMock())
+    monkeypatch.setattr(studio,'_restore_returns',AsyncMock())
+    monkeypatch.setattr(studio.songs.reference.store,'prepare_live',lambda *args:(Path('reference.wav'),96000,mapping,{'anchors':mapping['anchors'],'cues':[]}))
+    original=fake_engine.call
+    async def capable(command,**values):
+        result=await original(command,**values)
+        return {**result,'reference_playback':True,'reference_live':True,'reference_frame':9600,'reference_pending':False}
+    fake_engine.call=capable
+    run=await studio.command('songs',{'action':'reference-start','song':value,'accept_unverified':True})
+    assert studio.state=='songs' and studio.songs.session['reference']
+    assert studio.songs.reference.position()['anchor']==mapping['anchors'][0]
+    with pytest.raises(StudioError):
+        await studio.command('arm',{'record_click':True,'run_id':run['run_id']})
+    await studio.command('songs',{'action':'reference-pause','run_id':run['run_id']})
+    assert studio.songs.reference.position()['paused']
+    await studio.command('songs',{'action':'reference-seek','run_id':run['run_id'],**mapping['anchors'][1]})
+    assert ('seek',{'seconds':.81}) in fake_engine.calls
+    await studio.command('songs',{'action':'reference-stop','run_id':run['run_id']})
+    assert studio.state=='idle' and studio.songs.reference.position() is None

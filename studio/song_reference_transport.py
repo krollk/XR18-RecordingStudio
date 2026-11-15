@@ -1,0 +1,178 @@
+"""Reference editing transport using the native, buffered WAV playback path."""
+import asyncio
+from bisect import bisect_right
+import copy
+import contextlib
+from uuid import uuid4
+from .storage import StudioError
+from .song_reference_store import ReferenceStore
+from . import reference_alignment as alignment
+from . import reference_verification as verification
+
+
+class ReferenceTransport:
+    def __init__(self, songs):
+        self.songs=songs
+        self.studio=songs.studio
+        self.store=ReferenceStore(self.studio.storage,self.studio.config.routing_backup.parent)
+        self.run=None
+
+    def position(self):
+        if (not self.run or self.studio.state!='songs' or not self.songs.session
+            or self.songs.session.get('run_id')!=self.run['id'] or not self.songs.session.get('reference')): return None
+        status=self.studio.engine_status
+        frame=status.get('reference_frame',0)-self.run.get('padding',0)
+        seconds=frame/self.run['rate']
+        mapping=alignment.adjusted(self.run['map'],self.run['alignment'],self.run['song']['bpm']) if 'alignment' in self.run else self.run['map']
+        anchors=mapping['anchors']
+        # Seek and render both quantise anchors to samples. Comparing the rounded
+        # cursor with fractional seconds can otherwise report the previous beat.
+        index=bisect_right([round(a['seconds']*self.run['rate']) for a in anchors],frame)-1
+        anchor=anchors[index] if 0<=index<len(anchors)-1 else None
+        if any(r['start']<=seconds<r['end'] for r in mapping.get('review',{}).get('unmapped_ranges',[])):
+            anchor=None
+        count_in=self.run.get('count_in');count_position=None
+        if count_in and count_in['start']<=seconds<count_in['end']:
+            tick=max(0,int((seconds-count_in['start'])/count_in['interval']))
+            count_position={**count_in,'bar':min(count_in['bars'],tick//count_in['beats']+1),'beat':tick%count_in['beats']+1}
+        return {'run_id':self.run['id'],'seconds':seconds,'paused':status.get('mode')=='paused','count_in':count_position,
+                'anchor':anchor,'epoch':status.get('reference_epoch',0),
+                'pending':status.get('reference_pending',False),'song_id':self.run['song']['id']}
+
+    async def command(self,payload):
+        from .songs import check_record
+        action=payload['action'].removeprefix('reference-')
+        if action in ('start', 'mix') and (payload.get('options') or {}).get('bypass_section_bpm'):
+            raise StudioError("Turn off section BPM bypass before reference playback.", 400)
+        if action=='position': return {'position':self.position()}
+        if action=='status':
+            song=check_record(copy.deepcopy(payload.get('song')))
+            result=self.store.status(song)
+            if result.get('timing')=='unverified':
+                saved,_=alignment.load(self.store,song,result)
+                result.update(alignment=saved,saved_alignment=saved,base_bpm=song['bpm'],alignment_dirty=False)
+            result['verification']=verification.status(self.store,song,result)
+            position=self.position()
+            if position and position['song_id']==song['id']:
+                result['anchors']=alignment.adjusted(self.run['map'],self.run['alignment'],self.run['song']['bpm'])['anchors'] if 'alignment' in self.run else self.run['map']['anchors']
+                result['review']=self.run['map'].get('review',{})
+                result['message']='Playing the frozen, unverified timing map. Arrangement edits apply to the next run.'
+                if 'alignment' in self.run:result.update(alignment=self.run['alignment'],saved_alignment=self.run['saved_alignment'],
+                    base_bpm=self.run['song']['bpm'],alignment_dirty=self.run['alignment']!=self.run['saved_alignment'],live_options=self.run['options'])
+            warnings=list(self.run.get('warnings',[])) if position else []
+            if result.get('saved_alignment',{}).get('stale'):warnings.append('Saved alignment belongs to an older timing map or BPM. Original alignment is loaded; review and save a new alignment.')
+            if position and 'plan' in self.run:
+                run=self.run;origin=run['map']['anchors'][0]['seconds'];scale=run['song']['bpm']/run['alignment']['bpm']
+                duration=self.store.asset(run['song'])[1]['decoded_duration_seconds']
+                for cue in run['plan']['cues']:
+                    if cue.get('fixed'):continue
+                    start=origin+(cue['seconds']-run.get('padding',0)/run['rate']-origin)*scale+run['alignment']['offset_seconds']
+                    if cue['duration_seconds']>(cue['end_seconds']-cue['seconds'])*scale or start<0 or start+cue['duration_seconds']>duration:
+                        warnings.append(f'“{cue["text"]}” is omitted at this alignment: it cannot fit its bar or the reference audio.')
+            return {**result,'position':position,'warnings':warnings}
+        async with self.studio.lock:
+            if action=='verify-section':
+                song=check_record(copy.deepcopy(payload.get('song')))
+                mapping=self.store.status(song)
+                if mapping.get('timing')!='unverified':
+                    raise StudioError('Retain the reference and prepare its timing map before checking by ear.',422)
+                saved,_=alignment.load(self.store,song,mapping)
+                if self.position() and self.run['song']['id']==song['id']:
+                    if self.run['alignment']!=saved or alignment.fingerprint(self.run['map'])!=alignment.fingerprint(mapping):
+                        raise StudioError('Save or revert the current alignment before checking by ear.',409)
+                verification.check(self.store,song,mapping,payload.get('section_id'),payload.get('checked'),payload.get('basis'))
+                return {'ok':True}
+            if action in ('retain','map','prepare','start'):
+                self.studio._require_idle()
+                if self.studio.armed or self.studio._live_candidate():
+                    raise StudioError('Disarm and Return Live before preparing reference playback.')
+                song=check_record(copy.deepcopy(payload.get('song')))
+                if action=='retain':
+                    await asyncio.to_thread(self.store.retain,song)
+                    return self.store.status(song)
+                if action=='map':
+                    return await asyncio.to_thread(self.store.import_map,song,payload.get('map'))
+                if payload.get('accept_unverified') is not True:
+                    raise StudioError('Acknowledge the unverified timing map before reference playback.',422)
+                if payload.get('use_bpm_grid') is True and not self.store.map_path(song).exists():
+                    await asyncio.to_thread(self.store.create_bpm_grid,song)
+                if not self.studio.console.ip: raise StudioError('Connect the XR18 first.')
+                if self.studio.stereo_return.active or self.studio.room_exports.routing.active:
+                    raise StudioError('Return Live before reference playback.')
+                from .reference_mix import mix_options
+                options=mix_options(payload.get('options',{'reference':payload.get('reference',True),'click':payload.get('click',True)}))
+                # Prepare even initially muted speech so it can be enabled live.
+                if self.store.status(song)['timing']!='unverified':raise StudioError('A matching timing map is required for reference cues.',422)
+                arrangement=song.get('arrangement') or {'sections':[],'cues':[]}
+                phrases=[s.get('spoken_label') or s['name'] for s in arrangement['sections']]+[c['text'] for c in arrangement['cues']]
+                clips,warnings=await asyncio.to_thread(self.songs.speech.prepare,phrases,self.studio.config.sample_rate)
+                path,frames,mapping,plan=await asyncio.to_thread(self.store.prepare_live,song,self.studio.config.sample_rate,clips)
+                saved,revision=alignment.load(self.store,song,mapping)
+                warnings+=mapping.get('playback_warnings',[])
+                from .reference_count_in import prepare as prepare_count_in
+                count_bars=(payload.get('options') or {}).get('count_in','off')
+                path,frames,plan,padding,count_in=await asyncio.to_thread(prepare_count_in,path,frames,mapping,plan,song,saved,self.studio.config.sample_rate,count_bars,clips)
+                if count_in:warnings=[w for w in warnings if not w.startswith('The first section announcement')]
+                if action=='prepare':return {**self.store.status(song),'prepared':True,'frames':frames,'warnings':warnings,'sample_rate':self.studio.config.sample_rate}
+                identifier=uuid4().hex
+                try:
+                    await self.studio._click_operation(self.studio.click_return.prepare)
+                    result=await self.studio.engine.call('play',rate=self.studio.config.sample_rate,
+                        tracks=[{'path':str(path),'outputs':[17,18]}],frames=frames,reference=True,
+                        reference_plan=plan,reference_settings=alignment.settings(options,saved,song['bpm']))
+                    if result.get('reference_playback') is not True or result.get('reference_live') is not True:
+                        raise StudioError('Install the matching reference-capable audio engine before using this mode.',503)
+                except BaseException:
+                    with contextlib.suppress(Exception): await self.studio.engine.call('stop')
+                    await self.studio._restore_returns()
+                    raise
+                self.run={'id':identifier,'song':song,'map':mapping,'rate':self.studio.config.sample_rate,'warnings':warnings,
+                    'alignment':saved.copy(),'saved_alignment':saved.copy(),'revision':revision,'options':options,'plan':plan,'padding':padding,'count_in':count_in}
+                self.songs.session={'run_id':identifier,'song':song,'capture':False,'preview':True,
+                                    'reference':True,'warnings':['Unverified reference timing map',*warnings]}
+                self.studio.engine_status=result
+                self.studio.state='songs'
+                return {'run_id':identifier}
+            if not self.position() or payload.get('run_id')!=self.run['id']:
+                raise StudioError('Reference playback ended or changed. Refresh its position.',409)
+            if action=='stop':
+                await self.studio._stop(); self.run=None
+                return {'ok':True}
+            if action in ('mix','align','save-alignment','revert-alignment'):
+                run=self.run
+                next_alignment=run['alignment'].copy();next_options=run['options'].copy()
+                if action=='mix':
+                    from .reference_mix import mix_options
+                    supplied=payload.get('options')
+                    if not isinstance(supplied,dict):raise StudioError('Invalid live levels.',400)
+                    # Muting every track is useful while comparing the three sources.
+                    next_options=mix_options({**next_options,**supplied},allow_silent=True)
+                elif action=='align':
+                    if self.position().get('count_in'):raise StudioError('Wait until the count-in finishes before nudging alignment.',409)
+                    delta=payload.get('delta_seconds',0)
+                    if type(delta) not in (int,float):raise StudioError('Invalid alignment nudge.',400)
+                    next_alignment=alignment.validate({'offset_seconds':next_alignment['offset_seconds']+delta,
+                        'bpm':payload.get('bpm',next_alignment['bpm'])},run['song']['bpm'])
+                elif action=='save-alignment':
+                    saved,revision=alignment.save(self.store,run['song'],run['map'],next_alignment,run['revision'])
+                    run.update(saved_alignment=saved,revision=revision)
+                else:
+                    saved,revision=alignment.load(self.store,run['song'],run['map']);next_alignment=saved.copy()
+                    run.update(saved_alignment=saved,revision=revision)
+                if action!='save-alignment':
+                    self.studio.engine_status=await self.studio.engine.call('reference-update',settings=alignment.settings(next_options,next_alignment,run['song']['bpm']))
+                    run.update(alignment=next_alignment,options=next_options)
+                return {'position':self.position()}
+            if action in ('pause','resume'):
+                self.studio.engine_status=await self.studio.engine.call(action)
+            elif action=='seek':
+                mapping=alignment.adjusted(self.run['map'],self.run['alignment'],self.run['song']['bpm']) if 'alignment' in self.run else self.run['map']
+                target=next((a for a in mapping['anchors'] if
+                    all(a[k]==payload.get(k) for k in ('section_id','bar','beat'))),None)
+                if not target: raise StudioError('This musical position has no reference anchor.',422)
+                if not 0<=target['seconds']<self.store.asset(self.run['song'])[1]['decoded_duration_seconds']:
+                    raise StudioError('This adjusted beat falls outside the reference audio.',422)
+                seconds=(round(target['seconds']*self.run['rate'])+self.run.get('padding',0))/self.run['rate']
+                self.studio.engine_status=await self.studio.engine.call('seek',seconds=seconds)
+            else: raise StudioError('Unsupported reference command.',400)
+            return {'position':self.position()}

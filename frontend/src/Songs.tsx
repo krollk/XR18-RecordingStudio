@@ -1,0 +1,2575 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { NavLink } from "react-router-dom";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  BookOpen,
+  Copy,
+  Download,
+  Disc3,
+  Headphones,
+  Music2,
+  Play,
+  Plus,
+  Search,
+  Square,
+  Trash2,
+  Upload,
+  Volume2,
+  X,
+} from "lucide-react";
+import { api, ApiError } from "./api";
+import { useApp } from "./store";
+import { ResearchSong } from "./ResearchSong";
+import { useResearchConnection } from "./useResearchConnection";
+import { Modal } from "./Modal";
+import { SongProgress, useSongPosition } from "./SongClock";
+import { SongLyrics } from "./SongLyrics";
+import { TimingRepair } from './TimingRepair';
+import { SongIndicators, useSongReferenceStatus } from './SongIndicators';
+import { listenerStatus } from './listener-status';
+import { ChordEditor } from "./ChordEditor";
+import { ReferencePlayback } from './ReferencePlayback';
+import { useReferencePlayback, referenceSongPosition } from './useReferencePlayback';
+import {
+  id,
+  meters,
+  newSection,
+  newSong,
+  ranges,
+  safeSource,
+  type Arrangement,
+  type Song,
+  type SongLibrary,
+  type SongOptions,
+  type SongSection,
+  type SongSession,
+} from "./song-types";
+import "./songs.css";
+
+const send = <T,>(payload: object) => api<T>("songs", payload);
+type SongRecording = {
+  session: string;
+  channels: { input: number; name: string }[];
+};
+const number = (value: string) => (value === "" ? null : Number(value));
+const defaults: SongOptions = {
+  bypass_section_bpm: false,
+  reference: false,
+  reference_volume: 0.65,
+  stop_at_end: false,
+  record_tail_seconds: 5,
+  announcement_style: "one-bar",
+  count_in: "4",
+  voice: true,
+  voice_volume: 0.75,
+  click: true,
+  click_volume: 0.5,
+  route: "mono",
+};
+function readOptions(): SongOptions {
+  try {
+    const saved = JSON.parse(localStorage.getItem("xr18-song-options") || "{}");
+    return {
+      ...defaults,
+      ...saved,
+      bypass_section_bpm: saved?.bypass_section_bpm === true && !saved?.reference,
+      announcement_style: "one-bar",
+    };
+  } catch {
+    return defaults;
+  }
+}
+function download(value: unknown, filename: string) {
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function summary(song?: Song) {
+  return song
+    ? {
+        title: song.title,
+        artist: song.artist,
+        recording: song.recording,
+        bpm: song.bpm,
+        meter: song.meter,
+        key: song.key,
+        lyric_offset_ms: song.lyric_offset_ms ?? 0,
+        arrangement: song.arrangement,
+      }
+    : "Not present";
+}
+
+export function Songs() {
+  const researchConnection = useResearchConnection();
+  const { status, connected, songClock, prefs } = useApp();
+  const [library, setLibrary] = useState<SongLibrary | null>(null);
+  const [draft, setDraft] = useState<Song | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [offsetDrafts, setOffsetDrafts] = useState<
+    Record<string, { value: number; base: number }>
+  >({});
+  const [filter, setFilter] = useState("");
+  const [sort, setSort] = useState("title");
+  const [view, setView] = useState<"list" | "detail">("list");
+  const listElement = useRef<HTMLElement>(null);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const listReturn = useRef<{
+    focus: HTMLElement | null;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [tab, setTab] = useState("playback");
+  const [alignmentRequested,setAlignmentRequested]=useState(false);
+  const alignmentPanel=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    if(alignmentRequested&&alignmentPanel.current){
+      alignmentPanel.current.scrollIntoView({block:'center'});
+      alignmentPanel.current.focus({preventScroll:true});
+      setAlignmentRequested(false);
+    }
+  });
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [options, setOptions] = useState(readOptions);
+  const reference = useReferencePlayback(view === 'detail' ? draft : null, status?.state || 'offline');
+  const referenceBusy = reference.busy;
+  const [verificationMode, setVerificationMode] = useState(false);
+  const [referenceSelection, setReferenceSelection] = useState('0');
+  const restoredReferenceRun = useRef('');
+  useEffect(()=>{
+    const id=reference.position?.run_id;
+    if(id && id!==restoredReferenceRun.current && reference.info?.live_options) {
+      restoredReferenceRun.current=id;
+      setOptions(previous=>({...previous,...reference.info!.live_options}));
+    }
+  },[reference.position?.run_id,reference.info?.live_options]);
+  const [session, setSession] = useState<SongSession | null>(null);
+  const [boundaries, setBoundaries] = useState<number[]>([1]);
+  const captureKey = useRef("");
+  const [captureReview, setCaptureReview] = useState<Arrangement | null>(null);
+  const [captureSong, setCaptureSong] = useState<Song | null>(null);
+  const [prepared, setPrepared] = useState<{
+    token: string;
+    warnings: string[];
+    recording?: SongRecording;
+  } | null>(null);
+  const [research, setResearch] = useState(false);
+  const [researchLog, setResearchLog] = useState(false);
+  const [showtime, setShowtime] = useState(false);
+  const [conflict, setConflict] = useState<SongLibrary | null>(null);
+  const [imported, setImported] = useState<{
+    songs: Song[];
+    issues: Record<string, string[]>;
+  } | null>(null);
+  const upload = useRef<HTMLInputElement>(null);
+  const running =
+    status?.state === "songs" ||
+    (status?.state === "recording" && !!status.active?.song_run_id);
+  const runId = status?.songs?.run_id;
+  const playingSession = running && session?.run_id === runId ? session : null;
+  const playingSongId = running
+    ? status?.songs?.song_id || playingSession?.song.id
+    : undefined;
+  const viewingRun = !!draft && running && draft.id === playingSongId;
+  const tailing =
+    viewingRun && status?.state === "recording" && !!status.engine.song_ending;
+  const autoFinished =
+    !running &&
+    status?.state === "idle" &&
+    !status.error &&
+    !!status.engine.song_auto_finished &&
+    status.engine.song_run_id === runId &&
+    status.songs?.song_id === draft?.id;
+  const audiblePosition = useSongPosition(
+    songClock,
+    view === "detail" && viewingRun ? runId : undefined,
+  );
+  const referenceMode = !!reference.position || !!playingSession?.reference || options.reference;
+  const position = viewingRun
+    ? referenceMode && draft ? referenceSongPosition(playingSession?.song || draft, reference.info) : audiblePosition || status?.engine.song_position
+    : null;
+  const bypassSectionBpm = !referenceMode && (viewingRun ? !!playingSession?.bypass_section_bpm : options.bypass_section_bpm);
+  const activeSong = viewingRun && playingSession ? playingSession.song : draft;
+  const offsetSongId = activeSong?.id;
+  const savedOffsetSong = library?.songs.find((s) => s.id === offsetSongId);
+  const storedOffset =
+    savedOffsetSong?.lyric_offset_ms ??
+    (running && status?.songs?.song_id === offsetSongId
+      ? status?.songs?.lyric_offset_ms
+      : undefined) ??
+    activeSong?.lyric_offset_ms ??
+    0;
+  const pendingOffset = offsetSongId ? offsetDrafts[offsetSongId] : undefined;
+  const offsetMs = pendingOffset?.value ?? storedOffset;
+  const hasOffsetEdits = Object.keys(offsetDrafts).length > 0;
+  const entries = activeSong ? ranges(activeSong) : [];
+  const total = entries.length ? entries[entries.length - 1].end : null;
+  const activeIndex = entries.findIndex(
+    (row) => row.section.id === position?.section_id,
+  );
+  const first = entries[0]?.section;
+  const activeSection = entries[Math.max(0, activeIndex)]?.section;
+  const canStart = connected && status?.state === "idle" && !busy && !referenceBusy && !!draft;
+  const recording: SongRecording | undefined = prefs.selection?.session
+    ? {
+        session: prefs.selection.session,
+        channels: [...new Set([...prefs.inputs, 17, 18])]
+          .sort((a, b) => a - b)
+          .map((input) => ({
+            input,
+            name:
+              input >= 17
+                ? `Click + cues ${input === 17 ? "L" : "R"}`
+                : prefs.names[input] ||
+                  status?.mixer.channels.find((c) => c.input === input)?.name ||
+                  `Input ${input}`,
+          })),
+      }
+    : undefined;
+  const blocked = !!busy || !connected;
+  const captureRunning = viewingRun && status?.songs?.capture;
+  const list = (library?.songs || [])
+    .filter((song) =>
+      `${song.title} ${song.artist}`
+        .toLowerCase()
+        .includes(filter.trim().toLowerCase()),
+    )
+    .sort((a, b) => {
+      const byTitle =
+        a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+      if (sort === "artist") return a.artist.localeCompare(b.artist) || byTitle;
+      if (sort === "tempo")
+        return (a.bpm ?? Infinity) - (b.bpm ?? Infinity) || byTitle;
+      return byTitle;
+    });
+
+  useLayoutEffect(() => {
+    if (view === "detail") {
+      detailHeading.current?.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    } else if (listReturn.current) {
+      const { focus, x, y } = listReturn.current;
+      if (focus?.isConnected && focus.getClientRects().length)
+        focus.focus({ preventScroll: true });
+      else listElement.current?.focus({ preventScroll: true });
+      window.scrollTo(x, y);
+    }
+  }, [view]);
+
+  useEffect(() => {
+    if (!connected) return;
+    let live = true;
+    send<SongLibrary>({ action: "read" })
+      .then((value) => {
+        if (live) {
+          setLibrary(value);
+        }
+      })
+      .catch((e) => {
+        if (live) setError(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [connected]);
+  useEffect(() => {
+    if (!runId) return;
+    let live = true;
+    send<SongSession | null>({ action: "session" })
+      .then((value) => {
+        if (live) setSession(value);
+      })
+      .catch((e) => {
+        if (live) setError(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [runId]);
+  const sharedOffset = status?.songs?.lyric_offset_ms;
+  const sharedSongId = status?.songs?.song_id;
+  useEffect(() => {
+    if (!sharedSongId || sharedOffset === undefined) return;
+    setLibrary(
+      (previous) =>
+        previous && {
+          ...previous,
+          songs: previous.songs.map((s) =>
+            s.id === sharedSongId && s.lyric_offset_ms !== sharedOffset
+              ? { ...s, lyric_offset_ms: sharedOffset }
+              : s,
+          ),
+        },
+    );
+    setDraft((previous) =>
+      previous?.id === sharedSongId && previous.lyric_offset_ms !== sharedOffset
+        ? { ...previous, lyric_offset_ms: sharedOffset }
+        : previous,
+    );
+  }, [sharedSongId, sharedOffset]);
+  useEffect(() => {
+    localStorage.setItem("xr18-song-options", JSON.stringify(options));
+    setPrepared(null);
+  }, [options]);
+  useEffect(() => {
+    setPrepared(null);
+  }, [draft, options]);
+  useEffect(() => {
+    if (!showtime) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setShowtime(false);
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [showtime]);
+  useEffect(() => {
+    if (!dirty && !hasOffsetEdits) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, hasOffsetEdits]);
+
+  function adjustLyricOffset(value: number) {
+    if (!offsetSongId) return;
+    const bounded = Math.max(-10000, Math.min(10000, Math.round(value)));
+    setOffsetDrafts((previous) => {
+      const next = { ...previous };
+      const base = next[offsetSongId]?.base ?? storedOffset;
+      if (bounded === base) delete next[offsetSongId];
+      else next[offsetSongId] = { value: bounded, base };
+      return next;
+    });
+  }
+  function discardLyricOffset() {
+    if (!offsetSongId) return;
+    setOffsetDrafts((previous) => {
+      const next = { ...previous };
+      delete next[offsetSongId];
+      return next;
+    });
+  }
+  async function saveLyricOffset() {
+    if (!offsetSongId || !pendingOffset) return;
+    const saved = pendingOffset.value;
+    try {
+      const value = await send<SongLibrary>({
+        action: "lyric-offset",
+        song_id: offsetSongId,
+        offset_ms: saved,
+        expected_offset_ms: pendingOffset.base,
+      });
+      setLibrary(value);
+      setDraft((previous) =>
+        previous?.id === offsetSongId
+          ? { ...previous, lyric_offset_ms: saved }
+          : previous,
+      );
+      setOffsetDrafts((previous) => {
+        const next = { ...previous };
+        if (next[offsetSongId]?.value === saved) delete next[offsetSongId];
+        else if (next[offsetSongId])
+          next[offsetSongId] = { ...next[offsetSongId], base: saved };
+        return next;
+      });
+      setMessage(
+        "Lyric offset saved for this song. Click timing is unchanged.",
+      );
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "edit_conflict") {
+        setLibrary(await send<SongLibrary>({ action: "read" }));
+        throw new Error(
+          "This song’s lyric offset changed on another screen. Choose Use saved offset, then nudge again.",
+        );
+      }
+      throw e;
+    }
+  }
+
+  function edit(next: Song) {
+    setDraft(next);
+    setDirty(true);
+    setMessage("");
+  }
+  function canReplaceDraft() {
+    return !dirty || window.confirm("Discard the unsaved song draft?");
+  }
+  function openDetail() {
+    if (view === "list") {
+      listReturn.current = {
+        focus:
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null,
+        x: window.scrollX,
+        y: window.scrollY,
+      };
+    }
+    setView("detail");
+  }
+  function backToSongs() {
+    setShowtime(false);
+    setView("list");
+  }
+  function openDraft(song: Song) {
+    if (!canReplaceDraft()) return false;
+    discardUnsavedSongOffset();
+    edit(song);
+    setPrepared(null);
+    setError("");
+    setTab("arrangement");
+    openDetail();
+    return true;
+  }
+  function openDestination(destination?: "reference" | "lyrics") {
+    if(destination==='lyrics')setTab('lyrics');
+    if(destination==='reference') {
+      setTab('playback');
+      setOptions(previous=>({...previous,reference:true,bypass_section_bpm:false}));
+      setAlignmentRequested(true);
+    }
+  }
+  function choose(song: Song, destination?: "reference" | "lyrics") {
+    if (busy) return;
+    if (draft?.id === song.id) {
+      openDestination(destination);
+      openDetail();
+      return;
+    }
+    if (!canReplaceDraft()) return;
+    discardUnsavedSongOffset();
+    setDraft(structuredClone(song));
+    setDirty(false);
+    setTab("playback");
+    openDestination(destination);
+    setError("");
+    setMessage("");
+    setPrepared(null);
+    openDetail();
+  }
+  function discardUnsavedSongOffset() {
+    if (!draft || library?.songs.some((song) => song.id === draft.id)) return;
+    setOffsetDrafts((previous) => {
+      const next = { ...previous };
+      delete next[draft.id];
+      return next;
+    });
+  }
+  async function perform(label: string, action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(label);
+    setError("");
+    setMessage("");
+    try {
+      await action();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The operation failed.");
+    } finally {
+      setBusy("");
+    }
+  }
+  async function save(base = library) {
+    if (!draft || !base) return;
+    const offset = offsetDrafts[draft.id];
+    const savingSong = offset
+      ? { ...draft, lyric_offset_ms: offset.value }
+      : draft;
+    const songs = base.songs.some((s) => s.id === draft.id)
+      ? base.songs.map((s) => (s.id === draft.id ? savingSong : s))
+      : [...base.songs, savingSong];
+    try {
+      const value = await send<SongLibrary>({
+        action: "save",
+        revision: base.revision,
+        songs,
+      });
+      setLibrary(value);
+      setDraft(savingSong);
+      if (offset)
+        setOffsetDrafts((previous) => {
+          const next = { ...previous };
+          delete next[draft.id];
+          return next;
+        });
+      setDirty(false);
+      setConflict(null);
+      setMessage("Song saved. The current playback snapshot is unchanged.");
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "edit_conflict")
+        setConflict(await send<SongLibrary>({ action: "read" }));
+      else throw e;
+    }
+  }
+  async function start(token: string, recording?: SongRecording) {
+    const value = await send<SongSession>({
+      action: recording ? "record-start" : "start",
+      token,
+      recording,
+    });
+    setSession(value);
+    captureKey.current = value.capture_key || "";
+    setPrepared(null);
+    setBoundaries([1]);
+    if (value.capture) {
+      setCaptureSong(structuredClone(value.song));
+      setCaptureReview(null);
+      setTab("capture");
+    }
+  }
+  async function play(
+    capture = false,
+    preview = false,
+    recording?: SongRecording,
+  ) {
+    if (!draft) return;
+    if(options.reference && !capture && !preview && !recording) {
+      await reference.send('start',{options,accept_unverified:true,use_bpm_grid:reference.info?.timing==='missing'});
+      return;
+    }
+    const value = await send<{ token: string; warnings: string[] }>({
+      action: "prepare",
+      song: draft,
+      options: {
+        ...options,
+        stop_at_end:
+          options.stop_at_end && !!draft.arrangement?.sections.length,
+      },
+      capture,
+      preview,
+    });
+    if (value.warnings.length && !capture) setPrepared({ ...value, recording });
+    else await start(value.token, recording);
+  }
+  async function stop() {
+    if(reference.position) { await reference.send('stop'); return; }
+    await send({ action: "stop", run_id: runId });
+    setPrepared(null);
+  }
+  async function capture(action: "mark" | "undo-mark" | "finish") {
+    const value = await send<{
+      boundaries: number[];
+      arrangement?: Arrangement;
+    }>({ action, run_id: runId, capture_key: captureKey.current });
+    setBoundaries(value.boundaries);
+    if (value.arrangement) {
+      setCaptureReview(value.arrangement);
+      setMessage(
+        "Capture finished. Review and name the sections, then explicitly replace the arrangement.",
+      );
+    }
+  }
+  function option<K extends keyof SongOptions>(key: K, value: SongOptions[K]) {
+    setOptions((previous) => ({ ...previous, [key]: value,
+      ...(key === "reference" && value ? {bypass_section_bpm:false} : {}),
+    }));
+    if(reference.position && ['reference','click','voice','reference_volume','click_volume','voice_volume','route'].includes(key))
+      reference.mix({[key]:value});
+  }
+
+  return (
+    <div className={`songs-page ${showtime ? "song-showtime" : ""}`}>
+      <header className="songs-heading page-heading">
+        <div>
+          <span className="eyebrow">REHEARSE · ARRANGE · PERFORM</span>
+          <h1>Songs</h1>
+          <p>A shared library. One clock on your Pi.</p>
+        </div>
+        <div className="actions">
+          {localStorage.getItem('xr18-song-research-job') && <button onClick={()=>{setResearchLog(true);setResearch(true);}}>
+            Research activity
+          </button>}
+          <button onClick={() => {setResearchLog(false);setResearch(true);}} disabled={blocked || !researchConnection.available}
+            title={researchConnection.available ? "Research a song using the connected agent" : researchConnection.message}>
+            <Search size={16} /> Research song
+          </button>
+          <button
+            className="primary"
+            disabled={blocked}
+            onClick={() => openDraft(newSong())}
+          >
+            <Plus size={16} /> New song
+          </button>
+        </div>
+      </header>
+      {!researchConnection.available && <p className="hint">{researchConnection.message}{" "}
+        <NavLink to="/setup?section=openai">Song lookup settings</NavLink></p>}
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
+      {message && (
+        <p className="notice" role="status">
+          {message}
+        </p>
+      )}
+      {busy && (
+        <p className="hint" role="status">
+          {busy}…
+        </p>
+      )}
+      {running && status?.songs?.click_enabled === false && (
+        <p className="notice" role="status">
+          Click is off for this run. The song clock still advances. Stop, enable
+          Click and press Play to hear it through the Aux return.
+        </p>
+      )}
+      {running && (view === "list" || !viewingRun) && (
+        <section
+          className="song-playing-banner"
+          aria-label="Current song playback"
+        >
+          <div>
+            <span className="eyebrow">
+              {status?.state === "recording"
+                ? "PLAYING · RECORDING"
+                : "PLAYING ON THE PI"}
+            </span>
+            <strong>
+              {playingSession?.song.title ||
+                status?.songs?.title ||
+                "Song playback"}
+            </strong>
+          </div>
+          <div className="actions">
+            <button
+              disabled={!playingSession}
+              onClick={() => {
+                if (playingSession)
+                  choose(
+                    library?.songs.find(
+                      (song) => song.id === playingSession.song.id,
+                    ) || playingSession.song,
+                  );
+              }}
+            >
+              <Music2 size={16} /> Open playing song
+            </button>
+            <button
+              disabled={blocked}
+              onClick={() => void perform("Stopping song", stop)}
+            >
+              <Square size={16} />{" "}
+              {status?.state === "recording" ? "Stop & save recording" : "Stop"}
+            </button>
+          </div>
+        </section>
+      )}
+      <div className="songs-layout">
+        <section
+          className="song-catalog"
+          hidden={view !== "list"}
+          ref={listElement}
+          tabIndex={-1}
+          aria-label="Song library"
+        >
+          <div className="section-heading">
+            <div>
+              <span className="eyebrow">SONG LIBRARY</span>
+              <h2>
+                All songs{" "}
+                <span className="song-count">
+                  {library?.songs.length ?? "—"}
+                </span>
+              </h2>
+            </div>
+            <div className="actions song-library-tools">
+              <button
+                disabled={blocked}
+                onClick={() => upload.current?.click()}
+              >
+                <Upload size={15} /> Import JSON
+              </button>
+              <button
+                disabled={!library}
+                onClick={() =>
+                  download(
+                    { version: 1, songs: library?.songs || [] },
+                    "xr18-songs.json",
+                  )
+                }
+              >
+                <Download size={15} /> Export library
+              </button>
+              <div className="actions">
+                <button
+                  disabled={
+                    blocked || dirty || hasOffsetEdits || !library?.can_undo
+                  }
+                  onClick={() =>
+                    void perform("Undoing library edit", async () => {
+                      const value = await send<SongLibrary>({
+                        action: "undo",
+                        revision: library?.revision,
+                      });
+                      setLibrary(value);
+                      setDraft(
+                        (previous) =>
+                          value.songs.find((s) => s.id === previous?.id) ||
+                          null,
+                      );
+                    })
+                  }
+                >
+                  Undo
+                </button>
+                <button
+                  disabled={
+                    blocked || dirty || hasOffsetEdits || !library?.can_redo
+                  }
+                  onClick={() =>
+                    void perform("Redoing library edit", async () => {
+                      const value = await send<SongLibrary>({
+                        action: "redo",
+                        revision: library?.revision,
+                      });
+                      setLibrary(value);
+                      setDraft(
+                        (previous) =>
+                          value.songs.find((s) => s.id === previous?.id) ||
+                          null,
+                      );
+                    })
+                  }
+                >
+                  Redo
+                </button>
+              </div>
+            </div>
+          </div>
+          {draft &&
+            (dirty ||
+              offsetDrafts[draft.id] ||
+              !library?.songs.some((song) => song.id === draft.id)) && (
+              <div className="song-draft-banner">
+                <div>
+                  <strong>{draft.title}</strong>
+                  <span>Unsaved changes stay here while you browse.</span>
+                </div>
+                <button onClick={openDetail}>Continue draft</button>
+              </div>
+            )}
+          <div className="searchbar song-catalog-search">
+            <Search size={17} aria-hidden="true" />
+            <input
+              aria-label="Search song library"
+              placeholder="Find a song or artist…"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            {filter && (
+              <button
+                className="icon"
+                aria-label="Clear song search"
+                onClick={() => setFilter("")}
+              >
+                <X size={16} />
+              </button>
+            )}
+            <select
+              aria-label="Sort songs"
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+            >
+              <option value="title">Title</option>
+              <option value="artist">Artist</option>
+              <option value="tempo">Tempo</option>
+            </select>
+          </div>
+          {!library ? (
+            <p className="song-list-message" role="status">
+              {error
+                ? "The song library could not be loaded."
+                : connected
+                  ? "Reading songs…"
+                  : "Connect to the Pi to load your songs."}
+            </p>
+          ) : !library.songs.length ? (
+            <div className="song-empty">
+              <BookOpen size={44} />
+              <h2>Your next rehearsal starts here</h2>
+              <p>Create a song, research a recording, or import a song map.</p>
+              <button disabled={blocked} onClick={() => openDraft(newSong())}>
+                Create your first song
+              </button>
+            </div>
+          ) : !list.length ? (
+            <div className="song-list-message" role="status">
+              <p>No songs match “{filter}”.</p>
+              <button onClick={() => setFilter("")}>Clear search</button>
+            </div>
+          ) : (
+            <>
+              <div className="table-scroll song-table">
+                <table aria-label="Songs">
+                  <thead>
+                    <tr>
+                      {["Song", "Artist", "BPM", "Meter", "Key", "Status"].map(
+                        (heading) => (
+                          <th scope="col" key={heading}>
+                            {heading}
+                          </th>
+                        ),
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.map((song) => (
+                      <tr
+                        key={song.id}
+                        className={draft?.id === song.id ? "chosen" : ""}
+                        onClick={(event) => {
+                          event.currentTarget
+                            .querySelector("button")
+                            ?.focus({ preventScroll: true });
+                          choose(song);
+                        }}
+                      >
+                        <td>
+                          <button
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              choose(song);
+                            }}
+                          >
+                            <Music2 size={17} />
+                            <strong>{song.title}</strong>
+                          </button>
+                        </td>
+                        <td>{song.artist || "Artist not set"}</td>
+                        <td>{song.bpm ?? "—"}</td>
+                        <td>{song.meter || "—"}</td>
+                        <td>{song.key || "—"}</td>
+                        <td><div className="song-status-cell">
+                          <SongListStatus
+                            song={song} referenceRun={!!status?.songs?.reference}
+                            onReference={()=>choose(song,"reference")} onLyrics={()=>choose(song,"lyrics")}
+                            playing={playingSongId === song.id}
+                            unsaved={
+                              (draft?.id === song.id && dirty) ||
+                              !!offsetDrafts[song.id]
+                            }
+                            needsReview={!!library.issues[song.id]?.length}
+                          />
+                        </div></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="song-cards">
+                {list.map((song) => (
+                  <button
+                    key={song.id}
+                    className={`song-card ${draft?.id === song.id ? "chosen" : ""}`}
+                    onClick={() => choose(song)}
+                  >
+                    <span className="song-card-title">
+                      <Music2 size={17} />
+                      <strong>{song.title}</strong>
+                    </span>
+                    <span>{song.artist || "Artist not set"}</span>
+                    <span>
+                      {song.bpm ?? "—"} BPM · {song.meter || "Meter unknown"} ·{" "}
+                      {song.key || "Key unknown"}
+                    </span>
+                    <SongListStatus
+                      song={song} referenceRun={!!status?.songs?.reference}
+                      playing={playingSongId === song.id}
+                      unsaved={
+                        (draft?.id === song.id && dirty) ||
+                        !!offsetDrafts[song.id]
+                      }
+                      needsReview={!!library.issues[song.id]?.length}
+                    />
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+        {view === "detail" && draft && (
+          <section className="song-workspace">
+            <div className="song-back">
+              <button onClick={backToSongs}>
+                <ArrowLeft size={17} /> Back to songs
+              </button>
+            </div>
+            <>
+              <header className="song-titlebar">
+                <div>
+                  <span className="eyebrow">
+                    {viewingRun
+                      ? "ON THE PI"
+                      : dirty
+                        ? "UNSAVED DRAFT"
+                        : "CUED SONG"}
+                  </span>
+                  <h2 ref={detailHeading} tabIndex={-1}>
+                    {activeSong?.title}
+                  </h2>
+                  <p>
+                    {activeSong?.artist || "Artist not set"} ·{" "}
+                    {activeSong?.recording || "Recording not specified"}
+                    {total ? ` · ${total} bars` : ""}
+                  </p>
+                </div>
+                <div className="song-tags">
+                  <button
+                    onClick={() => {
+                      setShowtime((value) => !value);
+                      if (tab !== "lyrics") setTab("playback");
+                    }}
+                  >
+                    {showtime ? "Exit Showtime" : "Showtime"}
+                  </button>
+                  <span>{activeSong?.bpm ?? "?"} BPM</span>
+                  <span>{activeSong?.meter || "?"}</span>
+                  <span>{activeSong?.key || "Key ?"}</span>
+                </div>
+              </header>
+              <div className="song-options">
+                <label>
+                  <input type="checkbox" checked={options.bypass_section_bpm}
+                    disabled={running || referenceBusy || options.reference}
+                    onChange={e => option("bypass_section_bpm", e.target.checked)} />
+                  Use song default BPM (bypass section tempos)
+                </label>
+                <label className="song-toggle">
+                  <input
+                    type="checkbox"
+                    checked={
+                      options.stop_at_end &&
+                      !!draft.arrangement?.sections.length
+                    }
+                    disabled={
+                      running || referenceBusy || options.reference || blocked || !draft.arrangement?.sections.length
+                    }
+                    onChange={(e) => option("stop_at_end", e.target.checked)}
+                  />
+                  Stop at song end
+                </label>
+                <label>
+                  Recording tail
+                  <select
+                    aria-label="Recording tail"
+                    value={options.record_tail_seconds}
+                    disabled={
+                      running || referenceBusy || options.reference ||
+                      blocked ||
+                      !options.stop_at_end ||
+                      !draft.arrangement?.sections.length
+                    }
+                    onChange={(e) =>
+                      option("record_tail_seconds", Number(e.target.value))
+                    }
+                  >
+                    {Array.from({ length: 31 }, (_, n) => (
+                      <option key={n} value={n}>
+                        {n} {n === 1 ? "second" : "seconds"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Count-in
+                  <select
+                    disabled={running || referenceBusy}
+                    value={options.count_in}
+                    onChange={(e) => option("count_in", e.target.value)}
+                  >
+                    <option value="off">Off</option>
+                    {[1, 2, 4].map((n) => (
+                      <option key={n} value={String(n)}>
+                        {n} {n === 1 ? "bar" : "bars"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="song-toggle">
+                  <input
+                    type="checkbox"
+                    checked={options.click}
+                    disabled={(running && !reference.position) || referenceBusy}
+                    onChange={(e) => option("click", e.target.checked)}
+                  />{" "}
+                  Click
+                </label>
+                <label className="song-toggle">
+                  <input
+                    type="checkbox"
+                    checked={options.voice}
+                    disabled={(running && !reference.position) || referenceBusy}
+                    onChange={(e) => option("voice", e.target.checked)}
+                  />{" "}
+                  Spoken cues
+                </label>
+                <label className="song-toggle">
+                  <input type="checkbox" checked={options.reference} disabled={(running && !reference.position) || referenceBusy}
+                    onChange={e => { option("reference", e.target.checked); setPrepared(null); setTab("playback"); }} />
+                  Reference audio
+                </label>
+                <label className="song-toggle">
+                  <input type="checkbox" checked={verificationMode}
+                    onChange={e => { setVerificationMode(e.target.checked); setTab('playback'); }} />
+                  Verification
+                </label>
+                <label>
+                  Reference {Math.round(options.reference_volume * 100)}%
+                  <input aria-label="Reference volume" type="range" min={0} max={1} step={0.05}
+                    disabled={(running && !reference.position) || referenceBusy || !options.reference} value={options.reference_volume}
+                    onChange={e => option("reference_volume", Number(e.target.value))} />
+                </label>
+                <label>
+                  Click {Math.round(options.click_volume * 100)}%
+                  <input
+                    aria-label="Click volume"
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    disabled={(running && !reference.position) || referenceBusy}
+                    value={options.click_volume}
+                    onChange={(e) =>
+                      option("click_volume", Number(e.target.value))
+                    }
+                  />
+                </label>
+                <label>
+                  Voice {Math.round(options.voice_volume * 100)}%
+                  <input
+                    aria-label="Voice volume"
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    disabled={(running && !reference.position) || referenceBusy}
+                    value={options.voice_volume}
+                    onChange={(e) =>
+                      option("voice_volume", Number(e.target.value))
+                    }
+                  />
+                </label>
+                <label>
+                  Output
+                  <select
+                    value={options.route}
+                    disabled={(running && !reference.position) || referenceBusy}
+                    onChange={(e) =>
+                      option("route", e.target.value as SongOptions["route"])
+                    }
+                  >
+                    <option value="mono">Mono · 17 + 18</option>
+                    <option value="left">Left only · 17</option>
+                    <option value="right">Right only · 18</option>
+                  </select>
+                </label>
+                <button
+                  disabled={
+                    !canStart || options.reference || referenceBusy ||
+                    !draft.arrangement?.sections.length ||
+                    !options.voice
+                  }
+                  onClick={() =>
+                    void perform("Preparing first cue preview", () =>
+                      play(false, true),
+                    )
+                  }
+                >
+                  <Volume2 size={16} /> Preview cue
+                </button>
+              </div>
+              {options.reference && <ReferencePlayback song={draft} info={reference.info} />}
+              <nav className="song-tabs" aria-label="Song workspace">
+                {[
+                  ["playback", "Playback"],
+                  ["capture", "Record structure"],
+                  ["arrangement", "Arrangement"],
+                  ["lyrics", "Lyrics"],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    className={tab === key ? "selected" : ""}
+                    aria-pressed={tab === key}
+                    onClick={() => setTab(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+              {activeSong && <TimingRepair key={activeSong.id} song={activeSong} library={library} disabled={!!busy || !!running}
+                onSaved={value=>{setLibrary(value);setDraft(value.songs.find(s=>s.id===activeSong.id)||null)}} />}
+              {(tab === "playback" || tab === "lyrics") && (
+                <div
+                  className={`song-performance ${tab === "lyrics" ? "with-lyrics" : ""}`}
+                >
+                  <section className="song-stage">
+                    <div className="song-stage-top">
+                      <span className="eyebrow">ON STAGE</span>
+                      <span className="song-status">
+                        {autoFinished
+                          ? "FINISHED"
+                          : tailing
+                            ? "RECORDING TAIL"
+                            : position?.phase === "completed"
+                              ? "COMPLETE"
+                            : viewingRun
+                              ? reference.position?.paused ? "PAUSED" : "PLAYING"
+                                : "READY"}
+                      </span>
+                    </div>
+                    <p className="eyebrow">
+                      {autoFinished
+                        ? "SONG FINISHED"
+                        : position?.phase === "count-in"
+                          ? `COUNT-IN ${position.count_in_bar} OF ${position.count_in_bars}`
+                          : position?.phase === "completed"
+                            ? "STRUCTURE COMPLETE"
+                            : !viewingRun && options.count_in !== "off"
+                              ? `START WITH ${options.count_in} COUNT-IN BARS`
+                              : "CURRENT SECTION"}
+                    </p>
+                    <h3>
+                      {autoFinished
+                        ? status?.engine.song_recording
+                          ? "Recording saved"
+                          : "Song finished"
+                        : tailing
+                          ? "Capturing final notes"
+                          : position?.phase === "completed"
+                            ? "Keep the groove"
+                            : reference.position && !position ? 'Audio-only passage' : position?.section_name ||
+                              first?.name ||
+                              "Metronome"}
+                    </h3>
+                    <div className="song-bar-number">
+                      {viewingRun && position?.phase === "song"
+                        ? String(position.section_bar).padStart(2, "0")
+                        : "—"}
+                      <small> / {activeSection?.bars ?? "—"}</small>
+                    </div>
+                    <p className="song-bar-caption">
+                      {autoFinished
+                        ? "Ready for another take."
+                        : tailing
+                          ? `Click stopped · saving in ${(status?.engine.record_tail_remaining_seconds ?? 0).toFixed(1)} s`
+                          : position?.phase === "completed"
+                            ? "The click continues until you stop."
+                            : `Song bar ${position?.song_bar || "—"}${total ? ` of ${total}` : ""}`}
+                    </p>
+                    <div
+                      className="song-beats"
+                      aria-label={`Beat ${position?.beat || 0}`}
+                    >
+                      {Array.from(
+                        {
+                          length:
+                            position?.beats ||
+                            (activeSong?.meter
+                              ? Number(activeSong.meter.split("/")[0])
+                              : 4),
+                        },
+                        (_, i) => (
+                          <span
+                            key={i}
+                            className={
+                              viewingRun && !tailing && position?.beat === i + 1
+                                ? "lit"
+                                : ""
+                            }
+                          >
+                            {i + 1}
+                          </span>
+                        ),
+                      )}
+                    </div>
+                    {referenceMode ? <progress aria-label="Section progress" max={activeSection?.bars || 1}
+                      value={position?.phase==='song' ? position.section_bar-1+(position.beat-1)/position.beats : 0} /> : <SongProgress
+                      feed={songClock}
+                      runId={viewingRun ? runId : undefined}
+                      position={position}
+                      bars={activeSection?.bars || 1}
+                    />}
+                    <div className="song-tempo">
+                      <strong>
+                        {Number(
+                          (
+                            position?.bpm ??
+                            (bypassSectionBpm ? activeSong?.bpm : first?.bpm) ??
+                            activeSong?.bpm ??
+                            0
+                          ).toFixed(1),
+                        ) || "?"}
+                        <small> BPM</small>
+                      </strong>
+                      <span>
+                        {position?.meter || first?.meter || activeSong?.meter}
+                      </span>
+                      <button
+                        aria-label="Reduce tempo by one BPM"
+                        disabled={
+                          referenceMode || blocked || !viewingRun || !!captureRunning || tailing
+                        }
+                        onClick={() =>
+                          void perform("Scheduling tempo change", async () => {
+                            await send({
+                              action: "nudge",
+                              run_id: runId,
+                              delta: -1,
+                            });
+                          })
+                        }
+                      >
+                        −
+                      </button>
+                      <span className="song-offset">
+                        {(position?.offset || 0) >= 0 ? "+" : ""}
+                        {position?.offset || 0}
+                      </span>
+                      <button
+                        aria-label="Increase tempo by one BPM"
+                        disabled={
+                          referenceMode || blocked || !viewingRun || !!captureRunning || tailing
+                        }
+                        onClick={() =>
+                          void perform("Scheduling tempo change", async () => {
+                            await send({
+                              action: "nudge",
+                              run_id: runId,
+                              delta: 1,
+                            });
+                          })
+                        }
+                      >
+                        +
+                      </button>
+                    </div>
+                    {<div className="song-next">
+                      <span className="eyebrow">
+                        {tailing
+                          ? "AFTER TAIL"
+                          : autoFinished
+                            ? "NEXT"
+                            : viewingRun
+                              ? "UP NEXT"
+                              : "FIRST CUE"}
+                      </span>
+                      <strong>
+                        {tailing
+                          ? "Save recording"
+                          : autoFinished
+                            ? "Ready to start again"
+                            : viewingRun
+                              ? position?.upcoming ||
+                                (status?.songs?.stop_at_end
+                                  ? status.state === "recording"
+                                    ? "Capture final notes"
+                                    : "Stop playback"
+                                  : "Click continues")
+                              : first?.spoken_label ||
+                                first?.name ||
+                                "No spoken arrangement"}
+                      </strong>
+                      <small>
+                        {tailing
+                          ? "Live inputs keep recording while the click is silent."
+                          : autoFinished
+                            ? "Choose Play song or Record song from beginning."
+                            : referenceMode
+                              ? (options.count_in === "off" ? "Count-in off" : "During the final count-in bar")
+                              : viewingRun
+                              ? "Announced on beat one of the preceding bar"
+                              : options.count_in === "off"
+                                ? "Count-in off: starts without an advance cue"
+                                : "During the final count-in bar"}
+                      </small>
+                    </div>}
+                    <div className="song-play-actions song-transport" aria-label="Playback controls">
+                      {<button
+                        className="primary"
+                        disabled={!canStart || (options.reference && !['unverified','missing'].includes(reference.info?.timing||''))}
+                        onClick={() =>
+                          void perform("Preparing song", () => play())
+                        }
+                      >
+                        <Play size={18} /> {referenceBusy ? 'Preparing audio…' : 'Play song'}
+                      </button>}
+                      {reference.position && <button disabled={blocked||referenceBusy||reference.position.pending}
+                        onClick={()=>void perform(reference.position?.paused?'Resuming song':'Pausing song',()=>reference.send(reference.position?.paused?'resume':'pause'))}>
+                        {reference.position.paused?'Resume':'Pause'}
+                      </button>}
+                      {!running && (
+                        <button
+                          className="record-button"
+                          disabled={!canStart || !recording || referenceMode}
+                          title={referenceMode?'Recording with reference audio is not yet supported.':undefined}
+                          onClick={() =>
+                            void perform("Preparing recording and song", () =>
+                              play(false, false, recording),
+                            )
+                          }
+                        >
+                          <Disc3 size={18} /> Record song from beginning
+                        </button>
+                      )}
+                      <button
+                        disabled={blocked || referenceBusy || (!viewingRun && !reference.position)}
+                        onClick={() => void perform("Stopping song", stop)}
+                      >
+                        <Square size={17} />{" "}
+                        {status?.state === "recording"
+                          ? "Stop & save recording"
+                          : "Stop"}
+                      </button>
+                      {viewingRun && !referenceMode &&
+                        !captureRunning &&
+                        !status?.songs?.preview && (
+                          <NavLink className="button" to="/record">
+                            {status?.state === "recording"
+                              ? "View recording"
+                              : "Record with click"}
+                          </NavLink>
+                        )}
+                    </div>
+                    {options.reference && <div className="song-reference-tools" ref={alignmentPanel} tabIndex={-1}>
+                    {referenceMode && <p role="status">
+                      {reference.info?.timing==='unverified'
+                        ? 'Reference + selected click and cues · alignment still unverified.'
+                        : reference.info?.timing==='missing' ? 'No matching timing map. Play song will use an estimated grid from your saved tempo and bars, starting at recording time zero. Align it by ear and save; timings remain estimated.' : reference.info?.message || 'Checking reference audio…'}
+                      {reference.position && ` ${reference.position.seconds.toFixed(1)} s`}
+                    </p>}
+                    {referenceMode && reference.error && <p role="alert">{reference.error}</p>}
+                      <p className="song-recording-help">Balance the three tracks while listening. Nudge moves clicks and cues against the recording; BPM stretches their grid. Recording is unavailable with reference audio.</p>
+                      {reference.info?.alignment && <fieldset className="reference-alignment-editor">
+                        <legend>Align clicks and cues to the recording</legend>
+                        <p>Offset {reference.info.alignment.offset_seconds.toFixed(3)} s · {reference.info.alignment_dirty?'Unsaved — save before stopping':'Saved alignment'}</p>
+                        <div className="song-play-actions">
+                          {[-1,-.01,.01,1].map(step=><button key={step} disabled={!reference.position||blocked||referenceBusy||!!reference.position.count_in}
+                            onClick={()=>void perform('Nudging alignment',()=>reference.send('align',{delta_seconds:Math.abs(step)===1?step*60/reference.info!.alignment!.bpm:step}))}>
+                            {step<0?'Earlier':'Later'} {Math.abs(step)===1?'1 beat':'10 ms'}
+                          </button>)}
+                          <label>Grid BPM <input key={reference.info.alignment.bpm} aria-label="Alignment BPM" type="number" step="0.1"
+                            min={(reference.info.base_bpm||1)/2} max={(reference.info.base_bpm||1)*2} defaultValue={reference.info.alignment.bpm}
+                            disabled={!reference.position||blocked||referenceBusy||!!reference.position.count_in} onBlur={e=>{const bpm=Number(e.target.value);if(bpm!==reference.info?.alignment?.bpm)void perform('Adjusting alignment tempo',()=>reference.send('align',{bpm}));}} /></label>
+                          {[-.1,.1].map(delta=><button key={delta} disabled={!reference.position||blocked||referenceBusy||!!reference.position.count_in}
+                            onClick={()=>void perform('Adjusting alignment tempo',()=>reference.send('align',{bpm:Number((reference.info!.alignment!.bpm+delta).toFixed(3))}))}>{delta>0?'+':'−'}0.1 BPM</button>)}
+                          <button className="primary" disabled={!reference.position||blocked||referenceBusy||!reference.info.alignment_dirty}
+                            onClick={()=>void perform('Saving alignment',()=>reference.send('save-alignment'))}>Save alignment</button>
+                          <button disabled={!reference.position||blocked||referenceBusy||!!reference.position.count_in} onClick={()=>void perform('Restoring saved alignment',()=>reference.send('revert-alignment'))}>Revert</button>
+                        </div>
+                      </fieldset>}
+                      {reference.position && <div className="song-play-actions">
+                        <label>Go to bar or beat <select value={referenceSelection} onChange={e=>setReferenceSelection(e.target.value)}>
+                          {reference.info?.anchors.map((a,i)=><option key={i} value={i}>{activeSong?.arrangement?.sections.find(s=>s.id===a.section_id)?.name} · bar {a.bar}, beat {a.beat}</option>)}
+                        </select></label>
+                        <button disabled={blocked||referenceBusy||reference.position.pending||!reference.info?.anchors[Number(referenceSelection)]}
+                          onClick={()=>void perform('Moving playback',()=>reference.send('seek',reference.info!.anchors[Number(referenceSelection)]))}>Go</button>
+                      </div>}
+                      {position && <p role="note">{reference.info?.review?.sections?.find(s=>s.section_id===position.section_id)?.note}</p>}
+                    </div>}
+                    {!running && !referenceMode && (
+                      <p className="song-recording-help">
+                        {recording
+                          ? `New take in ${recording.session} · ${recording.channels.length} tracks, including click + cues on 17/18. Recording starts before the count-in.`
+                          : "Choose a recording session and inputs to record the count-in and the whole song."}{" "}
+                        <NavLink to="/record">Recording setup</NavLink>
+                      </p>
+                    )}
+                  </section>
+                  {tab === "lyrics" ? (
+                    activeSong && (
+                      <div className="song-lyrics-with-offset">
+                        <div
+                          className="song-lyric-offset"
+                          role="group"
+                          aria-label="Lyric timing offset"
+                        >
+                          <div>
+                            <strong>Lyric timing</strong>
+                            <small>Only highlighting and scrolling</small>
+                          </div>
+                          <div className="song-offset-nudges">
+                            <button
+                              disabled={offsetMs <= -10000}
+                              onClick={() => adjustLyricOffset(offsetMs - 100)}
+                            >
+                              Earlier −0.1 s
+                            </button>
+                            <output aria-label="Lyric offset">
+                              {offsetMs > 0 ? "+" : ""}
+                              {(offsetMs / 1000).toFixed(1)} s
+                            </output>
+                            <button
+                              disabled={offsetMs >= 10000}
+                              onClick={() => adjustLyricOffset(offsetMs + 100)}
+                            >
+                              Later +0.1 s
+                            </button>
+                          </div>
+                          <div className="actions">
+                            <button
+                              disabled={offsetMs === 0}
+                              onClick={() => adjustLyricOffset(0)}
+                            >
+                              Reset
+                            </button>
+                            <button
+                              className="primary"
+                              disabled={
+                                blocked || !pendingOffset || !savedOffsetSong
+                              }
+                              onClick={() =>
+                                void perform(
+                                  "Saving lyric offset",
+                                  saveLyricOffset,
+                                )
+                              }
+                            >
+                              Save offset
+                            </button>
+                            {pendingOffset && (
+                              <button onClick={discardLyricOffset}>
+                                Use saved offset
+                              </button>
+                            )}
+                          </div>
+                          <small>
+                            {pendingOffset
+                              ? "Preview · not saved"
+                              : "Saved for this song"}{" "}
+                            ·{" "}
+                            {offsetMs < 0
+                              ? "Lyrics appear earlier"
+                              : offsetMs > 0
+                                ? "Lyrics appear later"
+                                : "No adjustment"}
+                            {!savedOffsetSong
+                              ? " · Save song in Arrangement first"
+                              : ""}
+                          </small>
+                        </div>
+                        <SongLyrics
+                          bypassSectionBpm={bypassSectionBpm}
+                          key={`${activeSong.id}:${viewingRun ? runId : "stopped"}`}
+                          song={activeSong}
+                          feed={songClock}
+                          offsetMs={offsetMs}
+                          reference={referenceMode ? reference.info : undefined}
+                          runId={
+                            referenceMode ? reference.position?.run_id : viewingRun &&
+                            !captureRunning &&
+                            session?.run_id === runId
+                              ? runId
+                              : undefined
+                          }
+                        />
+                      </div>
+                    )
+                  ) : (
+                    <section className="song-run-show">
+                      <header>
+                        <strong>Run of show</strong>
+                        <span className="eyebrow">SONG BARS</span>
+                      </header>
+                      {verificationMode && <p className="hint" role="status">
+                        {reference.info?.alignment_dirty ? 'Save or revert your alignment before checking sections by ear.' :
+                         !reference.info?.verification?.available ? 'Prepare a matching reference timing map and saved alignment to check sections by ear.' :
+                         reference.info.verification.needs_review ? 'The arrangement or alignment changed. Please check these sections again.' :
+                         'Tick each section after listening. Your checks are saved for this recording, arrangement and alignment.'}
+                      </p>}
+                      {verificationMode && reference.error && <p role="alert">{reference.error}</p>}
+                      {entries.map(({ section, start, end }, i) => (
+                        <div
+                          key={section.id}
+                          className={`song-run-row ${viewingRun && section.id === position?.section_id ? "active" : ""}`}
+                        >
+                          <span>{String(i + 1).padStart(2, "0")}</span>
+                          <div>
+                            <strong>{section.name}</strong>
+                            {verificationMode && <label className="song-ear-check">
+                              <input type="checkbox" aria-label={`Checked by ear: ${section.name}`}
+                                checked={!reference.info?.alignment_dirty && !!reference.info?.verification?.sections.includes(section.id)}
+                                disabled={referenceBusy || !!reference.info?.alignment_dirty || !reference.info?.verification?.available}
+                                onChange={e => void perform('Saving listener check', () => reference.send('verify-section', {
+                                  section_id:section.id,checked:e.target.checked,basis:reference.info?.verification?.basis,
+                                }))} /> Checked by ear
+                            </label>}
+                            {(section.bpm ||
+                              section.meter ||
+                              activeSong?.arrangement?.cues.some(
+                                (c) => c.section_id === section.id,
+                              )) && (
+                              <small>
+                                {section.bars ?? "?"} bars ·{" "}
+                                {Number(
+                                  ((bypassSectionBpm ? activeSong?.bpm : section.bpm ?? activeSong?.bpm) ?? 0).toFixed(
+                                    1,
+                                  ),
+                                ) || "?"}{" "}
+                                BPM · {section.meter || activeSong?.meter}
+                                {activeSong?.arrangement?.cues
+                                  .filter((c) => c.section_id === section.id)
+                                  .map((c) => ` · Cue: ${c.text}`)
+                                  .join("")}
+                              </small>
+                            )}
+                          </div>
+                          <b>
+                            {start ?? "?"}–{end ?? "?"}
+                          </b>
+                        </div>
+                      ))}
+                      {!entries.length && (
+                        <p className="hint">
+                          Ordinary metronome. Add an arrangement to follow
+                          sections.
+                        </p>
+                      )}
+                      <p className="hint song-tail">
+                        {referenceMode ? 'Playback ends with the reference recording.' : (viewingRun
+                          ? status?.songs?.stop_at_end
+                          : options.stop_at_end) && !!entries.length
+                          ? "Click stops at the song end · recording saves after its tail"
+                          : "↪ Click continues after the final section"}
+                      </p>
+                    </section>
+                  )}
+                </div>
+              )}
+              {tab === "capture" && (
+                <section className="song-capture">
+                  <span className="eyebrow">REHEARSAL CAPTURE</span>
+                  <h3>Play through. Mark each change.</h3>
+                  <p>
+                    The first section starts at song bar 1. Marks snap to the
+                    nearest audible bar start; ties go forward. Capture uses{" "}
+                    {draft.bpm ?? "?"} BPM and {draft.meter || "?"} throughout.
+                  </p>
+                  {captureRunning ? (
+                    <>
+                      <div className="song-capture-position">
+                        {position?.phase === "count-in"
+                          ? `Count-in ${position.count_in_bar}/${position.count_in_bars}`
+                          : `Bar ${position?.song_bar || "—"} · Beat ${position?.beat || "—"}`}
+                      </div>
+                      <button
+                        className="primary mark-section"
+                        disabled={
+                          blocked ||
+                          position?.phase !== "song" ||
+                          !captureKey.current
+                        }
+                        onClick={() =>
+                          void perform("Marking section", () => capture("mark"))
+                        }
+                      >
+                        Mark section
+                      </button>
+                      <p>Boundaries: {boundaries.join(" · ")}</p>
+                      <div className="actions">
+                        <button
+                          disabled={
+                            blocked ||
+                            boundaries.length < 2 ||
+                            !captureKey.current
+                          }
+                          onClick={() =>
+                            void perform("Undoing boundary", () =>
+                              capture("undo-mark"),
+                            )
+                          }
+                        >
+                          Undo last mark
+                        </button>
+                        <button
+                          disabled={blocked || !captureKey.current}
+                          onClick={() =>
+                            void perform("Finishing capture", () =>
+                              capture("finish"),
+                            )
+                          }
+                        >
+                          Finish
+                        </button>
+                        <button
+                          disabled={blocked}
+                          onClick={() =>
+                            void perform("Cancelling capture", async () => {
+                              await stop();
+                              setCaptureReview(null);
+                            })
+                          }
+                        >
+                          Cancel capture
+                        </button>
+                      </div>
+                    </>
+                  ) : captureReview &&
+                    captureSong &&
+                    captureSong.id === draft.id ? (
+                    <>
+                      <p className="notice">
+                        Reviewing {captureSong.title}. The saved arrangement has
+                        not changed.
+                      </p>
+                      <SectionEditor
+                        song={{ ...captureSong, arrangement: captureReview }}
+                        onChange={(value) =>
+                          setCaptureReview(value.arrangement)
+                        }
+                      />
+                      <div className="actions">
+                        <button
+                          className="primary"
+                          disabled={blocked}
+                          onClick={() => {
+                            if (
+                              !openDraft({
+                                ...captureSong,
+                                arrangement: captureReview,
+                              })
+                            )
+                              return;
+                            setCaptureReview(null);
+                            setMessage(
+                              "Captured structure is now your draft. Save song to replace the saved arrangement.",
+                            );
+                          }}
+                        >
+                          Use reviewed capture as draft
+                        </button>
+                        <button onClick={() => setCaptureReview(null)}>
+                          Cancel · keep arrangement
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <button
+                      className="primary"
+                      disabled={!canStart}
+                      onClick={() =>
+                        void perform("Starting rehearsal capture", () =>
+                          play(true),
+                        )
+                      }
+                    >
+                      Start rehearsal capture
+                    </button>
+                  )}
+                </section>
+              )}
+              {tab === "arrangement" && (
+                <section className="song-editor">
+                  <div className="song-metadata">
+                    <label>
+                      Song title
+                      <input
+                        value={draft.title}
+                        maxLength={240}
+                        onChange={(e) =>
+                          edit({ ...draft, title: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Artist
+                      <input
+                        value={draft.artist}
+                        maxLength={240}
+                        onChange={(e) =>
+                          edit({ ...draft, artist: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="song-recording-field">
+                      Recording version
+                      <input
+                        value={draft.recording}
+                        maxLength={240}
+                        placeholder="Album, performance or recording version"
+                        onChange={(e) =>
+                          edit({ ...draft, recording: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Base BPM
+                      <input
+                        type="number"
+                        min={30}
+                        max={300}
+                        step="any"
+                        value={draft.bpm ?? ""}
+                        placeholder="Unknown"
+                        onChange={(e) =>
+                          edit({ ...draft, bpm: number(e.target.value) })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Key
+                      <input
+                        value={draft.key || ""}
+                        maxLength={80}
+                        placeholder="Unknown"
+                        onChange={(e) =>
+                          edit({ ...draft, key: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Base meter
+                      <select
+                        value={draft.meter || ""}
+                        onChange={(e) =>
+                          edit({ ...draft, meter: e.target.value || null })
+                        }
+                      >
+                        <option value="">Unknown</option>
+                        {meters.map((m) => (
+                          <option key={m}>{m}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Compound pulse
+                      <select
+                        value={draft.pulse}
+                        onChange={(e) =>
+                          edit({
+                            ...draft,
+                            pulse: e.target.value as Song["pulse"],
+                          })
+                        }
+                      >
+                        <option value="dotted">
+                          Dotted quarter (6/8, 9/8, 12/8)
+                        </option>
+                        <option value="written">Each written beat</option>
+                      </select>
+                    </label>
+                  </div>
+                  <SectionEditor song={draft} onChange={edit} />
+                  <SourceNotes song={draft} />
+                  {draft.unresolved_structure?.length ? (
+                    <div className="notice">
+                      <ul>
+                        {draft.unresolved_structure.map((note, index) => (
+                          <li key={index}>{note}</li>
+                        ))}
+                      </ul>
+                      <button
+                        onClick={() =>
+                          edit({ ...draft, unresolved_structure: [] })
+                        }
+                      >
+                        I have corrected these source bar conflicts
+                      </button>
+                    </div>
+                  ) : null}
+                  {draft.unresolved_timing_changes?.length ? (
+                    <div className="notice">
+                      <p>
+                        These source changes need section boundaries or manual
+                        correction.
+                      </p>
+                      <pre>
+                        {JSON.stringify(
+                          draft.unresolved_timing_changes,
+                          null,
+                          2,
+                        )}
+                      </pre>
+                      <button
+                        onClick={() =>
+                          edit({ ...draft, unresolved_timing_changes: [] })
+                        }
+                      >
+                        I have applied these timing changes
+                      </button>
+                    </div>
+                  ) : null}
+                  <div className="actions song-save">
+                    <button
+                      className="primary"
+                      disabled={
+                        blocked ||
+                        (!dirty && !offsetDrafts[draft.id]) ||
+                        !library
+                      }
+                      onClick={() => void perform("Saving song", () => save())}
+                    >
+                      Save song
+                      {draft.source_map ? " · accept reviewed map" : ""}
+                    </button>
+                    <button
+                      disabled={blocked}
+                      onClick={() =>
+                        download(
+                          { version: 1, songs: [draft] },
+                          "xr18-song.json",
+                        )
+                      }
+                    >
+                      <Download size={15} /> Export song
+                    </button>
+                    <button
+                      disabled={blocked || running}
+                      onClick={() => {
+                        const duplicate = structuredClone(draft);
+                        duplicate.id = id();
+                        duplicate.title += " (copy)";
+                        openDraft(duplicate);
+                      }}
+                    >
+                      Duplicate song
+                    </button>
+                    <button
+                      disabled={
+                        blocked ||
+                        running ||
+                        !library?.songs.some((s) => s.id === draft.id)
+                      }
+                      onClick={() =>
+                        void perform("Deleting song", async () => {
+                          const value = await send<SongLibrary>({
+                            action: "save",
+                            revision: library?.revision,
+                            songs: library?.songs.filter(
+                              (s) => s.id !== draft.id,
+                            ),
+                          });
+                          setLibrary(value);
+                          setDraft(null);
+                          setDirty(false);
+                          setOffsetDrafts((previous) => {
+                            const next = { ...previous };
+                            delete next[draft.id];
+                            return next;
+                          });
+                          backToSongs();
+                          setMessage("Song removed. Undo restores it.");
+                        })
+                      }
+                    >
+                      <Trash2 size={15} /> Delete song
+                    </button>
+                  </div>
+                  {library?.issues[draft.id]?.length ? (
+                    <div className="notice">
+                      <strong>Saved structure needs attention</strong>
+                      <ul>
+                        {library.issues[draft.id].map((issue, i) => (
+                          <li key={i}>{issue}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </section>
+              )}
+              {prepared && (
+                <div className="notice">
+                  <strong>Timeline ready · review speech</strong>
+                  {prepared.recording && (
+                    <p>
+                      New recording in {prepared.recording.session} ·{" "}
+                      {prepared.recording.channels.length} tracks, including
+                      17/18. The count-in is recorded.
+                    </p>
+                  )}
+                  <ul>
+                    {prepared.warnings.map((warning, i) => (
+                      <li key={i}>{warning}</li>
+                    ))}
+                  </ul>
+                  <div className="actions">
+                    <button
+                      disabled={!canStart}
+                      className="primary"
+                      onClick={() =>
+                        void perform("Starting song", () =>
+                          start(prepared.token, prepared.recording),
+                        )
+                      }
+                    >
+                      {prepared.recording
+                        ? "Record song with available cues"
+                        : "Start with available cues"}
+                    </button>
+                    <button onClick={() => setPrepared(null)}>
+                      Back to editing
+                    </button>
+                  </div>
+                </div>
+              )}
+              {viewingRun && status?.songs?.warnings.length ? (
+                <div className="notice">
+                  {status.songs.warnings.map((warning, i) => (
+                    <p key={i}>{warning}</p>
+                  ))}
+                </div>
+              ) : null}
+              {position?.omitted_cues ? (
+                <p className="notice">
+                  Some speech could not fit or load and was omitted. Click and
+                  section tracking continue.
+                </p>
+              ) : null}
+              <details className="song-help">
+                <summary>Song playback help</summary>
+                <p>
+                  Stop at song end uses the end of the final arranged bar. Click
+                  and cues stop there; an active recording continues for the
+                  selected 0–30 second tail, then saves automatically. The
+                  default tail is 5 seconds. Without recording, playback stops
+                  immediately at the end. This runs on the Pi even if the
+                  browser disconnects. Stop &amp; save can still finish earlier.
+                  These playback options stay in this browser and are fixed for
+                  each run. Songs without an arrangement and rehearsal capture
+                  use manual Stop.
+                </p>
+                <p>
+                  Record song from beginning creates a new take using the
+                  session and inputs selected in Recording setup. Tracks 17/18
+                  contain the click and cues. Capture is ready before the first
+                  count-in beat; the take may have a short lead-in. Stop &amp;
+                  save ends both. With count-in off, song bar 1 is recorded from
+                  its first beat.
+                </p>
+                <p>
+                  Lyrics highlights the current timed line and scrolls within
+                  the lyric sheet. Scroll or touch the sheet to read freely,
+                  then choose Resume auto-scroll to follow again. Pickups can
+                  highlight before their section begins. Lines without timing
+                  stay visible; their timing is not guessed.
+                </p>
+                <p>
+                  Spoken cues use the installed Piper voice and are prepared
+                  before Play. The first preparation can take a few seconds;
+                  later starts reuse the saved clips. Short spoken labels sound
+                  clearer. Voice volume and the voice switch stay on this
+                  browser.
+                </p>
+                <p>
+                  With Click enabled, Play uses the Aux USB 17/18 return.
+                  In Room Control, choose Main LR for the speakers or your Aux
+                  1–6 mix for in-ears, then adjust Click track. Members can also
+                  adjust the Aux 17/18 send in their personal mixer. Levels are
+                  kept across Stop and Play; Main LR can stay muted for in-ears.
+                </p>
+                <p>
+                  Section names are announced on beat one of the preceding bar.
+                  The opening name plays in the final count-in bar; earlier bars
+                  contain clicks only. No beat numbers are spoken. Custom cues
+                  replace speech in their bar. With count-in off, song bar 1
+                  starts immediately without an opening announcement.
+                  Long labels that cannot fit their bar are flagged before Play.
+                </p>
+                <p>
+                  Tempo nudges take effect at a future bar boundary and reset on
+                  restart. With Stop at song end off, the click continues at the
+                  final tempo and meter until Stop.
+                </p>
+                <p>
+                  Capture is controlled by the browser that started it. Finish
+                  creates a draft for review; cancelling leaves the saved
+                  arrangement intact. Imported source timestamps are not
+                  automatically realigned when you edit sections.
+                </p>
+                <p>
+                  Every browser follows the same Pi audio stream. Display
+                  updates travel over the network; the clicks and speech are
+                  scheduled together by audio frames. Voice preferences belong
+                  to the browser that starts playback.
+                </p>
+              </details>
+              <footer className="song-footer">
+                <span>
+                  <Headphones size={15} /> {referenceMode ? 'Selected audio tracks' : 'Click + cues'} → Aux return · USB 17/18
+                </span>
+                <span>
+                  Pi audio clock ·{" "}
+                  {running
+                    ? referenceMode ? "levels adjust live" : "stop before changing voice settings"
+                    : "voice settings stay on this browser"}
+                </span>
+              </footer>
+            </>
+          </section>
+        )}
+      </div>
+      <input
+        ref={upload}
+        type="file"
+        accept=".json,application/json"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          void perform("Reading song import", async () => {
+            if (file.size > 512 * 1024)
+              throw new Error("Use a JSON song library under 512 KB.");
+            const document = JSON.parse(await file.text());
+            setImported(await send({ action: "import", document }));
+          });
+        }}
+      />
+      {research && (
+        <ResearchSong
+          initial={!researchLog && view === "detail" ? draft : null}
+          onClose={() => setResearch(false)}
+          onResult={(song) => {
+            if (!openDraft(song)) return;
+            setResearch(false);
+            setMessage(
+              "Research is a draft. Review sources, unknowns and every section before saving or playback.",
+            );
+          }}
+        />
+      )}
+      {conflict && draft && (
+        <Modal
+          title="Review conflicting song changes"
+          onClose={() => setConflict(null)}
+        >
+          <p>
+            Your draft is intact. Another browser changed the library. Compare
+            this song before replacing its latest version; other songs will be
+            kept.
+          </p>
+          <div className="song-conflict">
+            <div>
+              <h3>Latest saved song</h3>
+              <pre>
+                {JSON.stringify(
+                  summary(conflict.songs.find((s) => s.id === draft.id)),
+                  null,
+                  2,
+                )}
+              </pre>
+            </div>
+            <div>
+              <h3>Your draft</h3>
+              <pre>{JSON.stringify(summary(draft), null, 2)}</pre>
+            </div>
+          </div>
+          <div className="actions">
+            <button
+              disabled={blocked}
+              onClick={() => {
+                setLibrary(conflict);
+                const saved =
+                  conflict.songs.find((s) => s.id === draft.id) || null;
+                setDraft(saved);
+                if (!saved) backToSongs();
+                setDirty(false);
+                setConflict(null);
+              }}
+            >
+              Use latest saved version
+            </button>
+            <button
+              disabled={blocked}
+              className="primary"
+              onClick={() =>
+                void perform("Saving reviewed conflict", () => save(conflict))
+              }
+            >
+              Save my reviewed version
+            </button>
+          </div>
+        </Modal>
+      )}
+      {imported && (
+        <Modal title="Review song import" onClose={() => setImported(null)}>
+          <p>
+            Import merges by stable song ID. Matching songs are replaced only
+            when you accept below. Unknown and invalid musical values remain
+            saved for correction.
+          </p>
+          {imported.songs.map((song) => (
+            <details key={song.id}>
+              <summary>
+                {song.title} ·{" "}
+                {library?.songs.some((s) => s.id === song.id)
+                  ? "Replaces matching song"
+                  : "New song"}
+              </summary>
+              <div className="song-conflict">
+                <pre>
+                  {JSON.stringify(
+                    summary(library?.songs.find((s) => s.id === song.id)),
+                    null,
+                    2,
+                  )}
+                </pre>
+                <pre>{JSON.stringify(summary(song), null, 2)}</pre>
+              </div>
+              {imported.issues[song.id]?.map((issue, i) => (
+                <p key={i} className="notice">
+                  {issue}
+                </p>
+              ))}
+            </details>
+          ))}
+          <div className="actions">
+            <button
+              disabled={blocked || !library}
+              className="primary"
+              onClick={() =>
+                void perform("Importing reviewed songs", async () => {
+                  const incoming = new Set(imported.songs.map((s) => s.id));
+                  if (!canReplaceDraft()) return;
+                  if (
+                    Object.keys(offsetDrafts).some((songId) =>
+                      incoming.has(songId),
+                    ) &&
+                    !window.confirm(
+                      "Discard unsaved lyric offset previews for the imported songs?",
+                    )
+                  )
+                    return;
+                  const value = await send<SongLibrary>({
+                    action: "save",
+                    revision: library?.revision,
+                    songs: [
+                      ...(library?.songs.filter((s) => !incoming.has(s.id)) ||
+                        []),
+                      ...imported.songs,
+                    ],
+                  });
+                  setLibrary(value);
+                  discardUnsavedSongOffset();
+                  setDraft(
+                    (previous) =>
+                      value.songs.find((s) => s.id === previous?.id) || null,
+                  );
+                  setOffsetDrafts((previous) =>
+                    Object.fromEntries(
+                      Object.entries(previous).filter(
+                        ([songId]) => !incoming.has(songId),
+                      ),
+                    ),
+                  );
+                  setDirty(false);
+                  setImported(null);
+                  setPrepared(null);
+                  backToSongs();
+                  setMessage(
+                    `Imported ${imported.songs.length} ${imported.songs.length === 1 ? "song" : "songs"}.`,
+                  );
+                })
+              }
+            >
+              Accept reviewed import
+            </button>
+            <button onClick={() => setImported(null)}>Cancel</button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function SongListStatus({
+  song,referenceRun,onReference,onLyrics,
+  playing,
+  unsaved,
+  needsReview,
+}: {
+  song:Song;referenceRun:boolean;onReference?:()=>void;onLyrics?:()=>void;
+  playing: boolean;
+  unsaved: boolean;
+  needsReview: boolean;
+}) {
+  const {reference,failed}=useSongReferenceStatus(song,playing,referenceRun);
+  const listener=failed?null:listenerStatus(song,reference);
+  return (
+    <span className="song-list-status">
+      {playing && <span className="badge song-playing-badge">Playing</span>}
+      {unsaved && <span className="badge">Unsaved changes</span>}
+      {(needsReview||listener==='review') && <span className="badge song-review-badge" title="Some sections need checking by ear or have other review issues">Needs review</span>}
+      {listener==='checked' && !needsReview && <span className="badge song-checked-badge">Checked by ear</span>}
+      {!playing && !unsaved && !needsReview && !listener && (
+        <span className="badge">Saved</span>
+      )}
+      {onReference&&onLyrics&&<SongIndicators song={song} playing={playing} referenceRun={referenceRun}
+        reference={reference} failed={failed} onReference={onReference} onLyrics={onLyrics}/>}
+    </span>
+  );
+}
+
+function SectionEditor({
+  song,
+  onChange,
+}: {
+  song: Song;
+  onChange: (song: Song) => void;
+}) {
+  const arrangement = song.arrangement;
+  const change = (next: Arrangement | null) =>
+    onChange({ ...song, arrangement: next });
+  const update = (section: SongSection) => {
+    if (arrangement)
+      change({
+        ...arrangement,
+        sections: arrangement.sections.map((s) =>
+          s.id === section.id ? section : s,
+        ),
+      });
+  };
+  function move(index: number, direction: number) {
+    if (!arrangement) return;
+    const sections = [...arrangement.sections];
+    [sections[index], sections[index + direction]] = [
+      sections[index + direction],
+      sections[index],
+    ];
+    change({ ...arrangement, sections });
+  }
+  return (
+    <div className="song-structure">
+      <div className="song-structure-heading">
+        <div>
+          <h3>Song structure</h3>
+          <p>
+            Overrides apply to one section. The next section returns to the song
+            defaults unless it has its own override.
+          </p>
+        </div>
+        <button
+          onClick={() =>
+            change({
+              sections: [...(arrangement?.sections || []), newSection()],
+              cues: arrangement?.cues || [],
+            })
+          }
+        >
+          <Plus size={16} /> Add section
+        </button>
+      </div>
+      {arrangement ? (
+        <>
+          <datalist id="song-section-names">
+            {["Intro", "Verse", "Chorus", "Bridge", "Solo", "Outro"].map(
+              (name) => (
+                <option key={name}>{name}</option>
+              ),
+            )}
+          </datalist>
+          {ranges(song).map(({ section, start, end }, index) => (
+            <details
+              className="song-section-editor"
+              key={section.id}
+              open={arrangement.sections.length === 1 || undefined}
+            >
+              <summary>
+                <span className="song-section-index">
+                  {String(index + 1).padStart(2, "0")}
+                </span>
+                <strong>{section.name || "Unnamed section"}</strong>
+                <span>{section.bars ?? "?"} bars</span>
+                <b>
+                  {start ?? "?"}–{end ?? "?"}
+                </b>
+              </summary>
+              <div className="song-section-fields">
+                <label>
+                  Name
+                  <input
+                    list="song-section-names"
+                    maxLength={120}
+                    value={section.name}
+                    onChange={(e) =>
+                      update({ ...section, name: e.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  Whole bars
+                  <input
+                    type="number"
+                    min={1}
+                    max={10000}
+                    step={1}
+                    value={section.bars ?? ""}
+                    placeholder="Unknown"
+                    onChange={(e) =>
+                      update({ ...section, bars: number(e.target.value) })
+                    }
+                  />
+                </label>
+                <label>
+                  BPM override
+                  <input
+                    type="number"
+                    min={30}
+                    max={300}
+                    step="any"
+                    value={section.bpm ?? ""}
+                    placeholder={String(song.bpm ?? "Base")}
+                    onChange={(e) =>
+                      update({ ...section, bpm: number(e.target.value) })
+                    }
+                  />
+                </label>
+                <label>
+                  Meter override
+                  <select
+                    value={section.meter || ""}
+                    onChange={(e) =>
+                      update({ ...section, meter: e.target.value || null })
+                    }
+                  >
+                    <option value="">Song default</option>
+                    {meters.map((m) => (
+                      <option key={m}>{m}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Short spoken label
+                  <input
+                    maxLength={120}
+                    placeholder={section.name}
+                    value={section.spoken_label || ""}
+                    onChange={(e) =>
+                      update({ ...section, spoken_label: e.target.value })
+                    }
+                  />
+                </label>
+              </div>
+              <div className="actions song-section-actions">
+                <button
+                  aria-label={`Move ${section.name} up`}
+                  disabled={index === 0}
+                  onClick={() => move(index, -1)}
+                >
+                  <ArrowUp size={15} /> Up
+                </button>
+                <button
+                  aria-label={`Move ${section.name} down`}
+                  disabled={index === arrangement.sections.length - 1}
+                  onClick={() => move(index, 1)}
+                >
+                  <ArrowDown size={15} /> Down
+                </button>
+                <button
+                  onClick={() => {
+                    const duplicate = { ...structuredClone(section), id: id() };
+                    const sections = [...arrangement.sections];
+                    sections.splice(index + 1, 0, duplicate);
+                    change({
+                      sections,
+                      cues: [
+                        ...arrangement.cues,
+                        ...arrangement.cues
+                          .filter((c) => c.section_id === section.id)
+                          .map((c) => ({
+                            ...c,
+                            id: id(),
+                            section_id: duplicate.id,
+                          })),
+                      ],
+                    });
+                  }}
+                >
+                  <Copy size={15} /> Duplicate
+                </button>
+                <button
+                  onClick={() =>
+                    change({
+                      sections: arrangement.sections.filter(
+                        (s) => s.id !== section.id,
+                      ),
+                      cues: arrangement.cues.filter(
+                        (c) => c.section_id !== section.id,
+                      ),
+                    })
+                  }
+                >
+                  <Trash2 size={15} /> Delete section + cues
+                </button>
+              </div>
+              <div className="song-section-cues">
+                <strong>Custom spoken cues</strong>
+                {arrangement.cues
+                  .filter((c) => c.section_id === section.id)
+                  .map((cue) => (
+                    <div key={cue.id}>
+                      <label>
+                        Section bar
+                        <input
+                          type="number"
+                          min={1}
+                          max={section.bars || undefined}
+                          value={cue.bar ?? ""}
+                          onChange={(e) =>
+                            change({
+                              ...arrangement,
+                              cues: arrangement.cues.map((c) =>
+                                c.id === cue.id
+                                  ? { ...c, bar: number(e.target.value) }
+                                  : c,
+                              ),
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Spoken phrase
+                        <input
+                          maxLength={120}
+                          value={cue.text}
+                          onChange={(e) =>
+                            change({
+                              ...arrangement,
+                              cues: arrangement.cues.map((c) =>
+                                c.id === cue.id
+                                  ? { ...c, text: e.target.value }
+                                  : c,
+                              ),
+                            })
+                          }
+                        />
+                      </label>
+                      <button
+                        aria-label={`Delete cue ${cue.text}`}
+                        onClick={() =>
+                          change({
+                            ...arrangement,
+                            cues: arrangement.cues.filter(
+                              (c) => c.id !== cue.id,
+                            ),
+                          })
+                        }
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                      {(!cue.bar ||
+                        !section.bars ||
+                        cue.bar > section.bars) && (
+                        <span className="error-text">Outside section</span>
+                      )}
+                    </div>
+                  ))}
+                <button
+                  onClick={() =>
+                    change({
+                      ...arrangement,
+                      cues: [
+                        ...arrangement.cues,
+                        {
+                          id: id(),
+                          section_id: section.id,
+                          bar: 1,
+                          text: "Last four",
+                        },
+                      ],
+                    })
+                  }
+                >
+                  + Add cue
+                </button>
+                <small>
+                  A custom cue replaces the automatic announcement in the same
+                  bar.
+                </small>
+              </div>
+              <ChordEditor chords={section.chords} onChange={(chords) => update({...section, chords})} />
+              <label className="song-lyric-input">
+                Lyrics for this section
+                <textarea
+                  value={(section.lyrics || [])
+                    .map((line) => line.text)
+                    .join("\n")}
+                  rows={4}
+                  placeholder="Instrumental sections can stay empty. Paste lyrics you may use."
+                  onChange={(e) =>
+                    update({
+                      ...section,
+                      lyrics: e.target.value
+                        ? e.target.value.split("\n").map((text) => ({
+                            text,
+                            start_seconds: null,
+                            end_seconds: null,
+                            start_bar: null,
+                            start_beat: null,
+                          }))
+                        : [],
+                    })
+                  }
+                />
+                <small>
+                  Editing lyric text clears line timings. Imported timestamps
+                  refer to the original recording; arranging sections does not
+                  retime them.
+                </small>
+              </label>
+            </details>
+          ))}
+          <button className="song-plain-button" onClick={() => change(null)}>
+            Remove structure · use ordinary metronome
+          </button>
+        </>
+      ) : (
+        <p className="hint">
+          This song uses an ordinary click. Add a section to build its
+          arrangement.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SourceNotes({ song }: { song: Song }) {
+  return (
+    <details className="song-sources">
+      <summary>Sources and verification notes</summary>
+      {song.verification_notes?.length ? (
+        <ul>
+          {song.verification_notes.map((note, i) => (
+            <li key={i}>{note}</li>
+          ))}
+        </ul>
+      ) : (
+        <p>
+          No verification notes supplied. Check the specific recording before
+          relying on its map.
+        </p>
+      )}
+      <ul>
+        {song.sources?.map((source, i) => (
+          <li key={i}>
+            {safeSource(source.url) ? (
+              <a href={source.url} target="_blank" rel="noopener noreferrer">
+                {source.description || source.url}
+              </a>
+            ) : (
+              source.description
+            )}
+          </li>
+        ))}
+      </ul>
+      {song.source_map != null && (
+        <button
+          onClick={() => download(song.source_map, "original-song-map.json")}
+        >
+          Download original research JSON
+        </button>
+      )}
+    </details>
+  );
+}
+
+

@@ -17,19 +17,18 @@ export function HealthPanel() {
             {s?.storage_error
               ? "Drive unavailable"
               : count
-                ? `≈ ${time(remaining)} recording space`
+                ? `≈ ${Math.floor(remaining / 3600)}h ${Math.floor(remaining / 60) % 60}m available`
                 : "Select inputs to estimate space"}
           </strong>
         </span>
         <span className={!s?.engine_online ? "error-text" : ""}>
           Audio engine {s?.engine_online ? "ready" : "offline"}
         </span>
-        <span className={s?.engine.xruns || clips ? "clip-alert" : ""}>
-          {s?.engine.xruns || 0} overruns · {clips} near-full-scale samples
-        </span>
-        <button disabled={!!busy} onClick={() => run("clear-meters")}>
-          Reset peaks
-        </button>
+        {!!(s?.engine.xruns || clips) && (
+          <span className="clip-alert">
+            {s?.engine.xruns || 0} overruns · {clips} near-full-scale samples
+          </span>
+        )}
       </div>
       {s?.health?.usb === "Not detected" && (
         <p className="error-text" role="alert">
@@ -44,6 +43,9 @@ export function HealthPanel() {
         )}
       <details className="inline-details">
         <summary>Recording health details</summary>
+        <button disabled={!!busy} onClick={() => run("clear-meters")}>
+          Reset peaks
+        </button>
         <div className="health-grid">
           <div>
             <span>RECORDING SPACE</span>

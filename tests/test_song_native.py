@@ -1,0 +1,132 @@
+import importlib.util
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock
+import pytest
+
+def module(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).parents[1]/'scripts'/f'{name}.py')
+    value = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(value)
+    return value
+
+native = module('song_native_audio')
+worker = module('song_cloud_runner')
+research = module('song_native_research')
+
+def runner(folder):
+    (folder/'job.json').write_text(json.dumps({'results':[], 'budget':{
+        'id':'test', 'limit_usd':5, 'compute_reserve_usd':.72}}))
+    return worker.Runner('test-key-not-secret', folder)
+
+async def test_native_ambiguous_post_keeps_budget_and_is_not_replayed(tmp_path):
+    job = runner(tmp_path)
+    job.request = AsyncMock(side_effect=ValueError('timeout'))
+    with pytest.raises(ValueError, match='timeout'):
+        await native.native_request(job,'audio','gpt-audio-1.5',4.114,'/chat/completions',{})
+    assert job.job['results'][0]['cost_guard_usd'] == 4.114
+    with pytest.raises(ValueError, match='automatically repeated'):
+        await native.native_request(job,'audio','gpt-audio-1.5',4.114,'/chat/completions',{})
+    with pytest.raises(ValueError, match='Remaining budget'):
+        await native.native_request(job,'next','gpt-audio-1.5',4.114,'/chat/completions',{})
+    assert job.request.await_count == 1
+
+async def test_native_cached_success_and_usage_accounting(tmp_path):
+    job = runner(tmp_path)
+    response = {'usage':{'prompt_tokens':1200, 'completion_tokens':100,
+        'prompt_tokens_details':{'audio_tokens':1000}}}
+    job.request = AsyncMock(return_value=response)
+    await native.native_request(job,'audio','gpt-audio-1.5',4.114,'/chat/completions',{})
+    assert job.job['results'][0]['usage_priced_usd'] == pytest.approx(.0335)
+    assert await native.native_request(job,'audio','gpt-audio-1.5',4.114,'/chat/completions',{}) == response
+    assert job.request.await_count == 1
+
+def test_shifted_crops_cannot_pass_with_inconsistent_or_missing_timings():
+    rows = [{'text':f'phrase {i}', 'chord':c, 'start':i*3+8,'end':i*3+10}
+            for i,c in enumerate(['E','D','A'])]
+    a = dict(lyrics=rows,chords=rows,offset_seconds=30,duration_seconds=40)
+    b = dict(lyrics=[{**r,'start':r['start']-5} for r in rows],
+             chords=[{**r,'start':r['start']-5} for r in rows],offset_seconds=35,duration_seconds=40)
+    assert native.compare(a,b)['consistency_passed']
+    b['chords'][1]['start'] += 2
+    assert not native.compare(a,b)['consistency_passed']
+    b['chords'] = []
+    assert not native.compare(a,b)['consistency_passed']
+
+async def test_research_requires_reachable_agent_and_audio_models(config, monkeypatch):
+    from studio.ai_settings import AISettings, Session
+    from studio.storage import StudioError
+    agent = AsyncMock(return_value={})
+    models = AsyncMock(side_effect=StudioError('Audio model unavailable', 502))
+    monkeypatch.setattr('studio.ai_settings.agent_request', agent)
+    monkeypatch.setattr('studio.ai_settings.openai_request', models)
+    monkeypatch.setattr('studio.ai_settings.music_reachable', AsyncMock(return_value=True))
+    manager = AISettings(config)
+    result = await manager.research_ready(Session('test-key', 999999999, 'https://test'))
+    assert result == {'available':False,'message':'Audio model unavailable'}
+    assert not (await manager.research_ready(Session('test-key',999999999,'https://test')))['available']
+    assert agent.await_count == 1
+
+async def test_single_workflow_keeps_partial_research_when_cloud_lyrics_fail(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from test_songs import source_map
+    from studio.song_map import to_song
+    job = runner(tmp_path)
+    job.job['id']='fixture-job'
+    job.job['query'] = {'title':'Fixture','artist':'Artist','recording':'Original album release'}
+    song = to_song(source_map())
+    # The controller now owns a shared ledger. Keep this failure-path fixture
+    # isolated from the production ledger and all source-provider calls.
+    original_factory=research.importlib.util.module_from_spec
+    def isolated(spec):
+        value=original_factory(spec)
+        if spec.name=='xr18_cloud_playability':
+            original_load=spec.loader.exec_module
+            def execute(module):
+                original_load(module)
+                module.transport.ROOT=tmp_path/'shared'
+                module.transport.save(module.transport.ROOT/'budget.json',{'limit_usd':5,'prior_guard_usd':0,'results':[]})
+            monkeypatch.setattr(spec.loader,'exec_module',execute)
+        return value
+    monkeypatch.setattr(research.importlib.util,'module_from_spec',isolated)
+    monkeypatch.setattr('studio.song_reconcile_metadata.run',AsyncMock())
+    monkeypatch.setattr(research,'discover',AsyncMock(return_value={'song':song}))
+    monkeypatch.setattr(research,'find_audio',AsyncMock(return_value=(tmp_path/'reference.webm',{'decoded_duration_seconds':120})))
+    monkeypatch.setattr(research,'cloud_lyrics',AsyncMock(side_effect=ValueError('Cloud lyric service unavailable.')))
+    audio = SimpleNamespace(save=native.save,listen=AsyncMock(),transcribe=AsyncMock(),native_request=AsyncMock())
+    await research.run(job,audio)
+    assert job.job['status']=='incomplete'
+    assert job.job['quality']['all_timings_verified'] is False
+    assert 'Cloud lyric service unavailable.' in job.job['quality']['issues']
+    audio.listen.assert_not_called()
+    audio.transcribe.assert_not_called()
+    assert (tmp_path/'draft.json').exists()
+
+def test_unmatched_lyrics_keep_text_and_matched_rows_clear_stale_playback_coordinates():
+    song = {'arrangement':{'sections':[{'lyrics':[
+        {'id':'one','text':'Test words','start_seconds':20,'start_bar':5,'start_beat':1},
+        {'id':'two','text':'Missing words','start_seconds':30,'start_bar':7,'start_beat':1}]}]}}
+    result=research.apply_lyric_evidence(song,{'words':[{'word':'Test','start':2,'end':2.4},
+        {'word':'words','start':2.5,'end':3}]},{'lyrics':[{'text':'Test words','start':2.1}]},10)
+    rows=song['arrangement']['sections'][0]['lyrics']
+    assert rows[0]['start_seconds']==2 and rows[0]['start_bar'] is None
+    assert rows[1]['text']=='Missing words' and rows[1]['start_seconds']==30
+    assert [r['status'] for r in result]==['audio_estimate','needs_review']
+
+async def test_research_button_reuses_original_sympathy_budget(tmp_path,monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from studio.song_cloud import CloudAudioJobs
+    jobs=CloudAudioJobs(tmp_path)
+    old='e4f174a5-32d1-41ad-b376-a8e353b4db1e'
+    folder=jobs.folder(old); folder.mkdir(parents=True)
+    budget={'id':'sympathy-5usd-20261112','limit_usd':5,'compute_reserve_usd':.72}
+    (folder/'job.json').write_text(json.dumps({'id':old,'mode':'cloud-timing','status':'failed','results':[],'budget':budget}))
+    (jobs.root/'budget-sympathy-5usd-20261112.json').write_text(json.dumps({'job_id':old,'limit_usd':5}))
+    monkeypatch.setattr('studio.song_cloud.RUNNER',SimpleNamespace(is_file=lambda:True,stat=lambda:SimpleNamespace(st_uid=0,st_mode=0o644)))
+    jobs._run=AsyncMock()
+    result=await jobs.start('test-key',{'mode':'research','job_id':'00000000-0000-0000-0000-000000000001',
+        'title':'Sympathy for the Devil','artist':'The Rolling Stones','recording':''})
+    await asyncio.gather(*jobs.tasks.values())
+    assert result['id']==old and result['budget']==budget and result['mode']=='research'
+    assert result['use_saved_research'] and result['compare_models']

@@ -1,0 +1,44 @@
+[
+  {
+    "screen": "Record",
+    "alerts": [],
+    "overflow": false,
+    "title": "Recording"
+  },
+  {
+    "screen": "Soundcheck",
+    "alerts": [],
+    "overflow": false,
+    "title": "Soundcheck"
+  },
+  {
+    "screen": "Room Control",
+    "alerts": [],
+    "overflow": false,
+    "title": "Room Control"
+  },
+  {
+    "screen": "Library",
+    "alerts": [],
+    "overflow": false,
+    "title": "Library"
+  },
+  {
+    "screen": "Shows",
+    "alerts": [],
+    "overflow": false,
+    "title": "Shows"
+  },
+  {
+    "screen": "Mix & Export",
+    "alerts": [],
+    "overflow": false,
+    "title": "Mix & Export"
+  },
+  {
+    "screen": "Setup",
+    "alerts": [],
+    "overflow": false,
+    "title": "Setup"
+  }
+]

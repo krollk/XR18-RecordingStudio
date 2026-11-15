@@ -6,6 +6,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 #include <poll.h>
 #include <signal.h>
@@ -22,6 +23,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <regex>
 #include <stdexcept>
@@ -29,6 +31,8 @@
 #include <vector>
 #include "transitions.h"
 #include "mix.h"
+#include "song_timeline.h"
+#include "reference_timeline.h"
 
 using json = nlohmann::json;
 namespace fs = std::filesystem;
@@ -135,8 +139,17 @@ class Engine {
     std::mutex mutex;
     std::string mode = "idle", error;
     std::thread worker;
+    std::thread song_capture_worker;
+    std::atomic<bool> song_recording{false};
+    std::atomic<bool> capture_ready{false};
+    std::atomic<uint64_t> recorded_frames{0};
+    std::atomic<uint64_t> captured_frames{0}, capture_stop_frame{0};
+    std::atomic<bool> song_ending{false}, song_auto_finished{false};
+    bool song_preview = false;
     std::atomic<bool> stopping{false}, paused{false};
     std::atomic<int64_t> seek_frame{-1};
+    std::atomic<bool> reference_playback{false}, reference_pending{false};
+    std::atomic<uint64_t> reference_frame{0}, reference_epoch{0}, reference_request_epoch{0};
     std::atomic<uint64_t> frames{0}, xruns{0};
     uint64_t play_total = 0, loop_start = 0, loop_end = 0;
     bool loop_enabled = false;
@@ -147,6 +160,22 @@ class Engine {
     int rate = 48000;
     bool audition = false;
     LiveMix live_mix;
+    ReferenceTimeline reference_timeline;
+    bool reference_live=false;
+    ReferenceTimeline::Settings reference_settings(const json& value) {
+        ReferenceTimeline::Settings s;
+        s.offset=value.at("offset_seconds");s.scale=value.at("tempo_scale");
+        s.reference=value.at("reference_gain");s.click=value.at("click_gain");s.voice=value.at("voice_gain");s.route=value.at("route");
+        require(std::isfinite(s.offset)&&std::abs(s.offset)<=120&&std::isfinite(s.scale)&&s.scale>=.5&&s.scale<=2,"Invalid reference alignment");
+        for(double g:{s.reference,s.click,s.voice})require(std::isfinite(g)&&g>=0&&g<=1,"Invalid reference level");
+        require(s.route>=0&&s.route<=2,"Invalid reference output");return s;
+    }
+    json song_position = nullptr;
+    std::chrono::steady_clock::time_point song_position_at;
+    bool song_clock_ready = false;
+    std::string song_run;
+    std::atomic<int> song_delta{0};
+    using SpeechClips = std::map<std::string, std::vector<float>>;
 
     void failure(const std::string& message) {
         std::lock_guard<std::mutex> guard(mutex);
@@ -155,8 +184,11 @@ class Engine {
     void finished() { std::lock_guard<std::mutex> guard(mutex); mode = "idle"; for (auto& p : peaks) p = 0; }
     void reset(const std::string& next, int new_rate) {
         stop();
-        { std::lock_guard<std::mutex> guard(mutex); error.clear(); mode = next; }
+        { std::lock_guard<std::mutex> guard(mutex); error.clear(); mode = next; song_position = nullptr; song_run.clear(); }
         rate = new_rate; frames = 0; xruns = 0; stopping = false; paused = false; seek_frame = -1;
+        reference_playback=false; reference_pending=false; reference_frame=0; reference_epoch=0; reference_request_epoch=0;
+        song_recording = false; recorded_frames = 0; song_preview = false; capture_ready = false;
+        captured_frames=0; capture_stop_frame=0; song_ending=false; song_auto_finished=false;
         for (auto& p : peaks) p = 0;
         for (auto& p : held_peaks) p = 0;
         for (auto& c : clipped_samples) c = 0;
@@ -175,7 +207,7 @@ class Engine {
             clipped_samples[c].fetch_add(clipped);
         }
     }
-    void capture(std::unique_ptr<Pcm> pcm, std::vector<int> channels, fs::path directory, json filenames, uint64_t reserve) {
+    void capture(std::unique_ptr<Pcm> pcm, std::vector<int> channels, fs::path directory, json filenames, uint64_t reserve, bool with_song = false) {
         auto ring = std::make_unique<Ring>();
         std::atomic<bool> done{false}, writer_failed{false};
         std::thread writer;
@@ -196,14 +228,16 @@ class Engine {
                                 for (size_t i = 0; i < block->frames; ++i) mono[i] = block->data[i*CHANNELS+channels[c]-1];
                                 require(sf_writef_int(files[c]->file, mono.data(), block->frames) == static_cast<sf_count_t>(block->frames), "Disk write failed");
                             }
-                            frames += block->frames;
+                            auto& written_frames = with_song ? recorded_frames : frames;
+                            written_frames += block->frames;
                             ring->pop();
-                            if (frames.load() - checkpoint >= static_cast<uint64_t>(rate)) {
+                            if (with_song) capture_ready.store(true, std::memory_order_release);
+                            if (written_frames.load() - checkpoint >= static_cast<uint64_t>(rate)) {
                                 for (auto& file : files) file->sync();
                                 struct statvfs space{};
                                 require(statvfs(directory.c_str(), &space) == 0, "Recording drive disappeared");
                                 require(uint64_t(space.f_bavail) * space.f_frsize > reserve, "Recording drive reached its free-space reserve");
-                                checkpoint = frames;
+                                checkpoint = written_frames;
                             }
                         }
                         for (auto& file : files) { file->sync(); file->close(); }
@@ -238,7 +272,13 @@ class Engine {
                 }
                 if (!count) continue;
                 last_audio = std::chrono::steady_clock::now();
+                const auto end = with_song ? capture_stop_frame.load() : 0;
+                if (end) {
+                    if (captured >= end) break;
+                    count = std::min<uint64_t>(count, end-captured);
+                }
                 captured += count;
+                if (with_song) captured_frames = captured;
                 meter(data.data(), count);
                 if (fail_after && captured >= fail_after) throw std::runtime_error("Simulated device disconnection");
                 if (files.empty()) { frames = captured; continue; }
@@ -247,6 +287,7 @@ class Engine {
                 std::copy_n(data.data(), count * CHANNELS, block->data.data());
                 block->frames = count;
                 ring->push();
+                if (end && captured >= end) break;
             }
             done = true;
             if (writer.joinable()) writer.join();
@@ -254,8 +295,114 @@ class Engine {
             failure(e.what()); done = true;
             if (writer.joinable()) writer.join();
         }
+        if (with_song) {
+            const auto end=capture_stop_frame.load();
+            if (end && captured_frames>=end && !writer_failed) song_auto_finished=true;
+            stopping = true;
+        }
+        else finished();
+    }
+    void song_playback(std::unique_ptr<Pcm> pcm, SongTimeline clock, SpeechClips clips,
+                       std::string route, double click_volume, double voice_volume, int missing, bool stop_at_end, int tail_seconds) {
+        try {
+            std::array<int32_t, PERIOD * CHANNELS> data{};
+            uint64_t generated = 0, submitted = 0, click_start = 0;
+            const std::vector<float>* voice = nullptr;
+            size_t voice_index = 0;
+            int omitted = missing;
+            auto last_write = std::chrono::steady_clock::now();
+            bool preview_done = false;
+            uint64_t end_frame = UINT64_MAX;
+            bool auto_done = false;
+            auto beat = [&] {
+                const auto& event = clock.current;
+                if (stop_at_end && event.phase=="completed") {
+                    if (end_frame==UINT64_MAX) end_frame=generated;
+                    voice=nullptr; voice_index=0;
+                    return;
+                }
+                click_start = generated;
+                if (event.beat == 1) {
+                    voice = nullptr; voice_index = 0;
+                }
+                std::string phrase = event.beat==1 ? event.phrase : "";
+                if (phrase.empty() || (voice && voice_index < voice->size())) return;
+                auto found = clips.find(phrase);
+                if (found == clips.end()) return;
+                const double remaining = event.beat_frames*(event.pulses-event.beat+1);
+                if (found->second.size() > remaining) { ++omitted; return; }
+                voice = &found->second; voice_index = 0;
+            };
+            beat();
+            while (!stopping && !preview_done && !auto_done) {
+                data.fill(0);
+                for (size_t i=0; i<PERIOD; ++i, ++generated) {
+                    if (generated == clock.next_frame()) {
+                        clock.advance(clock.next_is_bar() ? song_delta.exchange(0) : 0); beat();
+                        if (clock.preview && clock.current.phase != "count-in") { preview_done=true; break; }
+                    }
+                    const double elapsed = double(generated-click_start)/rate;
+                    double sample = end_frame==UINT64_MAX && elapsed < .018 ? .35*click_volume*std::sin(2*PI*(clock.current.beat==1 ? 1760 : 880)*elapsed)*std::exp(-elapsed*240) : 0;
+                    if (voice && voice_index < voice->size()) sample += .65*voice_volume*(*voice)[voice_index++];
+                    const int32_t value = static_cast<int32_t>(std::clamp(sample,-.999,.999)*2147483647.0);
+                    if (route != "right") data[i*CHANNELS+16] = value;
+                    if (route != "left") data[i*CHANNELS+17] = value;
+                }
+                size_t offset = 0;
+                while (offset<PERIOD && !stopping) {
+                    long written;
+                    if (simulate) {
+                        written = PERIOD-offset;
+                        std::this_thread::sleep_for(std::chrono::microseconds(written*1000000/rate));
+                    } else {
+                        written = pcm->write(data.data()+offset*CHANNELS,PERIOD-offset);
+                        if (written == -EAGAIN || written == 0) {
+                            require(std::chrono::steady_clock::now()-last_write < 2s,"Song output stopped accepting audio");
+                            alsa_ok(snd_pcm_wait(pcm->handle,20)); continue;
+                        }
+                        if (written == -EPIPE) { ++xruns; throw std::runtime_error("Song playback underrun; restart the song"); }
+                        alsa_ok(static_cast<int>(written));
+                    }
+                    last_write = std::chrono::steady_clock::now();
+                    offset += written; submitted += written;
+                    snd_pcm_sframes_t delay = 0;
+                    if (pcm->handle) alsa_ok(snd_pcm_delay(pcm->handle,&delay));
+                    uint64_t audible = submitted-std::min<uint64_t>(submitted,std::max<snd_pcm_sframes_t>(0,delay));
+                    frames = audible;
+                    auto position = clock.position(audible);
+                    position["omitted_cues"] = omitted;
+                    { std::lock_guard<std::mutex> guard(mutex);
+                      song_position = std::move(position);
+                      song_position_at = std::chrono::steady_clock::now();
+                      song_clock_ready = true; }
+                    if (audible>=end_frame && !song_ending.exchange(true)) {
+                        if (song_recording) {
+                            // Capture owns the tail deadline. Keep one input period
+                            // of margin so the final audible beat cannot be cut off.
+                            capture_stop_frame = captured_frames.load()+uint64_t(tail_seconds)*rate+PERIOD;
+                        } else {
+                            song_auto_finished=true; auto_done=true;
+                        }
+                    }
+                }
+                if (!song_recording) meter(data.data(), PERIOD);
+            }
+            if (pcm->handle) {
+                if (preview_done && !stopping) {
+                    // Drain in short cancellable waits; Stop still cancels preview.
+                    for (;;) {
+                        int result=snd_pcm_drain(pcm->handle);
+                        if (result != -EAGAIN || stopping) break;
+                        std::this_thread::sleep_for(5ms);
+                    }
+                }
+                snd_pcm_drop(pcm->handle);
+            }
+        } catch (const std::exception& e) { failure(e.what()); }
+        if (song_recording) stopping = true;
         finished();
     }
+
     void playback(std::unique_ptr<Pcm> pcm, json tracks, uint64_t total) {
         auto ring = std::make_unique<Ring>();
         std::atomic<bool> reader_stop{false}, reader_done{false};
@@ -323,37 +470,71 @@ class Engine {
             std::array<int32_t, PERIOD * CHANNELS> silence{};
             std::array<int32_t, CHANNELS> last_sample{}, transition_from{};
             uint64_t transition_left = 0, transition_length = 0;
+            Block* block = nullptr;
+            size_t offset = 0;
+            int64_t pending_seek = -1;
+            uint64_t pending_reference_epoch=0;
+            bool output_started = false;
+            uint64_t reference_base = frames.load();
             auto last_write = std::chrono::steady_clock::now();
             auto write_audio = [&](const int32_t* data, size_t count) {
                 long written = pcm->write(data, count);
                 if (written == -EAGAIN || written == 0) {
-                    require(std::chrono::steady_clock::now() - last_write < 2s,
-                            "Playback device stopped accepting audio");
+                    if (std::chrono::steady_clock::now() - last_write >= 2s) {
+                        throw std::runtime_error(std::string("Playback device stopped accepting audio: ") +
+                            snd_pcm_state_name(snd_pcm_state(pcm->handle)) +
+                            ", available=" + std::to_string(snd_pcm_avail_update(pcm->handle)));
+                    }
                     alsa_ok(snd_pcm_wait(pcm->handle, 20));
                     return 0L;
                 }
                 if (written == -EPIPE) { ++xruns; throw std::runtime_error("Playback underrun"); }
                 alsa_ok(static_cast<int>(written));
                 last_write = std::chrono::steady_clock::now();
+                output_started = true;
                 return written;
             };
+            auto keep_clock = [&] {
+                if (pcm->handle) write_audio(silence.data(), PERIOD);
+                else std::this_thread::sleep_for(1ms);
+            };
             while (!stopping) {
-                auto seek = seek_frame.exchange(-1);
+                int64_t seek;
+                { std::lock_guard<std::mutex> guard(mutex);
+                  seek=seek_frame.exchange(-1);
+                  if (seek>=0) pending_reference_epoch=reference_request_epoch.load(); }
                 if (seek >= 0) {
+                    if (reference_playback && pcm->handle) {
+                        // Repeated drop/prepare leaves the XR18 USB endpoint
+                        // RUNNING with no writable frames after a reference reset.
+                        // Release the endpoint before reopening at the frozen cursor.
+                        pcm.reset();
+                        pcm = std::make_unique<Pcm>(device, false, rate, simulate);
+                        last_write=std::chrono::steady_clock::now();
+                        output_started=false;
+                    }
+                    pending_seek = std::min<uint64_t>(seek, total);
+                    reader_stop = true;
+                }
+                if (pending_seek >= 0) {
+                    // Disk close/open/seek must never block the USB writer.
+                    // Keep sending silence until the old reader has exited.
+                    if (!reader_done) { keep_clock(); continue; }
                     transition_from = paused ? std::array<int32_t, CHANNELS>{} : last_sample;
                     transition_left = transition_length = transition_ms.load() * rate / 1000;
-                    reader_stop = true; reader.join(); ring->reset();
-                    // Keep the USB clock running. Rapid drop/prepare cycles can
-                    // strand XR18 playback with a full buffer and no hardware
-                    // progress. Replace disk read-ahead; the existing hardware
-                    // buffer (100 ms maximum) drains into the new section.
-                    frames = std::min<uint64_t>(seek, total);
+                    reader.join(); ring->reset(); block = nullptr; offset = 0;
+                    frames = pending_seek;
+                    if (reference_playback) {
+                        reference_base=frames.load(); reference_frame=reference_base;
+                        reference_epoch=pending_reference_epoch;
+                        if (paused) reference_pending=false;
+                    }
+                    pending_seek = -1;
                     launch_reader(frames);
                     prefilling = true;
                 }
                 if (paused) {
-                    // Silence preserves the running USB stream while timeline
-                    // position stays fixed. Resume never restarts the device.
+                    // Silence preserves the USB stream while the timeline is frozen.
                     if (pcm->handle) write_audio(silence.data(), PERIOD);
                     else std::this_thread::sleep_for(10ms);
                     for (auto& peak : peaks) peak = 0;
@@ -362,22 +543,27 @@ class Engine {
                 // Give the disk reader a head start before ALSA starts consuming.
                 // Short takes may finish filling before reaching this threshold.
                 if (prefilling && ring->queued() < 16 && !reader_done) {
-                    std::this_thread::sleep_for(1ms); continue;
+                    if (output_started) keep_clock();
+                    else std::this_thread::sleep_for(1ms);
+                    continue;
                 }
                 prefilling = false;
-                auto block = ring->read();
+                if (!block) {
+                    block = ring->read();
+                    offset = 0;
+                    if (block && audition) live_mix.process(block->data.data(), block->frames, rate);
+                    if (block && reference_live) reference_timeline.process(block->data.data(),block->frames,block->position,rate);
+                    if (block && transition_left) {
+                        for (size_t i = 0; i < block->frames && transition_left; ++i, --transition_left) {
+                            double gain = 1.0 - double(transition_left) / transition_length;
+                            for (size_t c = 0; c < CHANNELS; ++c)
+                                block->data[i*CHANNELS+c] = transition_sample(transition_from[c], block->data[i*CHANNELS+c], gain);
+                        }
+                    }
+                }
                 if (!block) {
                     if (reader_done) break;
                     std::this_thread::sleep_for(1ms); continue;
-                }
-                size_t offset = 0;
-                if (audition) live_mix.process(block->data.data(), block->frames, rate);
-                if (transition_left) {
-                    for (size_t i = 0; i < block->frames && transition_left; ++i, --transition_left) {
-                        double gain = 1.0 - double(transition_left) / transition_length;
-                        for (size_t c = 0; c < CHANNELS; ++c)
-                            block->data[i*CHANNELS+c] = transition_sample(transition_from[c], block->data[i*CHANNELS+c], gain);
-                    }
                 }
                 while (offset < block->frames && !stopping && !paused && seek_frame < 0) {
                     long count;
@@ -391,13 +577,20 @@ class Engine {
                     offset += count;
                     std::copy_n(block->data.data() + (offset-1)*CHANNELS, CHANNELS, last_sample.begin());
                     frames = block->position + offset;
+                    if (reference_playback) {
+                        snd_pcm_sframes_t delay=0;
+                        if (pcm->handle) alsa_ok(snd_pcm_delay(pcm->handle,&delay));
+                        auto submitted=frames.load();
+                        reference_frame=std::max(reference_base,submitted-std::min<uint64_t>(submitted,std::max<snd_pcm_sframes_t>(0,delay)));
+                        reference_pending=false;
+                    }
                 }
-                meter(block->data.data(), block->frames);
-                if (paused && offset < block->frames) {
-                    int64_t expected = -1;
-                    seek_frame.compare_exchange_strong(expected, frames.load());
+                // Pause retains the exact partially submitted block. Reopening
+                // all files here can exceed the USB buffer and also reapply DSP.
+                if (offset == block->frames) {
+                    meter(block->data.data(), block->frames);
+                    ring->pop(); block = nullptr; offset = 0;
                 }
-                ring->pop();
             }
             if (!stopping && pcm->handle) {
                 snd_pcm_nonblock(pcm->handle, 0);
@@ -411,7 +604,12 @@ class Engine {
 public:
     Engine(std::string name, bool fake, uint64_t fail) : device(std::move(name)), simulate(fake), fail_after(fail) {}
     ~Engine() { stop(); }
-    void stop() { stopping = true; if (worker.joinable()) worker.join(); finished(); }
+    void stop() {
+        stopping = true;
+        if (worker.joinable()) worker.join();
+        if (song_capture_worker.joinable()) song_capture_worker.join();
+        finished();
+    }
     json status() {
         std::lock_guard<std::mutex> guard(mutex);
         json meters = json::array(); for (auto& peak : peaks) meters.push_back(peak.load());
@@ -420,15 +618,39 @@ public:
         for (auto& peak : live_mix.peaks) mix_peaks.push_back(peak.load());
         for (auto& peak : held_peaks) holds.push_back(peak.load());
         for (auto& c : clipped_samples) clips.push_back(c.load());
-        return {{"ok", true}, {"mode", mode}, {"error", error}, {"frames", frames.load()},
-                {"seconds", double(frames.load()) / rate}, {"sample_rate", rate}, {"xruns", xruns.load()},
+        const auto shown_frames = song_recording ? recorded_frames.load() : frames.load();
+        const auto tail_end=capture_stop_frame.load(), captured=captured_frames.load();
+        return {{"ok", true}, {"mode", mode}, {"error", error}, {"frames", shown_frames},
+                {"reference_frame",reference_frame.load()}, {"reference_epoch",reference_epoch.load()},
+                {"reference_playback",reference_playback.load()},{"reference_live",reference_live},
+                {"reference_pending",reference_pending.load() || reference_request_epoch.load()!=reference_epoch.load()},
+                {"seconds", double(shown_frames) / rate}, {"sample_rate", rate}, {"xruns", xruns.load()},
+                {"song_recording", song_recording.load()},
+                {"song_ending", song_ending.load()}, {"song_auto_finished", song_auto_finished.load()},
+                {"record_tail_remaining_seconds", double(tail_end>captured ? tail_end-captured : 0)/rate},
                 {"meters", meters}, {"mix_meters", mix_peaks}, {"audition", audition},
                 {"gain_reduction_db", audition ? live_mix.reduction.load() : 0},
-                {"peak_hold", holds}, {"clipped_samples", clips}, {"transition_ms", transition_ms.load()}, {"simulated", simulate}};
+                {"peak_hold", holds}, {"clipped_samples", clips}, {"transition_ms", transition_ms.load()}, {"simulated", simulate},
+                {"song_position", song_position}, {"song_run_id", song_run}, {"song_pending_delta", song_delta.load()},
+                {"song_clock_ready", song_clock_ready},
+                {"song_position_age_ms", song_clock_ready ? std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-song_position_at).count() : 0.}};
     }
     json command(const json& cmd) {
         std::string action = cmd.at("command");
         if (action == "status") return status();
+        if (action == "song-nudge") {
+            std::lock_guard<std::mutex> guard(mutex);
+            require((mode=="songs" || (mode=="recording" && song_recording)) && cmd.at("run_id")==song_run, "Stale song run");
+            require(!song_ending, "The song has finished");
+            int delta=cmd.at("delta"); require(delta==-1 || delta==1,"Use one BPM nudges");
+            song_delta = std::clamp(song_delta.load()+delta,-270,270);
+            return {{"ok",true},{"pending_delta",song_delta.load()},{"boundary","next bar"}};
+        }
+        if (action == "reference-update") {
+            auto state=status();
+            require(reference_live&&(state["mode"]=="playing"||state["mode"]=="paused"),"No live reference playback is active");
+            reference_timeline.publish(reference_settings(cmd.at("settings")));return status();
+        }
         if (action == "mix-update") {
             auto state = status();
             require(audition && (state["mode"] == "playing" || state["mode"] == "paused"), "No mix audition is active");
@@ -467,8 +689,13 @@ public:
         if (action == "pause" || action == "resume") {
             auto state = status();
             require(state["mode"] == "playing" || state["mode"] == "paused", "Nothing is playing");
-            paused = action == "pause";
-            { std::lock_guard<std::mutex> guard(mutex); mode = paused ? "paused" : "playing"; }
+            { std::lock_guard<std::mutex> guard(mutex);
+              bool was_paused = paused;
+              paused = action == "pause";
+              if (reference_playback && (paused || was_paused)) {
+                  reference_pending=true; ++reference_request_epoch; seek_frame=reference_frame.load();
+              }
+              mode = paused ? "paused" : "playing"; }
             return status();
         }
         if (action == "seek") {
@@ -476,11 +703,111 @@ public:
             require(state["mode"] == "playing" || state["mode"] == "paused", "Nothing is playing");
             double seconds = cmd.at("seconds");
             require(std::isfinite(seconds) && seconds >= 0 && seconds < 1e9, "Invalid seek position");
-            seek_frame = static_cast<int64_t>(seconds * rate); return status();
+            { std::lock_guard<std::mutex> guard(mutex);
+              if (reference_playback) { reference_pending=true; ++reference_request_epoch; }
+              seek_frame = reference_playback ? static_cast<int64_t>(std::llround(seconds * rate))
+                                              : static_cast<int64_t>(seconds * rate); }
+            return status();
         }
         int requested = cmd.value("rate", 48000);
         require(requested == 44100 || requested == 48000, "Only 44.1 and 48 kHz are supported");
+        if (action == "song-record") {
+            auto state = status();
+            require(state["mode"]=="songs" && cmd.at("run_id")==state["song_run_id"] && !song_preview && !song_recording && !song_ending, "No recordable song run is active");
+            require(requested==rate, "Recording must use the song sample rate");
+            std::vector<int> channels; json filenames=json::object();
+            std::array<bool, CHANNELS> used{};
+            for (const auto& channel : cmd.at("channels")) {
+                int c=channel.at("input");
+                require(c>=1 && c<=18 && !used[c-1], "Invalid recording channel");
+                used[c-1]=true; channels.push_back(c);
+                if (channel.contains("filename")) filenames[std::to_string(c)]=channel.at("filename");
+                audio_name(c,filenames);
+            }
+            require(used[16] && used[17], "Click recording requires both tracks 17 and 18");
+            fs::path directory=cmd.at("directory").get<std::string>();
+            require(fs::is_directory(directory), "Recording directory is missing");
+            auto input=std::make_unique<Pcm>(device,true,requested,simulate);
+            recorded_frames=0; song_recording=true;
+            for (auto& p : held_peaks) p=0;
+            for (auto& c : clipped_samples) c=0;
+            { std::lock_guard<std::mutex> guard(mutex); mode="recording"; }
+            try {
+                song_capture_worker=std::thread(&Engine::capture,this,std::move(input),channels,directory,filenames,cmd.value("reserve_bytes",uint64_t(0)),true);
+            } catch (...) {
+                song_recording=false;
+                { std::lock_guard<std::mutex> guard(mutex); mode="songs"; }
+                throw;
+            }
+            return status();
+        }
         require(status()["mode"] == "idle", "Audio engine is busy");
+        if (action == "song-start") {
+            SongTimeline clock(cmd,requested);
+            const bool stop_at_end=cmd.value("stop_at_end",false);
+            require(cmd.value("record_tail_seconds",json(5)).is_number_integer(), "Recording tail must be whole seconds");
+            const int tail_seconds=cmd.value("record_tail_seconds",5);
+            require(tail_seconds>=0 && tail_seconds<=30, "Recording tail must be between 0 and 30 seconds");
+            require(!stop_at_end || (clock.total>0 && !clock.capture && !clock.preview), "Auto stop requires a song arrangement");
+            std::string run=cmd.at("run_id"), route=cmd.at("route");
+            require(!run.empty() && run.size()<=80,"Invalid song run");
+            require(route=="mono" || route=="left" || route=="right","Invalid song output routing");
+            double click=cmd.at("click_volume"), voice=cmd.at("voice_volume");
+            require(std::isfinite(click) && std::isfinite(voice) && click>=0 && click<=1 && voice>=0 && voice<=1,"Invalid song volumes");
+            SpeechClips clips; int missing=0; size_t samples=0;
+            require(cmd.at("clips").is_object() && cmd.at("clips").size()<=544,"Invalid speech preparation");
+            for (const auto& entry : cmd.at("clips").items()) {
+                try {
+                    Sound file(entry.value().get<std::string>(),SFM_READ);
+                    require(file.info.channels==1 && file.info.samplerate==requested && file.info.frames>0 && file.info.frames<=requested*30,"Invalid prepared speech");
+                    require(samples+file.info.frames <= size_t(requested)*600,"Speech cache exceeds playback memory budget");
+                    std::vector<float> audio(file.info.frames);
+                    require(sf_readf_float(file.file,audio.data(),file.info.frames)==file.info.frames,"Cannot read prepared speech");
+                    samples += audio.size(); clips.emplace(entry.key(),std::move(audio));
+                } catch (const std::exception&) { ++missing; }
+            }
+            const bool recording = cmd.contains("recording");
+            std::vector<int> channels; json filenames=json::object(); fs::path directory;
+            uint64_t reserve=0;
+            if (recording) {
+                require(!clock.preview && !cmd.value("capture",false), "Cannot record a cue preview or rehearsal capture");
+                const auto& spec=cmd.at("recording");
+                std::array<bool, CHANNELS> used{};
+                for (const auto& channel : spec.at("channels")) {
+                    int c=channel.at("input");
+                    require(c>=1 && c<=18 && !used[c-1], "Invalid recording channel");
+                    used[c-1]=true; channels.push_back(c);
+                    if (channel.contains("filename")) filenames[std::to_string(c)]=channel.at("filename");
+                    audio_name(c,filenames);
+                }
+                require(used[16] && used[17], "Click recording requires both tracks 17 and 18");
+                directory=spec.at("directory").get<std::string>();
+                require(fs::is_directory(directory), "Recording directory is missing");
+                reserve=spec.value("reserve_bytes",uint64_t(0));
+            }
+            stop();
+            auto pcm=std::make_unique<Pcm>(device,false,requested,simulate);
+            auto input=recording ? std::make_unique<Pcm>(device,true,requested,simulate) : nullptr;
+            reset(recording ? "recording" : "songs",requested); audition=false; song_delta=0;
+            song_preview=clock.preview;
+            { std::lock_guard<std::mutex> guard(mutex); song_run=run; song_position=clock.position(0); song_clock_ready=false; }
+            try {
+                if (recording) {
+                    song_recording=true;
+                    song_capture_worker=std::thread(&Engine::capture,this,std::move(input),channels,directory,filenames,reserve,true);
+                    // Do not submit a single click sample until real capture has
+                    // delivered frames and the writer has saved its first block.
+                    const auto deadline=std::chrono::steady_clock::now()+3s;
+                    while (!capture_ready.load(std::memory_order_acquire) && !stopping && std::chrono::steady_clock::now()<deadline)
+                        std::this_thread::sleep_for(1ms);
+                    const auto state=status();
+                    const std::string problem=state["error"];
+                    require(capture_ready && !stopping && problem.empty(), problem.empty() ? "Recording did not become ready; song was not started" : problem);
+                }
+                worker=std::thread(&Engine::song_playback,this,std::move(pcm),std::move(clock),std::move(clips),route,click,voice,missing,stop_at_end,tail_seconds);
+            } catch (...) { stop(); throw; }
+            return status();
+        }
         if (action == "probe") {
             Pcm pcm(device, cmd.value("direction", "capture") == "capture", requested, simulate);
             return {{"ok", true}, {"sample_rate", requested}, {"channels", CHANNELS}, {"simulated", simulate}};
@@ -521,6 +848,45 @@ public:
             double fade = cmd.value("transition_ms", 0.0);
             require(std::isfinite(fade) && fade >= 0 && fade <= 20, "Invalid transition fade");
             reset("playing", requested);
+            reference_live=cmd.contains("reference_plan");
+            if(reference_live) {
+                require(cmd.value("reference",false)&&!next_audition,"Invalid live reference mode");
+                const auto& plan=cmd.at("reference_plan");
+                require(plan.at("anchors").is_array()&&plan.at("anchors").size()>=2&&plan.at("anchors").size()<=20000,"Invalid reference anchors");
+                reference_timeline.beats.clear();reference_timeline.downbeats.clear();reference_timeline.cues.clear();
+                reference_timeline.duration=double(total)/requested;
+                reference_timeline.count_in_start=reference_timeline.count_in_end=0;
+                if(plan.contains("count_in")) {
+                    const auto& c=plan.at("count_in");
+                    double start=c.at("start"),end=c.at("end"),interval=c.at("interval");int beats=c.at("beats");
+                    require(std::isfinite(start)&&std::isfinite(end)&&std::isfinite(interval)&&start>=0&&end>start&&end<=double(total)/requested&&interval>0&&beats>0&&beats<=32,"Invalid reference count-in");
+                    reference_timeline.count_in_start=start;reference_timeline.count_in_end=end;
+                    reference_timeline.count_in_interval=interval;reference_timeline.count_in_beats=beats;
+                }
+                double previous=-1;
+                for(const auto& anchor:plan.at("anchors")) {
+                    double t=anchor.at("seconds");require(std::isfinite(t)&&t>previous&&t<double(total)/requested,"Invalid reference beat time");
+                    reference_timeline.beats.push_back(t);reference_timeline.downbeats.push_back(anchor.at("beat").get<int>()==1);previous=t;
+                }
+                require(plan.at("cues").is_array()&&plan.at("cues").size()<=544,"Invalid reference speech");
+                size_t samples=0;previous=-1;
+                const auto initial_settings=reference_settings(cmd.at("reference_settings"));
+                for(const auto& cue:plan.at("cues")) {
+                    double start=cue.at("seconds"),end=cue.at("end_seconds");
+                    const bool fixed=cue.value("fixed",false);
+                    const double effective=fixed?start:reference_timeline.mapped(start,initial_settings);
+                    require(std::isfinite(start)&&std::isfinite(end)&&start>=0&&effective>previous&&end>start&&end<=double(total)/requested,"Invalid reference cue time");
+                    Sound file(cue.at("path").get<std::string>(),SFM_READ);
+                    require(file.info.channels==1&&file.info.samplerate==requested&&file.info.frames>0&&file.info.frames<=requested*30,"Invalid reference speech format");
+                    samples+=file.info.frames;require(samples<=size_t(requested)*600,"Reference speech exceeds memory limit");
+                    std::vector<float> audio(file.info.frames);
+                    require(sf_readf_float(file.file,audio.data(),file.info.frames)==file.info.frames,"Cannot load reference speech");
+                    reference_timeline.cues.push_back({start,end,std::move(audio),fixed});previous=effective;
+                }
+                reference_timeline.reset(reference_settings(cmd.at("reference_settings")));
+            }
+            reference_playback=cmd.value("reference",false);
+            reference_frame=static_cast<uint64_t>(start*requested); reference_epoch=0; reference_pending=false;
             audition = next_audition;
             if (audition) live_mix.reset(coefficients);
             transition_ms = fade;
@@ -546,11 +912,13 @@ public:
             }
             reset(action == "record" ? "recording" : "monitoring", requested);
             audition = false;
-            worker = std::thread(&Engine::capture, this, std::move(pcm), channels, directory, filenames, cmd.value("reserve_bytes", uint64_t(0)));
+            worker = std::thread(&Engine::capture, this, std::move(pcm), channels, directory, filenames, cmd.value("reserve_bytes", uint64_t(0)), false);
         }
         return status();
     }
 };
+
+#include "print_main_lr.h"
 
 void render(const fs::path& job_path) {
     std::ifstream stream(job_path); json job; stream >> job;
@@ -633,6 +1001,12 @@ void waveform(const fs::path& job_path) {
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--print-main-lr") {
+            signal(SIGINT,signal_handler); signal(SIGTERM,signal_handler); signal(SIGPIPE,SIG_IGN);
+            const auto owner=getppid();
+            require(prctl(PR_SET_PDEATHSIG,SIGTERM)==0 && getppid()==owner,"Export owner disconnected");
+            print_main_lr(argv[2]); return 0;
+        }
         if (argc == 3 && std::string(argv[1]) == "--render") { [[maybe_unused]] int priority = nice(10); render(argv[2]); return 0; }
         if (argc == 3 && std::string(argv[1]) == "--waveform") { [[maybe_unused]] int priority = nice(10); waveform(argv[2]); return 0; }
         std::string socket_path = "/run/xr18-studio/engine.sock", device = "hw:CARD=XR18,DEV=0";
@@ -668,11 +1042,11 @@ int main(int argc, char** argv) {
             setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
             std::string line; char buffer[4096]; json reply;
             try {
-                while (line.find('\n') == std::string::npos && line.size() < 65536) {
+                while (line.find('\n') == std::string::npos && line.size() < 1024*1024) {
                     auto size = recv(client, buffer, sizeof buffer, 0);
                     require(size > 0, "Incomplete engine request"); line.append(buffer, size);
                 }
-                require(line.size() < 65536, "Request too large");
+                require(line.size() < 1024*1024, "Request too large");
                 reply = engine.command(json::parse(line));
             } catch (const std::exception& e) { reply = {{"ok", false}, {"error", e.what()}}; }
             auto response = reply.dump() + "\n";

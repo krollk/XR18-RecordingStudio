@@ -1,0 +1,3544 @@
+[
+  {
+    "name": "desktop-record",
+    "controls": [
+      {
+        "class": "channel-strip ",
+        "height": 237,
+        "top": 496
+      }
+    ],
+    "document": {
+      "height": 1131,
+      "scrollWidth": 1425,
+      "width": 1425
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 155,
+        "name": "Record",
+        "top": 106
+      },
+      {
+        "bottom": 211,
+        "name": "Soundcheck",
+        "top": 162
+      },
+      {
+        "bottom": 267,
+        "name": "Room Control",
+        "top": 218
+      },
+      {
+        "bottom": 323,
+        "name": "Library",
+        "top": 274
+      },
+      {
+        "bottom": 379,
+        "name": "Shows",
+        "top": 330
+      },
+      {
+        "bottom": 435,
+        "name": "Mix & Export",
+        "top": 386
+      },
+      {
+        "bottom": 491,
+        "name": "Setup",
+        "top": 442
+      }
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 922
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/record",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 1246,
+      "scrollWidth": 1425,
+      "width": 1425
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 155,
+        "name": "Record",
+        "top": 106
+      },
+      {
+        "bottom": 211,
+        "name": "Soundcheck",
+        "top": 162
+      },
+      {
+        "bottom": 267,
+        "name": "Room Control",
+        "top": 218
+      },
+      {
+        "bottom": 323,
+        "name": "Library",
+        "top": 274
+      },
+      {
+        "bottom": 379,
+        "name": "Shows",
+        "top": 330
+      },
+      {
+        "bottom": 435,
+        "name": "Mix & Export",
+        "top": 386
+      },
+      {
+        "bottom": 491,
+        "name": "Setup",
+        "top": 442
+      }
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 922
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/soundcheck",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 640
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 640
+      }
+    ],
+    "document": {
+      "height": 1155,
+      "scrollWidth": 1425,
+      "width": 1425
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 155,
+        "name": "Record",
+        "top": 106
+      },
+      {
+        "bottom": 211,
+        "name": "Soundcheck",
+        "top": 162
+      },
+      {
+        "bottom": 267,
+        "name": "Room Control",
+        "top": 218
+      },
+      {
+        "bottom": 323,
+        "name": "Library",
+        "top": 274
+      },
+      {
+        "bottom": 379,
+        "name": "Shows",
+        "top": 330
+      },
+      {
+        "bottom": 435,
+        "name": "Mix & Export",
+        "top": 386
+      },
+      {
+        "bottom": 491,
+        "name": "Setup",
+        "top": 442
+      }
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 922
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/room",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-library",
+    "controls": [
+      {
+        "class": "take-detail",
+        "height": 620,
+        "top": 219
+      }
+    ],
+    "document": {
+      "height": 1000,
+      "scrollWidth": 1440,
+      "width": 1440
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 155,
+        "name": "Record",
+        "top": 106
+      },
+      {
+        "bottom": 211,
+        "name": "Soundcheck",
+        "top": 162
+      },
+      {
+        "bottom": 267,
+        "name": "Room Control",
+        "top": 218
+      },
+      {
+        "bottom": 323,
+        "name": "Library",
+        "top": 274
+      },
+      {
+        "bottom": 379,
+        "name": "Shows",
+        "top": 330
+      },
+      {
+        "bottom": 435,
+        "name": "Mix & Export",
+        "top": 386
+      },
+      {
+        "bottom": 491,
+        "name": "Setup",
+        "top": 442
+      }
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 922
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/library",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-shows",
+    "controls": [],
+    "document": {
+      "height": 1000,
+      "scrollWidth": 1440,
+      "width": 1440
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 155,
+        "name": "Record",
+        "top": 106
+      },
+      {
+        "bottom": 211,
+        "name": "Soundcheck",
+        "top": 162
+      },
+      {
+        "bottom": 267,
+        "name": "Room Control",
+        "top": 218
+      },
+      {
+        "bottom": 323,
+        "name": "Library",
+        "top": 274
+      },
+      {
+        "bottom": 379,
+        "name": "Shows",
+        "top": 330
+      },
+      {
+        "bottom": 435,
+        "name": "Mix & Export",
+        "top": 386
+      },
+      {
+        "bottom": 491,
+        "name": "Setup",
+        "top": 442
+      }
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 922
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/shows",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 696
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 696
+      }
+    ],
+    "document": {
+      "height": 1203,
+      "scrollWidth": 1425,
+      "width": 1425
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 155,
+        "name": "Record",
+        "top": 106
+      },
+      {
+        "bottom": 211,
+        "name": "Soundcheck",
+        "top": 162
+      },
+      {
+        "bottom": 267,
+        "name": "Room Control",
+        "top": 218
+      },
+      {
+        "bottom": 323,
+        "name": "Library",
+        "top": 274
+      },
+      {
+        "bottom": 379,
+        "name": "Shows",
+        "top": 330
+      },
+      {
+        "bottom": 435,
+        "name": "Mix & Export",
+        "top": 386
+      },
+      {
+        "bottom": 491,
+        "name": "Setup",
+        "top": 442
+      }
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 922
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/mix",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-setup",
+    "controls": [],
+    "document": {
+      "height": 1001,
+      "scrollWidth": 1425,
+      "width": 1425
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 155,
+        "name": "Record",
+        "top": 106
+      },
+      {
+        "bottom": 211,
+        "name": "Soundcheck",
+        "top": 162
+      },
+      {
+        "bottom": 267,
+        "name": "Room Control",
+        "top": 218
+      },
+      {
+        "bottom": 323,
+        "name": "Library",
+        "top": 274
+      },
+      {
+        "bottom": 379,
+        "name": "Shows",
+        "top": 330
+      },
+      {
+        "bottom": 435,
+        "name": "Mix & Export",
+        "top": 386
+      },
+      {
+        "bottom": 491,
+        "name": "Setup",
+        "top": 442
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 922
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "desktop-setup-system",
+    "controls": [],
+    "document": {
+      "height": 1126,
+      "scrollWidth": 1425,
+      "width": 1425
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 155,
+        "name": "Record",
+        "top": 106
+      },
+      {
+        "bottom": 211,
+        "name": "Soundcheck",
+        "top": 162
+      },
+      {
+        "bottom": 267,
+        "name": "Room Control",
+        "top": 218
+      },
+      {
+        "bottom": 323,
+        "name": "Library",
+        "top": 274
+      },
+      {
+        "bottom": 379,
+        "name": "Shows",
+        "top": 330
+      },
+      {
+        "bottom": 435,
+        "name": "Mix & Export",
+        "top": 386
+      },
+      {
+        "bottom": 491,
+        "name": "Setup",
+        "top": 442
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 922
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup?section=system",
+    "viewport": {
+      "height": 1000,
+      "width": 1440
+    }
+  },
+  {
+    "name": "tablet-portrait-record",
+    "controls": [
+      {
+        "class": "channel-strip ",
+        "height": 237,
+        "top": 664
+      }
+    ],
+    "document": {
+      "height": 1564,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 953
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/record",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 1406,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 953
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/soundcheck",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 867
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 867
+      }
+    ],
+    "document": {
+      "height": 1440,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 953
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/room",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-library",
+    "controls": [
+      {
+        "class": "take-detail",
+        "height": 170,
+        "top": 927
+      }
+    ],
+    "document": {
+      "height": 1223,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 953
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/library",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-shows",
+    "controls": [],
+    "document": {
+      "height": 1024,
+      "scrollWidth": 768,
+      "width": 768
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 953
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/shows",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 904
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 904
+      }
+    ],
+    "document": {
+      "height": 1431,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 953
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/mix",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-setup",
+    "controls": [],
+    "document": {
+      "height": 1415,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 953
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-portrait-setup-system",
+    "controls": [],
+    "document": {
+      "height": 1569,
+      "scrollWidth": 753,
+      "width": 753
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 953
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup?section=system",
+    "viewport": {
+      "height": 1024,
+      "width": 768
+    }
+  },
+  {
+    "name": "tablet-landscape-record",
+    "controls": [
+      {
+        "class": "channel-strip ",
+        "height": 237,
+        "top": 551
+      }
+    ],
+    "document": {
+      "height": 1427,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 690
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/record",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 1268,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 690
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/soundcheck",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 636
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 636
+      }
+    ],
+    "document": {
+      "height": 1182,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 690
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/room",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-library",
+    "controls": [
+      {
+        "class": "take-detail",
+        "height": 620,
+        "top": 759
+      }
+    ],
+    "document": {
+      "height": 1481,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 690
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/library",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-shows",
+    "controls": [],
+    "document": {
+      "height": 768,
+      "scrollWidth": 1024,
+      "width": 1024
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 690
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/shows",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 692
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 692
+      }
+    ],
+    "document": {
+      "height": 1195,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 690
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/mix",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-setup",
+    "controls": [],
+    "document": {
+      "height": 1063,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 690
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "tablet-landscape-setup-system",
+    "controls": [],
+    "document": {
+      "height": 1423,
+      "scrollWidth": 1009,
+      "width": 1009
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 690
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup?section=system",
+    "viewport": {
+      "height": 768,
+      "width": 1024
+    }
+  },
+  {
+    "name": "phone-record",
+    "controls": [
+      {
+        "class": "channel-strip ",
+        "height": 237,
+        "top": 731
+      }
+    ],
+    "document": {
+      "height": 2405,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 773
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/record",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 1972,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 773
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/soundcheck",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 970
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 970
+      }
+    ],
+    "document": {
+      "height": 1561,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 773
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/room",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-library",
+    "controls": [
+      {
+        "class": "take-detail",
+        "height": 620,
+        "top": 1004
+      }
+    ],
+    "document": {
+      "height": 1750,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 773
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/library",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-shows",
+    "controls": [],
+    "document": {
+      "height": 1220,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 773
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/shows",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 960
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 960
+      }
+    ],
+    "document": {
+      "height": 1487,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 773
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/mix",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-setup",
+    "controls": [],
+    "document": {
+      "height": 1544,
+      "scrollWidth": 375,
+      "width": 375
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 773
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "phone-setup-system",
+    "controls": [],
+    "document": {
+      "height": 1724,
+      "scrollWidth": 408,
+      "width": 375
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 758
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup?section=system",
+    "viewport": {
+      "height": 844,
+      "width": 390
+    }
+  },
+  {
+    "name": "small-phone-record",
+    "controls": [
+      {
+        "class": "channel-strip ",
+        "height": 237,
+        "top": 757
+      }
+    ],
+    "document": {
+      "height": 2431,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/record",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 2017,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/soundcheck",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 970
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 970
+      }
+    ],
+    "document": {
+      "height": 1561,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/room",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-library",
+    "controls": [
+      {
+        "class": "take-detail",
+        "height": 620,
+        "top": 1004
+      }
+    ],
+    "document": {
+      "height": 1750,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/library",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-shows",
+    "controls": [],
+    "document": {
+      "height": 1220,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/shows",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 960
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 960
+      }
+    ],
+    "document": {
+      "height": 1487,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/mix",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-setup",
+    "controls": [],
+    "document": {
+      "height": 1563,
+      "scrollWidth": 345,
+      "width": 345
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "small-phone-setup-system",
+    "controls": [],
+    "document": {
+      "height": 1746,
+      "scrollWidth": 408,
+      "width": 345
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 554
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup?section=system",
+    "viewport": {
+      "height": 640,
+      "width": 360
+    }
+  },
+  {
+    "name": "phone-landscape-record",
+    "controls": [
+      {
+        "class": "channel-strip ",
+        "height": 237,
+        "top": 577
+      }
+    ],
+    "document": {
+      "height": 1473,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 312
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/record",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 1293,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 312
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/soundcheck",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 698
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 698
+      }
+    ],
+    "document": {
+      "height": 1244,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 312
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/room",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-library",
+    "controls": [
+      {
+        "class": "take-detail",
+        "height": 620,
+        "top": 759
+      }
+    ],
+    "document": {
+      "height": 1481,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 312
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/library",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-shows",
+    "controls": [],
+    "document": {
+      "height": 876,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 312
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/shows",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 707
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 707
+      }
+    ],
+    "document": {
+      "height": 1210,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 312
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/mix",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-setup",
+    "controls": [],
+    "document": {
+      "height": 1105,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 312
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "phone-landscape-setup-system",
+    "controls": [],
+    "document": {
+      "height": 1466,
+      "scrollWidth": 829,
+      "width": 829
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 160,
+        "name": "Record",
+        "top": 111
+      },
+      {
+        "bottom": 216,
+        "name": "Soundcheck",
+        "top": 167
+      },
+      {
+        "bottom": 291,
+        "name": "Room Control",
+        "top": 223
+      },
+      {
+        "bottom": 347,
+        "name": "Library",
+        "top": 298
+      },
+      {
+        "bottom": 403,
+        "name": "Shows",
+        "top": 354
+      },
+      {
+        "bottom": 459,
+        "name": "Mix & Export",
+        "top": 410
+      },
+      {
+        "bottom": 515,
+        "name": "Setup",
+        "top": 466
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 78,
+        "top": 312
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup?section=system",
+    "viewport": {
+      "height": 390,
+      "width": 844
+    }
+  },
+  {
+    "name": "reflow-record",
+    "controls": [
+      {
+        "class": "channel-strip ",
+        "height": 237,
+        "top": 778
+      }
+    ],
+    "document": {
+      "height": 2452,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Record · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/record",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-soundcheck",
+    "controls": [],
+    "document": {
+      "height": 2186,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Soundcheck · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/soundcheck",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-room",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 1127
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 1127
+      }
+    ],
+    "document": {
+      "height": 1736,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Room Control · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/room",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-library",
+    "controls": [
+      {
+        "class": "take-detail",
+        "height": 620,
+        "top": 1004
+      }
+    ],
+    "document": {
+      "height": 1750,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Library · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/library",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-shows",
+    "controls": [],
+    "document": {
+      "height": 1246,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Shows · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/shows",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-mix",
+    "controls": [
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 1055
+      },
+      {
+        "class": "desk-fader",
+        "height": 270,
+        "top": 1055
+      }
+    ],
+    "document": {
+      "height": 1582,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Mix & Export · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/mix",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-setup",
+    "controls": [],
+    "document": {
+      "height": 1626,
+      "scrollWidth": 305,
+      "width": 305
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 569
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  },
+  {
+    "name": "reflow-setup-system",
+    "controls": [],
+    "document": {
+      "height": 1790,
+      "scrollWidth": 408,
+      "width": 305
+    },
+    "scrollY": 0,
+    "sidebar": [
+      {
+        "bottom": 63,
+        "name": "Record",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Soundcheck",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Room Control",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Library",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Shows",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Mix & Export",
+        "top": 6
+      },
+      {
+        "bottom": 63,
+        "name": "Setup",
+        "top": 6
+      }
+    ],
+    "title": "Setup · XR18 Studio",
+    "transport": [
+      {
+        "height": 71,
+        "top": 554
+      }
+    ],
+    "url": "http://192.168.1.63:8080/#/setup?section=system",
+    "viewport": {
+      "height": 640,
+      "width": 320
+    }
+  }
+]

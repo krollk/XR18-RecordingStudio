@@ -20,10 +20,13 @@ from .appliance import Appliance
 from .edits import Document, EditConflict, annotations_document, annotation_view
 from .gestures import Leases
 from .room import Room
+from .preamp import command as input_settings
+from .room_exports import RoomExports
 from .shows import Shows
 from .backups import Backups
 from .mix_groups import normalize as normalize_mix, validate_layers, audio_mix
-from .stereo_return import StereoReturn
+from .stereo_return import StereoReturn, ClickReturn
+from .click_recording import ClickRecording
 from .personal_mix import PersonalMixes
 from .usb_audio import UsbAudioCheck, measure as measure_usb_audio
 
@@ -120,6 +123,8 @@ class Studio:
         self.delete_requests = {}
         self.error = None
         self.engine_status = {}
+        self.engine_sample_at_ms = 0.
+        self.song_clock_sequence = 0
         self.render_task = None
         self.render_request = None
         self.render_status = {"state": "idle"}
@@ -156,8 +161,13 @@ class Studio:
         self.room = Room(self)
         self.personal_mixes = PersonalMixes(self)
         self.stereo_return = StereoReturn(config.routing_backup.with_name("stereo-return.json"))
+        self.click_return = ClickReturn(config.routing_backup.with_name("click-return.json"))
+        self.click_recording = ClickRecording(config.routing_backup.with_name('click-recording.json'))
         self.usb_audio = UsbAudioCheck(config.routing_backup.with_name("usb-check-recovery.json"))
         self.usb_check_task = None
+        self.room_exports = RoomExports(self)
+        from .songs import Songs
+        self.songs = Songs(self)
 
     async def startup(self):
         # Clear orphan engine activity before recovering disk state. A web-service
@@ -165,10 +175,11 @@ class Studio:
         try:
             await self.engine.call("stop")
             self.engine_online = True
+            await self.room_exports.recover()
             if self.usb_audio.active:
                 await asyncio.to_thread(self.usb_audio.restore, self.console.ip, self.console.expected)
-            if self.stereo_return.active:
-                await self._stereo_restore()
+            if self.stereo_return.active or self.click_return.active or self.click_recording.active:
+                await self._restore_returns()
         except (StudioError, OSError, ValueError) as error:
             self.error = str(error)
         try:
@@ -186,6 +197,8 @@ class Studio:
             self.mixer_task = asyncio.create_task(self._poll_names())
 
     async def close(self):
+        if self.room_exports.active:
+            await self.room_exports.cancel()
         if self.usb_check_task and not self.usb_check_task.done():
             await asyncio.shield(self.usb_check_task)
         await self.room.close()
@@ -220,7 +233,7 @@ class Studio:
                     await self._stop()
                 else:
                     await self.engine.call("stop")
-                    await self._stereo_restore()
+                    await self._restore_returns()
         if self.render_task:
             self.render_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -234,6 +247,7 @@ class Studio:
             storage_error = str(error)
         return {"state": self.state, "armed": self.armed, "active": self.active,
                 "playback_mode": self.playback_mode, "playback_generation": self.playback_generation,
+                "songs": self.songs.brief(),
                 "room": self.room.brief(),
                 "loaded": self.loaded, "error": self.error, "engine": self.engine_status,
                 "engine_online": self.engine_online, "storage_error": storage_error,
@@ -241,13 +255,16 @@ class Studio:
                 "reserve_bytes": self.config.reserve_bytes, "health": self.health,
                 "appliance": self.appliance.state,
                 "backups": self.backups.status(),
-                "render": self.render_status, "mixer": self.mixer, "library_change": self.library_change,
+                "render": self.render_status, "room_export": copy.deepcopy(self.room_exports.status),
+                "mixer": self.mixer, "library_change": self.library_change,
                 "routing": {**self.routing, "automatic": bool(self.console.ip)},
                 "sharing": self.sharing.state, "console": dict(self.console.state),
                 "stereo_return_active": self.stereo_return.active,
+                "click_return_active": self.click_return.active,
+                "click_recording_active": self.click_recording.active,
                 "usb_check": {**self.usb_audio.result, "recovery_required": self.usb_audio.active},
                 "soundcheck": {"active": self._live_candidate() is not None,
-                               "return_available": self._live_candidate() is not None or self.stereo_return.active or self.usb_audio.active,
+                               "return_available": self._live_candidate() is not None or self.stereo_return.active or self.click_return.active or self.click_recording.active or self.usb_audio.active or self.room_exports.routing.active,
                                "live_inputs": self.live_inputs, "transition_ms": self.transition_ms,
                                "error": self.live_error, "loop": self.playback_loop}}
 
@@ -347,15 +364,15 @@ class Studio:
         async with self.mixer_lock, self.lock:
             return await self._set_routing_locked(mode)
 
-    async def _set_routing_locked(self, mode, *, resume=False, dispatch=True):
-        if self.stereo_return.active:
+    async def _set_routing_locked(self, mode, *, resume=False, dispatch=True, exporting=False):
+        if self.stereo_return.active or self.click_return.active or self.click_recording.active:
             raise StudioError("Stop stereo playback or use Return Live before changing input routing")
         if mode not in ("recording", "playback", "restore"):
             raise StudioError("Choose recording, playback or restore routing", 400)
         # Same lock order as label/status polling. Routing is only changed while
         # idle; the transport lock serialises browsers for the entire transaction.
         previous_state = self.state
-        if not (resume and previous_state == "paused"):
+        if not ((resume and previous_state == "paused") or (exporting and previous_state == "exporting")):
             self._require_idle()
         if not self.console.ip:
             raise StudioError("Set mixer_ip to control XR18 routing")
@@ -422,10 +439,10 @@ class Studio:
     async def _return_live(self):
         if self.state not in ("idle", "playing", "paused"):
             raise StudioError("Stop recording or disarm before returning live")
-        if self.stereo_return.active:
+        if self.stereo_return.active or self.click_return.active or self.click_recording.active:
             await self.engine.call("stop")
             self.state = "idle"
-            await self._stereo_restore()
+            await self._restore_returns()
             if not self._live_candidate():
                 self.error = None
                 return
@@ -456,15 +473,21 @@ class Studio:
             self.state = "idle"
 
     async def _stereo_operation(self, operation):
+        return await self._return_operation(self.stereo_return, operation)
+
+    async def _click_operation(self, operation):
+        return await self._return_operation(self.click_return, operation)
+
+    async def _return_operation(self, route, operation):
         previous = self.state
         self.state = "routing"
         async def work():
             async with self.room.lock:
-                if not self.stereo_return.active:
+                if not route.active or route is self.click_return:
                     for dest, room in self.room.rooms.items():
-                        if room.get("dirty"):
+                        if room.get("dirty") and room.get("ready"):
                             await self.room.verify(dest,room)
-                            self.room.save(room,"Complete room gesture before stereo playback")
+                            self.room.save(room,"Complete room gesture before USB playback")
                 self.room.suspend()
                 return await self._console_call(operation, self.console.expected)
         worker = asyncio.create_task(work())
@@ -480,7 +503,11 @@ class Studio:
         finally:
             self.state = previous
 
-    async def _stereo_restore(self):
+    async def _restore_returns(self):
+        if self.click_recording.active:
+            await self._return_operation(self.click_recording, self.click_recording.restore)
+        if self.click_return.active:
+            await self._click_operation(self.click_return.restore)
         if self.stereo_return.active:
             await self._stereo_operation(self.stereo_return.restore)
 
@@ -515,6 +542,8 @@ class Studio:
             raise StudioError("Stop or disarm before changing the recording destination")
         if self.render_task and not self.render_task.done():
             raise StudioError("Wait for the stereo preview to finish")
+        if self.click_return.active or self.click_recording.active:
+            raise StudioError("Use Return Live to restore the Aux click return before continuing")
         if self.usb_audio.active:
             raise StudioError("Use Return Live to recover the USB audio check before continuing")
 
@@ -552,7 +581,48 @@ class Studio:
     def _space(self, channels):
         return self.config.reserve_bytes + len(channels) * self.config.sample_rate * 3 * 60 * self.config.minimum_minutes
 
+    async def _song_recording_destination(self, payload, song, run_id, count_in):
+        """Validate a new take before changing routing or starting any audio."""
+        from .storage import component
+        if not isinstance(payload, dict) or payload.get('mode', 'new') != 'new':
+            raise StudioError('Record song from beginning creates a new take.', 400)
+        channels = valid_channels(payload.get('channels'))
+        channels = [c for c in channels if c['input'] < 17] + [
+            {'input': 17, 'name': 'Click + cues L'}, {'input': 18, 'name': 'Click + cues R'}]
+        session = component(payload.get('session'))
+        self.storage.check(self._space(channels))
+        if not self.recovered:
+            await asyncio.to_thread(self.storage.recover)
+            self.recovered = True
+        return {'mode': 'new', 'session': session, 'take': self.storage.next_take(session),
+                'channels': channels, 'sample_rate': self.config.sample_rate, 'song_run_id': run_id,
+                'song': {'id': song['id'], 'title': song['title'], 'recorded_click_channels': [17, 18],
+                         'start_mode': 'from_beginning', 'count_in_bars': count_in}}
+
     async def command(self, command, payload):
+        if command == "room-export":
+            action = payload.get("action","list")
+            if action == "start": return await self.room_exports.start(payload)
+            if action == "cancel": return await self.room_exports.cancel(payload.get("id"))
+            if action == "list": return self.room_exports.listing(payload)
+            raise StudioError("Unknown Room export action",400)
+        if self.room_exports.active:
+            if command in ("stop","return-live"):
+                await self.room_exports.cancel()
+                if command == "stop": return self.snapshot()
+            elif command not in ("room","input-settings"):
+                raise StudioError("Finish or cancel the Main LR export first.")
+        if command == "songs":
+            worker = asyncio.create_task(self.songs.command(payload))
+            try:
+                return await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                await worker
+                raise
+        if self.room_exports.routing.active and command in ("arm","play","routing","console","usb-check"):
+            raise StudioError("Use Return Live to recover Main LR export routing first.")
+        if command == "input-settings":
+            return await input_settings(self.room, payload)
         if command == "room":
             return await self.room.command(payload)
         if command in ("arm", "play", "return-live", "routing", "console", "appliance") and not (
@@ -634,6 +704,8 @@ class Studio:
             # Complete the restoration even if the browser drops the request.
             async def restore():
                 async with self.mixer_lock, self.lock:
+                    if self.room_exports.routing.active:
+                        await self.room_exports.recover()
                     if self.usb_audio.active:
                         await asyncio.to_thread(self.usb_audio.restore, self.console.ip, self.console.expected)
                         self.usb_audio.result = {"state": "failed", "message": "Previous USB check settings restored. Run Check USB audio again."}
@@ -719,6 +791,8 @@ class Studio:
             raise
 
     async def _command(self, command, payload):
+        if command == 'stop' and self.song_running and payload.get('run_id') != self.songs.session['run_id']:
+            raise StudioError('This Stop command belongs to another song run. Refresh before stopping.')
         if self.state == "backing-up":
             raise StudioError("Wait for the backup operation to finish, or cancel it in Setup")
         if command in ("backup-settings", "backup-check", "backup-list", "backup"):
@@ -802,6 +876,19 @@ class Studio:
             return result
         elif command == "clear-meters":
             return await self.engine.call("clear-meters")
+        elif command == "edit-take-audio":
+            self._require_idle()
+            if self.render_request:
+                raise StudioError("Wait for queued rendering before editing take audio")
+            self.state = "editing-audio"
+            try:
+                result = await asyncio.to_thread(self.library.edit_copy, payload.get("session"), payload.get("take"),
+                                                 payload.get("generation"), payload.get("operation"),
+                                                 payload.get("start_frame"), payload.get("end_frame"))
+                self.library_change = {"at": utcnow(), "before": {"session": "", "take": ""}, "after": {"session": "", "take": ""}}
+                return self.take_detail(result["session"], result["take"])
+            finally:
+                self.state = "idle"
         elif command == "transition":
             value = payload.get("milliseconds")
             if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 20:
@@ -872,7 +959,14 @@ class Studio:
                     await process.wait()
                 self.state = "idle"
         elif command == "arm":
-            self._require_idle()
+            with_click = payload.get('record_click') is True
+            if with_click:
+                if (self.state != 'songs' or self.armed or not self.songs.session or
+                    self.songs.session.get('capture') or self.songs.session.get('preview') or
+                    payload.get('run_id') != self.songs.session['run_id']):
+                    raise StudioError('Start a song, then arm recording with its active click run.')
+            else:
+                self._require_idle()
             mode = payload.get("mode")
             if mode not in ("new", "overwrite"):
                 raise StudioError("Choose new or overwrite", 400)
@@ -880,6 +974,9 @@ class Studio:
             if payload.get("sync_names") is True and self.mixer["channels"]:
                 names = {c["input"]: c["name"] for c in self.mixer["channels"]}
                 channels = [{**c, "name": names[c["input"]]} for c in channels]
+            if with_click:
+                channels = [c for c in channels if c['input'] < 17] + [
+                    {'input': 17, 'name': 'Click + cues L'}, {'input': 18, 'name': 'Click + cues R'}]
             from .storage import component
             session = component(payload.get("session"))
             self.storage.check(self._space(channels))
@@ -891,19 +988,55 @@ class Studio:
                 self.storage.manifest(session, take)
             else:
                 take = self.storage.next_take(session)
-            if self.console.ip:
-                await self._set_routing_locked("recording", dispatch=False)
-            await self.engine.call("monitor", rate=self.config.sample_rate)
+            if with_click:
+                await self._return_operation(self.click_recording, self.click_recording.prepare)
+            else:
+                if self.console.ip:
+                    await self._set_routing_locked("recording", dispatch=False)
+                await self.engine.call("monitor", rate=self.config.sample_rate)
             self.armed = {"mode": mode, "session": session, "take": take,
                           "channels": channels, "sample_rate": self.config.sample_rate}
-            self.state, self.error = "armed", None
+            if with_click:
+                self.armed['song_run_id'] = self.songs.session['run_id']
+                self.armed['song'] = {'id': self.songs.session['song']['id'], 'title': self.songs.session['song']['title'], 'recorded_click_channels': [17, 18]}
+                self.armed['song'].update(stop_at_end=self.songs.session.get('stop_at_end', False),
+                                          record_tail_seconds=self.songs.session.get('record_tail_seconds', 5))
+            self.state, self.error = ('songs' if with_click else 'armed'), None
         elif command == "disarm":
+            if self.state == 'songs' and self.armed and self.armed.get('song_run_id'):
+                if payload.get('run_id') != self.armed['song_run_id']: raise StudioError('This armed click run has ended.')
+                await self._return_operation(self.click_recording, self.click_recording.restore)
+                self.armed = None
+                return self.snapshot()
             if self.state != "armed":
                 raise StudioError("Recorder is not armed")
             await self.engine.call("stop")
             self.armed, self.state = None, "idle"
             self._dispatch_render()
         elif command == "start":
+            if self.state == 'songs' and self.armed and self.armed.get('song_run_id'):
+                if payload.get('run_id') != self.armed['song_run_id'] or self.armed['song_run_id'] != self.songs.session['run_id']:
+                    raise StudioError('This armed click run has ended.')
+                self.storage.check(self._space(self.armed['channels']))
+                await self._return_operation(self.click_recording, self.click_recording.prepare)
+                attempt = None
+                try:
+                    attempt = self.storage.begin(copy.deepcopy(self.armed))
+                    directory = self.storage.generation(attempt['session'], attempt['take'], attempt)
+                    result = await self.engine.call('song-record', run_id=self.armed['song_run_id'], rate=self.config.sample_rate,
+                        directory=str(directory), channels=attempt['channels'], reserve_bytes=self.config.reserve_bytes)
+                    if result.get('error'): raise StudioError(result['error'])
+                    attempt['song']['start_position'] = result.get('song_position')
+                    atomic_json(directory/'attempt.json', attempt)
+                except Exception as error:
+                    with contextlib.suppress(StudioError): await self.engine.call('stop')
+                    if attempt:
+                        with contextlib.suppress(StudioError, OSError): self.storage.fail(attempt, error)
+                    self.state, self.armed, self.error = 'idle', None, str(error)
+                    await self._restore_returns()
+                    raise
+                self.active, self.armed, self.state = attempt, None, 'recording'
+                return self.snapshot()
             if self.state != "armed":
                 raise StudioError("Arm the recorder before Start")
             self.storage.check(self._space(self.armed["channels"]))
@@ -976,7 +1109,12 @@ class Studio:
                     if self.playback_mode in ("audition","stereo"):
                         await self._stereo_operation(self.stereo_return.prepare)
                     else:
+                        recorded_click = self.click_return.active
+                        if recorded_click:
+                            await self._click_operation(self.click_return.restore)
                         await self._set_routing_locked("playback", resume=True, dispatch=False)
+                        if recorded_click:
+                            await self._click_operation(self.click_return.prepare)
                 await self.engine.call("resume")
                 self.state = "playing"
                 return
@@ -999,7 +1137,7 @@ class Studio:
             mode = payload.get("mode", "multitrack")
             if mode not in ("multitrack", "stereo", "audition"):
                 raise StudioError("Invalid playback mode", 400)
-            if self.stereo_return.active:
+            if self.stereo_return.active or self.click_return.active:
                 raise StudioError("Use Return Live to restore the previous stereo return before playing again")
             if mode == "stereo":
                 path = self.preview_path(**self.loaded, filename="mix.wav")
@@ -1023,6 +1161,8 @@ class Studio:
                         await self._stereo_operation(self.stereo_return.prepare)
                     else:
                         await self._set_routing_locked("playback", dispatch=False)
+                        if manifest.get('song_run_id') and {17,18} <= {c['input'] for c in manifest['channels']} and not {17,18}.intersection(requested_live):
+                            await self._click_operation(self.click_return.prepare)
                 except BaseException:
                     self.live_inputs = previous_live
                     raise
@@ -1032,7 +1172,7 @@ class Studio:
                                        **({"mix":audio_mix(self.mix(**self.loaded))} if mode=="audition" else {}))
             except BaseException:
                 await self.engine.call("stop")
-                await self._stereo_restore()
+                await self._restore_returns()
                 raise
             self.playback_mode, self.playback_generation = mode, manifest["generation"]
             self.playback_loop = loop
@@ -1122,11 +1262,13 @@ class Studio:
                 raise
             finally:
                 self.active, self.state = None, "idle"
+                await self._restore_returns()
                 self._dispatch_render()
         else:
             await self.engine.call("stop")
             self.state = "idle"
-            await self._stereo_restore()
+            self.armed = None
+            await self._restore_returns()
         self._dispatch_render()
 
     def mix(self, session, take):
@@ -1229,29 +1371,54 @@ class Studio:
             doc.change(draft["revision"],draft["mix"],label="Complete interrupted mix gesture")
             self.mix_leases.release(key)
 
+    @property
+    def song_running(self):
+        return self.state == 'songs' or (self.state == 'recording' and self.active is not None and bool(self.active.get('song_run_id')))
+
+    def song_clock_frame(self):
+        status = self.engine_status
+        if (self.state not in ('songs', 'recording') or status.get("mode") not in ('songs', 'recording') or not status.get("song_clock_ready")
+                or status.get("error") or not self.songs.session
+                or status.get("song_run_id") != self.songs.session["run_id"]
+                or not 0 <= time.monotonic()*1000-self.engine_sample_at_ms < 250):
+            return {"type": "song-clock", "run_id": None}
+        return {"type": "song-clock", "run_id": status["song_run_id"], "sequence": self.song_clock_sequence,
+                "sampled_ms": self.engine_sample_at_ms, "sample_rate": status["sample_rate"],
+                "position": status["song_position"]}
+
     async def _monitor(self):
         while True:
-            await asyncio.sleep(0.2)
-            if self.state in ("maintenance", "backing-up"):
+            await asyncio.sleep(0.02 if self.state == "songs" or (self.state == 'recording' and self.active and self.active.get('song_run_id')) else 0.2)
+            if self.state in ("maintenance", "backing-up", "exporting"):
                 continue
             async with self.lock:
                 try: self._flush_mix_drafts()
                 except (StudioError,OSError) as error: self.error=str(error)
                 try:
+                    requested_ms = time.monotonic()*1000
                     status = await self.engine.call("status")
+                    received_ms = time.monotonic()*1000
+                    self.engine_sample_at_ms = (requested_ms+received_ms)/2-status.get("song_position_age_ms", 0.)
+                    self.song_clock_sequence += 1
                     self.engine_status, self.engine_online = status, True
                     if self.state == "recording":
                         self.storage.check(self.config.reserve_bytes)
+                        if (not status.get('error') and status.get('mode') == 'idle' and status.get('song_auto_finished')
+                            and self.active and self.active.get('song_run_id')
+                            and self.active['song_run_id'] == status.get('song_run_id')):
+                            await self._stop()
+                            continue
                         if status.get("error") or status.get("mode") != "recording":
                             raise StudioError(status.get("error") or "Recording engine stopped unexpectedly")
                     elif self.state == "armed" and (status.get("error") or status.get("mode") != "monitoring"):
                         raise StudioError(status.get("error") or "Input monitoring stopped; arm again")
-                    elif self.state in ("playing", "paused"):
+                    elif self.state in ("playing", "paused", "songs"):
                         if status.get("error"):
                             raise StudioError(status["error"])
                         if status.get("mode") == "idle":
                             self.state = "idle"
-                            await self._stereo_restore()
+                            self.armed = None
+                            await self._restore_returns()
                             self._dispatch_render()
                 except (StudioError, OSError) as error:
                     self.error = str(error)
@@ -1264,6 +1431,6 @@ class Studio:
                             self.storage.fail(self.active, error)
                     self.active, self.armed, self.state = None, None, "idle"
                     with contextlib.suppress(StudioError):
-                        await self._stereo_restore()
+                        await self._restore_returns()
                     self._dispatch_render()
 

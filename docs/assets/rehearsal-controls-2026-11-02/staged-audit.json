@@ -1,0 +1,16 @@
+{
+  "release": "studio-20261102-rehearsal-controls",
+  "previous": "studio-20261101-mixer-alignment",
+  "changed_files": [
+    "studio/preamp.py",
+    "studio/room_transport.py",
+    "studio/service.py",
+    "studio/static/ui/assets/index-BQmp6yva.js",
+    "studio/static/ui/assets/index-B_cOgJlz.css",
+    "studio/static/ui/assets/index-CBSmphn9.js",
+    "studio/static/ui/assets/index-CMNVSZnF.css",
+    "studio/static/ui/index.html"
+  ],
+  "engine_sha256": "f0190ec1952067b1c6098d191b33dec9721802ea969328eab3c8cf54211a38a4",
+  "scope_verified": true
+}

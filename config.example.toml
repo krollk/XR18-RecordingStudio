@@ -1,6 +1,11 @@
 [studio]
 host = "0.0.0.0"
 port = 8080
+# Optional native HTTPS. Use a certificate trusted by your browser.
+# Initial API-key setup still requires a local connection or SSH tunnel.
+# tls_cert = "/etc/xr18-studio/tls/fullchain.pem"
+# tls_key = "/etc/xr18-studio/tls/privkey.pem"
+# tls_port = 8443
 drive = "/mnt/xr18"
 require_mount = true
 # Set this to the UUID of the recording filesystem. Required in production.

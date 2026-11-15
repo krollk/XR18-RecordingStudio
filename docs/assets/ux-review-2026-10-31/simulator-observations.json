@@ -1,0 +1,14 @@
+{
+  "environment": "localhost:8088; synthetic engine; loopback-only OSC console",
+  "recording": "Arm new → Start recording → Stop & save; take-0003 listed complete, 18 tracks, displayed duration 00:00:04",
+  "playback": "Selected Snare loop; started soundcheck; navigated to Room Control; paused and resumed from footer; Return Live subsequently showed LIVE INPUTS",
+  "shows": "Created UX review checklist in simulator; imported 3 sections; checked Snare; Hide checked items left Toms and Groove",
+  "dialogs": "390x500 section dialog; focused Set end at playhead was covered by sticky actions; Escape left focus on BODY",
+  "trash": "Simulator Move to Trash returned [Errno 22] Invalid argument; modal remained open with error in page-level alert behind it. Cancelled. Restore and permanent-delete completion not verified.",
+  "limitations": [
+    "No physical touchscreen or soft-keyboard test",
+    "No hardware routing or recording changes on live Pi",
+    "No hardware backup/restore, update, clock, power or sharing changes",
+    "Cause of simulator Trash failure was not established"
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "release": "studio-20261101-master-destination",
+  "previous": "studio-20261101-ux-ui",
+  "unchanged_level_parameters": 113,
+  "concurrent_user_level_changes": [
+    "/ch/01/mix/fader",
+    "/ch/03/mix/fader",
+    "/ch/04/mix/fader",
+    "/ch/05/mix/fader",
+    "/ch/06/mix/fader",
+    "/ch/09/mix/fader",
+    "/ch/10/mix/fader",
+    "/ch/11/mix/fader",
+    "/ch/12/mix/fader",
+    "/ch/13/mix/fader",
+    "/ch/14/mix/fader",
+    "/ch/15/mix/fader",
+    "/ch/16/mix/fader"
+  ],
+  "operator_confirmed_mix_adjustments": true,
+  "routing_identical": true,
+  "loaded_restored": {
+    "session": "Drums Balance",
+    "take": "take-0001"
+  },
+  "live_asset_hashes": {
+    "static/ui/index.html": "147fabfb6fcdce389808de2126277a8ab51b938c101437438a23f7c1bc0f8179",
+    "static/ui/assets/index-D84zIgAu.css": "e12a5b0d8e8912dc54c5af67b8ce0e828f9d8aa1f5b4751ff6e9f38149e57760",
+    "static/ui/assets/index-UruoC2G4.js": "c99ef44246e0883b12579155ad7eb2a2deed2383e460773532cee9b943d45e0f"
+  },
+  "state": "idle",
+  "engine_online": true,
+  "xruns": 0
+}

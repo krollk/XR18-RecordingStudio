@@ -1,0 +1,14 @@
+{
+  "unchanged_controls": 154,
+  "changed_controls": [
+    "/ch/01/mix/fader",
+    "/ch/04/mix/fader",
+    "/ch/05/mix/fader",
+    "/ch/06/mix/fader"
+  ],
+  "routing_restored": true,
+  "usb_sends_restored": true,
+  "processing_changes": [],
+  "final_state": "idle",
+  "export_state": "complete"
+}

@@ -1,0 +1,14 @@
+{
+  "release": "studio-20261103-slider-alignment",
+  "previous": "studio-20261103-input-gain",
+  "changed_files": [
+    "studio/static/ui/assets/index-BcEK_dy4.js",
+    "studio/static/ui/assets/index-C3kLY2Ip.js",
+    "studio/static/ui/assets/index-CsVyVD1s.css",
+    "studio/static/ui/assets/index-D4X1LLxk.css",
+    "studio/static/ui/index.html"
+  ],
+  "only_browser_assets_changed": true,
+  "engine_sha256": "3470d21f3529c83105fa670d39cfbb2f45096a982c9455efb364fc1a981329ae",
+  "tested_assets_match": true
+}

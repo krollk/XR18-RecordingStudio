@@ -2,6 +2,8 @@
 
 Source repository: [krollk/XR18-RecordingStudio](https://github.com/krollk/XR18-RecordingStudio) (private).
 
+Pi hostname: **`xr18-soundengineer.local`**. Use this for deployment and hardware checks; see [network access](docs/network-access.md) for connection details.
+
 A headless multitrack recorder for Raspberry Pi 4 and the Behringer XR18. Operate it from a browser on your local network. Recording runs independently of browser connections.
 
 **Status:** initial implementation, installed on the project's Raspberry Pi 4 with an XR18 and an existing NTFS drive. Automated tests and a short real-device recording/overwrite/playback check pass; see [verification details](docs/verification.md). A short check is not proof of long-session reliability. Complete the hardware acceptance test below on your Pi, mixer, power supply, and drive before relying on it for important recordings.
@@ -15,25 +17,35 @@ A headless multitrack recorder for Raspberry Pi 4 and the Behringer XR18. Operat
 
 Arming freezes the destination and input selection. **Disarm** cancels preparation. Restarting the service returns to unarmed; reconnecting a browser shows the current transport without changing it. All connected browsers share one transport.
 
+## Input gain and phantom power
+
+Each input now has its own Mic Gain/USB Trim control in Record and Room Control,
+plus Soundcheck's Input gain & 48 V section. The active source selects the inline
+slider; **Both gains…** opens both independent sliders for that input. Values are
+read from the console at startup. Phantom changes require confirmation naming
+the physical input. See [the installed release and verification](docs/input-gain-controls-2026-11-03.md).
+
 ## React interface and virtual soundcheck
 
 The [studio improvements release](docs/improvements-release.md) adds section pads and shortcuts, waveform zoom and draggable boundaries, optional transition fades, live microphones during soundcheck, recording health, Library search/playlists, Trash/recovery, and local appliance update/rollback controls.
 
-The application has Record, Soundcheck, Room Control, Library, Shows, Mix & Export, and Setup workspaces. The transport and Return Live control stay visible while navigating. React/TypeScript assets are built with `npm ci && npm run build` in `frontend/` and served locally by aiohttp; no Node server or internet connection is needed on the Pi. Builds must be made before packaging/installing the Python application. The [workflow release](docs/workflow-release.md) documents section dialogs, revision-protected undo, show checklists and opt-in verified backups.
+The application has Record, Soundcheck, Room Control, Library, Shows and Setup workspaces. **Room Control → Export Main LR** replaces the separate Mix & Export workspace. The transport and Return Live control stay visible while navigating. React/TypeScript assets are built with `npm ci && npm run build` in `frontend/` and served locally by aiohttp; no Node server or internet connection is needed on the Pi. Builds must be made before packaging/installing the Python application. The [workflow release](docs/workflow-release.md) documents section dialogs, revision-protected undo, show checklists and opt-in verified backups.
 
 For offline recording on a Pi without a battery-backed clock, open **Setup → System & recovery → Date & time** after each power-on. Check your phone/tablet's date and time, then choose **Set time from this device** and confirm. The device only needs a connection to the recording LAN; internet access is not required. Stop/disarm transport and Return Live first. The app also blocks clock changes during rendering, downloads and backups. This sets the Pi's system clock for subsequent recordings, leaves existing recording timestamps unchanged, and keeps automatic network time synchronization enabled. The displayed time uses the Pi's configured time zone (Europe/London on this rig). It does not preserve time while the Pi is powered off; a battery-backed RTC is needed for that.
 
-The [Mixer Desk and Room Control release](docs/mixer-room-release.md) adds vertical channel strips and live stereo audition on USB 17–18, plus console Main/Aux control with independent input/group levels, Off/restore, instrument pictures and previewed saved mixes. Stereo recording edits and console room adjustments remain separate. Both support revision-protected persistence; switching screens does not recall console levels.
+Room Control provides console Main/Aux control with independent input/group levels, Off/restore, instrument pictures and previewed saved mixes. Switching screens does not recall console levels. The [original Mixer Desk release](docs/mixer-room-release.md) describes the retired software-mix workflow; its saved data and compatibility APIs remain readable.
 
 [Personal mix profiles](docs/personal-mix-profiles.md) add engineer-paired XR Personal Mix phones, full member-owned personal setups, and previewed recalls from either app to a chosen mono Aux. The current Aux master is preserved. Pairing and saving do not apply mixer settings; normal mobile mixing keeps its direct XR18 connection.
 
 In Library, select a take and choose **Open in Soundcheck**. The first waveform load scans the take in a separate low-priority native process and caches compact per-input peaks in its audio generation. This work is blocked while recording; existing cached peaks can be read without scanning audio. **Start soundcheck** sends original tracks at unity gain to their corresponding USB outputs. Unrecorded outputs are silent. Stereo export controls do not affect these returns.
 
-Click a waveform to choose a position, or drag across it to select a loop. Set precise A/B times or capture the playhead, then enable Loop. Looping runs within the native engine and continues without a browser. Changes replace queued track audio while keeping the USB stream running; the hardware buffer adds roughly 100 ms of audio latency. Optional boundary fades are available; they default to off and never modify saved audio.
+Soundcheck shows **Sections** alongside the **Timeline**, with a shared playhead across all tracks. Click a waveform to move the playhead, or drag to select a range. For more control, position the playhead and use **Set start here** and **Set end here**. **Save as section** opens a dialog with those times already filled in. **Review sources** shows which inputs play from the recording and which stay live.
 
-Use **Add section** or a pad's **Edit** button in the top Soundcheck panel. One dialog contains its name, Start and End/stop, playhead capture buttons and a playhead slider. Choose a pad to jump to its section and loop it; start playback separately if stopped. End must be at least 0.05 seconds after Start and within the take. Sections can be edited while playing, paused or stopped. Saving does not change the running loop; choose the updated pad to apply its new range. Undo, Redo and History are beside Add section. Markers and notes belong to the audio generation, so an overwrite starts a new set; folder renames retain them.
+Use **Add section** or the **Edit** button next to a section to set its name and times. End must be at least 0.05 seconds after Start and within the take. Sections can be edited while playing, paused or stopped. Saving does not change the running loop; use **Jump** to apply the new range. Undo, Redo and History are in the Sections panel. Markers and notes belong to the audio generation, so an overwrite starts a new set; folder renames retain them.
 
-During playback, a section pad changes the range and jumps to its start in one command, without stopping the transport or changing mixer routing. While paused, it moves to the section start and remains paused. Loop and seek commands use the existing WebSocket connection; unanswered commands time out and are never automatically replayed. For a Pi connected to two networks, configure hostname discovery on the recording LAN using `deploy/configure-hostname.py` as described below.
+Choose **Trim take** in Soundcheck, then drag across a waveform or set **Keep from** and **Keep through** to remove the beginning and end. **Preview kept range** plays that range through Soundcheck. Stop playback and choose **Save as edited take** to create shorter WAVs for every track in a new numbered take. To remove a passage in the middle, choose **Cut a selected range**, or open a section's **Edit → Cut this audio**. Open the edited take to audition the join. Section times are adjusted to the shorter audio, and the original take stays available.
+
+**Jump** moves to the start of a section and leaves playback running or paused as it was. Turn on **Repeat section** to loop the selected range. Repeats run in the audio engine and continue without a browser. Optional boundary fades are under **Advanced**; they default to off and never modify saved audio. Loop and seek commands use the existing WebSocket connection; unanswered commands time out and are never automatically replayed. For a Pi connected to two networks, configure hostname discovery on the recording LAN using `deploy/configure-hostname.py` as described below.
 
 Entering soundcheck saves live routing durably in the service state directory. **Return Live** stops playback, restores and verifies saved input routing, and leaves USB sends and all EQ/dynamics/mix settings unchanged. The backup survives service restarts and is retained on verification failure. Stop alone leaves the console in soundcheck routing. If the console was already in playback routing before this release, the existing original-routing backup is used when valid; otherwise configure live inputs in X AIR before entering soundcheck. Arming applies the standard recording routing and ends soundcheck.
 
@@ -75,21 +87,23 @@ New recordings use `input<number>-<input_name>.wav`, with lowercase names, under
 
 At 48 kHz, 18 channels of 24-bit PCM use approximately **9.33 GB per hour**, calculated as `48000 × 18 × 3 × 3600` bytes, excluding metadata and previews. Start requires the configured reserve plus ten minutes of selected-channel audio. This is a minimum starting allowance, not a recording duration limit or reservation for an entire show. Recording stops incomplete if storage reaches the reserve, disk writes fail, the bounded audio queue fills, an ALSA overrun occurs, or USB disconnects. Existing audio is never counted as reclaimable space during an overwrite.
 
-## Playback and previews
+## Playback and Main LR export
+
+Choose a take and passage in **Soundcheck**, then open **Room Control → Export Main LR**. Check the displayed section and choose **Replay & export selected section**. This stops the current loop, replays that section once through the console and speakers, captures its actual post-fader Main LR return, then stops. It includes the console's processing/effects, current master level and any live microphones. Room adjustments made during the pass are recorded. Cancel is available in the panel and persistent transport.
+
+The capture temporarily uses USB sends 17/18, with a durable backup and verified restoration. It does not change speaker routing or console levels. The physical Main output must already use Main LR. WAV is unnormalised stereo 24-bit RF64 at the take's sample rate; MP3 is encoded from that capture. Downloads and browser listening are available in the same panel. Exports belong to the take generation and are removed with its audio on a successful overwrite; download files you want to retain. Use **Return Live** to finish Soundcheck or recover an interrupted routing change. An unfinished capture is never published as a download.
 
 **Setup → Console & audio → Check USB audio** runs a short signal comparison through the XR18 using the normal playback engine and USB returns 17–18. Stop/disarm and Return Live first. The check temporarily reserves the Aux 17/18 input, keeps it out of the listening mixes, and restores and verifies its controls and USB recording sends afterward. Direct output/monitor routes and other inputs using USB returns must be cleared before it can run. A failed comparison recommends power-cycling the XR18 and checking again; it never reboots the mixer automatically. A routing-recovery failure retains a durable backup and blocks transport until Return Live succeeds. Demo mode never reports a hardware pass. A pass describes the short test, not continuous monitoring or a guarantee against a later USB fault.
 
-Room Control and Mix & Export input faders show their **effective levels**, matching XR Personal Mix: moving a group moves its active member faders together while preserving their relative balance and retained bases. Editing an individual effective level changes only that input's base; it does not reset the group gain. **Base** shows the retained setting separately. Group Off disables member faders; **Edit base** can adjust a retained setting while the group stays Off, and Restore recalls the preceding group gain. Individually Off inputs stay Off.
+Room Control input faders show their **effective levels**, matching XR Personal Mix: moving a group moves its active member faders together while preserving their relative balance and retained bases. Editing an individual effective level changes only that input's base; it does not reset the group gain. **Base** shows the retained setting separately. Group Off disables member faders; **Edit base** can adjust a retained setting while the group stays Off, and Restore recalls the preceding group gain. Individually Off inputs stay Off.
 
 - Open **Browse sessions & takes**, select a session and saved take, then **Load take** (or double-click it). **Play** automatically applies and verifies playback routing before starting audio when `mixer_ip` is configured; **Resume** rechecks it before resuming. Loading does not arm overwrite.
 - If a complete take is selected through **Use this session**, Play loads that selected take and starts it in one serialized server command. It cannot silently play an older loaded take instead. Connection progress and playback failures are displayed beside Play.
 - **Individual channels** returns each track to its original XR18 USB output. All other outputs are silent.
-- **Stereo · USB 17–18** plays the current generated stereo mix through USB returns 17–18.
 - Play, pause/resume, stop, and seek operate the Pi/XR18 transport. Playback position reflects submitted audio frames and can lead the audible output by the hardware buffer. Pause uses software transport control rather than relying on hardware pause support.
 - Playback fills a read-ahead queue before starting, seeking or resuming. Track/output mappings are cached outside the per-sample reader loop. An ALSA underrun remains an explicit error; recording overrun behaviour is unchanged.
-- Adjust volume, pan, mute, solo, and master level, then **Generate preview**. Settings are saved; a two-pass render attenuates peaks above the output ceiling. The displayed attenuation is the reduction applied to avoid digital clipping. Preview controls do not affect XR18 multitrack playback levels.
-- Listen to the MP3 in the browser, download the stereo WAV, download individual tracks, or download the take as a streaming `.tar` archive.
-- Rendering is serial and runs at reduced CPU priority. A request queued through the API during recording waits until the recorder is idle. Recording and XR18 playback are mutually exclusive.
+- Download individual tracks or the take as a streaming `.tar` archive from Library. Main LR WAV/MP3 downloads are in Room Control.
+- The legacy software-render APIs remain for compatibility with existing saved data. They are not the Room Control Main LR export. Recording, console playback and Main LR capture are mutually exclusive.
 
 Browser audio is for saved previews, not live input monitoring. Use XR18 hardware monitoring during capture. The first version has no overdubbing, timeline editor, built-in audio effects, physical controls, or hotspot setup. Mixer routing can be switched explicitly using the app's routing buttons.
 
@@ -155,7 +169,7 @@ Settings live in `/etc/xr18-studio.toml`. An existing config is copied to `.toml
 sudo systemctl restart xr18-engine.service
 ```
 
-Open `http://xr18-soundengineer.local:8080` if that is your Pi's hostname, or use its IP address. Use a trusted local network. There is no user login, public hosting, or TLS termination in this release; any device with network access can operate the shared transport. Browser commands require same-origin JSON and a custom request header. No third-party scripts, fonts, or other online assets are used.
+On the installed Pi, open `https://xr18-soundengineer.local:8443` after trusting its local certificate. Plain HTTP on port 8080 is blocked on network interfaces and retained only through loopback for appliance checks and SSH-protected setup. Use a trusted local network; any device with HTTPS network access can operate the shared transport. HTTPS configuration, certificate installation and the separately locked OpenAI connection are described in [Song lookup and local HTTPS](docs/openai-and-https.md). Browser commands require same-origin JSON and a custom request header. The studio interface uses no third-party scripts, fonts or online assets; explicit song lookups require internet access and separately billed OpenAI API usage.
 
 #### Local hostname on a Pi with two network connections
 
@@ -293,3 +307,8 @@ python3 scripts/overwrite_test.py --report overwrite-report.json
 The recording check uses all 18 real inputs. Its optional playback stage renders a fully muted stereo mix, so it verifies USB playback transport without testing audible routing. To perform the longer acceptance test later, change `--duration` to `7200`. Test recordings are retained for inspection.
 
 Sources for the underlying interfaces: [Behringer XR18](https://www.behringer.com/en/products/0605-AAD), [ALSA PCM](https://www.alsa-project.org/alsa-doc/alsa-lib/pcm.html), [libsndfile API](https://libsndfile.github.io/libsndfile/api.html), [Raspberry Pi external storage](https://www.raspberrypi.com/documentation/computers/configuration.html), [kernel NTFS3 driver](https://docs.kernel.org/filesystems/ntfs3.html), [aiohttp server reference](https://docs.aiohttp.org/en/stable/web_reference.html), [OSC channel source controls in xair-api-python](https://github.com/onyx-and-iris/xair-api-python/blob/main/xair_api/shared.py), and [XAir wire protocol notes](https://github.com/stblassitude/xair-api-go/blob/main/WIRE_PROTOCOL.md). Routing parameters and zero-based assignments were also read back on the connected XR18 before deployment.
+
+
+## Songs and rehearsal click
+
+The **Songs** screen provides a saved song library, structured research with GPT-6.1 Terra and Light reasoning, arrangement/lyric editing, rehearsal capture and Showtime. Click and prepared offline spoken cues share the native audio timeline and leave on XR18 USB 17/18. Console routing remains under your control. Read [Songs setup, timing and verification](docs/songs.md) before stage use.

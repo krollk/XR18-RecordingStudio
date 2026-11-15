@@ -16,6 +16,10 @@ export const EditorWaveform = memo(function EditorWaveform({
   onSeek,
   onRange,
   onMarker,
+  rangeAction,
+  showRange,
+  sources,
+  liveOnly,
 }: {
   peaks: Peaks;
   take: Take;
@@ -24,7 +28,11 @@ export const EditorWaveform = memo(function EditorWaveform({
   disabled: boolean;
   onSeek: (n: number) => void;
   onRange: (a: number, b: number) => void;
-  onMarker: (i: number, edge: "seconds" | "end_seconds", n: number) => void;
+  onMarker?: (i: number, edge: "seconds" | "end_seconds", n: number) => void;
+  rangeAction?: "trim" | "cut";
+  showRange: boolean;
+  sources: Record<number, string>;
+  liveOnly: { input: number; name: string }[];
 }) {
   const duration = take.frames / take.sample_rate;
   const [zoom, setZoom] = useState(1),
@@ -81,7 +89,7 @@ export const EditorWaveform = memo(function EditorWaveform({
     if (!d || disabled) return;
     const value = at(e);
     if (d.index !== undefined && d.edge) {
-      onMarker(d.index, d.edge, value);
+      onMarker?.(d.index, d.edge, value);
     } else if (Math.abs(value - d.origin) > Math.max(0.05, span * 0.004)) {
       onRange(Math.min(value, d.origin), Math.max(value, d.origin));
     } else {
@@ -110,13 +118,14 @@ export const EditorWaveform = memo(function EditorWaveform({
           </select>
         </label>
         <button
+          disabled={!showRange}
           onClick={() => {
-            const wanted=duration/Math.max(.05,loop.end-loop.start);
-            setZoom([32,16,8,4,2,1].find(n=>n<=wanted)||1);
+            const wanted = duration / Math.max(0.05, loop.end - loop.start);
+            setZoom([32, 16, 8, 4, 2, 1].find((n) => n <= wanted) || 1);
             setOffset(loop.start);
           }}
         >
-          Fit loop
+          Fit selection
         </button>
         <button onClick={() => setOffset(Math.max(0, position - span / 2))}>
           Show playhead
@@ -125,25 +134,34 @@ export const EditorWaveform = memo(function EditorWaveform({
           {formatTime(start)} — {formatTime(start + span)}
         </span>
       </div>
-      <label className="timeline-pan">
-        Scroll timeline
-        <input
-          aria-label="Timeline offset"
-          type="range"
-          min="0"
-          max={Math.max(0, duration - span)}
-          step="0.01"
-          value={start}
-          onChange={(e) => setOffset(+e.target.value)}
-        />
-      </label>
+      {zoom > 1 && (
+        <label className="timeline-pan">
+          Scroll timeline
+          <input
+            aria-label="Timeline offset"
+            type="range"
+            min="0"
+            max={Math.max(0, duration - span)}
+            step="0.01"
+            value={start}
+            onChange={(e) => setOffset(+e.target.value)}
+          />
+        </label>
+      )}
       <p className="hint">
-        Drag across a waveform to select a loop. Drag a section edge in the
-        ruler to resize it. Click to seek.
+        {rangeAction
+          ? `Drag across a waveform to select the audio to ${rangeAction === "trim" ? "keep" : "cut"}. Click to move the playhead.`
+          : "Click to move all tracks. Drag across the waveform to select a range, or drag a section edge to resize it."}
       </p>
       <div className="wave-tracks">
         <div className="wave-row ruler-row">
-          <span>SECTIONS / LOOP</span>
+          <span>
+            {rangeAction === "trim"
+              ? "KEEP RANGE"
+              : rangeAction === "cut"
+                ? "CUT RANGE"
+                : "SECTIONS / LOOP"}
+          </span>
           <svg
             viewBox={`${start * scale} 0 ${span * scale} 48`}
             preserveAspectRatio="none"
@@ -154,7 +172,9 @@ export const EditorWaveform = memo(function EditorWaveform({
               dragRef.current = null;
               setDrag(null);
             }}
-            aria-label="Drag section boundaries"
+            aria-label={
+              rangeAction ? "Select audio range" : "Drag section boundaries"
+            }
             role="img"
           >
             {take.annotations.markers.map((m, i) => (
@@ -169,53 +189,79 @@ export const EditorWaveform = memo(function EditorWaveform({
                   height="48"
                 />
                 <text
-                  transform={`translate(${m.seconds*scale+2/zoom},20) scale(${1/zoom},1)`}
+                  transform={`translate(${m.seconds * scale + 2 / zoom},20) scale(${1 / zoom},1)`}
                   fontSize={11}
                 >
                   {m.name}
                 </text>
-                {(["seconds", "end_seconds"] as const).map(
-                  (edge) =>
-                    m[edge] !== undefined && (
-                      <g key={edge}>
-                      <rect data-marker={i} data-edge={edge}
-                        x={(drag?.index===i&&drag.edge===edge?drag.value:m[edge]!)*scale-10/zoom}
-                        y="0" width={20/zoom} height="48" fill="transparent" pointerEvents="all"/>
-                      <line
-                        className="marker-handle"
-                        pointerEvents="none"
-                        data-marker={i}
-                        data-edge={edge}
-                        x1={
-                          (drag?.index === i && drag.edge === edge
-                            ? drag.value
-                            : m[edge]!) * scale
-                        }
-                        x2={
-                          (drag?.index === i && drag.edge === edge
-                            ? drag.value
-                            : m[edge]!) * scale
-                        }
-                        y1="0"
-                        y2="48"
-                      >
-                        <title>
-                          {m.name} {edge === "seconds" ? "start" : "end"}
-                        </title>
-                      </line>
-                      </g>
-                    ),
-                )}
+                {onMarker &&
+                  (["seconds", "end_seconds"] as const).map(
+                    (edge) =>
+                      m[edge] !== undefined && (
+                        <g key={edge}>
+                          <rect
+                            data-marker={i}
+                            data-edge={edge}
+                            x={
+                              (drag?.index === i && drag.edge === edge
+                                ? drag.value
+                                : m[edge]!) *
+                                scale -
+                              10 / zoom
+                            }
+                            y="0"
+                            width={20 / zoom}
+                            height="48"
+                            fill="transparent"
+                            pointerEvents="all"
+                          />
+                          <line
+                            className="marker-handle"
+                            pointerEvents="none"
+                            data-marker={i}
+                            data-edge={edge}
+                            x1={
+                              (drag?.index === i && drag.edge === edge
+                                ? drag.value
+                                : m[edge]!) * scale
+                            }
+                            x2={
+                              (drag?.index === i && drag.edge === edge
+                                ? drag.value
+                                : m[edge]!) * scale
+                            }
+                            y1="0"
+                            y2="48"
+                          >
+                            <title>
+                              {m.name} {edge === "seconds" ? "start" : "end"}
+                            </title>
+                          </line>
+                        </g>
+                      ),
+                  )}
               </g>
             ))}
           </svg>
         </div>
-        {paths.map((c) => (
+        {[
+          ...paths,
+          ...liveOnly.map((channel) => ({ input: channel.input, d: "" })),
+        ].map((c) => (
           <div className="wave-row" key={c.input}>
             <span>
               <b>{c.input.toString().padStart(2, "0")}</b>
-              {take.channels.find((x) => x.input === c.input)?.name}
-              <small>USB {c.input} · unity gain</small>
+              {take.channels.find((x) => x.input === c.input)?.name ??
+                liveOnly.find((x) => x.input === c.input)?.name}
+              <small
+                className={
+                  (sources[c.input] ?? "Live input") === "Live input"
+                    ? "soundcheck-track-live"
+                    : undefined
+                }
+              >
+                {sources[c.input] ?? "Live input"}
+              </small>
             </span>
             <svg
               viewBox={`${start * scale} 0 ${span * scale} 48`}
@@ -230,13 +276,29 @@ export const EditorWaveform = memo(function EditorWaveform({
                 setDrag(null);
               }}
             >
-              <rect
-                className="selected-loop"
-                x={a * scale}
-                width={Math.max(0, (b - a) * scale)}
-                height="48"
-              />
-              <path d={c.d} />
+              {(showRange || drag) && (
+                <rect
+                  className={
+                    rangeAction === "cut"
+                      ? "selected-loop cut-range"
+                      : "selected-loop"
+                  }
+                  x={a * scale}
+                  width={Math.max(0, (b - a) * scale)}
+                  height="48"
+                />
+              )}
+              {c.d ? (
+                <path d={c.d} />
+              ) : (
+                <line
+                  className="soundcheck-live-line"
+                  x1="0"
+                  x2="1000"
+                  y1="24"
+                  y2="24"
+                />
+              )}
               <line
                 className="playhead"
                 x1={position * scale}

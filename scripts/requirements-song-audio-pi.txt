@@ -1,0 +1,14 @@
+# Separate Pi 4 aarch64 / Python 3.13 environment, never the recorder venv.
+# Install CPU torch/torchaudio from https://download.pytorch.org/whl/cpu first.
+torch==2.11.0+cpu
+torchaudio==2.11.0+cpu
+demucs==4.1.0
+stable-ts==2.19.1
+faster-whisper==1.2.1
+ctranslate2==4.9.0
+librosa==1.0.0
+yt-dlp==2026.10.26
+soundfile==0.14.0
+# Demucs 4.1 needs sphn; aarch64 Python 3.13 built this from source.
+sphn==0.2.1
+safetensors==0.8.0

@@ -1,0 +1,21 @@
+{
+  "release": "studio-20261101-scenarios-record",
+  "previous": "studio-20261101-master-destination",
+  "unchanged_level_parameters": 126,
+  "changed_level_paths": [],
+  "routing_identical": true,
+  "saved_mix_libraries_identical": true,
+  "destinations_verified": 7,
+  "loaded": {
+    "session": "Drums Balance",
+    "take": "take-0001"
+  },
+  "state": "idle",
+  "engine_online": true,
+  "xruns": 0,
+  "asset_hashes": {
+    "static/ui/index.html": "2f2644ee7c398c68a9fc45052cf2b71e8f2b4c8e4fed13c2d9e56789311bb753",
+    "static/ui/assets/index-qf_YwUoB.css": "5849116aa9e0f9ed84e94cf8fb2eb2272729d13829748230c92554cedefbd5ca",
+    "static/ui/assets/index-u6X_VrTN.js": "a18da82e6d9571f52e79f568ca9fb967d3c7949c45aa634f55562111bbce6b8e"
+  }
+}

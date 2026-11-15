@@ -183,6 +183,107 @@ def request(view,**action):
     return {"destination":view["destination"],"identity":view["identity"],"epoch":view["epoch"],"revision":view["revision"],"owner":"test-browser-one",**action}
 
 
+async def test_scenario_scene_lifecycle_preserves_legacy_mixes_and_console(room):
+    room, peer = room
+    v = await room.command({"destination": "main"})
+    # Existing flat presets have no scenario field and remain recallable.
+    legacy = {"id": "legacy", "name": "Old mix", "names": v["names"], "controls": controls()}
+    room.rooms["main"]["value"]["presets"].append(legacy)
+    room.save(room.rooms["main"], "Legacy fixture")
+    v = room.view("main")
+    v = await room.command(request(v, action="create-scenario", name="Home"))
+    home = v["value"]["scenarios"][0]["id"]
+    v = await room.command(request(v, action="create-scenario", name="Pub gig", id=home))
+    pub = v["value"]["scenarios"][1]["id"]
+    v = await room.command(request(v, action="save-preset", name="Full band", scenario=home))
+    scene = copy.deepcopy(v["value"]["presets"][-1])
+    assert scene["scenario"] == home and scene["updated_at"]
+    assert v["value"]["presets"][0] == legacy
+    v = await room.command(request(v, action="duplicate-preset", id=scene["id"], name="Full band", scenario=pub))
+    duplicate = v["value"]["presets"][-1]
+    assert duplicate["id"] != scene["id"] and duplicate["controls"] == scene["controls"]
+    v = await room.command(request(v, action="edit-preset", id=scene["id"], name="Acoustic", scenario=pub))
+    v = await room.command(request(v, action="rename-scenario", id=pub, name="Local pub"))
+    v = await room.command(request(v, action="delete-scenario", id=home))
+    assert not peer.writes
+    assert len(v["value"]["presets"]) == 3
+    assert v["value"]["scenarios"] == [{"id": pub, "name": "Local pub"}]
+    # Library survives reload and applying a legacy mix; output master and all Aux levels stay put.
+    await room.close()
+    v = await room.command({"destination": "main"})
+    before = copy.deepcopy(peer.values)
+    p = await room.command(request(v, action="preview", id="legacy"))
+    v = await room.command(request(v, action="apply", token=p["token"]))
+    assert len(v["value"]["presets"]) == 3 and v["value"]["scenarios"][0]["name"] == "Local pub"
+    assert all(peer.values[path] == before[path] for d in ("1", "2", "3", "4", "5", "6") for path in level_paths(d) + [master_path(d)])
+    assert peer.values[master_path("main")] == before[master_path("main")]
+    aux = await room.command({"destination": "1"})
+    assert not aux["value"]["presets"] and not aux["value"].get("scenarios")
+    v = await room.command(request(v, action="delete-preset", id=scene["id"]))
+    assert len(v["value"]["presets"]) == 2
+
+
+async def test_scene_update_captures_current_mix_without_recall_and_rejects_stale_preview(room):
+    room, peer = room
+    v = await room.command({"destination": "main"})
+    v = await room.command(request(v, action="save-preset", name="Balance"))
+    scene = v["value"]["presets"][0]
+    v = await room.command(request(v, action="groups", groups=controls()["groups"]))
+    v = await room.command(request(v, action="level", kind="group", target="drums", db=-4, commit=True))
+    p = await room.command(request(v, action="preview", id=scene["id"]))
+    peer.writes.clear()
+    with pytest.raises(StudioError, match="Confirm"):
+        await room.command(request(v, action="update-preset", id=scene["id"]))
+    assert room.view("main")["value"]["presets"][0] == scene
+    v = await room.command(request(v, action="update-preset", id=scene["id"], confirmed=True))
+    updated = v["value"]["presets"][0]
+    assert updated["id"] == scene["id"] and updated["controls"]["gains"] == {"drums": -4}
+    assert updated["controls"]["groups"] == controls()["groups"]
+    assert not peer.writes
+    with pytest.raises(EditConflict):
+        await room.command(request(v, action="apply", token=p["token"]))
+
+
+async def test_library_validation_is_atomic_and_releases_metadata_lease(room):
+    room, peer = room
+    v = await room.command({"destination": "main"})
+    v = await room.command(request(v, action="create-scenario", name="Home"))
+    home = v["value"]["scenarios"][0]["id"]
+    v = await room.command(request(v, action="save-preset", name="Balance", scenario=home))
+    scene = v["value"]["presets"][0]["id"]
+    for operation in [
+        {"action": "create-scenario", "name": " HOME "},
+        {"action": "rename-scenario", "id": home, "name": " "},
+        {"action": "delete-scenario", "id": home},
+        {"action": "save-preset", "name": "balance", "scenario": home},
+        {"action": "edit-preset", "id": scene, "name": "Changed", "scenario": "missing"},
+        {"action": "duplicate-preset", "id": "missing", "name": "Copy"},
+        {"action": "delete-preset", "id": "missing"},
+    ]:
+        with pytest.raises(StudioError):
+            await room.command(request(v, **operation))
+        assert room.view("main")["value"] == v["value"]
+        assert room.view("main")["revision"] == v["revision"]
+        assert not room.leases.active("main")
+    old = copy.deepcopy(v)
+    v = await room.command(request(v, action="rename-scenario", id=home, name="House"))
+    with pytest.raises(EditConflict):
+        await room.command(request(old, action="delete-preset", id=scene, owner="test-browser-two"))
+    assert not peer.writes
+
+
+async def test_save_scene_detects_external_console_changes_before_capture(room):
+    room, peer = room
+    v = await room.command({"destination": "main"})
+    peer.values[level_paths("main")[0]] = [.4]
+    with pytest.raises(EditConflict):
+        await room.command(request(v, action="save-preset", name="Fresh"))
+    v = await room.command({"destination": "main"})
+    v = await room.command(request(v, action="save-preset", name="Fresh"))
+    assert v["value"]["presets"][0]["controls"]["bases"][0] == pytest.approx(from_wire(.4), abs=.001)
+    assert not peer.writes
+
+
 async def test_room_read_groups_stream_commit_presets_and_other_destination(room):
     room,peer=room
     view=await room.command({"destination":"1"})
@@ -203,6 +304,55 @@ async def test_room_read_groups_stream_commit_presets_and_other_destination(room
     view=await room.command(request(view,action="apply",token=p["token"]))
     assert peer.values[master_path("1")]==master
     assert view["can_undo"]
+
+
+async def test_group_order_is_shared_persistent_and_never_writes_levels(room):
+    room,peer=room
+    v=await room.command({"destination":"main"})
+    groups=[{"id":"vocals","name":"Vocals","icon":"vocals","members":[1]},
+            {"id":"guitars","name":"Guitars","icon":"guitar","members":[2]}]
+    v=await room.command(request(v,action="groups",groups=groups))
+    v=await room.command(request(v,action="level",kind="group",target="vocals",db=-4,commit=True))
+    v=await room.command(request(v,action="level",kind="group",target="vocals",db=-60,commit=True))
+    v=await room.command(request(v,action="save-preset",name="Before order change"))
+    before=copy.deepcopy(v); console=copy.deepcopy(peer.values);peer.writes.clear()
+    v=await room.command(request(v,action="groups",groups=list(reversed(v["value"]["groups"]))))
+    assert v["revision"]!=before["revision"]
+    assert v["value"]=={**before["value"],"groups":list(reversed(before["value"]["groups"]))}
+    assert v["actual_db"]==before["actual_db"] and v["master_db"]==before["master_db"]
+    assert peer.values==console and not peer.writes
+    # Another browser sees server order; a service reconnect reloads the document.
+    assert (await room.command({"destination":"main"}))["value"]["groups"]==v["value"]["groups"]
+    await room.close()
+    fresh=await room.command({"destination":"main"})
+    assert fresh["value"]==v["value"] and not peer.writes
+    aux=await room.command({"destination":"1"})
+    assert aux["value"]["groups"]==[] and not peer.writes
+
+
+async def test_group_order_noop_and_stale_browser_do_not_write_or_overwrite(room):
+    room,peer=room;v=await room.command({"destination":"main"})
+    groups=[{"id":"a","name":"A","members":[1]}, {"id":"b","name":"B","members":[2]}]
+    v=await room.command(request(v,action="groups",groups=groups));peer.writes.clear()
+    old=copy.deepcopy(v)
+    same=await room.command(request(v,action="groups",groups=v["value"]["groups"]))
+    assert same["revision"]==v["revision"] and not peer.writes
+    v=await room.command(request(v,action="groups",groups=list(reversed(v["value"]["groups"]))))
+    with pytest.raises(EditConflict):
+        await room.command(request(old,action="groups",groups=old["value"]["groups"],owner="test-browser-two"))
+    assert room.view("main")["value"]["groups"]==v["value"]["groups"] and not peer.writes
+
+
+async def test_group_order_rejects_malformed_members_and_retains_delete_behaviour(room):
+    room,peer=room;v=await room.command({"destination":"main"})
+    v=await room.command(request(v,action="groups",groups=controls()["groups"]))
+    v=await room.command(request(v,action="level",kind="group",target="drums",db=-4,commit=True));peer.writes.clear()
+    before=copy.deepcopy(v["value"])
+    with pytest.raises(StudioError):
+        await room.command(request(v,action="groups",groups=[*v["value"]["groups"],*v["value"]["groups"]]))
+    assert not peer.writes and room.view("main")["value"]==before
+    v=await room.command(request(v,action="groups",groups=[]))
+    assert v["value"]["groups"]==[] and "drums" not in v["value"]["gains"]
 
 
 async def test_two_browser_leases_stale_revision_and_read_only_reconnect(room):

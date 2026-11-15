@@ -1,0 +1,19 @@
+{
+  "current": "studio-20261102-rehearsal-controls",
+  "previous": "studio-20261101-mixer-alignment",
+  "state": "idle",
+  "changed_level_paths": [],
+  "unchanged_levels": 158,
+  "routing_identical": true,
+  "saved_libraries_identical": true,
+  "engine_online": true,
+  "xruns": 0,
+  "loaded": null,
+  "assets": {
+    "static/ui/index.html": "7126a4dc706a6db10ed7ad7187a087099adbabc99eeddb6aef349b51ef4cbd8e",
+    "static/ui/Inter-LICENSE.txt": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+    "static/ui/assets/index-B_cOgJlz.css": "c4e4d4515cdc7bfcc789a6f2774442dedf5832a72863a6415d64e87fd9af9892",
+    "static/ui/assets/index-CBSmphn9.js": "3d06c093bebfa2baae6f6ddec9a89b6c393983b5045cca72171cf7455d6b416c",
+    "static/ui/assets/InterVariable-DiVDrmQJ.woff2": "693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "release": "studio-20261101-ux-ui",
+  "previous": "studio-20261031-group-ceiling",
+  "unchanged_level_parameters": 126,
+  "routing_identical": true,
+  "loaded_restored": {
+    "session": "Drums Balance",
+    "take": "take-0001"
+  },
+  "live_asset_hashes": {
+    "static/ui/index.html": "f9b8d80dae01295412232d25f245cc2828ba5198787824ad1f2c21b61a3c5776",
+    "static/ui/assets/index-D9Wg6X4l.css": "a9f2fc6db90d2de68558503d294976749aace877a774b4034639040b9e0ac26b",
+    "static/ui/assets/index-DSkZ1CHC.js": "81a8d3e157d72882669623477bce64c8ac6f9bfbafdd949b65923462fcf999f2"
+  },
+  "state": "idle",
+  "engine_online": true,
+  "xruns": 0
+}

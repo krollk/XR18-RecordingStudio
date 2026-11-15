@@ -1,0 +1,273 @@
+"""Immutable recording assets and explicit musical anchors on the recording drive."""
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import wave
+from .storage import StudioError, atomic_json
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024*1024), b''): h.update(chunk)
+    return h.hexdigest()
+
+
+def structure(song):
+    value = [song.get('meter'), song.get('pulse'),
+             [(s['id'], s.get('bars'), s.get('meter')) for s in
+              (song.get('arrangement') or {}).get('sections', [])]]
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+class ReferenceStore:
+    def __init__(self, storage, state):
+        self.storage, self.state = storage, Path(state)
+        self.root = storage.root / '.song-references'
+
+    def asset(self, song):
+        quality=song.get('audio_quality')
+        manifest = quality.get('source_manifest') if isinstance(quality,dict) else None
+        manifest=manifest if isinstance(manifest,dict) else {}
+        key = manifest.get('audio_sha256', '')
+        if not isinstance(key,str) or len(key) != 64 or any(c not in '0123456789abcdef' for c in key):
+            raise StudioError('This song has no identified reference audio. Research an exact recording first.', 422)
+        duration=manifest.get('decoded_duration_seconds')
+        if type(duration) not in (int,float) or not math.isfinite(duration) or not 0<duration<=1800:
+            raise StudioError('Reference duration is missing or invalid. Recover its original manifest.',422)
+        return self.storage.safe(self.root / key), manifest
+
+    def retain(self, song):
+        self.storage.check()
+        folder, manifest = self.asset(song)
+        target = folder / 'reference.webm'
+        if target.exists():
+            if digest(target) != manifest['audio_sha256']:
+                raise StudioError('Retained reference failed its fingerprint check. Original audio must be recovered.', 422)
+            return folder
+        for group in ('song-cloud-jobs', 'song-local-jobs', 'song-playability'):
+            for source in (self.state / group).rglob('reference.webm'):
+                if source.is_symlink() or source.stat().st_size > 30*1024*1024: continue
+                if digest(source) != manifest['audio_sha256']: continue
+                self.storage.check(self.storage.config.reserve_bytes + source.stat().st_size)
+                folder.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=folder, delete=False) as temporary:
+                    stage = Path(temporary.name)
+                try:
+                    shutil.copyfile(source, stage)
+                    if digest(stage) != manifest['audio_sha256']: raise StudioError('Reference changed while copying.')
+                    with stage.open('r+b') as stream: os.fsync(stream.fileno())
+                    stage.replace(target)
+                    atomic_json(folder / 'manifest.json', manifest)
+                finally:
+                    stage.unlink(missing_ok=True)
+                return folder
+        raise StudioError('Exact reference audio is missing. Recover the original bytes; another recording will not be substituted.', 404)
+
+    def map_path(self, song):
+        folder, _ = self.asset(song)
+        return folder / ('map-' + structure(song) + '.json')
+
+    def validate_map(self, song, value):
+        _, manifest = self.asset(song)
+        if not isinstance(value, dict) or value.get('audio_sha256') != manifest['audio_sha256']:
+            raise StudioError('Timing map belongs to a different recording.', 422)
+        if value.get('structure_sha256') != structure(song):
+            raise StudioError('Timing map does not match this arrangement. Review its section and bar assignments.', 422)
+        anchors = value.get('anchors')
+        if not isinstance(anchors, list) or not 2 <= len(anchors) <= 20000:
+            raise StudioError('Timing map needs 2–20,000 explicit beat anchors.', 422)
+        from .songs import beats, METERS
+        section_list=(song.get('arrangement') or {}).get('sections', [])
+        sections = {s['id']: s for s in section_list}
+        if len(sections)!=len(section_list): raise StudioError('Resolve duplicate section IDs before mapping reference audio.',422)
+        last, positions = -1, set()
+        order = {s: i for i,s in enumerate(sections)}
+        previous = (-1, 0, 0)
+        for a in anchors:
+            if not isinstance(a, dict): raise StudioError('Invalid timing anchor.', 422)
+            t, sid, bar, beat = (a.get(k) for k in ('seconds','section_id','bar','beat'))
+            section = sections.get(sid)
+            meter = (section or {}).get('meter') or song.get('meter')
+            if (type(t) not in (int,float) or not math.isfinite(t) or not last < t < manifest['decoded_duration_seconds']
+                or not section or type(bar) is not int or type(beat) is not int or meter not in METERS
+                or not 1 <= bar <= (section.get('bars') or 0) or not 1 <= beat <= beats(meter, song.get('pulse','dotted'))):
+                raise StudioError('Timing anchors must be ordered, in the audio, and inside valid section bars/beats.', 422)
+            position = (order[sid],bar,beat)
+            if position <= previous or position in positions: raise StudioError('Musical positions must be unique and ordered.',422)
+            positions.add(position); previous=position; last=t
+        # Importing a map is not acoustic verification.
+        review=value.get('review',{})
+        if not isinstance(review,dict): raise StudioError('Invalid timing review.',422)
+        def text(value,limit):
+            if not isinstance(value,str) or len(value)>limit: raise StudioError('Invalid timing review text.',422)
+            return value
+        notes=review.get('sections',[]);limitations=review.get('limitations',[]);ranges=review.get('unmapped_ranges',[])
+        if not all(isinstance(v,list) for v in (notes,limitations,ranges)) or len(notes)>len(sections) or len(limitations)>100 or len(ranges)>1000:
+            raise StudioError('Invalid timing review entries.',422)
+        clean_notes=[];seen=set()
+        for entry in notes:
+            if not isinstance(entry,dict) or entry.get('section_id') not in sections or entry['section_id'] in seen:
+                raise StudioError('Invalid timing review section.',422)
+            seen.add(entry['section_id'])
+            clean_notes.append({'section_id':entry['section_id'],'note':text(entry.get('note'),2000)})
+        clean_ranges=[];end=-1
+        for entry in ranges:
+            if not isinstance(entry,dict): raise StudioError('Invalid unmapped range.',422)
+            a,b=entry.get('start'),entry.get('end')
+            if (type(a) not in (int,float) or type(b) not in (int,float) or not math.isfinite(a) or not math.isfinite(b)
+                or not 0<=a<b<=manifest['decoded_duration_seconds'] or a<end):
+                raise StudioError('Invalid unmapped range.',422)
+            if any(a<=anchor['seconds']<b for anchor in anchors):raise StudioError('Unmapped ranges cannot contain click anchors.',422)
+            clean_ranges.append({'start':a,'end':b,'reason':text(entry.get('reason'),1000)});end=b
+        clean_review={'summary':text(review.get('summary',''),2000),'sections':clean_notes,
+                      'limitations':[text(v,3000) for v in limitations],'unmapped_ranges':clean_ranges}
+        return {'version':1,'audio_sha256':manifest['audio_sha256'],'structure_sha256':structure(song),
+                'verified':False,'anchors':anchors,'review':clean_review}
+
+    def status(self, song):
+        try:
+            folder, manifest = self.asset(song)
+            audio = folder/'reference.webm'
+            result = {'asset': 'retained' if audio.is_file() else 'missing',
+                      'audio_sha256': manifest['audio_sha256'], 'structure_sha256':structure(song),
+                      'timing':'missing','anchors':[],
+                      'message':'No timing map. Import recording-specific beat anchors to enable reference playback.'}
+            path = self.map_path(song)
+            if path.exists():
+                value = self.validate_map(song, json.loads(path.read_text()))
+                result.update(timing='unverified',anchors=value['anchors'],review=value['review'],
+                    message='Unverified timing map: beat positions have not been acoustically confirmed. Gaps and the tail have no inferred clicks.')
+            return result
+        except (StudioError, ValueError, KeyError, OSError) as error:
+            return {'asset':'unavailable','timing':'unavailable','anchors':[],'message':str(error)}
+
+    def import_map(self, song, value):
+        folder = self.retain(song)
+        checked = self.validate_map(song, value)
+        atomic_json(self.map_path(song), checked)
+        return self.status(song)
+
+    def create_bpm_grid(self, song):
+        """Explicit listening aid, never an acoustic analysis or a replacement map."""
+        from .songs import beats
+        if self.map_path(song).exists():
+            return self.status(song)
+        _, manifest = self.asset(song)
+        duration = manifest['decoded_duration_seconds']
+        anchors = []
+        seconds = 0.0
+        for section in song['arrangement']['sections']:
+            bpm = section.get('bpm') or song['bpm']
+            count = beats(section.get('meter') or song['meter'], song.get('pulse','dotted'))
+            for bar in range(1, section['bars'] + 1):
+                for beat in range(1, count + 1):
+                    if seconds < duration:
+                        anchors.append({'seconds':seconds,'section_id':section['id'],'bar':bar,'beat':beat})
+                    seconds += 60 / bpm
+        if len(anchors) < 2:
+            raise StudioError('The recording or arrangement is too short for a BPM grid.',422)
+        value = {'audio_sha256':manifest['audio_sha256'],'structure_sha256':structure(song),
+            'anchors':anchors,'review':{
+                'summary':'Estimated BPM grid, not measured from the audio. Starts at recording time zero; use Nudge and Grid BPM to align by ear, then Save alignment.',
+                'sections':[{'section_id':s['id'],'note':'Estimated from saved BPM and bar counts. This section boundary has not been verified against the recording.'} for s in song['arrangement']['sections']],
+                'limitations':['Generated only for listening alignment. Tempo drift and section boundaries are unverified. Existing maps for other arrangements are preserved.'],
+                'unmapped_ranges':([{'start':seconds,'end':duration,'reason':'Beyond the saved arrangement; audio only.'}] if seconds < duration else [])}}
+        return self.import_map(song,value)
+
+    def render(self, song, rate, reference=True, click=True, options=None, clips=None):
+        """Pre-render bounded chunks, then use the native buffered WAV transport."""
+        folder = self.retain(song)
+        if not self.map_path(song).is_file():
+            raise StudioError('Timing map is missing or no longer matches this arrangement. Import reviewed recording-specific anchors.',422)
+        value = self.validate_map(song, json.loads(self.map_path(song).read_text()))
+        from .reference_mix import mix_options, cue_events
+        mix=mix_options(options if options is not None else {'reference':reference,'click':click})
+        events,warnings=cue_events(song,value,clips or {}) if mix['voice'] else ([],[])
+        value['playback_warnings']=warnings
+        key = hashlib.sha256(json.dumps(['mix-v2',value,rate,mix,events,
+            [(e['path'],digest(Path(e['path']))) for e in events]],sort_keys=True).encode()).hexdigest()
+        output = folder/('play-'+key+'.wav')
+        cache_manifest=output.with_suffix('.json')
+        if output.exists() and cache_manifest.exists():
+            try:
+                if digest(output)==json.loads(cache_manifest.read_text()).get('sha256'):
+                    with wave.open(str(output)) as w:
+                        if w.getnchannels()==2 and w.getsampwidth()==2 and w.getframerate()==rate:
+                            return output,w.getnframes(),value
+            except (OSError,ValueError,wave.Error): pass  # Derived files can be regenerated from the verified original.
+        import array
+        from bisect import bisect_right
+        duration = self.asset(song)[1]['decoded_duration_seconds']
+        self.storage.check(self.storage.config.reserve_bytes + int(duration*rate*12)+1024*1024)
+        with tempfile.TemporaryDirectory(dir=folder) as temporary:
+            pcm=Path(temporary)/'source.wav';stage=Path(temporary)/'play.wav'
+            subprocess.run(['ffmpeg','-v','error','-nostdin','-i',str(folder/'reference.webm'),
+                            '-ar',str(rate),'-ac','2','-c:a','pcm_s16le',str(pcm)],check=True,timeout=120)
+            anchors=[round(a['seconds']*rate) for a in value['anchors']]
+            speech=[]
+            for event in events:
+                with wave.open(event['path']) as clip:
+                    if clip.getnchannels()!=1 or clip.getsampwidth()!=2 or clip.getframerate()!=rate:
+                        raise StudioError('Speech clip format does not match the reference mix.',422)
+                    speech.append((round(event['seconds']*rate),array.array('h',clip.readframes(clip.getnframes()))))
+            with wave.open(str(pcm)) as source, wave.open(str(stage),'wb') as target:
+                frames=source.getnframes()
+                if anchors[-1]>=frames: raise StudioError('Timing map extends beyond decoded audio.',422)
+                target.setparams((2,2,rate,frames,'NONE','not compressed'))
+                at=0
+                while data:=source.readframes(4096):
+                    samples=array.array('h',data)
+                    active_speech=[(start,clip) for start,clip in speech if start<at+len(samples)//2 and start+len(clip)>at]
+                    for i in range(len(samples)//2):
+                        j=bisect_right(anchors,at+i)-1
+                        elapsed=(at+i-anchors[j])/rate if j>=0 else 1
+                        pulse=.2*mix['click_volume']*math.sin(2*math.pi*1760*elapsed)*math.exp(-240*elapsed) if mix['click'] and elapsed<.018 else 0
+                        voice=sum(clip[at+i-start]/32768 for start,clip in active_speech if 0<=at+i-start<len(clip))*.3*mix['voice_volume']
+                        mono=(samples[2*i]+samples[2*i+1])/65536
+                        for ch in (0,1):
+                            sample=(mono*.5*mix['reference_volume'] if mix['reference'] else 0)+pulse+voice
+                            if (mix['route']=='left' and ch==1) or (mix['route']=='right' and ch==0):sample=0
+                            samples[2*i+ch]=round(max(-.99,min(.99,sample))*32767)
+                    target.writeframes(samples.tobytes());at+=len(samples)//2
+            with stage.open('r+b') as stream: os.fsync(stream.fileno())
+            stage.replace(output)
+            from .storage import sync_dir
+            sync_dir(folder)
+            atomic_json(cache_manifest,{'sha256':digest(output),'frames':frames,'sample_rate':rate})
+        return output,frames,value
+
+    def prepare_live(self,song,rate,clips):
+        """Decode immutable reference once; clicks and speech are mixed by the audio thread."""
+        folder=self.retain(song)
+        if not self.map_path(song).is_file():raise StudioError('A matching timing map is required.',422)
+        mapping=self.validate_map(song,json.loads(self.map_path(song).read_text()))
+        output=folder/f'live-reference-{rate}.wav';manifest=output.with_suffix('.json')
+        valid=False
+        if output.exists() and manifest.exists():
+            valid=digest(output)==json.loads(manifest.read_text()).get('sha256')
+        if not valid:
+            duration=self.asset(song)[1]['decoded_duration_seconds']
+            self.storage.check(self.storage.config.reserve_bytes+int(duration*rate*4)+1024*1024)
+            with tempfile.TemporaryDirectory(dir=folder) as temporary:
+                stage=Path(temporary)/'reference.wav'
+                subprocess.run(['ffmpeg','-v','error','-nostdin','-i',str(folder/'reference.webm'),'-ar',str(rate),'-ac','2','-c:a','pcm_s16le',str(stage)],check=True,timeout=120)
+                with stage.open('r+b') as stream:os.fsync(stream.fileno())
+                stage.replace(output)
+                atomic_json(manifest,{'sha256':digest(output)})
+        with wave.open(str(output)) as audio:
+            if audio.getnchannels()!=2 or audio.getsampwidth()!=2 or audio.getframerate()!=rate:raise StudioError('Invalid reference decode.',422)
+            frames=audio.getnframes()
+        from .reference_mix import cue_events
+        events,warnings=cue_events(song,mapping,clips)
+        boundaries=[a['seconds'] for a in mapping['anchors'] if a['beat']==1]
+        for event in events:
+            event['end_seconds']=next(t for t in boundaries if t>event['seconds'])
+            event['duration_seconds']=clips[event['text']]['seconds']
+        mapping['playback_warnings']=warnings
+        return output,frames,mapping,{'anchors':mapping['anchors'],'cues':events}

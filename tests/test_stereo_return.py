@@ -17,6 +17,7 @@ from test_storage import saved
 def stereo_peer(monkeypatch):
     sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);sock.bind(('127.0.0.1',0));sock.settimeout(.05)
     values={**profile('recording'),**TARGET}
+    values.update({'/lr/mix/on':1, '/lr/mix/fader':.75})
     values.update({f'/rtn/{i}/{p}':0 for i in range(1,5) for p in ('config/rtnsrc','preamp/rtnsw')})
     values.update({PREFIX+'mix/fader':.43,PREFIX+'mix/on':0,PREFIX+'preamp/rtnsw':0,PREFIX+'eq/on':1,PREFIX+'mix/01/level':.7})
     state={'values':values,'device':'Stereo-test','writes':[],'reject':None,'missing':None,'bad_output':False,'errors':[]}
@@ -29,7 +30,7 @@ def stereo_peer(monkeypatch):
                 path,args=parse(packet)
                 if path==state['missing']:continue
                 if args:
-                    assert path in TARGET
+                    assert path in TARGET or (state.get('allow_usb') and path.startswith('/routing/usb/'))
                     state['writes'].append((path,args[0]))
                     if (path,args[0])!=state['reject']:values[path]=args[0]
                     sock.sendto(packet,addr)

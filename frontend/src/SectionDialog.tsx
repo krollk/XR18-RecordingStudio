@@ -15,6 +15,7 @@ export function SectionDialog({
   onSave,
   onSeek,
   onClose,
+  onCutAudio,
 }: {
   base: Annotations;
   index: number | null;
@@ -25,6 +26,7 @@ export function SectionDialog({
   onSave: (a: Annotations) => Promise<boolean>;
   onSeek: (n: number) => Promise<void>;
   onClose: () => void;
+  onCutAudio?: (start: number, end: number) => void;
 }) {
   const existing = index === null ? null : base.markers[index];
   const [name, setName] = useState(existing?.name || ""),
@@ -155,7 +157,7 @@ export function SectionDialog({
         )}
         {deleting && (
           <p role="alert">
-            Delete “{existing?.name}”? You can undo this from the top panel.
+            Remove the marker for “{existing?.name}”? You can undo this from the top panel.
           </p>
         )}
         <div className="actions">
@@ -165,6 +167,10 @@ export function SectionDialog({
           <button type="button" onClick={onClose}>
             Cancel
           </button>
+          {existing && !point && onCutAudio && (
+            <button type="button" disabled={disabled || end <= start}
+              onClick={() => onCutAudio(start, end)}>Cut this audio…</button>
+          )}
           {index !== null && (
             <button
               type="button"
@@ -184,7 +190,7 @@ export function SectionDialog({
                   onClose();
               }}
             >
-              {deleting ? "Confirm delete" : "Delete section"}
+              {deleting ? "Confirm removal" : "Remove marker"}
             </button>
           )}
         </div>
