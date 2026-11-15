@@ -209,6 +209,9 @@ try {
               run_id: session.run_id,
               song_id: session.song.id,
               title: session.song.title,
+              lyric_offset_ms:
+                library.songs.find((entry) => entry.id === session.song.id)
+                  ?.lyric_offset_ms ?? 0,
               warnings: [],
             };
             if (recording)
@@ -581,7 +584,9 @@ try {
   assert.equal(await length.inputValue(), "16");
   assert.equal(await length.isDisabled(), true);
   await stopPlayback.click();
-  await page.waitForFunction(() => !document.querySelector(".song-section-content")?.disabled);
+  await page.waitForFunction(
+    () => !document.querySelector(".song-section-content")?.disabled,
+  );
   assert.equal(await length.inputValue(), "14");
   assert.equal(savedBars(), 14);
   await other.close();

@@ -354,14 +354,14 @@ export function Songs() {
         previous && {
           ...previous,
           songs: previous.songs.map((s) =>
-            s.id === sharedSongId && s.lyric_offset_ms !== sharedOffset
+            s.id === sharedSongId && (s.lyric_offset_ms ?? 0) !== sharedOffset
               ? { ...s, lyric_offset_ms: sharedOffset }
               : s,
           ),
         },
     );
     setDraft((previous) =>
-      previous?.id === sharedSongId && previous.lyric_offset_ms !== sharedOffset
+      previous?.id === sharedSongId && (previous.lyric_offset_ms ?? 0) !== sharedOffset
         ? { ...previous, lyric_offset_ms: sharedOffset }
         : previous,
     );
