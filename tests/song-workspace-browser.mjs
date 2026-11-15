@@ -1174,8 +1174,7 @@ try {
   await resumed.locator('.tw-wave').waitFor();
   await resumed.getByLabel('Timeline section').selectOption('edited');
   await resumed.getByText('Listening workbench · Edited verse', { exact: true }).waitFor();
-  await resumed.getByLabel(/Accept chord lane/).check();
-  await resumed.getByRole('button', { name: 'Apply accepted lanes', exact: true }).click();
+  await resumed.getByRole('button', { name: 'Accept and save chords', exact: true }).click();
   await byButton(reviewPage, 'Edit chord timing for section 2, Edited verse').waitFor({ state: 'attached' });
   await reviewPage.keyboard.press('Escape');
   assert.deepEqual(commands.filter(command => command.action === 'timing-repair-start').map(command => command.section_ids), [['edited'], ['previous', 'edited', 'next']]);

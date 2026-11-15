@@ -6,10 +6,25 @@ const js=ts.transpileModule(readFileSync(new URL('../frontend/src/lyric-timeline
 const timelineModule='data:text/javascript;base64,'+Buffer.from(js).toString('base64');
 const {lyricAt,lyricTimeline,advanceLyricPosition,chordAt,chordsForLine}=await import(timelineModule);
 const warningJs=ts.transpileModule(readFileSync(new URL('../frontend/src/section-timing-warnings.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
-const {sectionTimingWarnings}=await import('data:text/javascript;base64,'+Buffer.from(warningJs.replace('./lyric-timeline',timelineModule)).toString('base64'));
+const moduleUrl=source=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
+const compile=name=>ts.transpileModule(readFileSync(new URL('../frontend/src/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
+const acceptanceModule=moduleUrl(compile('timing-acceptance').replace('./song-draft',moduleUrl(compile('song-draft'))));
+const {sectionTimingWarnings}=await import(moduleUrl(warningJs.replace('./lyric-timeline',timelineModule).replace('./timing-acceptance',acceptanceModule)));
 const section=(id,bars,extra={})=>({id,name:id,bars,bpm:null,meter:null,spoken_label:'',lyrics:[],...extra});
 const song=(sections,extra={})=>({id:'song',title:'Song',artist:'',recording:'',bpm:120,meter:'4/4',pulse:'dotted',arrangement:{sections,cues:[]},...extra});
 const at=(bar,beat=1,fraction=0,extra={})=>({phase:'song',song_bar:bar,beat,beat_fraction:fraction,beats:4,...extra});
+
+test('owner acceptance clears review prompts without inventing timing and expires when content changes',()=>{
+  const s=section('verse',2,{lyrics:[{text:'Untimed lyric',repair_position:{start:null,end:null},timing_review:{status:'unresolved',reasons:['Unplaced']}}]});
+  const value=song([s]);
+  assert.equal(sectionTimingWarnings(value).get('verse').lyrics.length,1);
+  s.timing_acceptance={lyrics:{basis:'human listening review',job_id:'fixture',snapshot:{
+    bars:2,bpm:120,meter:'4/4',pulse:'dotted',origin:null,items:[['Untimed lyric',null,null,null,null,[null,null]]]}}};
+  assert.equal(sectionTimingWarnings(value).size,0);
+  assert.equal(lyricTimeline(value).lines[0].start,null);
+  s.lyrics[0].text='Changed after acceptance';
+  assert.equal(sectionTimingWarnings(value).get('verse').lyrics.length,1);
+});
 
 test('indexed research evidence flags its original item and cannot follow a reordered chart',()=>{
   const original = [

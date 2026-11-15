@@ -68,9 +68,9 @@ try {
     box = await svg.boundingBox();
   // The fixture excerpt starts at 1 second and ends at 8.5 seconds.
   const t = (x) => box.x + ((x - 1) / 7.5) * box.width;
-  await page.mouse.move(t(5), box.y + 160);
+  await page.mouse.move(t(5), box.y + box.height * 160 / 284);
   await page.mouse.down();
-  await page.mouse.move(t(5.5), box.y + 160, { steps: 10 });
+  await page.mouse.move(t(5.5), box.y + box.height * 160 / 284, { steps: 10 });
   await page.mouse.up();
   assert.match(await select.locator("option:checked").textContent(), /beat 4/);
   await work.getByRole("button", { name: "Undo edit", exact: true }).click();
@@ -106,6 +106,18 @@ try {
   await work.locator(".tw-wave").waitFor();
   await select.selectOption("chord-1");
   assert.equal(await work.getByLabel("Chord symbol").inputValue(), "D7");
+  await work.getByText("Copy chords from another section", { exact: true }).click();
+  await work.getByLabel("Source section", { exact: true }).selectOption("intro");
+  assert.equal(await work.locator('.tw-ghost').count(), 2);
+  assert.equal(await work.getByLabel("Chord symbol").inputValue(), "D7");
+  await page.screenshot({path:new URL("ghost-preview.png",output).pathname.replace(/^\/(\w:)/,"$1"),fullPage:true});
+  await work.getByRole('button',{name:'Apply ghost chords',exact:true}).click();
+  assert.equal(await work.getByLabel("Chord symbol").inputValue(), "G");
+  assert.equal(await work.locator('.tw-ghost').count(), 0);
+  await work.getByRole('button',{name:'Undo edit',exact:true}).click();
+  await select.selectOption('chord-1');
+  assert.equal(await work.getByLabel("Chord symbol").inputValue(), "D7");
+  await work.getByText("Copy chords from another section", { exact: true }).click();
   await page.screenshot({
     path: new URL("desktop.png", output).pathname.replace(/^\/(\w:)/, "$1"),
     fullPage: true,
@@ -124,14 +136,20 @@ try {
     fullPage: true,
   });
   await page.setViewportSize({ width: 1200, height: 1000 });
-  await work.getByLabel(/Accept chord lane/).check();
-  await work.getByLabel(/Accept lyric timing/).check();
-  await work.getByRole("button", { name: "Apply accepted lanes" }).click();
-  await page.waitForFunction(
-    () =>
-      !document.querySelector(".tw-wave") ||
-      !document.querySelector(".tw-accept button")?.disabled,
-  );
+  await work.getByRole("button", { name: "Accept and save chords", exact: true }).click();
+  await work.getByText(/Chords accepted and saved.*Lyric lane awaiting acceptance/).waitFor();
+  const chordsOnly = await api({ action: "read" });
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "Open timeline" }).click();
+  await work.getByText(/Chords accepted and saved.*Lyric lane awaiting acceptance/).waitFor();
+  await select.selectOption("lyric-1");
+  assert.match(await select.locator("option:checked").textContent(), /beat 3.5/);
+  await work.getByRole("button", { name: "Accept and save both lanes", exact: true }).click();
+  await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor().catch(async error => {
+    console.error(await work.innerText());
+    await page.screenshot({ path: new URL("save-failure.png", output).pathname.replace(/^\/(\w:)/, "$1"), fullPage: true });
+    throw error;
+  });
   let after = await api({ action: "read" });
   const verse = after.songs[0].arrangement.sections[1];
   assert.equal(verse.chords[1].chord, "D7");
@@ -141,10 +159,28 @@ try {
     after.songs[0].arrangement.sections[0],
     before.songs[0].arrangement.sections[0],
   );
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByText("Sections needing review: 0", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Open timeline" }).click();
+  await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
+  await select.selectOption("chord-1");
+  assert.equal(await work.getByLabel("Chord symbol").inputValue(), "D7");
+  await page.reload();
+  await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
+  assert.equal((await api({ action: "read" })).revision, after.revision);
+  const dialog = await page.getByRole("dialog").boundingBox();
+  assert.equal(Math.round(dialog.width), 1200);
+  assert.equal(Math.round(dialog.height), 1000);
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "Undo saved review" }).click();
+  await page.waitForTimeout(500);
+  after = await api({ action: "read" });
+  assert.deepEqual(after.songs, chordsOnly.songs);
   await page.getByRole("button", { name: "Undo saved review" }).click();
   await page.waitForTimeout(500);
   after = await api({ action: "read" });
   assert.deepEqual(after.songs, before.songs);
+  await page.getByRole("button", { name: "Open timeline" }).click();
   await page.getByLabel("Timeline section").selectOption("intro");
   await work
     .getByText("Listening workbench · Intro", { exact: true })
@@ -152,8 +188,16 @@ try {
   await work.locator(".tw-wave").waitFor();
   assert.equal(
     await work.getByLabel("Selected marker").locator("option").count(),
-    1,
+    3,
   );
+  await work.getByText("Copy chords from another section", { exact: true }).click();
+  await work.getByLabel("Source section", { exact: true }).selectOption("verse");
+  await work.getByRole('button',{name:'Apply ghost chords',exact:true}).click();
+  await work.getByRole('button',{name:'Accept and save chords',exact:true}).click();
+  await work.getByText(/Chords accepted and saved/).waitFor();
+  const copied = await api({action:'read'});
+  assert.deepEqual(copied.songs[0].arrangement.sections[0].chords.map(c=>[c.chord,c.bar,c.beat,c.duration_beats]),[['A',1,1,8]]);
+  assert.deepEqual(copied.songs[0].arrangement.sections[1],before.songs[0].arrangement.sections[1]);
   assert.deepEqual(errors, []);
   const report = {
     passed: true,
@@ -172,6 +216,9 @@ try {
       "saved-song undo",
       "automatic visual editor without old proposal controls",
       "clean section opens without a research job",
+      "full viewport editor",
+      "ghost source preview, apply, undo and persistence without changing source",
+      "accept both persists through close, reopen and refresh and clears review prompts",
     ],
     playback,
   };

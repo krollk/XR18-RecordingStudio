@@ -866,7 +866,7 @@ export function Songs() {
   function applyTimingLibrary(value: SongLibrary) {
     setLibrary(value);
     const saved = value.songs.find(song => song.id === draft?.id);
-    if (saved) setDraft(current => current === draft ? saved : current);
+    if (saved) setDraft(current => equalSongValue(current, draft) ? saved : current);
   }
 
   const reviewIndex = view === "detail" && draft?.id === sectionReview?.songId

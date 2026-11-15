@@ -18,7 +18,14 @@ export type TimelineDraft = {
   chords: TimelineChord[];
   lyrics: TimelineLyric[];
 };
+export type ChordCopySource = {
+  id: string; name: string; bars: number; meter: string; pulses: number; skipped: number;
+  chords: { chord: string; from: number; to: number }[];
+};
+export type ChordCopyPreview = { chords: TimelineChord[]; start: number; end: number; error?: string };
 export type TimelineData = TimelineDraft & {
+  copy_sources?: ChordCopySource[];
+  accepted?: { chords: boolean; lyrics: boolean };
   section_id: string;
   name: string;
   bars: number;
@@ -160,4 +167,44 @@ export function removeChord(draft: TimelineDraft, id: string): TimelineDraft {
           : c,
       ),
   };
+}
+
+export function previewChordCopy(source: ChordCopySource, data: TimelineData, bar: number): ChordCopyPreview {
+  const fail = (error: string) => ({ chords: [], start: 0, end: 0, error });
+  if (!source.chords.length) return fail("This section has no placed chords to copy.");
+  if (source.meter !== data.meter || source.pulses !== data.pulses)
+    return fail("Choose a section with the same time signature and beat unit.");
+  if (!Number.isInteger(bar) || bar < 1 || bar - 1 + source.bars > data.bars)
+    return fail(`The ${source.bars}-bar pattern does not fit from bar ${bar}. Choose an earlier bar or a shorter section.`);
+  const offset = bar - 1, start = recordingTime(offset, data.segments), end = recordingTime(offset + source.bars, data.segments);
+  if (start === null || end === null) return fail("The destination range needs mapped reference beats.");
+  const chords: TimelineChord[] = [];
+  for (const [i, chord] of source.chords.entries()) {
+    if (i && source.chords[i - 1].to > chord.from + 1e-8) return fail("The source chord regions overlap. Correct that section before copying it.");
+    const a = recordingTime(offset + chord.from, data.segments), b = recordingTime(offset + chord.to, data.segments);
+    if (a === null || b === null) return fail("A copied chord falls outside mapped reference beats.");
+    let cursor = a;
+    for (const segment of data.segments) {
+      if (segment.end <= cursor) continue;
+      if (segment.start > cursor + 1e-7) break;
+      cursor = segment.end;
+      if (cursor >= b - 1e-7) break;
+    }
+    if (cursor < b - 1e-7) return fail("A copied chord crosses a gap in the reference beats.");
+    chords.push({ id: `ghost-${i}`, chord: chord.chord, start: a, end: b, note: `Copied from ${source.name}` });
+  }
+  return { chords, start, end };
+}
+
+export function applyChordCopy(draft: TimelineDraft, preview: ChordCopyPreview, id: string): TimelineDraft {
+  if (preview.error) return draft;
+  const chords = draft.chords.flatMap(c => {
+    if (c.start === null || c.end === null || c.end <= preview.start || c.start >= preview.end) return [c];
+    return [
+      ...(c.start < preview.start ? [{ ...c, end: preview.start }] : []),
+      ...(c.end > preview.end ? [{ ...c, id: `${id}-tail-${c.id}`, start: preview.end }] : []),
+    ];
+  });
+  chords.push(...preview.chords.map((c, i) => ({ ...c, id: `${id}-${i}` })));
+  return { ...draft, chords: chords.sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity)) };
 }

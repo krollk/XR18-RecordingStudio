@@ -6,7 +6,7 @@ import pytest
 
 from studio.edits import EditConflict
 from studio.storage import StudioError, atomic_json
-from studio.timing_timeline import model, apply, section_grid, at_time, at_position, interval, peaks
+from studio.timing_timeline import model, apply, section_grid, at_time, at_position, interval, peaks, lane_accepted, chord_pattern
 from test_timing_repair import manager
 
 
@@ -197,3 +197,44 @@ async def test_timeline_open_rejects_stale_revision_and_missing_reference(tmp_pa
     repair.context = missing
     with pytest.raises(StudioError, match='Prepare the retained'):
         await repair.command({**payload, 'revision': document.read()['revision']})
+
+
+async def test_acceptance_survives_reopen_new_session_and_unrelated_save(tmp_path):
+    repair, job, document = ready(tmp_path)
+    data = model(job, 'verse')
+    data['chords'][1]['chord'] = 'D7'
+    data['lyrics'][1]['start'] = 5.25
+    await repair.command({'action': 'timing-repair-timeline-apply', 'id': job['id'], 'revision': job['revision'],
+                          'section_id': 'verse', 'chords': data['chords'], 'lyrics': data['lyrics']})
+    saved = document.read()['value']['songs'][0]
+    verse = saved['arrangement']['sections'][1]
+    assert all(lane_accepted(saved, verse, kind) for kind in ('chords', 'lyrics'))
+    assert verse['lyrics'][2]['timing_review']['status'] == 'unresolved'  # Owner acceptance is not a measurement.
+    assert model(repair.read(job['id']), 'verse')['accepted'] == {'chords': True, 'lyrics': True}
+    # A later save makes the old job stale. Reopening must use saved acceptance,
+    # without needing that job's history or reviving its previous proposals.
+    saved['title'] = 'Renamed after accepting'
+    updated = document.change(document.read()['revision'], {'version': 1, 'songs': [saved]})
+    opened = await repair.command({'action': 'timing-repair-timeline-open', 'song_id': saved['id'],
+                                  'section_id': 'verse', 'revision': updated['revision']})
+    reopened = model(repair.read(opened['id']), 'verse')
+    assert reopened['accepted'] == {'chords': True, 'lyrics': True}
+    assert reopened['chords'][1]['chord'] == 'D7' and reopened['lyrics'][1]['start'] == 5.25
+    verse['lyrics'][0]['text'] = 'Edited since acceptance'
+    assert not lane_accepted(saved, verse, 'lyrics') and lane_accepted(saved, verse, 'chords')
+    verse['bars'] += 1
+    assert not lane_accepted(saved, verse, 'chords')
+
+
+def test_copy_pattern_exports_saved_relative_positions_and_counts_unplaced_rows(tmp_path):
+    _, job, _ = ready(tmp_path)
+    section = job['song']['arrangement']['sections'][0]
+    section['chords'] = [{'chord': 'G', 'bar': 1, 'beat': 1},
+                         {'chord': 'D', 'bar': 2, 'beat': 3},
+                         {'chord': 'F', 'bar': None, 'beat': None}]
+    before = copy.deepcopy(job)
+    pattern = chord_pattern(job['song'], section)
+    assert pattern['chords'] == [{'chord': 'G', 'from': 0, 'to': 1.5}, {'chord': 'D', 'from': 1.5, 'to': 2}]
+    assert pattern['skipped'] == 1
+    assert model(job, 'verse')['copy_sources'][0] == pattern
+    assert job == before

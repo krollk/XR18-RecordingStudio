@@ -21,6 +21,7 @@ export type ChordEvent = {
   duration_beats?: number | null;
 };
 export type SongSection = {
+  timing_acceptance?: Partial<Record<"chords" | "lyrics", { basis: string; job_id: string; snapshot: unknown }>>;
   id: string;
   name: string;
   spoken_label: string;

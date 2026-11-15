@@ -9,6 +9,44 @@ from .timing_repair import grid
 from .timing_review import overlay
 
 
+def acceptance_snapshot(song, section, kind):
+    """Owner acceptance is tied to the saved content, not to an analysis job."""
+    fields = ('chord', 'bar', 'beat', 'start_seconds', 'duration_beats') if kind == 'chords' else (
+        'text', 'start_seconds', 'end_seconds', 'start_bar', 'start_beat')
+    return {'bars': section.get('bars'), 'bpm': section.get('bpm') or song.get('bpm'),
+            'meter': section.get('meter') or song.get('meter'), 'pulse': song.get('pulse', 'dotted'),
+            'origin': section.get('start_bar'),
+            'items': [[*[r.get(k) for k in fields],
+                       [r['repair_position'].get('start'), r['repair_position'].get('end')] if r.get('repair_position') else None]
+                      for r in section.get(kind, [])]}
+
+
+def lane_accepted(song, section, kind):
+    review = (section.get('timing_acceptance') or {}).get(kind) or {}
+    return review.get('snapshot') == acceptance_snapshot(song, section, kind)
+
+
+def chord_pattern(song, section):
+    """Saved musical positions, never absolute recording timestamps or new research."""
+    from .songs import beats
+    pulses = beats(section.get('meter') or song['meter'], song.get('pulse', 'dotted'))
+    rows = section.get('chords', [])
+    starts = [(r.get('repair_position') or {}).get('start',
+        r['bar']-1+(r['beat']-1)/pulses if r.get('bar') and r.get('beat') else None) for r in rows]
+    chords = []
+    for row, start in zip(rows, starts):
+        if type(start) not in (int, float) or not 0 <= start < (section.get('bars') or 0): continue
+        end = (row.get('repair_position') or {}).get('end')
+        if end is None:
+            end = start+row['duration_beats']/pulses if row.get('duration_beats') else min(
+                [p for p in starts if p is not None and p > start]+[section['bars']])
+        if type(end) not in (int, float) or not start < end <= section['bars']: continue
+        chords.append({'chord': row['chord'], 'from': start, 'to': end})
+    return {'id': section['id'], 'name': section['name'], 'bars': section.get('bars') or 0,
+            'meter': section.get('meter') or song['meter'], 'pulses': pulses,
+            'chords': sorted(chords, key=lambda c: c['from']), 'skipped': len(rows)-len(chords)}
+
+
 def section_grid(job, sid):
     section = next((s for s in job['song']['arrangement']['sections'] if s['id'] == sid), None)
     if section is None or sid not in job.get('section_ids', []):
@@ -106,7 +144,10 @@ def model(job, sid, include_original=False):
             'note': ' '.join(proposal.get('reasons', [])) or ('Research proposal' if proposal else 'Saved lyric')})
     return {'section_id': sid, 'name': section['name'], 'bars': section['bars'], 'pulses': pulses,
         'meter': section.get('meter') or job['song']['meter'], 'bpm': section.get('bpm') or job['song']['bpm'],
-        'segments': segments, 'chords': chords, 'lyrics': lyrics, 'suggestions': suggestions}
+        'segments': segments, 'chords': chords, 'lyrics': lyrics, 'suggestions': suggestions,
+        'copy_sources': [chord_pattern(job['song'], s) for s in job['song']['arrangement']['sections'] if s['id'] != sid],
+        'accepted': {kind: lane_accepted(job['song'], section, kind) and (not result or any(h[kind] for h in history))
+                     for kind in ('chords', 'lyrics')}}
 
 
 def apply(job, song, payload):
@@ -160,6 +201,10 @@ def apply(job, song, payload):
             line.update(start_seconds=t, end_seconds=None, start_bar=None, start_beat=None, cue_bar=None,
                 repair_position={'start': pos, 'end': None},
                 timing_review=copy.deepcopy(review) if pos is not None else {'status': 'unresolved', 'reasons': ['Unplaced in listening review.'], 'job_id': job['id']})
+    for kind in ('chords', 'lyrics'):
+        if payload.get(kind) is not None:
+            section.setdefault('timing_acceptance', {})[kind] = {'basis': 'human listening review',
+                'job_id': job['id'], 'snapshot': acceptance_snapshot(song, section, kind)}
     return sid
 
 

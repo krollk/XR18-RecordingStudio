@@ -14,7 +14,7 @@ const js = ts.transpileModule(
     },
   },
 ).outputText;
-const { snapTime, musicalLabel, moveMarker, addChord, removeChord } =
+const { snapTime, musicalLabel, moveMarker, addChord, removeChord, previewChordCopy, applyChordCopy } =
   await import(
     "data:text/javascript;base64," + Buffer.from(js).toString("base64")
   );
@@ -69,4 +69,28 @@ test("add splits an interval, remove joins it, lyric drag leaves chord chart unc
   assert.equal(added.chords.find((c) => c.id === "c").end, 4);
   assert.deepEqual(removeChord(added, "c"), before);
   assert.deepEqual(moveMarker(before, "l", "start", 3.5).chords, before.chords);
+});
+
+const copySource = { id: 'verse-1', name: 'Verse 1', bars: 2, meter: '4/4', pulses: 4, skipped: 1,
+  chords: [{ chord: 'G', from: 0, to: .5 }, { chord: 'C', from: .5, to: 1 }, { chord: 'D', from: 1, to: 2 }] };
+const destination = { bars: 4, meter: '4/4', pulses: 4,
+  segments: Array.from({ length: 16 }, (_, i) => ({ start: 10 + i*.75, end: 10+(i+1)*.75, from: i/4, to: (i+1)/4 })) };
+test('ghost copy uses destination beats and chosen bar, not source recording timestamps',()=>{
+  const preview=previewChordCopy(copySource,destination,2);
+  assert.equal(preview.error,undefined);
+  assert.deepEqual(preview.chords.map(c=>[c.chord,c.start,c.end]),[['G',13,14.5],['C',14.5,16],['D',16,19]]);
+});
+test('ghost copy refuses mismatched meter, overflow, source overlaps and gaps in mapped beats',()=>{
+  assert.match(previewChordCopy(copySource,destination,4).error,/does not fit/);
+  assert.match(previewChordCopy(copySource,{...destination,pulses:3,meter:'3/4'},1).error,/same time signature/);
+  assert.match(previewChordCopy({...copySource,chords:[{chord:'G',from:0,to:2},{chord:'C',from:1,to:2}]},destination,1).error,/overlap/);
+  assert.match(previewChordCopy(copySource,{...destination,segments:destination.segments.filter((_,i)=>i!==5)},2).error,/gap/);
+});
+test('applying ghosts replaces only the preview span and keeps the source, lyrics and unplaced chords intact',()=>{
+  const before={chords:[{id:'hold',chord:'A',start:10,end:22},{id:'unplaced',chord:'F',start:null,end:null}],lyrics:[{id:'lyric',index:0,text:'Keep this line',start:14}]};
+  const original=structuredClone(before), source=structuredClone(copySource);
+  const copied=applyChordCopy(before,previewChordCopy(copySource,destination,2),'copy');
+  assert.deepEqual(copied.chords.map(c=>[c.chord,c.start,c.end]),[['A',10,13],['G',13,14.5],['C',14.5,16],['D',16,19],['A',19,22],['F',null,null]]);
+  assert.deepEqual(before,original);assert.deepEqual(copySource,source);assert.equal(copied.lyrics,before.lyrics);
+  assert.equal(new Set(copied.chords.map(c=>c.id)).size,copied.chords.length);
 });

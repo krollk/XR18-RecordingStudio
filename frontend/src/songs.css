@@ -686,7 +686,11 @@
   .song-timing-actions button { width: auto; padding-inline: 8px; }
   .song-timing-label { display: inline; }
 }
-dialog:has(.timing-workbench) { width: min(1200px, calc(100vw - 32px)); max-width: calc(100vw - 32px); }
+dialog.studio-modal:has(.timing-repair) {
+  inset: 0; margin: 0; width: 100vw; max-width: 100vw;
+  height: 100dvh; max-height: 100dvh; border-radius: 0;
+}
+dialog.studio-modal:has(.timing-repair) > .modal-body { flex: 1; padding: 12px 20px; }
 .song-timing-reasons {
   overflow-wrap: anywhere;
 }

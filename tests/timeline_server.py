@@ -13,12 +13,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'.venv/Lib/site-packages'))
 from aiohttp import web
 from test_timing_timeline import ready
-from studio.storage import StudioError
+from studio.storage import StudioError, atomic_json
 from studio import timing_repair
 
 
 async def make_app(root):
     repair, job, document = ready(root)
+    job['song']['arrangement']['sections'][0]['chords'] = [
+        {'chord': 'G', 'bar': 1, 'beat': 1, 'duration_beats': 4, 'timing_basis': 'transcription'},
+        {'chord': 'C', 'bar': 2, 'beat': 1, 'duration_beats': 4, 'timing_basis': 'transcription'}]
+    updated = document.change(document.read()['revision'], {'version': 1, 'songs': [job['song']]})
+    job['revision'] = updated['revision']
+    atomic_json(repair.path(job['id'])/'job.json', job)
     def library():
         value = document.read()
         return {**value['value'], 'revision': value['revision'], 'can_undo': value.get('can_undo', True), 'can_redo': value.get('can_redo', False), 'issues': {}}
@@ -42,7 +48,7 @@ async def make_app(root):
     async def audio(request):
         clip = request.match_info['clip']
         if len(clip) != 64 or any(c not in '0123456789abcdef' for c in clip): raise web.HTTPNotFound()
-        return web.FileResponse(repair.path(job['id'])/('review-'+clip+'.wav'))
+        return web.FileResponse(repair.path(request.match_info['job'])/('review-'+clip+'.wav'))
     app = web.Application()
     app.router.add_post('/api/songs', songs)
     app.router.add_get('/api/timing-review-audio/{job}/{clip}', audio)

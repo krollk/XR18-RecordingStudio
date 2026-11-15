@@ -3,6 +3,8 @@ import { api } from "./api";
 import type { SongLibrary } from "./song-types";
 import {
   addChord,
+  previewChordCopy,
+  applyChordCopy,
   moveMarker,
   musicalLabel,
   musicalPosition,
@@ -31,12 +33,16 @@ export function TimingTimeline({
   onClose?: () => void;
   initialLane?: "chords" | "lyrics";
 }) {
-  const [data, setData] = useState<TimelineData | null>(null);
+  const identity = `${jobId}:${sectionId}:${revision}`;
+  const [loaded, setLoaded] = useState<{ identity: string; data: TimelineData } | null>(null);
+  // Never mount a new-revision draft using the previous request's proposals.
+  // Effects run after render; clearing data only in the effect is too late.
+  const data = loaded?.identity === identity ? loaded.data : null;
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let stopped = false;
-    setData(null);
+    setLoaded(null);
     setError("");
     api<TimelineData>("songs", {
       action: "timing-repair-timeline",
@@ -45,7 +51,7 @@ export function TimingTimeline({
       revision,
     })
       .then((v) => {
-        if (!stopped) setData(v);
+        if (!stopped) setLoaded({ identity, data: v });
       })
       .catch((e) => {
         if (!stopped) setError(String(e));
@@ -102,7 +108,7 @@ function Workbench({
   onSaved: (v: SongLibrary) => void;
   initialLane: "chords" | "lyrics";
 }) {
-  const cacheKey = `xr18-timeline-v1:${jobId}:${data.section_id}:${revision}`;
+  const cacheKey = `xr18-timeline-v2:${jobId}:${data.section_id}:${revision}`;
   const initial: TimelineDraft = useMemo(
     () => ({ chords: data.chords, lyrics: data.lyrics }),
     [data],
@@ -112,11 +118,10 @@ function Workbench({
       const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
       if (
         cached &&
-        Array.isArray(cached.chords) &&
-        Array.isArray(cached.lyrics) &&
-        cached.lyrics.length === data.lyrics.length
+        (cached.chords === null || Array.isArray(cached.chords)) &&
+        (cached.lyrics === null || (Array.isArray(cached.lyrics) && cached.lyrics.length === data.lyrics.length))
       )
-        return cached;
+        return { chords: cached.chords ?? initial.chords, lyrics: cached.lyrics ?? initial.lyrics };
     } catch {
       /* Storage can be unavailable. */
     }
@@ -137,9 +142,11 @@ function Workbench({
     [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState<{ start: number; end: number } | null>(null),
     [looping, setLooping] = useState(false);
-  const [speed, setSpeed] = useState(1),
-    [acceptedChords, setAcceptedChords] = useState(false),
-    [acceptedLyrics, setAcceptedLyrics] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [copySourceId, setCopySourceId] = useState("");
+  const [copyBar, setCopyBar] = useState(1);
+  const copySource = data.copy_sources?.find(s => s.id === copySourceId);
+  const copyPreview = copySource ? previewChordCopy(copySource, data, copyBar) : null;
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [drag, setDrag] = useState<{
@@ -175,6 +182,8 @@ function Workbench({
     () => JSON.stringify(draft) !== JSON.stringify(initial),
     [draft, initial],
   );
+  const acceptedChords = !!data.accepted?.chords && JSON.stringify(draft.chords) === JSON.stringify(initial.chords);
+  const acceptedLyrics = !!data.accepted?.lyrics && JSON.stringify(draft.lyrics) === JSON.stringify(initial.lyrics);
   useEffect(() => {
     try {
       localStorage.setItem(cacheKey, JSON.stringify(draft));
@@ -221,8 +230,6 @@ function Workbench({
     setPast((p) => [...p.slice(-99), before]);
     setFuture([]);
     setDraft(value);
-    setAcceptedChords(false);
-    setAcceptedLyrics(false);
     setError("");
   }
   function undo() {
@@ -231,8 +238,6 @@ function Workbench({
     setFuture((f) => [draft, ...f]);
     setPast((p) => p.slice(0, -1));
     setDraft(value);
-    setAcceptedChords(false);
-    setAcceptedLyrics(false);
   }
   function redo() {
     const value = future[0];
@@ -240,8 +245,6 @@ function Workbench({
     setPast((p) => [...p, draft]);
     setFuture((f) => f.slice(1));
     setDraft(value);
-    setAcceptedChords(false);
-    setAcceptedLyrics(false);
   }
   function seek(t: number) {
     const value = Math.max(data.start_seconds, Math.min(data.end_seconds, t));
@@ -358,28 +361,28 @@ function Workbench({
           : recordingTime(pos + direction * step, data.segments);
     if (value !== null) commit(moveMarker(draft, selected, edge, value));
   }
-  async function apply() {
+  async function apply(lanes: "both" | "chords" | "lyrics") {
     setBusy(true);
     setError("");
     audio.current?.pause();
+    const saveChords = lanes !== "lyrics", saveLyrics = lanes !== "chords";
     try {
       const saved = await api<SongLibrary>("songs", {
         action: "timing-repair-timeline-apply",
         id: jobId,
         section_id: data.section_id,
         revision,
-        ...(acceptedChords ? { chords: draft.chords } : {}),
-        ...(acceptedLyrics ? { lyrics: draft.lyrics } : {}),
+        ...(saveChords ? { chords: draft.chords } : {}),
+        ...(saveLyrics ? { lyrics: draft.lyrics } : {}),
       });
       // Keep any unaccepted lane available after the saved revision changes.
       if (
-        (acceptedChords && !acceptedLyrics) ||
-        (!acceptedChords && acceptedLyrics)
+        saveChords !== saveLyrics
       ) {
         try {
           localStorage.setItem(
-            `xr18-timeline-v1:${jobId}:${data.section_id}:${saved.revision}`,
-            JSON.stringify(draft),
+            `xr18-timeline-v2:${jobId}:${data.section_id}:${saved.revision}`,
+            JSON.stringify({ chords: saveChords ? null : draft.chords, lyrics: saveLyrics ? null : draft.lyrics }),
           );
         } catch {
           /* No durable browser storage. */
@@ -443,7 +446,7 @@ function Workbench({
         .map((p, i) => {
           const t = data.start_seconds + (i / data.peaks.length) * duration;
           return t >= start && t <= end
-            ? `M${(((t - start) / span) * width).toFixed(2)},${(92 - p * 28).toFixed(2)}v${(p * 56).toFixed(2)}`
+            ? `M${(((t - start) / span) * width).toFixed(2)},${(100 - p * 40).toFixed(2)}v${(p * 80).toFixed(2)}`
             : "";
         })
         .join(" "),
@@ -569,10 +572,11 @@ function Workbench({
         marker to move it, or a chord’s right edge to change its ending. Select
         a marker below for keyboard controls.
       </p>
+      <div className="tw-stage">
       <svg
         ref={waveform}
         className="tw-wave"
-        viewBox={`0 0 ${width} 284`}
+        viewBox={`0 0 ${width} 360`}
         preserveAspectRatio="none"
         aria-label="Recording waveform with chord and lyric markers"
         role="img"
@@ -584,13 +588,13 @@ function Workbench({
           setDrag(null);
         }}
       >
-        <rect width={width} height="284" className="tw-unmapped" />
+        <rect width={width} height="360" className="tw-unmapped" />
         {data.segments.map((s, i) => (
           <rect
             key={i}
             x={x(s.start)}
             width={Math.max(0, x(s.end) - x(s.start))}
-            height="284"
+            height="360"
             className="tw-mapped"
           />
         ))}
@@ -598,7 +602,7 @@ function Workbench({
           <rect
             x={x(loopShown.start)}
             width={Math.max(0, x(loopShown.end) - x(loopShown.start))}
-            height="284"
+            height="360"
             className="tw-loop"
           />
         )}
@@ -608,7 +612,7 @@ function Workbench({
               x1={x(t)}
               x2={x(t)}
               y1="24"
-              y2="284"
+              y2="360"
               className={
                 Math.abs(pos - Math.round(pos)) < 1e-6 ? "tw-bar" : "tw-beat"
               }
@@ -620,10 +624,10 @@ function Workbench({
         <text x="8" y="53" className="tw-lane-name">
           RECORDING
         </text>
-        <text x="8" y="144" className="tw-lane-name">
+        <text x="8" y="185" className="tw-lane-name">
           CHORDS
         </text>
-        <text x="8" y="222" className="tw-lane-name">
+        <text x="8" y="285" className="tw-lane-name">
           LYRICS
         </text>
         {[...data.chords, ...data.lyrics].map(
@@ -633,8 +637,8 @@ function Workbench({
                 key={`original-${c.id}`}
                 x1={x(c.start)}
                 x2={x(c.start)}
-                y1={"chord" in c ? 150 : 228}
-                y2={"chord" in c ? 198 : 276}
+                y1={"chord" in c ? 195 : 295}
+                y2={"chord" in c ? 265 : 355}
                 className="tw-original"
               />
             ),
@@ -649,20 +653,20 @@ function Workbench({
               >
                 <rect
                   x={x(c.start)}
-                  y="150"
+                  y="195"
                   width={Math.max(3, x(c.end ?? c.start) - x(c.start))}
-                  height="48"
+                  height="70"
                   className="tw-chord-fill"
                 />
                 <rect
                   x={x(c.start) - 10}
-                  y="150"
+                  y="195"
                   width="24"
-                  height="48"
+                  height="70"
                   className="tw-hit"
                 />
-                <line x1={x(c.start)} x2={x(c.start)} y1="150" y2="198" />
-                <svg x={x(c.start) + 5} y={i % 2 ? 176 : 155}
+                <line x1={x(c.start)} x2={x(c.start)} y1="195" y2="265" />
+                <svg x={x(c.start) + 5} y={i % 2 ? 233 : 203}
                   width={labelWidth(shown.chords, i)} height="20" className="tw-marker-label">
                   <text x="0" y="14">{c.chord}</text>
                 </svg>
@@ -673,17 +677,27 @@ function Workbench({
                   <g data-marker={c.id} data-edge="end">
                     <rect
                       x={x(c.end) - 9}
-                      y="174"
+                      y="235"
                       width="18"
                       height="24"
                       className="tw-hit"
                     />
-                    <path d={`M${x(c.end) - 4} 187h8m-4 -9v18`} />
+                    <path d={`M${x(c.end) - 4} 250h8m-4 -9v18`} />
                   </g>
                 )}
               </g>
             ),
         )}
+        {copyPreview && !copyPreview.error && copyPreview.chords.map((c, i) => (
+          <g key={c.id} className="tw-ghost" aria-label={`Ghost chord ${c.chord}`}>
+            <rect x={x(c.start!)} y="195" width={Math.max(1, x(c.end!) - x(c.start!))} height="70" />
+            <svg x={x(c.start!) + 5} y={i % 2 ? 233 : 203}
+              width={labelWidth(copyPreview.chords, i)} height="20" className="tw-marker-label">
+              <text x="0" y="14">{c.chord}</text>
+            </svg>
+            <title>{c.chord} · preview from {copySource?.name} · {musicalLabel(c.start, data)}</title>
+          </g>
+        ))}
         {shown.lyrics.map(
           (l, i) =>
             l.start !== null && (
@@ -694,13 +708,13 @@ function Workbench({
               >
                 <rect
                   x={x(l.start) - 10}
-                  y="228"
+                  y="295"
                   width="24"
-                  height="48"
+                  height="60"
                   className="tw-hit"
                 />
-                <line x1={x(l.start)} x2={x(l.start)} y1="228" y2="276" />
-                <svg x={x(l.start) + 5} y={i % 2 ? 256 : 230}
+                <line x1={x(l.start)} x2={x(l.start)} y1="295" y2="355" />
+                <svg x={x(l.start) + 5} y={i % 2 ? 331 : 301}
                   width={labelWidth(shown.lyrics, i)} height="20" className="tw-marker-label">
                   <text x="0" y="14">{l.index + 1}. {l.text.slice(0, 30)}</text>
                 </svg>
@@ -714,7 +728,7 @@ function Workbench({
           x1={x(position)}
           x2={x(position)}
           y1="24"
-          y2="284"
+          y2="360"
           className="tw-playhead"
         />
       </svg>
@@ -844,6 +858,37 @@ function Workbench({
         <button disabled={locked} onClick={() => add()}>
           Add chord at playhead
         </button>
+        <details className="tw-copy">
+          <summary>Copy chords from another section</summary>
+          <label>Source section
+            <select aria-label="Source section" value={copySourceId} disabled={locked} onChange={e => setCopySourceId(e.target.value)}>
+              <option value="">Choose a section</option>
+              {(data.copy_sources || []).map(s => <option key={s.id} value={s.id}>
+                {s.name} · {s.bars} bars · {s.chords.length} placed chords
+              </option>)}
+            </select>
+          </label>
+          <label>Start preview at
+            <select aria-label="Start preview at" value={copyBar} disabled={locked} onChange={e => setCopyBar(+e.target.value)}>
+              {Array.from({ length: data.bars }, (_, i) => <option key={i} value={i + 1}>Bar {i + 1}</option>)}
+            </select>
+          </label>
+          {copySource && <p className="hint">{copySource.skipped > 0 && `${copySource.skipped} unplaced source chords cannot be copied. `}
+            {copyPreview?.error || `Purple ghosts preview bars ${copyBar}–${copyBar + copySource.bars - 1}. Apply replaces that range in your draft, then accept and save to keep it.`}</p>}
+          <div className="tw-tools">
+            <button disabled={locked || !copyPreview || !!copyPreview.error} onClick={() => {
+              if (!copyPreview || copyPreview.error) return;
+              const id = `copy-${crypto.randomUUID()}`;
+              const copied = applyChordCopy(draft, copyPreview, id);
+              if (copied.chords.length > 512) { setError("Use at most 512 chord changes."); return; }
+              commit(copied);
+              setSelected(`${id}-0`);
+              setCopySourceId("");
+            }}>Apply ghost chords</button>
+            {copySource && <button onClick={() => setCopySourceId("")}>Clear preview</button>}
+          </div>
+        </details>
+      </div>
       </div>
       {data.suggestions.length > 0 && (
         <details>
@@ -865,39 +910,26 @@ function Workbench({
         Unplaced chords:{" "}
         {draft.chords.filter((c) => c.start === null || c.end === null).length}.
         Untouched unresolved chords keep their saved timing until placed or
-        removed. Red background marks unsupported reference timing. Changes stay
-        in this browser until applied. Undo edit restores a draft step;
+        removed. Red background marks unsupported reference timing. Accept and save
+        records your decision, including any unplaced items. Undo edit restores a draft step;
         saved-song Undo restores an applied review.
       </p>
       <div className="tw-accept">
-        <label>
-          <input
-            type="checkbox"
-            disabled={locked}
-            checked={acceptedChords}
-            onChange={(e) => setAcceptedChords(e.target.checked)}
-          />
-          Accept chord lane — replace this section’s chord chart with the
-          markers above ({draft.chords.length} chords).
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            disabled={locked}
-            checked={acceptedLyrics}
-            onChange={(e) => setAcceptedLyrics(e.target.checked)}
-          />
-          Accept lyric timing — apply these {draft.lyrics.length} line onsets;
-          unplaced lines remain unresolved.
-        </label>
+        <p role="status">{busy ? "Saving to the song…" :
+          acceptedChords && acceptedLyrics ? "Both lanes accepted and saved." :
+          `${acceptedChords ? "Chords accepted and saved." : "Chord lane awaiting acceptance."} ${acceptedLyrics ? "Lyrics accepted and saved." : "Lyric lane awaiting acceptance."}${changed ? " Unsaved edits." : ""}`}</p>
+        <div className="tw-tools">
         <button
-          disabled={locked || (!acceptedChords && !acceptedLyrics)}
-          onClick={apply}
+          disabled={locked || (acceptedChords && acceptedLyrics)}
+          onClick={() => apply("both")}
         >
-          {busy ? "Applying review…" : "Apply accepted lanes"}
+          {busy ? "Saving…" : "Accept and save both lanes"}
         </button>
+        <button disabled={locked || acceptedChords} onClick={() => apply("chords")}>Accept and save chords</button>
+        <button disabled={locked || acceptedLyrics} onClick={() => apply("lyrics")}>Accept and save lyrics</button>
+        </div>
+        {error && <p role="alert">Not saved: {error}</p>}
       </div>
-      {error && <p role="alert">{error}</p>}
     </>
   );
 }
