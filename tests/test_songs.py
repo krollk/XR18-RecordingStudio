@@ -152,6 +152,40 @@ async def test_prepared_snapshot_is_immutable_and_tokens_expire(config, fake_eng
         await studio.command("songs", {"action": "start", "token": ready["token"]})
 
 
+async def test_transport_recovery_retires_delayed_starts(config, fake_engine):
+    studio = Studio(config, fake_engine)
+    ready = await studio.songs.prepare({"song": song(), "options": {"voice": False}})
+    reference_request_id = "3a524909-1533-4093-9fea-82ec8482148b"
+    recovered = await studio.command("songs", {"action": "transport-recover",
+        "token": ready["token"], "reference_request_id": reference_request_id})
+    assert recovered["state"] == "idle"
+    with pytest.raises(StudioError, match="Prepare"):
+        await studio.command("songs", {"action": "start", "token": ready["token"]})
+    with pytest.raises(StudioError, match="already handled"):
+        await studio.command("songs", {"action": "reference-start", "request_id": reference_request_id,
+                                      "song": song(), "accept_unverified": True})
+    assert not any(command in ("song-start", "play") for command, _ in fake_engine.calls)
+
+
+async def test_save_recovery_recognises_normalised_song(config, fake_engine):
+    studio = Studio(config, fake_engine)
+    original = song()
+    original["arrangement"]["sections"][1]["lyrics"] = [
+        {"text": "Fixture line", "start_bar": 1, "start_beat": 1}
+    ]
+    library = await studio.command("songs", {"action": "save",
+        "revision": studio.songs.read()["revision"], "songs": [original]})
+    draft = copy.deepcopy(library["songs"][0])
+    draft["arrangement"]["sections"][0]["bars"] = 12
+    request = {"action": "save-recover", "song": draft, "original": library["songs"][0]}
+    assert (await studio.command("songs", request))["saved"] is False
+    saved = await studio.command("songs", {"action": "save", "revision": library["revision"],
+                                           "songs": [copy.deepcopy(draft)]})
+    recovered = await studio.command("songs", request)
+    assert recovered["saved"] is True
+    assert recovered["library"]["revision"] == saved["revision"]
+
+
 async def test_persistence_invalid_source_conflicts_and_backups(config, fake_engine):
     studio = Studio(config, fake_engine)
     source = source_map()

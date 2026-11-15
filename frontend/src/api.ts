@@ -2,6 +2,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public code?: string,
+    public status?: number,
   ) {
     super(message);
   }
@@ -31,7 +32,7 @@ export async function api<T>(path: string, payload?: unknown): Promise<T> {
     );
     const result = await response.json();
     if (!response.ok)
-      throw new ApiError(result.error || "Request failed", result.code);
+      throw new ApiError(result.error || "Request failed", result.code, response.status);
     return result;
   } catch (error) {
     if (controller.signal.aborted)

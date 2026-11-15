@@ -102,6 +102,7 @@ export type SongPosition = {
   omitted_cues?: number;
 };
 export type SongSession = {
+  draft?: boolean;
   bypass_section_bpm?: boolean;
   reference?: boolean;
   run_id: string;

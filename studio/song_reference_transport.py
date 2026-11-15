@@ -86,6 +86,9 @@ class ReferenceTransport:
                 self.studio._require_idle()
                 if self.studio.armed or self.studio._live_candidate():
                     raise StudioError('Disarm and Return Live before preparing reference playback.')
+                request_id = payload.get('request_id')
+                if action == 'start' and request_id is not None and not self.songs.remember_reference_start(request_id):
+                    raise StudioError('This reference start was already handled. Choose Play again to start a new run.',409)
                 song=check_record(copy.deepcopy(payload.get('song')))
                 if action=='retain':
                     await asyncio.to_thread(self.store.retain,song)
@@ -114,6 +117,7 @@ class ReferenceTransport:
                 path,frames,plan,padding,count_in=await asyncio.to_thread(prepare_count_in,path,frames,mapping,plan,song,saved,self.studio.config.sample_rate,count_bars,clips)
                 if count_in:warnings=[w for w in warnings if not w.startswith('The first section announcement')]
                 if action=='prepare':return {**self.store.status(song),'prepared':True,'frames':frames,'warnings':warnings,'sample_rate':self.studio.config.sample_rate}
+                playback_metadata = self.songs.playback_metadata(song)
                 identifier=uuid4().hex
                 try:
                     await self.studio._click_operation(self.studio.click_return.prepare)
@@ -129,7 +133,7 @@ class ReferenceTransport:
                 self.run={'id':identifier,'song':song,'map':mapping,'rate':self.studio.config.sample_rate,'warnings':warnings,
                     'alignment':saved.copy(),'saved_alignment':saved.copy(),'revision':revision,'options':options,'plan':plan,'padding':padding,'count_in':count_in}
                 self.songs.session={'run_id':identifier,'song':song,'capture':False,'preview':True,
-                                    'reference':True,'warnings':['Unverified reference timing map',*warnings]}
+                                    'reference':True,**playback_metadata,'warnings':['Unverified reference timing map',*warnings]}
                 self.studio.engine_status=result
                 self.studio.state='songs'
                 return {'run_id':identifier}

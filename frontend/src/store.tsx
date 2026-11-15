@@ -231,6 +231,7 @@ function useStudio() {
     roomMeters,
     songClock,
     status,
+    setStatus,
     connected,
     prefs,
     setPrefs,

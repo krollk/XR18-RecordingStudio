@@ -97,9 +97,17 @@ async def test_disconnect_during_start_completes_one_recording(config, stereo_pe
     task = asyncio.create_task(studio.command('songs', start_payload(ready['token'])))
     await asyncio.wait_for(entered.wait(), 2)
     task.cancel()
+    check = asyncio.create_task(studio.command('songs', {'action': 'transport-recover', 'token': ready['token']}))
+    await asyncio.sleep(0)
+    assert not check.done()
     release.set()
     with pytest.raises(asyncio.CancelledError): await task
     assert studio.state == 'recording'
+    recovered = await asyncio.wait_for(check, 2)
+    assert recovered['state'] == 'recording'
+    assert recovered['songs']['run_id'] == studio.songs.session['run_id']
+    assert studio.songs.session['draft'] is True
+    assert len([c for c, _ in engine.calls if c == 'song-start']) == 1
     await studio.command('stop', {'run_id': studio.songs.session['run_id']})
     assert studio.storage.manifest('Together', 'take-0001')['status'] == 'complete'
 

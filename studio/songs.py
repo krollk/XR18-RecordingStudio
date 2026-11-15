@@ -274,6 +274,7 @@ class Songs:
         self.document = Document(studio.storage.root/".songs.json", {"version": 1, "songs": []}, studio.storage.safe, max_bytes=4*1024*1024)
         self.speech = SpeechCache(studio.config.routing_backup.parent/"song-speech")
         self.prepared = {}
+        self.reference_start_requests = {}
         self.preparing = False
         self.session = None
         self.capture = None
@@ -300,6 +301,31 @@ class Songs:
         if self.session:
             saved = next((s for s in library['songs'] if s['id'] == self.session['song']['id']), None)
             if saved is not None: self.session['lyric_offset_ms'] = saved.get('lyric_offset_ms', 0)
+
+    def remember_reference_start(self, request_id):
+        """Claim or cancel a reference start while holding the studio lock."""
+        if not isinstance(request_id, str) or not re.fullmatch(r"[a-f0-9-]{36}", request_id):
+            raise StudioError("Invalid reference start identifier.", 400)
+        now = time.monotonic()
+        self.reference_start_requests = {
+            key: expires for key, expires in self.reference_start_requests.items() if expires > now
+        }
+        if request_id in self.reference_start_requests:
+            return False
+        if len(self.reference_start_requests) >= 1024:
+            raise StudioError("Too many recent reference starts. Try again later.", 429)
+        self.reference_start_requests[request_id] = now + 900
+        return True
+
+    def playback_metadata(self, song):
+        saved = next((item for item in self.read()['songs'] if item['id'] == song['id']), None)
+        # Lyric offset has its own save path and is applied to a run independently.
+        def arrangement_version(value):
+            return {key: item for key, item in value.items() if key != 'lyric_offset_ms'}
+        return {
+            "draft": saved is None or arrangement_version(saved) != arrangement_version(song),
+            "lyric_offset_ms": (saved if saved is not None else song).get("lyric_offset_ms", 0),
+        }
 
     def save(self, payload):
         previous={s['id']:copy.deepcopy(s) for s in self.read()['songs']}
@@ -349,6 +375,25 @@ class Songs:
             return await self.reference.command(payload)
         if action == "read": return self.read()
         if action == "session": return copy.deepcopy(self.session)
+        if action == "transport-recover":
+            async with self.studio.lock:
+                # A reply can disappear before or after the start reaches the Pi.
+                # Retire the attempted start before reporting that a retry is safe.
+                token, request_id = payload.get("token"), payload.get("reference_request_id")
+                if isinstance(token, str):
+                    self.prepared.pop(token, None)
+                if request_id is not None:
+                    self.remember_reference_start(request_id)
+                return self.studio.snapshot()
+        if action == "save-recover":
+            async with self.studio.lock:
+                from .timing_health import invalidate
+                library = self.read()
+                expected = check_record(copy.deepcopy(payload.get("song")))
+                if payload.get("original") is not None:
+                    invalidate(check_record(copy.deepcopy(payload["original"])), expected)
+                saved = next((song for song in library["songs"] if song["id"] == expected["id"]), None)
+                return {"library": library, "saved": saved == expected}
         if action == "map": return {"song": to_song(payload.get("source_map"))}
         if action == "import":
             document = payload.get("document")
@@ -392,8 +437,7 @@ class Songs:
                     destination = await self.studio._song_recording_destination(
                         payload.get('recording'), prepared['song'], run_id, timeline['count_in'])
                     destination['song'].update(stop_at_end=timeline['stop_at_end'], record_tail_seconds=timeline['record_tail_seconds'])
-                saved_song = next((s for s in self.read()['songs'] if s['id'] == prepared['song']['id']), prepared['song'])
-                lyric_offset = saved_song.get('lyric_offset_ms', 0)
+                playback_metadata = self.playback_metadata(prepared["song"])
                 if not self.studio.console.ip:
                     raise StudioError("Connect the XR18 in Setup before starting the click.")
                 attempt = None
@@ -420,8 +464,8 @@ class Songs:
                     self.studio.state, self.studio.error = 'idle', str(error)
                     await self.studio._restore_returns()
                     raise
-                self.session = {"run_id": run_id, "song": prepared["song"], "capture": timeline["capture"], "preview": timeline['preview'], "warnings": prepared["warnings"]}
-                self.session['lyric_offset_ms'] = lyric_offset
+                self.session = {"run_id": run_id, "song": prepared["song"], **playback_metadata,
+                                "capture": timeline["capture"], "preview": timeline['preview'], "warnings": prepared["warnings"]}
                 self.session.update(click_enabled=timeline['click_volume'] > 0,
                                     voice_enabled=bool(timeline['clips']) and timeline['voice_volume'] > 0)
                 self.session.update(bypass_section_bpm=timeline['bypass_section_bpm'], stop_at_end=timeline['stop_at_end'], record_tail_seconds=timeline['record_tail_seconds'])
