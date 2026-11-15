@@ -743,13 +743,23 @@ try {
     [1, 2, 17, 18],
   );
 
-  await disclosure("Song details").click();
+  const detailsButton = button("Song details");
+  const detailsDialog = page.getByRole("dialog", { name: "Song details", exact: true });
+  assert.ok(await detailsButton.evaluate(el => el.nextElementSibling?.textContent?.trim() === "Showtime"));
+  assert.equal(await page.locator(".song-workspace-tools summary").filter({ hasText: "Song details" }).count(), 0);
+  await detailsButton.press("Enter");
+  await detailsDialog.waitFor();
+  assert.ok(await waitForFocus(detailsDialog.getByRole("textbox", { name: "Song title" })));
+  await page.keyboard.press("Escape");
+  assert.ok(await waitForFocus(detailsButton));
+  await detailsButton.click();
   await disclosure("Timing and sources").click();
   await page
     .getByText("Fixture timing needs review", { exact: true })
     .waitFor();
   await page.getByText("Recording timing checks", { exact: true }).waitFor();
   await page.getByLabel("Show listening checks in Sections").check();
+  await byButton(detailsDialog, "Done").click();
   const verseCheck = page.getByRole("checkbox", {
     name: "Checked by ear: Verse",
   });
@@ -759,8 +769,6 @@ try {
       document.querySelector('[aria-label="Checked by ear: Verse"]')?.checked,
   );
   assert.deepEqual(reference.verification.sections, ["verse"]);
-  await disclosure("Song details").click();
-
   const other = await newClient();
   await other.goto("http://127.0.0.1:5198/static/ui/#/songs");
   await other.getByRole("button", { name: song.title, exact: true }).click();
@@ -852,10 +860,12 @@ try {
     .getByText("Unsaved changes", { exact: true })
     .filter({ visible: true })
     .waitFor();
-  await page
+  await detailsButton.click();
+  await detailsDialog
     .getByRole("textbox", { name: "Song title" })
     .fill("New workspace song");
-  await button("Save song").click();
+  await byButton(detailsDialog, "Save song").click();
+  await detailsDialog.waitFor({ state: "hidden" });
   await page
     .getByText("Saved", { exact: true })
     .filter({ visible: true })
@@ -895,13 +905,14 @@ try {
     .filter({ visible: true })
     .waitFor();
   assert.equal(await page.getByText("Research timing may include estimates.", { exact: false }).count(), 0);
-  if (!await disclosure("Song details").evaluate(el => el.parentElement.open)) await disclosure("Song details").click();
-  await disclosure("Timing and sources").click();
-  await disclosure("Sources and verification notes").waitFor();
   await byButton(page, "Set the song tempo").click();
+  await detailsDialog.waitFor();
   const missingTempo = page.locator("#song-base-bpm");
   assert.ok(await waitForFocus(missingTempo));
   assert.equal(await missingTempo.getAttribute("aria-invalid"), "true");
+  await disclosure("Timing and sources").click();
+  await disclosure("Sources and verification notes").waitFor();
+  await page.keyboard.press("Escape");
   await byButton(page, "Set bars for section 1, Percussion intro").click();
   assert.ok(await waitForFocus(page.locator("#song-section-intro-bars")));
   assert.match(await summaries(page).first().ariaSnapshot(), /bar range unknown.*\[expanded\]/);
@@ -960,8 +971,19 @@ try {
   assert.equal(await summaries(phone).count(), 0);
   await first.tap();
   assert.ok(await waitForFocus(phone.getByLabel("Name", { exact: true })));
-  await phone.getByRole("textbox", { name: "Song title" }).fill("Minimal rehearsal fixture");
-  await byButton(phone, "Save song").tap();
+  await byButton(phone, "Song details").tap();
+  const phoneDetails = phone.getByRole("dialog", { name: "Song details", exact: true });
+  const phoneTitle = phoneDetails.getByRole("textbox", { name: "Song title" });
+  await phoneTitle.fill("Minimal rehearsal fixture");
+  await noOverflow(phone);
+  assert.ok(await phoneDetails.evaluate(el => el.clientWidth <= innerWidth - 20 && el.clientHeight <= innerHeight - 20));
+  await byButton(phoneDetails, "Done").tap();
+  await phoneDetails.waitFor({ state: "hidden" });
+  await phone.getByRole("heading", { name: "Minimal rehearsal fixture", exact: true }).waitFor();
+  await byButton(phone, "Song details").tap();
+  assert.equal(await phoneTitle.inputValue(), "Minimal rehearsal fixture");
+  await byButton(phoneDetails, "Save song").tap();
+  await phoneDetails.waitFor({ state: "hidden" });
   await phone.locator(".song-save-state").getByText("Saved", { exact: true }).waitFor();
   await byButton(phone, "Play song").tap();
   await live(phone).filter({ hasText: "Playing saved song. Section 1, Intro." }).waitFor({ state: "attached" });

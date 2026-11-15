@@ -169,6 +169,9 @@ export function Songs() {
     y: number;
   } | null>(null);
   const [tab, setTab] = useState<"sections" | "lyrics" | "capture">("sections");
+  const [detailsSongId, setDetailsSongId] = useState<string>();
+  const detailsButton = useRef<HTMLButtonElement>(null);
+  const songDetailsOpen = view === "detail" && !!draft && draft.id === detailsSongId;
   const [alignmentRequested,setAlignmentRequested]=useState(false);
   const alignmentPanel = useRef<HTMLElement>(null);
   const [timingToolsSong, setTimingToolsSong] = useState<string>();
@@ -530,8 +533,13 @@ export function Songs() {
   }
   function backToSongs() {
     setShowtime(false);
+    closeSongDetails();
     if (songLocation?.fromLibrary) navigate(-1);
     else if (linkedSong || songLocation?.draftId) navigate(libraryPath, { replace: true });
+  }
+  function closeSongDetails() {
+    setDetailsSongId(undefined);
+    setTimingToolsSong(undefined);
   }
   function openDraft(song: Song) {
     if (!canReplaceDraft()) return false;
@@ -604,7 +612,10 @@ export function Songs() {
     navigate(songPath(draftId), { replace: true, state: { fromLibrary: songLocation.fromLibrary } satisfies SongLocation });
   }, [library, navigate, songLocation]);
   useEffect(() => {
-    if (view === "list") setShowtime(false);
+    if (view === "list") {
+      setShowtime(false);
+      closeSongDetails();
+    }
   }, [view]);
   function discardUnsavedSongOffset() {
     if (!draft || library?.songs.some((song) => song.id === draft.id)) return;
@@ -643,6 +654,7 @@ export function Songs() {
       });
     setDirty(false);
     setConflict(null);
+    closeSongDetails();
     setMessage("Song saved.");
   }
   async function recoverSave(attempt: SaveAttempt) {
@@ -665,10 +677,7 @@ export function Songs() {
     const base = reviewed ?? library;
     if (!draft || !base) return;
     if (!draft.title.trim()) {
-      const title = document.getElementById("song-title-input");
-      const details = title?.closest("details");
-      if (details) details.open = true;
-      title?.focus();
+      focusReviewField("song-title-input");
       throw new Error("Enter a song title before saving.");
     }
     const offset = offsetDrafts[draft.id];
@@ -877,6 +886,7 @@ export function Songs() {
 
   function focusReviewField(id: string, section?: boolean) {
     if (section) setTab("sections");
+    else setDetailsSongId(draft?.id);
     requestAnimationFrame(() => {
       const field = document.getElementById(id);
       const details = field?.closest("details");
@@ -887,6 +897,15 @@ export function Songs() {
       requestAnimationFrame(() => field?.focus());
     });
   }
+  const saveRecoveryNotice = uncertainSave && (
+    <div className="notice" role="status">
+      <p>The Pi has not confirmed the save. Your draft is still open.</p>
+      <button disabled={!!busy || !connected}
+        onClick={() => void perform("Checking the saved song", () => recoverSave(uncertainSave))}>
+        Check the saved song
+      </button>
+    </div>
+  );
 
   return (
     <div className="songs-page">
@@ -972,7 +991,7 @@ export function Songs() {
       </header>
       {!researchConnection.available && <p className="hint">{researchConnection.message}{" "}
         <NavLink to="/setup?section=openai">Song lookup settings</NavLink></p>}
-      {error && (
+      {error && !songDetailsOpen && (
         <p className="error-text" role="alert">
           {error}
         </p>
@@ -998,15 +1017,7 @@ export function Songs() {
           </button>
         </div>
       )}
-      {uncertainSave && (
-        <div className="notice" role="status">
-          <p>The Pi has not confirmed the save. Your draft is still open.</p>
-          <button disabled={!!busy || !connected}
-            onClick={() => void perform("Checking the saved song", () => recoverSave(uncertainSave))}>
-            Check the saved song
-          </button>
-        </div>
-      )}
+      {!songDetailsOpen && saveRecoveryNotice}
       {running && status?.songs?.click_enabled === false && (
         <p className="notice" role="status">
           Click is off for this run. The song clock still advances. Stop, enable
@@ -1322,14 +1333,19 @@ export function Songs() {
                     </span>
                   )}
                   {pendingOffset && <span>Lyric offset unsaved</span>}
-                  <button
-                    onClick={() => {
-                      setShowtime(true);
-                      if (tab !== "lyrics") setTab("sections");
-                    }}
-                  >
-                    Showtime
-                  </button>
+                  <div className="song-title-actions">
+                    <button ref={detailsButton} aria-haspopup="dialog" onClick={() => setDetailsSongId(draft.id)}>
+                      Song details
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowtime(true);
+                        if (tab !== "lyrics") setTab("sections");
+                      }}
+                    >
+                      Showtime
+                    </button>
+                  </div>
                   <span>{activeSong?.bpm ?? "?"} BPM</span>
                   <span>{activeSong?.meter || "?"}</span>
                   <span>{activeSong?.key || "Key ?"}</span>
@@ -1911,13 +1927,13 @@ export function Songs() {
                     </button>
                   </div>
                 </details>
-                <details
-                  className="song-tool"
-                  key={`details:${draft.id}`}
-                  open={(!savedOffsetSong && dirty) || undefined}
-                >
-                  <summary>Song details</summary>
-                  <div className="song-editor song-tool-body">
+              </div>
+              {songDetailsOpen && (
+                <Modal title="Song details" onClose={closeSongDetails} restoreFocusFallback={() => detailsButton.current}>
+                  {error && <p className="error-text" role="alert">{error}</p>}
+                  {message && <p className="notice" role="status">{message}</p>}
+                  {saveRecoveryNotice}
+                  <div className="song-editor song-details-form">
                     <fieldset
                       className="song-metadata song-section-content"
                       disabled={editingLocked || viewingRun}
@@ -2051,7 +2067,7 @@ export function Songs() {
                       </label>
                     </fieldset>
                     <div className="actions">
-                      <button onClick={() => setTab("capture")}>
+                      <button onClick={() => { setTab("capture"); closeSongDetails(); }}>
                         Record structure
                       </button>
                       <button
@@ -2071,7 +2087,7 @@ export function Songs() {
                           const duplicate = structuredClone(draft);
                           duplicate.id = id();
                           duplicate.title += " (copy)";
-                          openDraft(duplicate);
+                          if (openDraft(duplicate)) closeSongDetails();
                         }}
                       >
                         Duplicate song
@@ -2197,7 +2213,10 @@ export function Songs() {
                         library={library}
                         disabled={blocked || running || dirty}
                         referenceIssue={timingReferenceIssue}
-                        onOpenReference={showReferenceControls}
+                        onOpenReference={() => {
+                          closeSongDetails();
+                          showReferenceControls();
+                        }}
                         onSaved={applyTimingLibrary}
                       />
                     ) : (
@@ -2207,8 +2226,15 @@ export function Songs() {
                     ))}
                   </div>
                   </details>
-                </details>
-              </div>
+                  <div className="dialog-actions">
+                    <button type="button" onClick={closeSongDetails}>Done</button>
+                    <button type="button" className="primary" disabled={!canSave}
+                      onClick={() => void perform("Saving song", () => save())}>
+                      {busy === "Saving song" ? "Saving song…" : "Save song"}
+                    </button>
+                  </div>
+                </Modal>
+              )}
               <div className="song-performance" hidden={tab === "capture"}>
                 <section className="song-stage">
                   <div className="song-stage-top">

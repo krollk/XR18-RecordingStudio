@@ -190,6 +190,10 @@
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+.song-title-actions {
+  display: flex;
+  gap: 6px;
+}
 .song-tags span,
 .song-status {
   border: 1px solid var(--line);
@@ -542,8 +546,17 @@
   cursor: pointer;
   padding: 8px 0;
 }
-.song-tool-body .song-metadata {
+.studio-modal .song-details-form {
+  padding: 0;
+}
+.song-details-form .song-metadata {
   margin-bottom: 16px;
+}
+.studio-modal .song-timing-details {
+  margin: 16px 0 0;
+}
+.studio-modal .song-timing-details > .song-tool-body {
+  padding-inline: 0;
 }
 .song-review-toggle {
   display: flex;

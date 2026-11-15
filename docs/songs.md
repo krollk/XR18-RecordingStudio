@@ -6,6 +6,8 @@ Open **Songs** in the studio navigation. The library stores title, artist, recor
 
 Each saved song has a browser link at `#/songs/<song-id>`. Refresh or open that link to return to the song. If it is playing, the workspace reconnects to the existing run. Renaming the song keeps the same link. A new draft gets its link when you save it. [XRSM-15](https://kelvinkroll.atlassian.net/browse/XRSM-15)
 
+Select **Song details** next to **Showtime** to edit the title, artist, recording version, tempo and meter. **Save song** saves the changes and closes the dialog. **Done** or Escape returns to the workspace with pending edits in the draft. Sources, reference diagnostics and whole-song timing tools are under **Timing and sources** in the same dialog. [XRSM-16](https://kelvinkroll.atlassian.net/browse/XRSM-16)
+
 The unified song workspace ([XRSM-10](https://kelvinkroll.atlassian.net/browse/XRSM-10)) opens in **Sections**. Expand a row to edit that section. The same row shows its position in the song and highlights when it plays. **Lyrics** shares the transport with **Sections**. Stop the current song to edit its structure.
 
 [XRSM-13](https://kelvinkroll.atlassian.net/browse/XRSM-13) puts the **Reference audio** switch after **Spoken cues**. Turn it on to reveal alignment and seek controls above the Sections and Lyrics tabs. Adjust Reference, Click and Voice volume together under **Playback settings**. Find source notes, reference diagnostics, listening checks and song-wide timing repair under **Song details → Timing and sources**.

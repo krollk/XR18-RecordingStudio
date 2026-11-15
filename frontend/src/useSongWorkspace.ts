@@ -33,7 +33,8 @@ export function useSongWorkspace(inWorkspace: boolean, followingRun?: string, se
     const controls = toolbar.current;
     if (!inWorkspace || !area || !controls) return;
     const keepVisible = (target: EventTarget | null) => {
-      if (target instanceof HTMLElement && area.contains(target) && !controls.contains(target))
+      if (target instanceof HTMLElement && !target.closest("dialog") &&
+          area.contains(target) && !controls.contains(target))
         reveal(target);
     };
     const onFocus = (event: FocusEvent) => keepVisible(event.target);
