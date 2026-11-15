@@ -11,7 +11,7 @@ import type { Song } from "./song-types";
 import type { SongClockFeed } from "./song-clock";
 import {
   lyricTimeline,
-  lyricAt,
+  lyricCueAt,
   chordAt,
   chordsForLine,
   advanceLyricPosition,
@@ -54,10 +54,10 @@ export function Showtime({
   const [browse, setBrowse] = useState(false);
   const [sample, setSample] = useState<{
     position: SongPosition | null;
-    line: string | null;
+    lyricCue: ReturnType<typeof lyricCueAt>;
     chord: string | null;
     stale: boolean;
-  }>({ position: null, line: null, chord: null, stale: false });
+  }>({ position: null, lyricCue: null, chord: null, stale: false });
   const reading = useRef<HTMLElement>(null);
   const [fit, setFit] = useState(0);
   const root = useRef<HTMLDivElement>(null);
@@ -82,7 +82,7 @@ export function Showtime({
   useEffect(() => {
     let frame = 0;
     setBrowse(false);
-    setSample({ position: null, line: null, chord: null, stale: false });
+    setSample({ position: null, lyricCue: null, chord: null, stale: false });
     const tick = () => {
       const ref = latest.current.reference;
       const audible = !runId
@@ -103,14 +103,14 @@ export function Showtime({
       const stale = !!runId && (latest.current.connectionError || !audible);
       setSample((old) => {
         const next = !runId
-          ? { position: null, line: null, chord: null, stale: false }
+          ? { position: null, lyricCue: null, chord: null, stale: false }
           : stale
             ? { ...old, stale: true }
             : {
                 position: audible
                   ? { ...audible, beat_fraction: undefined }
                   : null,
-                line: lyric ? lyricAt(timeline, lyric) : null,
+                lyricCue: lyric ? lyricCueAt(timeline, lyric) : null,
                 chord: chordPosition ? chordAt(timeline, chordPosition) : null,
                 stale: false,
               };
@@ -121,6 +121,23 @@ export function Showtime({
     tick();
     return () => cancelAnimationFrame(frame);
   }, [song, timeline, feed, runId, offsetMs, reference !== undefined]);
+  const p = sample.position;
+  const lines = timeline.lines.filter((l) => l.line.text?.trim());
+  const sectionId = p?.phase === "song" && !completed ? p.section_id : null;
+  const sectionLines = lines.filter((l) => l.sectionId === sectionId);
+  const hasUntimed = sectionLines.some((l) => l.start === null);
+  const hasTimed = sectionLines.some((l) => l.start !== null);
+  const cue = lines.find((l) => l.id === sample.lyricCue?.id);
+  const highlighted = !!cue && !!sample.lyricCue?.active && !completed;
+  // A timed rest changes the highlight, while the reading window stays visible.
+  // Use the section's own lyrics after a section change, except for active pickups.
+  const displayLine =
+    cue && (highlighted || cue.sectionId === sectionId)
+      ? cue
+      : hasTimed
+        ? sectionLines[0]
+        : undefined;
+  const index = displayLine ? lines.indexOf(displayLine) : -1;
   useLayoutEffect(() => {
     const el = reading.current;
     if (!el) return;
@@ -137,16 +154,7 @@ export function Showtime({
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [sample.line, sample.position?.section_id, browse]);
-  const p = sample.position;
-  const lines = timeline.lines.filter((l) => l.line.text?.trim());
-  const index = lines.findIndex((l) => l.id === sample.line);
-  const current = lines[index];
-  const section = song.arrangement?.sections.find(
-    (s) => s.id === p?.section_id,
-  );
-  const sectionLines = lines.filter((l) => l.sectionId === section?.id);
-  const untimed = sectionLines.some((l) => l.start === null);
+  }, [displayLine, sectionId, browse]);
   const chord = timeline.timedChords.find((c) => c.id === sample.chord);
   const nextChord = chord
     ? timeline.timedChords[timeline.timedChords.indexOf(chord) + 1]
@@ -249,12 +257,12 @@ export function Showtime({
         </div>
       ) : (
         <main ref={reading} data-fit={fit} className="showtime-reading">
-          {current ? (
+          {displayLine ? (
             <>
               <p className="showtime-previous">{lines[index - 1]?.line.text}</p>
               <div className="showtime-current">
                 <div className="showtime-line-chords">
-                  {chordsForLine(timeline, current).map((c) => (
+                  {chordsForLine(timeline, displayLine).map((c) => (
                     <span key={c.id}>
                       {c.chord.chord}{" "}
                       <small>
@@ -268,10 +276,12 @@ export function Showtime({
                     </span>
                   ))}
                 </div>
-                <p>{current.line.text}</p>
-                {current.line.timing_review && (
+                <p aria-current={highlighted || undefined}>
+                  {displayLine.line.text}
+                </p>
+                {displayLine.line.timing_review && (
                   <small>
-                    {current.line.timing_review.status === "unresolved"
+                    {displayLine.line.timing_review.status === "unresolved"
                       ? "Lyric timing needs review"
                       : "Researched lyric timing · estimate"}
                   </small>
@@ -282,33 +292,29 @@ export function Showtime({
                 {lines[index + 2]?.line.text}
               </p>
             </>
+          ) : sectionLines.length ? (
+            <div className="showtime-fallback">
+              {sectionLines.slice(0, 4).map((l) => (
+                <p key={l.id}>{l.line.text}</p>
+              ))}
+            </div>
           ) : (
             <div className="showtime-fallback">
               <h2>
-                {completed
+                {completed || p?.phase === "completed"
                   ? "Song complete"
                   : !runId
                     ? "Ready to play"
                     : p?.phase === "count-in"
                       ? "Get ready"
-                      : untimed
-                        ? "Line timing unavailable"
-                        : sectionLines.length
-                          ? "Waiting for next lyric"
-                          : section
-                            ? "Instrumental / no lyrics"
-                            : "Timing unavailable"}
+                      : sectionId
+                        ? "Instrumental / no lyrics"
+                        : "Timing unavailable"}
               </h2>
-              {untimed &&
-                sectionLines
-                  .slice(0, 4)
-                  .map((l) => <p key={l.id}>{l.line.text}</p>)}
               <small>
-                {untimed
-                  ? "Section lyrics · Browse lyrics for the full text"
-                  : !runId
-                    ? "Press Play when ready"
-                    : "Follow the section and beat indicators"}
+                {!runId
+                  ? "Press Play when ready"
+                  : "Follow the section and beat indicators"}
               </small>
             </div>
           )}
@@ -333,6 +339,11 @@ export function Showtime({
           {browse ? "Resume following" : "Browse lyrics"}
         </button>
         <button onClick={onExit}>Exit Showtime</button>
+        {!browse && hasUntimed && (
+          <small className="showtime-lyric-note">
+            {hasTimed ? "Some lines are untimed" : "Line timing unavailable"}
+          </small>
+        )}
       </footer>
     </div>,
     document.body,

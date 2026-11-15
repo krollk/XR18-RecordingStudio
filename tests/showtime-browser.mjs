@@ -9,11 +9,11 @@ const html = new URL("../frontend/showtime.fixture.html", import.meta.url);
 writeFileSync(
   fixture,
   `import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{Showtime}from'./src/Showtime';import './src/tokens.css';import './src/style.css';import './src/songs.css';
-const section={id:'verse',name:'Verse',bars:8,lyrics:[{text:'The current lyric is clear',start_bar:1,start_beat:1},{text:'Here comes the next line',start_bar:2,start_beat:1},{text:'And another line follows',start_bar:3,start_beat:1}],chords:[{chord:'Am',bar:1,beat:1,timing_basis:'estimated'},{chord:'G',bar:2,beat:1,timing_basis:'transcription'}]};
+const section={id:'verse',name:'Verse',bars:8,lyrics:[{text:'The current lyric is clear',repair_position:{start:.25,end:.5}},{text:'Here comes the next line',start_bar:2,start_beat:1},{text:'And another line follows',start_bar:3,start_beat:1}],chords:[{chord:'Am',bar:1,beat:1,timing_basis:'estimated'},{chord:'G',bar:2,beat:1,timing_basis:'transcription'}]};
 const song={id:'fixture',title:'Showtime · performance check',bpm:120,meter:'4/4',pulse:'written',arrangement:{sections:[section],cues:[]}};
-let position={phase:'song',song_bar:1,section_bar:1,section_id:'verse',section_name:'Verse',section_bars:8,beat:1,beats:4,bpm:120,total_bars:8,upcoming:'Chorus'};
+let position={phase:'song',song_bar:1,section_bar:1,section_id:'verse',section_name:'Verse',section_bars:8,beat:2,beats:4,bpm:120,total_bars:8,upcoming:'Chorus'};
 const feed={read:()=>position,readDelayed:()=>position};
-function App(){const[open,setOpen]=useState(false),[version,setVersion]=useState(0);window.advance=(bar)=>{position={...position,song_bar:bar,section_bar:bar};};window.stale=()=>{position=null;};window.untimed=()=>{section.lyrics=section.lyrics.map(l=>({text:l.text}));setVersion(v=>v+1);};window.long=()=>{section.lyrics[0].text='Long words '.repeat(150);setVersion(v=>v+1);};return <><button onClick={()=>setOpen(true)}>Enter</button>{open&&<Showtime key={version} song={{...song}} feed={feed} runId="fixture" offsetMs={0} bypassSectionBpm={false} connectionError={false} completed={false} controls={<button>Stop</button>} onExit={()=>setOpen(false)}/>}</>};createRoot(document.getElementById('root')).render(<App/>);`,
+function App(){const[open,setOpen]=useState(false),[version,setVersion]=useState(0);window.advance=(bar,beat=1)=>{position={...position,song_bar:bar,section_bar:bar,beat};};window.stale=()=>{position=null;};window.untimed=()=>{section.lyrics=section.lyrics.map(l=>({text:l.text}));setVersion(v=>v+1);};window.long=()=>{section.lyrics[0].text='Long words '.repeat(150);setVersion(v=>v+1);};return <><button onClick={()=>setOpen(true)}>Enter</button>{open&&<Showtime key={version} song={{...song}} feed={feed} runId="fixture" offsetMs={0} bypassSectionBpm={false} connectionError={false} completed={false} controls={<button>Stop</button>} onExit={()=>setOpen(false)}/>}</>};createRoot(document.getElementById('root')).render(<App/>);`,
 );
 writeFileSync(
   html,
@@ -47,6 +47,7 @@ try {
   });
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
+  page.setDefaultNavigationTimeout(20000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   mkdirSync(new URL("../artifacts/xrsm-6/", import.meta.url), {
@@ -100,12 +101,32 @@ try {
     });
   }
   console.log("viewports passed");
+  const currentLine = page.locator(".showtime-current p");
+  const upcomingLine = page.locator(".showtime-upcoming").first();
+  assert.equal(await currentLine.getAttribute("aria-current"), "true");
+  // Jump into the gap at the first lyric's exclusive end.
+  await page.evaluate(() => window.advance(1, 3));
+  await page.waitForFunction(() =>
+    document.querySelector(".showtime-timing")?.textContent.includes("Beat 3"),
+  );
+  assert.equal(await currentLine.textContent(), "The current lyric is clear");
+  assert.equal(await currentLine.getAttribute("aria-current"), null);
+  assert.equal(await upcomingLine.textContent(), "Here comes the next line");
+  assert.equal(await upcomingLine.isVisible(), true);
+  // A seek before the first onset still shows the lyric as a preview.
+  await page.evaluate(() => window.advance(1));
+  await page.waitForFunction(() =>
+    document.querySelector(".showtime-timing")?.textContent.includes("Beat 1"),
+  );
+  assert.equal(await currentLine.textContent(), "The current lyric is clear");
+  assert.equal(await currentLine.getAttribute("aria-current"), null);
   await page.evaluate(() => window.advance(2));
   await page.waitForFunction(
     () =>
       document.querySelector(".showtime-current p")?.textContent ===
       "Here comes the next line",
   );
+  assert.equal(await currentLine.getAttribute("aria-current"), "true");
   await page.getByText("Browse lyrics", { exact: true }).click();
   assert.equal(
     await page.getByText("Resume auto-scroll", { exact: true }).count(),
@@ -139,7 +160,19 @@ try {
   await page.reload();
   await page.getByText("Enter", { exact: true }).click();
   await page.evaluate(() => window.untimed());
-  await page.getByText("Line timing unavailable", { exact: true }).waitFor();
+  await page
+    .locator(".showtime-controls")
+    .getByText("Line timing unavailable", { exact: true })
+    .waitFor();
+  const reading = page.locator(".showtime-reading");
+  assert.equal(
+    await reading
+      .getByText("The current lyric is clear", { exact: true })
+      .isVisible(),
+    true,
+  );
+  assert.equal(await reading.getByRole("heading").count(), 0);
+  assert.equal(await reading.locator("small").count(), 0);
   console.log("next scenario");
   await page.reload();
   await page.getByText("Enter", { exact: true }).click();
@@ -157,7 +190,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "Showtime browser checks passed: four viewports, progression, browse/resume, stale hold, Escape/focus, untimed sections, long content.",
+    "Showtime browser checks passed: four viewports, lyric previews and timed gaps, progression, browse/resume, stale hold, Escape/focus, untimed footer, long content.",
   );
 } finally {
   await browser?.close();

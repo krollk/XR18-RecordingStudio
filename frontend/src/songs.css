@@ -1357,6 +1357,11 @@
   min-height: 44px;
   padding: 10px 16px;
 }
+.showtime-lyric-note {
+  flex-basis: 100%;
+  text-align: center;
+  color: var(--muted);
+}
 .showtime-browse {
   overflow: auto;
   min-height: 0;
@@ -1431,6 +1436,9 @@
   font-size: inherit;
   line-height: inherit;
   color: inherit;
+}
+.showtime-current p:not([aria-current="true"]) {
+  color: var(--muted);
 }
 .showtime-reading p {
   max-width: none;

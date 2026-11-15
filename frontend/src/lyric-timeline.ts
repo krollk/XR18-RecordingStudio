@@ -243,7 +243,7 @@ export function chordsForLine(timeline: LyricTimeline, line: LyricEntry) {
   );
 }
 
-export function lyricAt(
+export function lyricCueAt(
   timeline: LyricTimeline,
   position: SongPosition & { beat_fraction?: number },
 ) {
@@ -261,7 +261,15 @@ export function lyricAt(
     else hi = mid;
   }
   const line = timeline.timed[lo - 1];
-  return line && bar < line.end! ? line.id : null;
+  return line ? { id: line.id, active: bar < line.end! } : null;
+}
+
+export function lyricAt(
+  timeline: LyricTimeline,
+  position: SongPosition & { beat_fraction?: number },
+) {
+  const cue = lyricCueAt(timeline, position);
+  return cue?.active ? cue.id : null;
 }
 
 // Earlier lyrics look ahead through the saved section tempos and the current

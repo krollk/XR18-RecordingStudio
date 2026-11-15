@@ -33,3 +33,9 @@ At the owner's request, installed `studio-20261115-showtime` through the idle-gu
 Update → rollback to `studio-20261114-timing-repair-v22` → reinstall passed. The previous release remains available. The saved song library and pending timing reviews matched before/after snapshots. Every served UI asset matched its release hash. The final service state was idle with the engine online.
 
 An installed Chromium check opened Silence Is Talking, entered native fullscreen Showtime, verified the Exit control and exited with Escape. Playback was not started. Screenshot and deployment report are local in `artifacts/xrsm-6-deploy/`. Rehearsal-tablet touch/reduced-motion behaviour, real-song playback readability and band acceptance remain pending. Earlier deployment-pending statements above describe the predeployment handoff; this section supersedes them.
+
+## Lyric display follow-up
+
+During gaps between timed lines, Showtime keeps the lyric window visible and clears the highlight until the next onset. Before the first cue in a section, the lyric window acts as an unhighlighted preview. Sections with untimed lyrics put the timing note in the footer. The section lyrics themselves stay in the reading area without the extra browsing message.
+
+The production build, 30 lyric and clock tests, and the four-viewport browser fixture passed. The fixture checks the first line before its onset, the gap at the end of that line, highlighting at the next onset, and footer placement for untimed lyrics. Pi deployment and rehearsal acceptance for this follow-up are pending.
