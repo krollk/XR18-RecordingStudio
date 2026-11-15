@@ -21,13 +21,15 @@ export function TimingTimeline({
   disabled,
   onSaved,
   onClose,
+  initialLane = "chords",
 }: {
   jobId: string;
   sectionId: string;
   revision: string;
   disabled: boolean;
   onSaved: (library: SongLibrary) => void;
-  onClose: () => void;
+  onClose?: () => void;
+  initialLane?: "chords" | "lyrics";
 }) {
   const [data, setData] = useState<TimelineData | null>(null);
   const [error, setError] = useState("");
@@ -59,7 +61,7 @@ export function TimingTimeline({
     >
       <div className="tw-heading">
         <strong>Listening workbench{data ? ` · ${data.name}` : ""}</strong>
-        <button onClick={onClose}>Close timeline</button>
+        {onClose && <button onClick={onClose}>Close timeline</button>}
       </div>
       {error ? (
         <p role="alert">
@@ -78,6 +80,7 @@ export function TimingTimeline({
           revision={revision}
           disabled={disabled}
           onSaved={onSaved}
+          initialLane={initialLane}
         />
       )}
     </section>
@@ -90,12 +93,14 @@ function Workbench({
   revision,
   disabled,
   onSaved,
+  initialLane,
 }: {
   data: TimelineData;
   jobId: string;
   revision: string;
   disabled: boolean;
   onSaved: (v: SongLibrary) => void;
+  initialLane: "chords" | "lyrics";
 }) {
   const cacheKey = `xr18-timeline-v1:${jobId}:${data.section_id}:${revision}`;
   const initial: TimelineDraft = useMemo(
@@ -120,7 +125,10 @@ function Workbench({
   const [past, setPast] = useState<TimelineDraft[]>([]),
     [future, setFuture] = useState<TimelineDraft[]>([]);
   const [selected, setSelected] = useState(
-    draft.chords[0]?.id || draft.lyrics[0]?.id || "",
+    (initialLane === "lyrics" ? draft.lyrics[0]?.id : draft.chords[0]?.id) ||
+      draft.chords[0]?.id ||
+      draft.lyrics[0]?.id ||
+      "",
   );
   const [snap, setSnap] = useState("beat"),
     [zoom, setZoom] = useState(1),
@@ -839,9 +847,10 @@ function Workbench({
         Unplaced lyrics: {draft.lyrics.filter((l) => l.start === null).length}.
         Unplaced chords:{" "}
         {draft.chords.filter((c) => c.start === null || c.end === null).length}.
-        Red background marks unsupported reference timing. Changes stay in this
-        browser until applied. Undo edit restores a draft step; saved-song Undo
-        restores an applied review.
+        Untouched unresolved chords keep their saved timing until placed or
+        removed. Red background marks unsupported reference timing. Changes stay
+        in this browser until applied. Undo edit restores a draft step;
+        saved-song Undo restores an applied review.
       </p>
       <div className="tw-accept">
         <label>

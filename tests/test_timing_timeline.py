@@ -150,3 +150,50 @@ async def test_waveform_uses_the_listening_audio_and_cached_clip(tmp_path, monke
 def test_lyric_identity_and_bounds_are_checked(tmp_path, lyrics):
     _, job, _ = ready(tmp_path)
     with pytest.raises(StudioError): apply(job, copy.deepcopy(job['song']), {'section_id': 'verse', 'lyrics': lyrics})
+
+
+async def test_open_clean_section_without_research_and_reuse_session(tmp_path):
+    repair, job, document = ready(tmp_path)
+    # Intro has no warning, no lyrics, and no research job containing it.
+    before = document.read()
+    payload = {'action': 'timing-repair-timeline-open', 'song_id': job['song']['id'], 'section_id': 'intro', 'revision': before['revision']}
+    opened = await repair.command(payload)
+    assert opened['manual_timeline'] and opened['status'] == 'ready' and opened['sections'] == []
+    assert not repair.tasks
+    assert (await repair.command(payload))['id'] == opened['id']
+    assert document.read() == before
+    # Existing evidence is reused for another section.
+    assert (await repair.command({**payload, 'section_id': 'verse'}))['id'] == job['id']
+
+
+async def test_untouched_unmapped_chords_survive_accepting_valid_corrections(tmp_path):
+    repair, job, document = ready(tmp_path)
+    original = {'chord': 'F', 'bar': None, 'beat': None, 'timing_basis': 'estimated', 'start_seconds': None}
+    job['song']['arrangement']['sections'][1]['chords'].append(original)
+    updated = document.change(document.read()['revision'], {'version': 1, 'songs': [job['song']]})
+    job['revision'] = updated['revision']; atomic_json(repair.path(job['id'])/'job.json', job)
+    data = model(job, 'verse')
+    assert data['chords'][-1]['preserved']
+    data['chords'][1]['chord'] = 'D7'
+    await repair.command({'action': 'timing-repair-timeline-apply', 'id': job['id'], 'revision': job['revision'], 'section_id': 'verse', 'chords': data['chords']})
+    chart = document.read()['value']['songs'][0]['arrangement']['sections'][1]['chords']
+    assert chart[-1] == original and chart[1]['chord'] == 'D7'
+
+
+def test_preservation_cannot_bypass_validation_for_modified_unmapped_chord(tmp_path):
+    _, job, _ = ready(tmp_path)
+    job['song']['arrangement']['sections'][1]['chords'].append({'chord': 'F', 'bar': None, 'beat': None, 'timing_basis': 'estimated'})
+    data = model(job, 'verse')
+    data['chords'][-1]['start'] = 5
+    with pytest.raises(StudioError, match='Place F'):
+        apply(job, copy.deepcopy(job['song']), {'section_id': 'verse', 'chords': data['chords']})
+
+
+async def test_timeline_open_rejects_stale_revision_and_missing_reference(tmp_path):
+    repair, job, document = ready(tmp_path)
+    payload = {'action': 'timing-repair-timeline-open', 'song_id': job['song']['id'], 'section_id': 'intro', 'revision': 'stale'}
+    with pytest.raises(EditConflict): await repair.command(payload)
+    def missing(song): raise StudioError('Prepare the retained reference timing map first.', 422)
+    repair.context = missing
+    with pytest.raises(StudioError, match='Prepare the retained'):
+        await repair.command({**payload, 'revision': document.read()['revision']})

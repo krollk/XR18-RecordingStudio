@@ -5,6 +5,7 @@ export type TimelineChord = {
   start: number | null;
   end: number | null;
   note: string;
+  preserved?: boolean;
 };
 export type TimelineLyric = {
   id: string;

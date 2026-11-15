@@ -2,15 +2,16 @@
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
 import tarfile
 import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-ROOT = Path('/home/xradmin/xrsm-17-deploy')
-OLD = 'studio-20261115-song-timing-context'
-NEW = 'studio-20261115-waveform-review'
+ROOT = Path(os.environ.get('XRSM_DEPLOY_ROOT', '/home/xradmin/xrsm-17-deploy'))
+OLD = os.environ.get('XRSM_DEPLOY_OLD', 'studio-20261115-song-timing-context')
+NEW = os.environ.get('XRSM_DEPLOY_NEW', 'studio-20261115-waveform-review')
 PATCHED = {'studio/timing_repair.py', 'studio/timing_timeline.py',
            'studio/reference_count_in.py', 'studio/song_reference_transport.py', 'studio/songs.py'}
 

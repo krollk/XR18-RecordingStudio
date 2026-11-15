@@ -40,7 +40,6 @@ import { TimingRepair } from './TimingRepair';
 import { sectionTimingWarnings, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
 import { SongIndicators, useSongReferenceStatus } from './SongIndicators';
 import { listenerStatus } from './listener-status';
-import { ChordEditor } from "./ChordEditor";
 import { ReferencePlayback } from './ReferencePlayback';
 import { useReferencePlayback, referenceSongPosition } from './useReferencePlayback';
 import {
@@ -911,40 +910,19 @@ export function Songs() {
     <div className="songs-page">
       {sectionReview && reviewEntry && draft && (
         <Modal
-          title={`${sectionReview.kind === "lyrics" ? "Lyric" : "Chord"} timing for section ${reviewIndex + 1}, ${reviewEntry.section.name || "Unnamed section"}`}
+          title={`Timeline · section ${reviewIndex + 1}, ${reviewEntry.section.name || "Unnamed section"}`}
           onClose={() => setSectionReview(undefined)}
           restoreFocusFallback={() => document.getElementById(sectionFieldId(sectionReview.sectionId, "summary")) ?? detailHeading.current}
         >
           <p>{reviewEntry.start == null || reviewEntry.end == null
             ? "Bar range unknown"
             : `Bars ${reviewEntry.start}–${reviewEntry.end}`}</p>
-          {timingWarnings.get(reviewEntry.section.id)?.[sectionReview.kind].length ? (
-            <ul className="song-timing-reasons">
-              {timingWarnings.get(reviewEntry.section.id)![sectionReview.kind].map((reason, index) => <li key={index}>{reason}</li>)}
-            </ul>
-          ) : <p>This section has no remaining {sectionReview.kind === "lyrics" ? "lyric" : "chord"} timing warning.</p>}
-          {reviewNeighbours.length > 0 && (
-            <>
-              <p>Check these neighbouring sections as well. You can include them in the same review.</p>
-              <ul>
-                {reviewNeighbours.map(({ section, start, end }) => {
-                  const warnings = timingWarnings.get(section.id)!;
-                  return (
-                    <li key={section.id}>
-                      Section {entries.findIndex(entry => entry.section.id === section.id) + 1}, {section.name || "Unnamed section"}
-                      {" · "}{start == null || end == null ? "Bar range unknown" : `Bars ${start}–${end}`}
-                      {" · "}{[warnings.lyrics.length && "Lyric timing", warnings.chords.length && "Chord timing"].filter(Boolean).join(" and ")}
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
           <TimingRepair
             key={reviewEntry.section.id}
             song={draft}
             library={library}
             sectionScope={{ sectionId: reviewEntry.section.id, combinedIds: reviewScope }}
+            initialLane={sectionReview.kind}
             disabled={blocked || running || dirty}
             referenceIssue={timingReferenceIssue}
             onOpenReference={() => {
@@ -3476,10 +3454,6 @@ const SectionEditor = memo(function SectionEditor({
                         same bar.
                       </small>
                     </div>
-                    <ChordEditor
-                      chords={section.chords}
-                      onChange={(chords) => update({ ...section, chords })}
-                    />
                     <label className="song-lyric-input">
                       Lyrics for this section
                       <textarea
@@ -3511,16 +3485,18 @@ const SectionEditor = memo(function SectionEditor({
                     </label>
                   </fieldset>
                 </details>
-                {onTimingReview && warnings && (
+                {onTimingReview && !readOnly && (
                   <div className="song-timing-actions">
                     {(["lyrics", "chords"] as const).map(kind => {
-                      if (!warnings[kind].length) return null;
-                      const label = `Review ${kind === "lyrics" ? "lyric" : "chord"} timing for section ${index + 1}, ${section.name || "Unnamed section"}`;
+                      const needsReview = !!warnings?.[kind].length;
+                      const label = `${needsReview ? 'Review' : 'Edit'} ${kind === "lyrics" ? "lyric" : "chord"} timing for section ${index + 1}, ${section.name || "Unnamed section"}`;
                       return (
                         <button key={kind} type="button" aria-label={label} title={label}
+                          disabled={readOnly || editingLocked} className={needsReview ? 'needs-review' : ''}
                           onClick={() => onTimingReview(section.id, kind)}>
                           {kind === "lyrics" ? <BookOpen size={17} aria-hidden="true" /> : <Music2 size={17} aria-hidden="true" />}
-                          <CircleAlert size={11} aria-hidden="true" />
+                          <span className="song-timing-label">{kind === 'lyrics' ? 'Lyrics' : 'Chords'} timeline</span>
+                          {needsReview && <CircleAlert size={11} aria-hidden="true" />}
                         </button>
                       );
                     })}

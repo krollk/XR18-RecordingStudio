@@ -59,7 +59,7 @@ def interval(start, end, segments):
     return None
 
 
-def model(job, sid):
+def model(job, sid, include_original=False):
     section, pulses, segments = section_grid(job, sid)
     chart = copy.deepcopy(section)
     result = next((r for r in job.get('sections', []) if r['section_id'] == sid), {})
@@ -85,8 +85,12 @@ def model(job, sid):
         end = (row.get('repair_position') or {}).get('end')
         if end is None and pos is not None:
             end = pos+row['duration_beats']/pulses if row.get('duration_beats') else min([p for p in starts if p is not None and p > pos]+[section['bars']])
-        chords.append({'id': f'chord-{i}', 'chord': row['chord'], 'start': at_position(pos, segments),
-            'end': at_position(end, segments), 'note': row.get('review_note', 'Saved chord')})
+        start_time, end_time = at_position(pos, segments), at_position(end, segments)
+        span = interval(start_time, end_time, segments)
+        preserved = not span or not 0 <= span[0] < span[1] <= section['bars']+1e-8
+        chords.append({'id': f'chord-{i}', 'chord': row['chord'], 'start': start_time,
+            'end': end_time, 'note': row.get('review_note', 'Saved chord'), 'preserved': preserved,
+            **({'original': copy.deepcopy(row)} if include_original else {})})
     lyrics = []
     for i, line in enumerate(section['lyrics']):
         proposal = next((r for r in result.get('rows', []) if r['index'] == i), {}) if not any(h['lyrics'] for h in history) else {}
@@ -115,15 +119,23 @@ def apply(job, song, payload):
     if payload.get('chords') is not None:
         rows = payload['chords']
         if not isinstance(rows, list) or len(rows) > 512: raise StudioError('Use at most 512 chord changes.', 422)
-        output = []
+        output, preserved = [], []
+        baseline = {c['id']: c for c in model(job, sid, include_original=True)['chords']}
+        identifiers = [r.get('id') for r in rows if isinstance(r, dict) and r.get('id') is not None]
+        if any(not isinstance(i, str) for i in identifiers) or len(set(identifiers)) != len(identifiers):
+            raise StudioError('Chord marker identities must be unique.', 422)
         for row in rows:
             if not isinstance(row, dict): raise StudioError('Invalid chord marker.', 422)
+            original = baseline.get(row.get('id'))
+            if original and original['preserved'] and all(row.get(k) == original[k] for k in ('chord', 'start', 'end')):
+                preserved.append(copy.deepcopy(original['original']))
+                continue
             symbol = row.get('chord')
             if not isinstance(symbol, str) or not 1 <= len(symbol.strip()) <= 32 or symbol.strip() == '?':
                 raise StudioError('Give each chord a symbol before accepting the lane.', 422)
             span = interval(row.get('start'), row.get('end'), segments)
             if span is None or not 0 <= span[0] < span[1] <= frozen['bars']+1e-8:
-                raise StudioError('Place every chord and its ending inside continuous mapped beats in this section.', 422)
+                raise StudioError(f'Place {symbol.strip()} and its ending inside continuous mapped beats in this section. Untouched unresolved chords can stay as they are.', 422)
             a, b = span
             if abs(a-round(a)) < 1e-9: a = float(round(a))
             output.append({'chord': symbol.strip(), 'bar': math.floor(a+1e-9)+1, 'beat': 1+(a % 1)*pulses,
@@ -132,7 +144,7 @@ def apply(job, song, payload):
         output.sort(key=lambda r: r['repair_position']['start'])
         if any(a['repair_position']['end'] > b['repair_position']['start']+1e-8 for a,b in zip(output, output[1:])):
             raise StudioError('Chord regions overlap. Move their edges before accepting.', 422)
-        section['chords'] = output
+        section['chords'] = output + preserved
     if payload.get('lyrics') is not None:
         rows = payload['lyrics']
         if (not isinstance(rows, list) or len(rows) != len(section['lyrics']) or

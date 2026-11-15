@@ -31,7 +31,7 @@ function Harness() {
         library={library}
         onSaved={setLibrary}
         disabled={false}
-        sectionScope={{ sectionId: "verse", combinedIds: ["verse"] }}
+        sectionScope={{ sectionId: "verse", combinedIds: ["intro", "verse"] }}
       />
     </main>
   );

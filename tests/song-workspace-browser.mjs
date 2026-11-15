@@ -239,6 +239,31 @@ try {
             return json({ affected_ids: [], sections: [], latest:
               timingJob && body.song.id === timingSong.id && (!body.section_id || timingJob.section_ids.includes(body.section_id))
                 ? timingJob : null });
+          case 'timing-repair-timeline-open': {
+            assert.equal(body.revision, library.revision);
+            const owner = library.songs.find(s => s.id === body.song_id);
+            if (!timingJob || timingJob.song.id !== owner.id || !timingJob.section_ids.includes(body.section_id)) {
+              timingJob = { id: 'timeline-session', status: 'ready', message: 'Saved section', song: owner, section_ids: [body.section_id], sections: [] };
+            }
+            return json(timingJob);
+          }
+          case 'timing-repair-timeline': {
+            const section = timingJob.song.arrangement.sections.find(s => s.id === body.section_id);
+            return json({ section_id: section.id, name: section.name, bars: section.bars, pulses: 4, bpm: 120, meter: '4/4',
+              segments: Array.from({ length: section.bars*4 }, (_, i) => ({ start: i*.5, end: (i+1)*.5, from: i/4, to: (i+1)/4 })),
+              start_seconds: 0, end_seconds: section.bars*2, peaks: Array(100).fill(.3), audio: '', suggestions: [],
+              chords: (section.chords || []).map((c,i) => ({ id: 'chord-'+i, chord: c.chord, start: i*2, end: (i+1)*2, note: 'Fixture chord' })),
+              lyrics: section.lyrics.map((l,i) => ({ id: 'lyric-'+i, index: i, text: l.text, start: i*2, note: 'Fixture lyric' })) });
+          }
+          case 'timing-repair-timeline-apply': {
+            assert.equal(body.revision, library.revision);
+            const result = structuredClone(timingJob.song);
+            const section = result.arrangement.sections.find(s => s.id === body.section_id);
+            section.chords = body.chords.map(c => ({ chord: c.chord, bar: 1, beat: 1, timing_basis: 'transcription' }));
+            library = { ...library, revision: String(Number(library.revision)+1), songs: library.songs.map(s => s.id === result.id ? result : s) };
+            timingJob = { ...timingJob, song: result };
+            return json(library);
+          }
           case "timing-repair-start":
             assert.equal(body.song_id, timingSong.id);
             assert.equal(body.revision, library.revision);
@@ -757,7 +782,7 @@ try {
   await page
     .getByText("Fixture timing needs review", { exact: true })
     .waitFor();
-  await page.getByText("Recording timing checks", { exact: true }).waitFor();
+  await page.getByRole('region', { name: 'Waveform listening review' }).waitFor();
   await page.getByLabel("Show listening checks in Sections").check();
   await byButton(detailsDialog, "Done").click();
   const verseCheck = page.getByRole("checkbox", {
@@ -1118,63 +1143,62 @@ try {
   await byButton(reviewPage, timingSong.title).click();
   const lyricWarning = byButton(reviewPage, "Review lyric timing for section 2, Edited verse");
   const chordWarning = byButton(reviewPage, "Review chord timing for section 2, Edited verse");
-  assert.equal(await reviewPage.getByRole("button", { name: /Review .* timing for section 4/ }).count(), 0);
+  // Clean sections expose both lanes, too.
+  assert.equal(await reviewPage.getByRole("button", { name: /Edit .* timing for section 4/ }).count(), 2);
   await lyricWarning.press("Enter");
-  const lyricReview = reviewPage.getByRole("dialog", { name: "Lyric timing for section 2, Edited verse" });
-  await lyricReview.getByText(/Manually moved line.*Check the boundary/).waitFor();
-  await lyricReview.getByText(/current arrangement needs a matching timing map/).waitFor();
-  assert.equal(await lyricReview.getByRole("button", { name: "Review this section", exact: true }).isDisabled(), true);
-  await lyricReview.getByRole("button", { name: "Open reference controls" }).click();
+  const review = reviewPage.getByRole("dialog", { name: "Timeline · section 2, Edited verse" });
+  await review.getByText(/current arrangement needs a matching timing map/).waitFor();
+  await review.locator('summary').filter({ hasText: 'Research new suggestions' }).click();
+  assert.equal(await review.getByRole("button", { name: "Research this section", exact: true }).isDisabled(), true);
+  await review.getByRole("button", { name: "Open reference controls" }).click();
   assert.ok(await waitForFocus(reviewPage.getByRole("region", { name: "Reference controls" })));
   assert.equal(commands.filter(command => command.action === "timing-repair-start").length, 0);
   reference.timing = "unverified";
   await chordWarning.press("Enter");
-  const chordReview = reviewPage.getByRole("dialog", { name: "Chord timing for section 2, Edited verse" });
-  await chordReview.getByText("Bars 4–7", { exact: true }).waitFor();
-  await chordReview.getByText("D · No usable playback timing.", { exact: true }).waitFor();
-  assert.equal(await chordReview.getByText(/Manually moved line/).count(), 0);
-  await chordReview.getByText(/Section 1, Chorus.*Bars 1–3.*Lyric timing/).waitFor();
-  await chordReview.getByText(/Section 3, Chorus.*Bars 8–9.*Chord timing/).waitFor();
-  assert.equal(await summaries(reviewPage).nth(1).getAttribute("aria-expanded"), "false");
-  await chordReview.getByRole("button", { name: "Review this section", exact: true }).click();
-  await chordReview.getByText("Sections in this review · Edited verse (bars 4–7)", { exact: true }).waitFor();
-  await reviewPage.keyboard.press("Escape");
+  await review.locator('.tw-wave').waitFor();
+  assert.equal(await review.getByRole('button', { name: 'Accept', exact: true }).count(), 0);
+  assert.equal(await review.getByRole('button', { name: 'Defer', exact: true }).count(), 0);
+  assert.equal(await review.getByRole('button', { name: 'Listen', exact: true }).count(), 0);
+  assert.equal(await review.getByLabel('Selected marker').inputValue(), 'chord-0');
+  assert.equal(commands.filter(command => command.action === 'timing-repair-start').length, 0);
+  await review.locator('summary').filter({ hasText: 'Research new suggestions' }).click();
+  await review.getByRole('button', { name: 'Research this section', exact: true }).click();
+  await review.locator('.tw-wave').waitFor();
+  await review.getByRole('button', { name: 'Research these sections together', exact: true }).click();
+  await review.locator('.tw-wave').waitFor();
+  await reviewPage.keyboard.press('Escape');
   assert.ok(await waitForFocus(chordWarning));
-  await chordWarning.press("Enter");
-  await chordReview.getByText("Sections in this review · Edited verse (bars 4–7)", { exact: true }).waitFor();
-  await chordReview.getByRole("button", { name: "Review these sections together", exact: true }).click();
-  await chordReview.getByText(/Sections in this review.*Chorus \(bars 1–3\).*Edited verse.*Chorus \(bars 8–9\)/).waitFor();
-  await reviewPage.keyboard.press("Escape");
-  await byButton(reviewPage, "Review chord timing for section 3, Chorus").press("Enter");
-  const resumed = reviewPage.getByRole("dialog", { name: "Chord timing for section 3, Chorus" });
-  await resumed.getByText(/Sections in this review.*Chorus \(bars 1–3\).*Edited verse.*Chorus \(bars 8–9\)/).waitFor();
-  await resumed.locator("summary").filter({ hasText: "Edited verse" }).click();
-  const proposal = resumed.getByRole("group", { name: "Review Edited verse chord 1: D" });
-  await proposal.getByRole("button", { name: "Defer", exact: true }).click();
-  await proposal.getByText("Deferred for review").waitFor();
-  await proposal.getByRole("button", { name: "Accept", exact: true }).click();
-  await proposal.getByText("Accepted · not applied").waitFor();
-  await reviewPage.keyboard.press("Escape");
-  await chordWarning.press("Enter");
-  await chordReview.getByRole("button", { name: "Apply accepted changes (1)", exact: true }).click();
-  await chordReview.getByText("This section has no remaining chord timing warning.").waitFor();
-  await reviewPage.keyboard.press("Escape");
-  assert.ok(await waitForFocus(summaries(reviewPage).nth(1)));
-  assert.deepEqual(commands.filter(command => command.action === "timing-repair-start")
-    .map(command => command.section_ids), [["edited"], ["previous", "edited", "next"]]);
+  await byButton(reviewPage, 'Review chord timing for section 3, Chorus').click();
+  const resumed = reviewPage.getByRole('dialog', { name: 'Timeline · section 3, Chorus' });
+  await resumed.locator('.tw-wave').waitFor();
+  await resumed.getByLabel('Timeline section').selectOption('edited');
+  await resumed.getByText('Listening workbench · Edited verse', { exact: true }).waitFor();
+  await resumed.getByLabel(/Accept chord lane/).check();
+  await resumed.getByRole('button', { name: 'Apply accepted lanes', exact: true }).click();
+  await byButton(reviewPage, 'Edit chord timing for section 2, Edited verse').waitFor({ state: 'attached' });
+  await reviewPage.keyboard.press('Escape');
+  assert.deepEqual(commands.filter(command => command.action === 'timing-repair-start').map(command => command.section_ids), [['edited'], ['previous', 'edited', 'next']]);
   const corrected = library.songs.find(item => item.id === timingSong.id);
-  assert.deepEqual(corrected.arrangement.sections.map(section => [section.id, section.bars, section.lyrics]),
-    timingSong.arrangement.sections.map(section => [section.id, section.bars, section.lyrics]));
+  assert.deepEqual(corrected.arrangement.sections.map(section => [section.id, section.bars, section.lyrics]), timingSong.arrangement.sections.map(section => [section.id, section.bars, section.lyrics]));
+  await byButton(reviewPage, 'Edit chord timing for section 4, Outro').click();
+  const clean = reviewPage.getByRole('dialog', { name: 'Timeline · section 4, Outro' });
+  await clean.locator('.tw-wave').waitFor();
+  assert.equal(await clean.getByLabel('Chord symbol').inputValue(), 'G');
+  assert.equal(commands.filter(command => command.action === 'timing-repair-start').length, 2);
   await reviewPage.close();
 
   const reviewPhone = await newClient({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await reviewPhone.goto(url);
   await byButton(reviewPhone, timingSong.title).tap();
-  await reviewPhone.getByRole("checkbox", { name: "Reference audio", exact: true }).check();
-  await reviewPhone.getByRole("region", { name: "Reference controls" }).waitFor();
+  await byButton(reviewPhone, 'Edit chord timing for section 4, Outro').tap();
+  await reviewPhone.getByRole('dialog', { name: 'Timeline · section 4, Outro' }).locator('.tw-wave').waitFor();
   await noOverflow(reviewPhone);
-  await byButton(reviewPhone, "Review lyric timing for section 2, Edited verse").tap();
-  await reviewPhone.getByRole("dialog", { name: "Lyric timing for section 2, Edited verse" }).waitFor();
+  await reviewPhone.screenshot({ path: fileURLToPath(new URL('default-timeline-phone.png', output)) });
+  await reviewPhone.keyboard.press('Escape');
+  await byButton(reviewPhone, 'Review lyric timing for section 2, Edited verse').tap();
+  const lyricReview = reviewPhone.getByRole('dialog', { name: 'Timeline · section 2, Edited verse' });
+  await lyricReview.locator('.tw-wave').waitFor();
+  assert.equal(await lyricReview.getByLabel('Selected marker').inputValue(), 'lyric-0');
   await noOverflow(reviewPhone);
   await reviewPhone.close();
 

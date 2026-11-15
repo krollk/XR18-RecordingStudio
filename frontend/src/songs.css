@@ -675,8 +675,18 @@
   padding: 4px;
   justify-content: center;
   gap: 2px;
-  color: #e9bb69;
+  color: var(--text);
 }
+.song-timing-actions button.needs-review { color: #e9bb69; }
+.song-timing-label { display: none; }
+@media (max-width: 600px) {
+  .song-section-card:has(.song-timing-actions) > details > summary,
+  .song-section-card:has(.song-timing-actions > button + button) > details > summary { padding-inline-end: 12px; }
+  .song-timing-actions { position: static; justify-content: flex-end; margin-top: 4px; flex-wrap: wrap; }
+  .song-timing-actions button { width: auto; padding-inline: 8px; }
+  .song-timing-label { display: inline; }
+}
+dialog:has(.timing-workbench) { width: min(1200px, calc(100vw - 32px)); max-width: calc(100vw - 32px); }
 .song-timing-reasons {
   overflow-wrap: anywhere;
 }

@@ -44,10 +44,20 @@ try {
   };
   const before = await api({ action: "read" });
   await page.goto("http://127.0.0.1:5200/timeline-check.html");
-  await page.locator("summary").filter({ hasText: "Verse ·" }).click();
-  await page.getByRole("button", { name: "Open waveform editor" }).click();
   const work = page.getByRole("region", { name: "Waveform listening review" });
   await work.locator(".tw-wave").waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Accept", exact: true }).count(),
+    0,
+  );
+  assert.equal(
+    await page.getByRole("button", { name: "Defer", exact: true }).count(),
+    0,
+  );
+  assert.equal(
+    await page.getByRole("button", { name: "Listen", exact: true }).count(),
+    0,
+  );
   const select = work.getByLabel("Selected marker");
   await select.selectOption("chord-1");
   await work.getByLabel("Chord symbol").fill("D7");
@@ -83,19 +93,16 @@ try {
   await work.getByRole("button", { name: "Loop this bar" }).click();
   await work.getByRole("button", { name: "Play", exact: true }).click();
   await page.waitForTimeout(2600);
-  const playback = await work
-    .locator("audio")
-    .evaluate((a) => ({
-      paused: a.paused,
-      time: a.currentTime,
-      duration: a.duration,
-    }));
+  const playback = await work.locator("audio").evaluate((a) => ({
+    paused: a.paused,
+    time: a.currentTime,
+    duration: a.duration,
+  }));
   assert.equal(playback.paused, false);
   assert.ok(playback.time >= 3 && playback.time < 5, JSON.stringify(playback));
   await work.getByRole("button", { name: "Pause", exact: true }).click();
-  // Closing/reopening retains edits but requires explicit acceptance again.
-  await work.getByRole("button", { name: "Close timeline" }).click();
-  await page.getByRole("button", { name: "Open waveform editor" }).click();
+  // Reopening retains edits but requires explicit acceptance again.
+  await page.reload();
   await work.locator(".tw-wave").waitFor();
   await select.selectOption("chord-1");
   assert.equal(await work.getByLabel("Chord symbol").inputValue(), "D7");
@@ -138,6 +145,15 @@ try {
   await page.waitForTimeout(500);
   after = await api({ action: "read" });
   assert.deepEqual(after.songs, before.songs);
+  await page.getByLabel("Timeline section").selectOption("intro");
+  await work
+    .getByText("Listening workbench · Intro", { exact: true })
+    .waitFor();
+  await work.locator(".tw-wave").waitFor();
+  assert.equal(
+    await work.getByLabel("Selected marker").locator("option").count(),
+    1,
+  );
   assert.deepEqual(errors, []);
   const report = {
     passed: true,
@@ -154,6 +170,8 @@ try {
       "desktop and phone layout",
       "explicit lane apply",
       "saved-song undo",
+      "automatic visual editor without old proposal controls",
+      "clean section opens without a research job",
     ],
     playback,
   };

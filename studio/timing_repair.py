@@ -355,6 +355,30 @@ class TimingRepair:
             self.songs.studio._require_idle()
             current = self.songs.document.read()
             if payload.get('revision') != current['revision']: raise EditConflict()
+            if action == 'timing-repair-timeline-open':
+                song = next((s for s in current['value']['songs'] if s['id'] == payload.get('song_id')), None)
+                sid = payload.get('section_id')
+                if song is None: raise StudioError('Save the song before opening its timeline.', 404)
+                if not any(s['id'] == sid for s in (song.get('arrangement') or {}).get('sections', [])):
+                    raise StudioError('Choose a section in this song.', 422)
+                mapping = self.context(song)
+                # Reuse current evidence (and its browser draft) where available.
+                # Opening a clean section requires no research/provider request.
+                if self.root.exists():
+                    for path in sorted(self.root.glob('*/job.json'), key=lambda p: p.stat().st_mtime, reverse=True):
+                        previous = self.read(path.parent.name)
+                        if (previous.get('version') == 2 and previous.get('status') == 'ready' and
+                            sid in previous.get('section_ids', []) and previous['revision'] == current['revision'] and
+                            previous['song'] == song and digest(previous['mapping']) == digest(mapping)):
+                            return previous
+                job = {'id': uuid4().hex, 'version': 2, 'status': 'ready', 'manual_timeline': True,
+                       'song': copy.deepcopy(song), 'mapping': mapping, 'revision': current['revision'],
+                       'section_ids': [sid], 'sections': [], 'message': 'Edit the saved section against its recording.'}
+                from .timing_timeline import section_grid
+                section_grid(job, sid)
+                path = self.path(job['id']); path.mkdir(parents=True)
+                atomic_json(path/'job.json', job)
+                return job
             if action == 'timing-repair-start':
                 if self.tasks: raise StudioError('Timing research is already running.', 409)
                 song = next((s for s in current['value']['songs'] if s['id'] == payload.get('song_id')), None)
