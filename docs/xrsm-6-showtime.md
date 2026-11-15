@@ -1,6 +1,6 @@
 # XRSM-6 — Hands-free Showtime
 
-Implemented and deployed 15 November 2026. Rehearsal acceptance remains pending.
+Implemented and deployed 15 November 2026. The owner accepted the deployed lyric behaviour and fullscreen toggle on the Pi. XRSM-6 is Done.
 
 Showtime requests browser fullscreen and falls back to the viewport when unavailable. Its dedicated stage view hides setup and editing. Current lyrics dominate the centre with nearby context, supporting chord changes, section/bar/beat indicators and song progress. Existing clock and reference-position helpers provide timing; no content or timing maps are rewritten.
 
@@ -24,7 +24,7 @@ These are product references, not an exhaustive ranking.
 
 Real-song dense-chord testing on the rehearsal tablet, native fullscreen behaviour on target devices, touch and reduced-motion checks, and practical band readability acceptance remain pending. No device deployment or hardware playback validation was performed. Existing uncertain musical timings remain uncertain.
 
-The build updates the repository's tracked static UI bundle. A future authorised release should retain the previously installed release and verify rollback to it. No deployment rollback has been exercised for this change. Jira remains In Progress until remaining acceptance is completed or explicitly waived by the owner.
+At the initial handoff, the repository's static UI bundle was ready for deployment. Pi deployment, rollback and acceptance were still pending.
 
 ## Pi deployment — 15 November 2026
 
@@ -44,4 +44,12 @@ The production build, 30 lyric and clock tests, and the four-viewport browser fi
 
 On 15 November 2026 the Pi was updated to `studio-20261115-showtime-r2` from the browser assets in [0764a9d](https://github.com/krollk/XR18-RecordingStudio/commit/0764a9db8ab5a3558a5994ae9f54bb0fdd3323ae). The guarded update, rollback to `studio-20261115-song-accessibility-r2` and reinstall passed. The served browser files matched the release hashes. The backend and engine hashes, saved song library and pending timing reviews matched the baseline. The Pi finished idle with the engine online.
 
-Installed Chromium opened Showtime from Songs, confirmed it filled the browser window, entered native fullscreen, and returned to the window using both the toggle and Escape. Exit Showtime returned to the song workspace. Playback was not started for the installed check. Rehearsal acceptance, including lyric behaviour during playback on the target device, remains pending.
+Installed Chromium opened Showtime from Songs, confirmed it filled the browser window, entered native fullscreen, and returned to the window using both the toggle and Escape. Exit Showtime returned to the song workspace. This installed check covered the controls before the owner tested lyric playback.
+
+## Owner acceptance and subsequent layout change
+
+The owner tested the lyrics and fullscreen toggle on the Pi, confirmed both worked as expected, and requested closure of [XRSM-6](https://kelvinkroll.atlassian.net/browse/XRSM-6). Jira is Done. This records the owner's test of `studio-20261115-showtime-r2`.
+
+The subsequent layout change shows all lyric rows for the section in their saved order. Timed and untimed rows use the same layout. A timed cue bolds its row in place and the bold clears during a gap. Text scales to fit the available space. Very long sections can scroll within the lyric area, which keeps the active row in view when following timing.
+
+The build, 30 timing tests, and Chromium checks at four viewport sizes passed. The browser checks cover all rows in both timing modes, stable row positions at and between cues, overflow, and fullscreen. The new layout is pending Pi deployment.

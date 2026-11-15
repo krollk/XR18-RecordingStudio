@@ -9,7 +9,7 @@ const html = new URL("../frontend/showtime.fixture.html", import.meta.url);
 writeFileSync(
   fixture,
   `import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{Showtime}from'./src/Showtime';import './src/tokens.css';import './src/style.css';import './src/songs.css';
-const section={id:'verse',name:'Verse',bars:8,lyrics:[{text:'The current lyric is clear',repair_position:{start:.25,end:.5}},{text:'Here comes the next line',start_bar:2,start_beat:1},{text:'And another line follows',start_bar:3,start_beat:1}],chords:[{chord:'Am',bar:1,beat:1,timing_basis:'estimated'},{chord:'G',bar:2,beat:1,timing_basis:'transcription'}]};
+const section={id:'verse',name:'Verse',bars:8,lyrics:[{text:'The current lyric is clear',repair_position:{start:.25,end:.5}},{text:'Here comes the next line',start_bar:2,start_beat:1},{text:'And another line follows',start_bar:3,start_beat:1},...['The fourth row','The fifth row','The final row'].map((text,index)=>({text,start_bar:4+index,start_beat:1}))],chords:[{chord:'Am',bar:1,beat:1,timing_basis:'estimated'},{chord:'G',bar:2,beat:1,timing_basis:'transcription'}]};
 const song={id:'fixture',title:'Showtime · performance check',bpm:120,meter:'4/4',pulse:'written',arrangement:{sections:[section],cues:[]}};
 let position={phase:'song',song_bar:1,section_bar:1,section_id:'verse',section_name:'Verse',section_bars:8,beat:2,beats:4,bpm:120,total_bars:8,upcoming:'Chorus'};
 const feed={read:()=>position,readDelayed:()=>position};
@@ -50,6 +50,24 @@ try {
   page.setDefaultNavigationTimeout(20000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  const reading = page.locator(".showtime-reading");
+  const rows = reading.locator(".showtime-lyric-row");
+  const currentLine = rows
+    .and(page.locator('[aria-current="true"]'))
+    .locator("span:last-child");
+  const expectedLyrics = [
+    "The current lyric is clear",
+    "Here comes the next line",
+    "And another line follows",
+    "The fourth row",
+    "The fifth row",
+    "The final row",
+  ];
+  const readLyrics = () => rows.locator("span:last-child").allTextContents();
+  const rowPositions = () =>
+    rows.evaluateAll((elements) =>
+      elements.map((element) => element.getBoundingClientRect().top),
+    );
   mkdirSync(new URL("../artifacts/xrsm-6/", import.meta.url), {
     recursive: true,
   });
@@ -62,22 +80,11 @@ try {
     await page.setViewportSize({ width, height });
     await page.goto("http://127.0.0.1:5199/showtime.fixture.html");
     await page.getByText("Enter", { exact: true }).click();
-    await page.locator(".showtime-current").waitFor();
+    assert.equal(await currentLine.textContent(), "The current lyric is clear");
+    assert.deepEqual(await readLyrics(), expectedLyrics);
     assert.equal(
-      await page.locator(".showtime-current p").textContent(),
-      "The current lyric is clear",
-    );
-    assert.equal(
-      await page.evaluate(
-        () =>
-          parseFloat(
-            getComputedStyle(document.querySelector(".showtime-current p"))
-              .fontSize,
-          ) >
-          parseFloat(
-            getComputedStyle(document.querySelector(".showtime-line-chords"))
-              .fontSize,
-          ),
+      await reading.evaluate(
+        (element) => element.scrollHeight <= element.clientHeight,
       ),
       true,
     );
@@ -101,32 +108,49 @@ try {
     });
   }
   console.log("viewports passed");
-  const currentLine = page.locator(".showtime-current p");
-  const upcomingLine = page.locator(".showtime-upcoming").first();
-  assert.equal(await currentLine.getAttribute("aria-current"), "true");
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  const initialPositions = await rowPositions();
+  assert.equal(
+    await currentLine.evaluate((el) => getComputedStyle(el).fontWeight),
+    "700",
+  );
+  assert.equal(
+    await rows.nth(1).evaluate((el) => getComputedStyle(el).fontWeight),
+    "400",
+  );
   // Jump into the gap at the first lyric's exclusive end.
   await page.evaluate(() => window.advance(1, 3));
   await page.waitForFunction(() =>
     document.querySelector(".showtime-timing")?.textContent.includes("Beat 3"),
   );
-  assert.equal(await currentLine.textContent(), "The current lyric is clear");
-  assert.equal(await currentLine.getAttribute("aria-current"), null);
-  assert.equal(await upcomingLine.textContent(), "Here comes the next line");
-  assert.equal(await upcomingLine.isVisible(), true);
+  assert.deepEqual(await readLyrics(), expectedLyrics);
+  assert.equal(await currentLine.count(), 0);
+  assert.deepEqual(await rowPositions(), initialPositions);
   // A seek before the first onset still shows the lyric as a preview.
   await page.evaluate(() => window.advance(1));
   await page.waitForFunction(() =>
     document.querySelector(".showtime-timing")?.textContent.includes("Beat 1"),
   );
-  assert.equal(await currentLine.textContent(), "The current lyric is clear");
-  assert.equal(await currentLine.getAttribute("aria-current"), null);
+  assert.deepEqual(await readLyrics(), expectedLyrics);
+  assert.equal(await currentLine.count(), 0);
   await page.evaluate(() => window.advance(2));
   await page.waitForFunction(
     () =>
-      document.querySelector(".showtime-current p")?.textContent ===
-      "Here comes the next line",
+      document.querySelector(
+        '.showtime-lyric-row[aria-current="true"] span:last-child',
+      )?.textContent === "Here comes the next line",
   );
-  assert.equal(await currentLine.getAttribute("aria-current"), "true");
+  assert.deepEqual(await rowPositions(), initialPositions);
+  assert.equal(
+    await currentLine.evaluate((el) => getComputedStyle(el).fontWeight),
+    "700",
+  );
+  assert.equal(
+    await rows.first().evaluate((el) => getComputedStyle(el).fontWeight),
+    "400",
+  );
   const enterFullscreen = page.getByRole("button", {
     name: "Enter fullscreen",
   });
@@ -148,7 +172,7 @@ try {
   await returnToWindow.click();
   await enterFullscreen.waitFor();
   assert.equal(await page.evaluate(() => document.fullscreenElement), null);
-  assert.equal(await currentLine.getAttribute("aria-current"), "true");
+  assert.equal(await currentLine.textContent(), "Here comes the next line");
   await enterFullscreen.click();
   await returnToWindow.waitFor();
   await page.keyboard.press("Escape");
@@ -163,18 +187,16 @@ try {
   await page.getByText("Resume following", { exact: true }).click();
   await page.waitForFunction(
     () =>
-      document.querySelector(".showtime-current p")?.textContent ===
-      "And another line follows",
+      document.querySelector(
+        '.showtime-lyric-row[aria-current="true"] span:last-child',
+      )?.textContent === "And another line follows",
   );
   console.log("browse passed");
   await page.evaluate(() => window.stale());
   await page
     .getByText("Timing updates lost — holding last position", { exact: true })
     .waitFor();
-  assert.equal(
-    await page.locator(".showtime-current p").textContent(),
-    "And another line follows",
-  );
+  assert.equal(await currentLine.textContent(), "And another line follows");
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".showtime-stage").count(), 0);
   assert.equal(
@@ -191,23 +213,28 @@ try {
     .locator(".showtime-controls")
     .getByText("Line timing unavailable", { exact: true })
     .waitFor();
-  const reading = page.locator(".showtime-reading");
-  assert.equal(
-    await reading
-      .getByText("The current lyric is clear", { exact: true })
-      .isVisible(),
-    true,
-  );
+  assert.deepEqual(await readLyrics(), expectedLyrics);
+  assert.equal(await currentLine.count(), 0);
   assert.equal(await reading.getByRole("heading").count(), 0);
   assert.equal(await reading.locator("small").count(), 0);
   console.log("next scenario");
   await page.reload();
   await page.getByText("Enter", { exact: true }).click();
   await page.evaluate(() => window.long());
-  await page.waitForTimeout(300);
+  await reading.and(page.locator('[tabindex="0"]')).waitFor();
+  assert.equal(await rows.count(), expectedLyrics.length);
+  await page.evaluate(() => window.advance(6));
+  await page.waitForFunction(
+    () => document.querySelector(".showtime-reading")?.scrollTop > 0,
+  );
+  assert.equal(await currentLine.textContent(), "The final row");
   assert.equal(
-    await page.locator(".showtime-reading").getAttribute("data-fit"),
-    "3",
+    await currentLine.evaluate(
+      (el) =>
+        el.getBoundingClientRect().bottom <=
+        el.closest("main").getBoundingClientRect().bottom + 1,
+    ),
+    true,
   );
   assert.equal(
     await page
@@ -236,7 +263,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "Showtime browser checks passed: four viewports, fullscreen toggle and fallback, lyric previews and timed gaps, progression, browse/resume, stale hold, Escape/focus, untimed footer, long content.",
+    "Showtime browser checks passed: four viewports, identical section lyrics for timed and untimed data, in-place bold cues and gaps, oversized sections, fullscreen, browse/resume, and stale hold.",
   );
 } finally {
   await browser?.close();

@@ -14,8 +14,8 @@ import {
   lyricTimeline,
   lyricCueAt,
   chordAt,
-  chordsForLine,
   advanceLyricPosition,
+  type LyricEntry,
 } from "./lyric-timeline";
 import {
   referenceLyricPosition,
@@ -24,6 +24,96 @@ import {
 } from "./useReferencePlayback";
 import { SongLyrics } from "./SongLyrics";
 import type { SongPosition } from "./song-types";
+
+function revealCurrentLyric(viewport: HTMLElement) {
+  const row = viewport.querySelector('[aria-current="true"]');
+  if (!row) return;
+  const bounds = viewport.getBoundingClientRect();
+  const { top, bottom, height } = row.getBoundingClientRect();
+  if (top < bounds.top || (bottom > bounds.bottom && height >= bounds.height)) {
+    viewport.scrollTop += top - bounds.top;
+  } else if (bottom > bounds.bottom) {
+    viewport.scrollTop += bottom - bounds.bottom;
+  }
+}
+
+function ShowtimeSectionLyrics({
+  lines,
+  activeLine,
+}: {
+  lines: LyricEntry[];
+  activeLine?: string;
+}) {
+  const reading = useRef<HTMLElement>(null);
+  const lyrics = useRef<HTMLDivElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
+
+  useLayoutEffect(() => {
+    const viewport = reading.current;
+    const section = lyrics.current;
+    if (!viewport || !section) return;
+    const measure = () => {
+      section.style.removeProperty("--showtime-lyric-size");
+      if (viewport.scrollHeight > viewport.clientHeight) {
+        const max = parseFloat(getComputedStyle(section).fontSize);
+        const min = parseFloat(
+          getComputedStyle(document.documentElement).fontSize,
+        );
+        let low = Math.min(min, max);
+        let high = max;
+        while (high - low > 1) {
+          const size = (low + high) / 2;
+          section.style.setProperty("--showtime-lyric-size", `${size}px`);
+          if (viewport.scrollHeight > viewport.clientHeight) high = size;
+          else low = size;
+        }
+        section.style.setProperty("--showtime-lyric-size", `${low}px`);
+      }
+      setOverflowing(viewport.scrollHeight > viewport.clientHeight);
+      revealCurrentLyric(viewport);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    let mounted = true;
+    void document.fonts.ready.then(() => {
+      if (mounted) measure();
+    });
+    return () => {
+      mounted = false;
+      observer.disconnect();
+    };
+  }, [lines]);
+
+  useLayoutEffect(() => {
+    if (reading.current) revealCurrentLyric(reading.current);
+  }, [activeLine]);
+
+  return (
+    <main
+      ref={reading}
+      className="showtime-reading"
+      aria-label="Section lyrics"
+      tabIndex={overflowing ? 0 : undefined}
+    >
+      <div ref={lyrics} className="showtime-section-lyrics">
+        {lines.map((entry) => (
+          <p
+            key={entry.id}
+            className="showtime-lyric-row"
+            aria-current={entry.id === activeLine || undefined}
+          >
+            {/* Reserve room for bold text so cues cannot move or rewrap the other rows. */}
+            <span className="showtime-lyric-sizing" aria-hidden="true">
+              {entry.line.text}
+            </span>
+            <span>{entry.line.text}</span>
+          </p>
+        ))}
+      </div>
+    </main>
+  );
+}
 
 export function Showtime({
   song,
@@ -61,8 +151,6 @@ export function Showtime({
     chord: string | null;
     stale: boolean;
   }>({ position: null, lyricCue: null, chord: null, stale: false });
-  const reading = useRef<HTMLElement>(null);
-  const [fit, setFit] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const latest = useRef({ reference, connectionError });
   latest.current = { reference, connectionError };
@@ -145,39 +233,44 @@ export function Showtime({
     return () => cancelAnimationFrame(frame);
   }, [song, timeline, feed, runId, offsetMs, reference !== undefined]);
   const p = sample.position;
-  const lines = timeline.lines.filter((l) => l.line.text?.trim());
-  const sectionId = p?.phase === "song" && !completed ? p.section_id : null;
-  const sectionLines = lines.filter((l) => l.sectionId === sectionId);
+  const playbackSectionId =
+    p?.phase === "song" && !completed ? p.section_id : null;
+  const cue = completed ? null : sample.lyricCue;
+  const cueLine = timeline.lines.find((line) => line.id === cue?.id);
+  // Keep an early pickup's section on screen through any rest before its downbeat.
+  const earlyPickup =
+    cueLine &&
+    playbackSectionId &&
+    timeline.sections.findIndex(
+      (span) => span.section.id === cueLine.sectionId,
+    ) >
+      timeline.sections.findIndex(
+        (span) => span.section.id === playbackSectionId,
+      );
+  const sectionId =
+    cueLine && (cue?.active || earlyPickup)
+      ? cueLine.sectionId
+      : playbackSectionId;
+  const sectionLines = useMemo(
+    () =>
+      timeline.lines.filter(
+        (line) => line.sectionId === sectionId && line.line.text?.trim(),
+      ),
+    [timeline, sectionId],
+  );
   const hasUntimed = sectionLines.some((l) => l.start === null);
   const hasTimed = sectionLines.some((l) => l.start !== null);
-  const cue = lines.find((l) => l.id === sample.lyricCue?.id);
-  const highlighted = !!cue && !!sample.lyricCue?.active && !completed;
-  // A timed rest changes the highlight, while the reading window stays visible.
-  // Use the section's own lyrics after a section change, except for active pickups.
-  const displayLine =
-    cue && (highlighted || cue.sectionId === sectionId)
-      ? cue
-      : hasTimed
-        ? sectionLines[0]
-        : undefined;
-  const index = displayLine ? lines.indexOf(displayLine) : -1;
-  useLayoutEffect(() => {
-    const el = reading.current;
-    if (!el) return;
-    const measure = () => {
-      el.dataset.fit = "0";
-      let level = 0;
-      while (el.scrollHeight > el.clientHeight + 1 && level < 3) {
-        level++;
-        el.dataset.fit = String(level);
-      }
-      setFit(level);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [displayLine, sectionId, browse]);
+  const lyricNote = hasUntimed
+    ? hasTimed
+      ? "Some lines are untimed"
+      : "Line timing unavailable"
+    : sectionLines.some(
+          (line) => line.line.timing_review?.status === "unresolved",
+        )
+      ? "Some lyric timings need review"
+      : sectionLines.some((line) => line.line.timing_review)
+        ? "Researched lyric timing · estimate"
+        : null;
   const chord = timeline.timedChords.find((c) => c.id === sample.chord);
   const nextChord = chord
     ? timeline.timedChords[timeline.timedChords.indexOf(chord) + 1]
@@ -283,9 +376,7 @@ export function Showtime({
             ? "Connection unavailable"
             : fullscreenError
               ? "Could not change fullscreen mode"
-              : fit === 3
-                ? "Long content — Browse lyrics for the full text"
-                : p?.cue || " "}
+              : p?.cue || " "}
       </div>
       {browse ? (
         <div className="showtime-browse">
@@ -299,69 +390,32 @@ export function Showtime({
             reference={reference}
           />
         </div>
+      ) : sectionLines.length ? (
+        <ShowtimeSectionLyrics
+          key={sectionId}
+          lines={sectionLines}
+          activeLine={cue?.active ? cue.id : undefined}
+        />
       ) : (
-        <main ref={reading} data-fit={fit} className="showtime-reading">
-          {displayLine ? (
-            <>
-              <p className="showtime-previous">{lines[index - 1]?.line.text}</p>
-              <div className="showtime-current">
-                <div className="showtime-line-chords">
-                  {chordsForLine(timeline, displayLine).map((c) => (
-                    <span key={c.id}>
-                      {c.chord.chord}{" "}
-                      <small>
-                        {c.chord.timing_basis === "estimated"
-                          ? "estimated"
-                          : "chart"}
-                        {c.chord.timing_review?.status === "unresolved"
-                          ? " · needs review"
-                          : ""}
-                      </small>
-                    </span>
-                  ))}
-                </div>
-                <p aria-current={highlighted || undefined}>
-                  {displayLine.line.text}
-                </p>
-                {displayLine.line.timing_review && (
-                  <small>
-                    {displayLine.line.timing_review.status === "unresolved"
-                      ? "Lyric timing needs review"
-                      : "Researched lyric timing · estimate"}
-                  </small>
-                )}
-              </div>
-              <p className="showtime-upcoming">{lines[index + 1]?.line.text}</p>
-              <p className="showtime-upcoming showtime-second">
-                {lines[index + 2]?.line.text}
-              </p>
-            </>
-          ) : sectionLines.length ? (
-            <div className="showtime-fallback">
-              {sectionLines.slice(0, 4).map((l) => (
-                <p key={l.id}>{l.line.text}</p>
-              ))}
-            </div>
-          ) : (
-            <div className="showtime-fallback">
-              <h2>
-                {completed || p?.phase === "completed"
-                  ? "Song complete"
-                  : !runId
-                    ? "Ready to play"
-                    : p?.phase === "count-in"
-                      ? "Get ready"
-                      : sectionId
-                        ? "Instrumental / no lyrics"
-                        : "Timing unavailable"}
-              </h2>
-              <small>
-                {!runId
-                  ? "Press Play when ready"
-                  : "Follow the section and beat indicators"}
-              </small>
-            </div>
-          )}
+        <main className="showtime-reading">
+          <div className="showtime-fallback">
+            <h2>
+              {completed || p?.phase === "completed"
+                ? "Song complete"
+                : !runId
+                  ? "Ready to play"
+                  : p?.phase === "count-in"
+                    ? "Get ready"
+                    : sectionId
+                      ? "Instrumental / no lyrics"
+                      : "Timing unavailable"}
+            </h2>
+            <small>
+              {!runId
+                ? "Press Play when ready"
+                : "Follow the section and beat indicators"}
+            </small>
+          </div>
         </main>
       )}
       <div className="showtime-chords">
@@ -383,10 +437,8 @@ export function Showtime({
           {browse ? "Resume following" : "Browse lyrics"}
         </button>
         <button onClick={onExit}>Exit Showtime</button>
-        {!browse && hasUntimed && (
-          <small className="showtime-lyric-note">
-            {hasTimed ? "Some lines are untimed" : "Line timing unavailable"}
-          </small>
+        {!browse && lyricNote && (
+          <small className="showtime-lyric-note">{lyricNote}</small>
         )}
       </footer>
     </div>,
