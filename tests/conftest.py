@@ -39,7 +39,8 @@ def config(tmp_path):
     drive = tmp_path / "drive"
     drive.mkdir()
     return Config(drive=drive, require_mount=False, reserve_bytes=0, minimum_minutes=1,
-                  socket=str(tmp_path / "engine.sock"), engine=str(Path("build/xr18-engine").absolute()),
+                  socket=str(tmp_path / "engine.sock"),
+                  engine=str(Path(os.environ.get("XR_TEST_ENGINE", "build/xr18-engine")).absolute()),
                   routing_backup=tmp_path / "routing-backup.json", sharing_socket=str(tmp_path / "sharing.sock"))
 
 

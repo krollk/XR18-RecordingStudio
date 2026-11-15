@@ -1,9 +1,12 @@
+import asyncio
 import copy
 import hashlib
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock
+import wave
 import pytest
+from studio.engine import Engine
 from studio.service import Studio
 from studio.storage import StudioError
 from studio.song_reference_store import structure
@@ -158,3 +161,54 @@ async def test_reference_transport_excludes_recording_and_controls_frozen_map(co
     assert ('seek',{'seconds':.81}) in fake_engine.calls
     await studio.command('songs',{'action':'reference-stop','run_id':run['run_id']})
     assert studio.state=='idle' and studio.songs.reference.position() is None
+
+
+async def test_reference_section_jump_keeps_the_run_and_uses_a_two_bar_lead(
+        config, native_process, tmp_path, monkeypatch):
+    engine = Engine(config.socket)
+    studio = Studio(config, engine)
+    studio.console.ip = '127.0.0.1'
+    monkeypatch.setattr(studio, '_click_operation', AsyncMock())
+    monkeypatch.setattr(studio, '_restore_returns', AsyncMock())
+    transport = studio.songs.reference
+    value, mapping, _ = fixture(studio)
+    destination = value['arrangement']['sections'][1]
+    destination['meter'] = '3/4'
+    section_id = destination['id']
+    mapping['structure_sha256'] = structure(value)
+    mapping['anchors'] += [
+        {'seconds': 5 + index * .4, 'section_id': section_id, 'bar': 1, 'beat': index + 1}
+        for index in range(3)
+    ]
+    transport.store.import_map(value, mapping)
+    source = tmp_path / 'reference.wav'
+    frames = 9 * 48000
+    with wave.open(str(source), 'wb') as output:
+        output.setparams((2, 2, 48000, 0, 'NONE', 'not compressed'))
+        output.writeframes(bytes(frames * 4))
+    monkeypatch.setattr(transport.store, 'prepare_live', lambda *args: (
+        source, frames, mapping, {'anchors': mapping['anchors'], 'cues': []}))
+
+    run = await studio.command('songs', {'action': 'reference-start', 'song': value, 'accept_unverified': True})
+    run_id = run['run_id']
+    try:
+        with pytest.raises(StudioError, match='ended or changed'):
+            await studio.command('songs', {'action': 'reference-jump-section', 'run_id': 'stale', 'section_id': section_id})
+        result = await studio.command('songs', {'action': 'reference-jump-section', 'run_id': run_id, 'section_id': section_id})
+        assert studio.songs.session['run_id'] == run_id
+        position = result['position']
+        assert position['anchor'] is None and position['run_id'] == run_id
+        assert (position['count_in']['section_id'], position['count_in']['bars'], position['count_in']['beats']) == (section_id, 2, 3)
+        assert position['count_in']['bpm'] == pytest.approx(150)
+        with pytest.raises(StudioError, match='lead-in'):
+            await studio.command('songs', {'action': 'reference-seek', 'run_id': run_id, **mapping['anchors'][0]})
+        for _ in range(450):
+            studio.engine_status = await engine.call('status')
+            position = transport.position()
+            if position['anchor'] and position['anchor']['section_id'] == section_id:
+                break
+            await asyncio.sleep(.01)
+        assert position['anchor'] == mapping['anchors'][2]
+        assert position['count_in'] is None
+    finally:
+        await studio.command('songs', {'action': 'reference-stop', 'run_id': run_id})

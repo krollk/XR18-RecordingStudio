@@ -17,7 +17,7 @@ public:
     struct Beat {
         uint64_t frame = 0, bar_frame = 0;
         double beat_frames = 0;
-        int bar = 0, beat = 1, pulses = 4, section = -1, section_bar = 0, count_bar = 0, offset = 0;
+        int bar = 0, beat = 1, pulses = 4, section = -1, section_bar = 0, count_bar = 0, count_bars = 0, offset = 0;
         double bpm = 120;
         std::string phase, meter, phrase;
     };
@@ -29,7 +29,7 @@ public:
 private:
     double exact_frame = 0, base_bpm;
     std::string base_meter, pulse;
-    int absolute_bar = 0;
+    int absolute_bar = 0, destination_bar = 1;
     std::deque<Beat> history;
     static void check(bool good, const char* why) { if (!good) throw std::runtime_error(why); }
     static bool valid_tempo(double value) { return std::isfinite(value) && value >= 30 && value <= 300; }
@@ -40,8 +40,9 @@ private:
         return pulse == "dotted" && (meter == "6/8" || meter == "9/8" || meter == "12/8") ? n/3 : n;
     }
     void enter_bar(int delta) {
-        current.bar = absolute_bar-count+1;
+        current.bar = destination_bar+std::max(0, absolute_bar-count);
         current.count_bar = absolute_bar+1;
+        current.count_bars = count;
         current.phase = absolute_bar < count ? "count-in" : (!capture && total && current.bar > total ? "completed" : "song");
         int target = std::max(1, current.bar), first = 1;
         current.section = sections.empty() ? -1 : int(sections.size())-1;
@@ -69,7 +70,7 @@ private:
         current.bar_frame = current.frame;
         current.phrase.clear();
         if (current.phase == "count-in" && absolute_bar == count-1 && !sections.empty()) {
-            current.phrase = sections[0].label;
+            current.phrase = section->label;
         } else if (current.phase == "song" && section) {
             if (current.section_bar == section->bars && current.section+1 < int(sections.size())) {
                 current.phrase = sections[current.section+1].label;
@@ -114,6 +115,17 @@ public:
         check(!capture || sections.empty(), "Capture must use a steady base click");
         enter_bar(0); history.push_back(current);
     }
+    void jump(int section, uint64_t frame, int delta) {
+        destination_bar = 1;
+        for (int i=0; i<section; ++i) destination_bar += sections[i].bars;
+        count = 2;
+        absolute_bar = 0;
+        exact_frame = double(frame);
+        current.frame = frame;
+        current.beat = 1;
+        enter_bar(delta);
+        history.push_back(current);
+    }
     uint64_t next_frame() const { return uint64_t(std::llround(exact_frame+current.beat_frames)); }
     bool next_is_bar() const { return current.beat==current.pulses; }
     void advance(int delta=0) {
@@ -129,12 +141,13 @@ public:
         const auto& b=*at;
         const Section* s = b.section<0 ? nullptr : &sections[b.section];
         const auto next = s && b.section+1<int(sections.size()) ? sections[b.section+1].name : "";
-        const int nearest = std::max(1,b.bar + (double(audible-b.bar_frame)*2 >= b.beat_frames*b.pulses ? 1 : 0));
+        const int nearest = b.phase=="count-in" ? b.bar :
+            b.bar + (double(audible-b.bar_frame)*2 >= b.beat_frames*b.pulses ? 1 : 0);
         return {{"phase",b.phase},{"song_bar",b.phase=="count-in" ? 0 : b.bar},{"section_bar",b.phase=="count-in" ? 0 : b.section_bar},
                 {"beat",b.beat},{"beats",b.pulses},{"bpm",b.bpm},{"meter",b.meter},{"offset",b.offset},
                 {"section_id",s ? s->id : ""},{"section_name",s ? s->name : (capture ? "Rehearsal capture" : "Metronome")},
                 {"section_bars",s ? s->bars : 0},{"upcoming",next},{"total_bars",total},
-                {"count_in_bar",b.phase=="count-in" ? b.count_bar : 0},{"count_in_bars",count},
+                {"count_in_bar",b.phase=="count-in" ? b.count_bar : 0},{"count_in_bars",b.count_bars},
                 {"nearest_bar",nearest},{"audible_frame",audible},{"cue",b.phrase},
                 {"beat_frame",b.frame},{"bar_frame",b.bar_frame},{"beat_frames",b.beat_frames}};
     }

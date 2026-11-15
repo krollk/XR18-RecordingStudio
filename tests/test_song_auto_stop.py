@@ -23,6 +23,50 @@ def short_song():
     return value
 
 
+async def test_section_jump_preserves_run_and_absolute_bars_with_two_destination_bars(
+        config, fake_engine, native_process):
+    value = short_song()
+    value['arrangement']['sections'][0]['bars'] = 8
+    plan = await plan_for(config, fake_engine, value, count_in='off', stop_at_end=True)
+    engine = Engine(config.socket)
+    await engine.call('song-start', run_id='navigation', rate=48000, **plan)
+
+    async def position(phase, section, count_bar=None):
+        for _ in range(400):
+            current = await engine.call('status')
+            row = current['song_position']
+            if (row['phase'], row['section_id']) == (phase, section) and (
+                    count_bar is None or row['count_in_bar'] == count_bar):
+                assert current['song_run_id'] == 'navigation'
+                return row
+            await asyncio.sleep(.01)
+        pytest.fail(f"Did not reach {phase} in section {section}")
+
+    try:
+        await position('song', 'a')
+        with pytest.raises(StudioError, match='navigable'):
+            await engine.call('song-jump', run_id='old', section=1)
+        with pytest.raises(StudioError, match='playing arrangement'):
+            await engine.call('song-jump', run_id='navigation', section=2)
+        await engine.call('song-jump', run_id='navigation', section=1)
+        first = await position('count-in', 'b', 1)
+        second = await position('count-in', 'b', 2)
+        verse = await position('song', 'b')
+        assert first['bpm'] == 240 and first['meter'] == '3/4' and first['count_in_bars'] == 2
+        assert (second['bar_frame'] - first['bar_frame']) == 36000
+        assert (verse['bar_frame'] - first['bar_frame']) == 72000
+        assert (verse['song_bar'], verse['section_bar'], verse['total_bars']) == (9, 1, 9)
+        await engine.call('song-jump', run_id='navigation', section=1)
+        restarted = await position('count-in', 'b', 1)
+        assert restarted['audible_frame'] > verse['audible_frame']
+        await engine.call('song-jump', run_id='navigation', section=0)
+        beginning = await position('count-in', 'a', 1)
+        assert beginning['bpm'] == 300 and beginning['meter'] == '2/4'
+        assert (await position('song', 'a'))['song_bar'] == 1
+    finally:
+        await engine.call('stop')
+
+
 @pytest.mark.parametrize('options', [
     {'stop_at_end':'yes'}, {'record_tail_seconds':True}, {'record_tail_seconds':-1},
     {'record_tail_seconds':31}, {'record_tail_seconds':1.5}])

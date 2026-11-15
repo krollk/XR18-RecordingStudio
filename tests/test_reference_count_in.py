@@ -1,5 +1,7 @@
 import copy,wave
+import pytest
 from studio.reference_count_in import prepare
+from studio.storage import StudioError
 from test_songs import song
 
 def test_four_bars_end_at_opening_with_saved_offset_without_changing_source(tmp_path):
@@ -24,3 +26,28 @@ def test_four_bars_end_at_opening_with_saved_offset_without_changing_source(tmp_
 def test_count_in_off_reuses_original(tmp_path):
     source=tmp_path/'reference.wav'
     assert prepare(source,123,{}, {}, {},{},48000,'off',{})==(source,123,{},0,None)
+
+
+def test_jump_to_retained_downbeat_uses_the_aligned_destination_grid(tmp_path):
+    value = song()
+    destination = value['arrangement']['sections'][1]
+    destination['meter'] = '3/4'
+    source = tmp_path / 'reference.wav'
+    origin, target, second = .5, 14., 14.5
+    anchors = [
+        {'seconds': origin, 'section_id': value['arrangement']['sections'][0]['id'], 'bar': 1, 'beat': 1},
+        {'seconds': target, 'section_id': destination['id'], 'bar': 1, 'beat': 1},
+        {'seconds': second, 'section_id': destination['id'], 'bar': 1, 'beat': 2},
+    ]
+    mapping = {'anchors': anchors}
+    plan = {'anchors': anchors, 'cues': []}
+    alignment = {'offset_seconds': .25, 'bpm': value['bpm'] * 1.25}
+    path, frames, result, padding, count = prepare(
+        source, 20 * 48000, mapping, plan, value, alignment, 48000, '2', {}, destination['id'])
+    assert path == source and frames == 20 * 48000 and padding == 0
+    assert count['bpm'] == 150 and count['beats'] == 3 and count['bars'] == 2
+    assert count['end'] == pytest.approx(origin + .25 + (target - origin) * .8)
+    assert count['end'] - count['start'] == pytest.approx(6 * .4)
+    assert result['count_in']['isolated'] and 'count_in' not in plan
+    with pytest.raises(StudioError, match='mapped first beat'):
+        prepare(source, frames, {'anchors': [anchors[0]]}, plan, value, alignment, 48000, '2', {}, destination['id'])

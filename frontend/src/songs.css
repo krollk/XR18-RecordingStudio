@@ -421,6 +421,31 @@
   opacity: 0.55;
   cursor: default;
 }
+.song-section-navigation {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.song-section-navigation button {
+  white-space: nowrap;
+}
+.song-follow-icon {
+  display: none;
+}
+@media (max-width: 650px), (max-height: 500px) {
+  .song-section-navigation button span,
+  .song-transport:has(.song-section-navigation) .song-follow :is(.song-follow-label, .song-follow-short) {
+    display: none;
+  }
+  .song-transport:has(.song-section-navigation) .song-follow-icon {
+    display: inline-block;
+  }
+  .song-rehearsal .song-section-navigation button,
+  .song-rehearsal .song-transport:has(.song-section-navigation) .song-follow {
+    min-width: 44px;
+    padding-inline: 8px;
+  }
+}
 .song-save-state {
   color: var(--muted);
   font-size: 0.75rem;

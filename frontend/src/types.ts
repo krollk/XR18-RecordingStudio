@@ -152,6 +152,7 @@ export type Status = {
     song_position?: SongPosition | null;
     song_run_id?: string;
     song_pending_delta?: number;
+    song_jump_pending?: boolean;
     seconds: number;
     meters: number[];
     xruns: number;

@@ -175,6 +175,9 @@ class Engine {
     bool song_clock_ready = false;
     std::string song_run;
     std::atomic<int> song_delta{0};
+    std::atomic<int> song_jump{-1};
+    std::atomic<bool> song_jump_pending{false};
+    int song_section_count = 0;
     using SpeechClips = std::map<std::string, std::vector<float>>;
 
     void failure(const std::string& message) {
@@ -189,6 +192,7 @@ class Engine {
         reference_playback=false; reference_pending=false; reference_frame=0; reference_epoch=0; reference_request_epoch=0;
         song_recording = false; recorded_frames = 0; song_preview = false; capture_ready = false;
         captured_frames=0; capture_stop_frame=0; song_ending=false; song_auto_finished=false;
+        song_jump=-1; song_jump_pending=false; song_section_count=0;
         for (auto& p : peaks) p = 0;
         for (auto& p : held_peaks) p = 0;
         for (auto& c : clipped_samples) c = 0;
@@ -313,6 +317,7 @@ class Engine {
             auto last_write = std::chrono::steady_clock::now();
             bool preview_done = false;
             uint64_t end_frame = UINT64_MAX;
+            uint64_t jump_frame = UINT64_MAX;
             bool auto_done = false;
             auto beat = [&] {
                 const auto& event = clock.current;
@@ -335,6 +340,13 @@ class Engine {
             };
             beat();
             while (!stopping && !preview_done && !auto_done) {
+                const int destination = song_jump.exchange(-1);
+                if (destination >= 0) {
+                    clock.jump(destination, generated, song_delta.exchange(0));
+                    jump_frame = generated;
+                    end_frame = UINT64_MAX;
+                    beat();
+                }
                 data.fill(0);
                 for (size_t i=0; i<PERIOD; ++i, ++generated) {
                     if (generated == clock.next_frame()) {
@@ -374,8 +386,12 @@ class Engine {
                     { std::lock_guard<std::mutex> guard(mutex);
                       song_position = std::move(position);
                       song_position_at = std::chrono::steady_clock::now();
-                      song_clock_ready = true; }
-                    if (audible>=end_frame && !song_ending.exchange(true)) {
+                      song_clock_ready = true;
+                      if (audible >= jump_frame) {
+                          song_jump_pending = false;
+                          jump_frame = UINT64_MAX;
+                      } }
+                    if (audible>=end_frame && !song_jump_pending && !song_ending.exchange(true)) {
                         if (song_recording) {
                             // Capture owns the tail deadline. Keep one input period
                             // of margin so the final audible beat cannot be cut off.
@@ -582,6 +598,10 @@ class Engine {
                         if (pcm->handle) alsa_ok(snd_pcm_delay(pcm->handle,&delay));
                         auto submitted=frames.load();
                         reference_frame=std::max(reference_base,submitted-std::min<uint64_t>(submitted,std::max<snd_pcm_sframes_t>(0,delay)));
+                        if (reference_timeline.isolated_count_in &&
+                            reference_frame.load() >= static_cast<uint64_t>(std::llround(reference_timeline.count_in_end*rate))) {
+                            reference_timeline.count_in_finished=true;
+                        }
                         reference_pending=false;
                     }
                 }
@@ -632,6 +652,7 @@ public:
                 {"gain_reduction_db", audition ? live_mix.reduction.load() : 0},
                 {"peak_hold", holds}, {"clipped_samples", clips}, {"transition_ms", transition_ms.load()}, {"simulated", simulate},
                 {"song_position", song_position}, {"song_run_id", song_run}, {"song_pending_delta", song_delta.load()},
+                {"song_jump_pending", song_jump_pending.load()},
                 {"song_clock_ready", song_clock_ready},
                 {"song_position_age_ms", song_clock_ready ? std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-song_position_at).count() : 0.}};
     }
@@ -645,6 +666,19 @@ public:
             int delta=cmd.at("delta"); require(delta==-1 || delta==1,"Use one BPM nudges");
             song_delta = std::clamp(song_delta.load()+delta,-270,270);
             return {{"ok",true},{"pending_delta",song_delta.load()},{"boundary","next bar"}};
+        }
+        if (action == "song-jump") {
+            {
+                std::lock_guard<std::mutex> guard(mutex);
+                require(mode=="songs" && cmd.at("run_id")==song_run && !song_preview &&
+                    !song_recording && !song_ending, "No navigable song run is active");
+                const int destination = cmd.at("section");
+                require(destination>=0 && destination<song_section_count, "Choose a section in the playing arrangement");
+                require(!song_jump_pending, "Wait for the previous section jump");
+                song_jump_pending = true;
+                song_jump = destination;
+            }
+            return status();
         }
         if (action == "reference-update") {
             auto state=status();
@@ -713,7 +747,8 @@ public:
         require(requested == 44100 || requested == 48000, "Only 44.1 and 48 kHz are supported");
         if (action == "song-record") {
             auto state = status();
-            require(state["mode"]=="songs" && cmd.at("run_id")==state["song_run_id"] && !song_preview && !song_recording && !song_ending, "No recordable song run is active");
+            require(state["mode"]=="songs" && cmd.at("run_id")==state["song_run_id"] && !song_preview &&
+                !song_recording && !song_ending && !song_jump_pending, "No recordable song run is active");
             require(requested==rate, "Recording must use the song sample rate");
             std::vector<int> channels; json filenames=json::object();
             std::array<bool, CHANNELS> used{};
@@ -790,6 +825,7 @@ public:
             auto input=recording ? std::make_unique<Pcm>(device,true,requested,simulate) : nullptr;
             reset(recording ? "recording" : "songs",requested); audition=false; song_delta=0;
             song_preview=clock.preview;
+            song_section_count = int(clock.sections.size());
             { std::lock_guard<std::mutex> guard(mutex); song_run=run; song_position=clock.position(0); song_clock_ready=false; }
             try {
                 if (recording) {
@@ -856,12 +892,15 @@ public:
                 reference_timeline.beats.clear();reference_timeline.downbeats.clear();reference_timeline.cues.clear();
                 reference_timeline.duration=double(total)/requested;
                 reference_timeline.count_in_start=reference_timeline.count_in_end=0;
+                reference_timeline.isolated_count_in=false;
+                reference_timeline.count_in_finished=false;
                 if(plan.contains("count_in")) {
                     const auto& c=plan.at("count_in");
                     double start=c.at("start"),end=c.at("end"),interval=c.at("interval");int beats=c.at("beats");
                     require(std::isfinite(start)&&std::isfinite(end)&&std::isfinite(interval)&&start>=0&&end>start&&end<=double(total)/requested&&interval>0&&beats>0&&beats<=32,"Invalid reference count-in");
                     reference_timeline.count_in_start=start;reference_timeline.count_in_end=end;
                     reference_timeline.count_in_interval=interval;reference_timeline.count_in_beats=beats;
+                    reference_timeline.isolated_count_in=c.value("isolated",false);
                 }
                 double previous=-1;
                 for(const auto& anchor:plan.at("anchors")) {
@@ -886,12 +925,15 @@ public:
                 reference_timeline.reset(reference_settings(cmd.at("reference_settings")));
             }
             reference_playback=cmd.value("reference",false);
-            reference_frame=static_cast<uint64_t>(start*requested); reference_epoch=0; reference_pending=false;
+            const uint64_t first_frame = reference_playback
+                ? std::min(total-1, static_cast<uint64_t>(std::llround(start*requested)))
+                : static_cast<uint64_t>(start*requested);
+            reference_frame=first_frame; reference_epoch=0; reference_pending=false;
             audition = next_audition;
             if (audition) live_mix.reset(coefficients);
             transition_ms = fade;
             play_total = total; loop_start = a*rate; loop_end = b*rate; loop_enabled = enabled;
-            frames = enabled && start >= b ? loop_start : static_cast<uint64_t>(start*requested);
+            frames = enabled && start >= b ? loop_start : first_frame;
             worker = std::thread(&Engine::playback, this, std::move(pcm), tracks, total);
         } else {
             std::vector<int> channels;

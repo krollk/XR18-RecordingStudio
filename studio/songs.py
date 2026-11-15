@@ -481,6 +481,16 @@ class Songs:
                 await self.studio._stop()
                 self.capture = None
                 return {"ok": True}
+            if action == "jump-section":
+                if self.studio.state != 'songs' or any(self.session.get(flag) for flag in ('capture', 'preview', 'reference')):
+                    raise StudioError('Section navigation requires song playback.', 409)
+                sections = (self.session['song'].get('arrangement') or {}).get('sections', [])
+                index = next((i for i, section in enumerate(sections) if section['id'] == payload.get('section_id')), None)
+                if index is None:
+                    raise StudioError('Choose a section in the playing arrangement.', 422)
+                result = await self.studio.engine.call('song-jump', run_id=self.session['run_id'], section=index)
+                self.studio.engine_status = result
+                return result
             if action == "nudge":
                 if self.capture: raise StudioError("Rehearsal capture uses a steady base tempo.")
                 if payload.get("delta") not in (-1, 1): raise StudioError("Use a one BPM adjustment.", 400)

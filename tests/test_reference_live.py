@@ -24,6 +24,16 @@ int main(){
   assert(data[500*18+16]>49000000&&data[500*18+16]<51000000);
   s.reference=0;grid.publish(s);std::fill(data.begin(),data.end(),100000000);grid.process(data.data(),8000,8000,8000);
   assert(data[7999*18+16]==0);assert(data[0]>-1&&data[0]<1);
+  grid.isolated_count_in=true;grid.count_in_start=.2;grid.count_in_end=.5;
+  grid.count_in_interval=.1;grid.count_in_beats=3;
+  s={0,1,1,0,1,0};grid.reset(s);std::fill(data.begin(),data.end(),100000000);
+  grid.process(data.data(),8000,0,8000);
+  assert(data[1599*18+16]>49000000);
+  assert(data[1600*18+16]==0&&data[2400*18+16]==0);
+  assert(data[4000*18+16]>49000000);
+  grid.count_in_finished=true;std::fill(data.begin(),data.end(),100000000);
+  grid.process(data.data(),8000,0,8000);
+  assert(data[2400*18+16]>49000000);
 }
 ''')
     subprocess.run(['g++','-std=c++17','-O2',str(source),'-o',str(binary)],check=True)

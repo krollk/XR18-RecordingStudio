@@ -15,6 +15,7 @@ struct ReferenceTimeline {
     double duration=0;
     double count_in_start=0,count_in_end=0,count_in_interval=1;
     int count_in_beats=4;
+    bool isolated_count_in=false, count_in_finished=false;
     std::atomic<unsigned> version{0};
     std::atomic<double> offset{0},scale{1},reference{.65},click{.6},voice{.75};
     std::atomic<int> route{0};
@@ -41,17 +42,19 @@ struct ReferenceTimeline {
             while(ci+1<int(cues.size())&&cue_time(cues[ci+1])<=seconds)++ci;
             ref_gain+=(s.reference-ref_gain)*smooth;click_gain+=(s.click-click_gain)*smooth;voice_gain+=(s.voice-voice_gain)*smooth;
             double pulse=0,speech=0;
-            if(seconds>=count_in_start&&seconds<count_in_end) {
+            const bool count_in = !count_in_finished && seconds>=count_in_start && seconds<count_in_end;
+            const bool lead_in = isolated_count_in && count_in;
+            if(count_in) {
                 const double tick=(seconds-count_in_start)/count_in_interval;
                 const int beat=int(std::floor(tick));
                 const double age=(tick-beat)*count_in_interval;
                 if(age<.018)pulse=.2*click_gain*std::sin(2*3.141592653589793*(beat%count_in_beats==0?1760:880)*age)*std::exp(-240*age);
             }
-            if(bi>=0) {
+            if(!lead_in && bi>=0) {
                 const double age=seconds-mapped(beats[bi],s);
                 if(age>=0&&age<.018)pulse=.2*click_gain*std::sin(2*3.141592653589793*(downbeats[bi]?1760:880)*age)*std::exp(-240*age);
             }
-            if(ci>=0) {
+            if(!lead_in && ci>=0) {
                 const auto& cue=cues[ci];
                 const double start=cue.fixed?cue.start:mapped(cue.start,s);
                 const auto frame=std::llround((seconds-start)*rate);
@@ -59,7 +62,7 @@ struct ReferenceTimeline {
                     speech=.3*voice_gain*cue.audio[frame];
             }
             const double mono=(double(data[i*18+16])+double(data[i*18+17]))/4294967296.;
-            const double sample=std::clamp(mono*.5*ref_gain+pulse+speech,-.99,.99);
+            const double sample=std::clamp((lead_in ? 0. : mono*.5*ref_gain)+pulse+speech,-.99,.99);
             for(size_t c=0;c<18;++c)data[i*18+c]=0;
             if(s.route!=2)data[i*18+16]=int32_t(sample*2147483647.);
             if(s.route!=1)data[i*18+17]=int32_t(sample*2147483647.);

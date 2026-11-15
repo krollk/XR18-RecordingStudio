@@ -8,7 +8,7 @@ export type ReferenceInfo = {asset:string;timing:string;message:string;warnings?
   alignment_dirty?:boolean;base_bpm?:number;live_options?:Partial<SongOptions>;
   review?:{summary?:string;sections?:{section_id:string;note:string}[];limitations?:string[];unmapped_ranges?:{start:number;end:number;reason:string}[]};
   position?:{run_id:string;song_id:string;seconds:number;paused:boolean;pending:boolean;anchor:Anchor|null;
-    count_in?:{bar:number;bars:number;beat:number;beats:number;bpm:number}|null}|null};
+    count_in?:{bar:number;bars:number;beat:number;beats:number;bpm:number;section_id?:string;isolated?:boolean}|null}|null};
 export function useReferencePlayback(song:Song|null,state:string) {
   const [info,setInfo]=useState<ReferenceInfo|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [mixError,setMixError]=useState('');
@@ -60,11 +60,12 @@ export function useReferencePlayback(song:Song|null,state:string) {
 export function referenceSongPosition(song:Song,info:ReferenceInfo|null):SongPosition|null {
   const cursor=info?.position,anchor=cursor?.anchor;
   if(cursor?.song_id===song.id && cursor?.count_in) {
-    const c=cursor.count_in,first=song.arrangement?.sections[0];
-    return {phase:'count-in',section_id:first?.id||'',section_name:first?.name||'',section_bar:0,section_bars:first?.bars||0,
-      beat:c.beat,beats:c.beats,bpm:c.bpm,meter:first?.meter||song.meter||'4/4',offset:0,song_bar:0,
+    const c=cursor.count_in,sections=song.arrangement?.sections;
+    const destination=c.section_id?sections?.find(s=>s.id===c.section_id):sections?.[0];
+    return {phase:'count-in',section_id:destination?.id||'',section_name:destination?.name||'',section_bar:0,section_bars:destination?.bars||0,
+      beat:c.beat,beats:c.beats,bpm:c.bpm,meter:destination?.meter||song.meter||'4/4',offset:0,song_bar:0,
       total_bars:song.arrangement?.sections.reduce((n,s)=>n+(s.bars||0),0)||0,count_in_bar:c.bar,count_in_bars:c.bars,
-      upcoming:first?.name||'',cue:''};
+      upcoming:destination?.name||'',cue:''};
   }
   if(!cursor||cursor.song_id!==song.id||!anchor)return null;
   const sections=song.arrangement?.sections||[],index=sections.findIndex(s=>s.id===anchor.section_id);
@@ -84,7 +85,7 @@ export function referenceSongPosition(song:Song,info:ReferenceInfo|null):SongPos
 // Reference lyrics follow confirmed recording time, never the ordinary click clock.
 export function referenceLyricPosition(song:Song,info:ReferenceInfo|null,offsetMs=0):(SongPosition & {beat_fraction:number})|null {
   const cursor=info?.position;
-  if(!cursor||cursor.song_id!==song.id||cursor.pending)return null;
+  if(!cursor||cursor.song_id!==song.id||cursor.pending||cursor.count_in?.isolated)return null;
   // Native seeks round to samples; trust its confirmed anchor at that boundary.
   const confirmed=cursor.anchor&&Math.abs(cursor.seconds-cursor.anchor.seconds)<0.00005 ? cursor.anchor.seconds : cursor.seconds;
   const seconds=confirmed-offsetMs/1000;

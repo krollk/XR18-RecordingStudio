@@ -32,9 +32,13 @@ class ReferenceTransport:
         if any(r['start']<=seconds<r['end'] for r in mapping.get('review',{}).get('unmapped_ranges',[])):
             anchor=None
         count_in=self.run.get('count_in');count_position=None
-        if count_in and count_in['start']<=seconds<count_in['end']:
+        if count_in and round(count_in['start']*self.run['rate'])<=frame<round(count_in['end']*self.run['rate']):
             tick=max(0,int((seconds-count_in['start'])/count_in['interval']))
             count_position={**count_in,'bar':min(count_in['bars'],tick//count_in['beats']+1),'beat':tick%count_in['beats']+1}
+            if self.run.get('section_lead_in'):
+                anchor=None
+        elif count_in and self.run.get('section_lead_in') and frame>=round(count_in['end']*self.run['rate']):
+            self.run.update(count_in=None,section_lead_in=False)
         return {'run_id':self.run['id'],'seconds':seconds,'paused':status.get('mode')=='paused','count_in':count_position,
                 'anchor':anchor,'epoch':status.get('reference_epoch',0),
                 'pending':status.get('reference_pending',False),'song_id':self.run['song']['id']}
@@ -114,6 +118,7 @@ class ReferenceTransport:
                 warnings+=mapping.get('playback_warnings',[])
                 from .reference_count_in import prepare as prepare_count_in
                 count_bars=(payload.get('options') or {}).get('count_in','off')
+                source=(path,frames,plan)
                 path,frames,plan,padding,count_in=await asyncio.to_thread(prepare_count_in,path,frames,mapping,plan,song,saved,self.studio.config.sample_rate,count_bars,clips)
                 if count_in:warnings=[w for w in warnings if not w.startswith('The first section announcement')]
                 if action=='prepare':return {**self.store.status(song),'prepared':True,'frames':frames,'warnings':warnings,'sample_rate':self.studio.config.sample_rate}
@@ -131,7 +136,8 @@ class ReferenceTransport:
                     await self.studio._restore_returns()
                     raise
                 self.run={'id':identifier,'song':song,'map':mapping,'rate':self.studio.config.sample_rate,'warnings':warnings,
-                    'alignment':saved.copy(),'saved_alignment':saved.copy(),'revision':revision,'options':options,'plan':plan,'padding':padding,'count_in':count_in}
+                    'alignment':saved.copy(),'saved_alignment':saved.copy(),'revision':revision,'options':options,'plan':plan,'padding':padding,'count_in':count_in,
+                    'source':source}
                 self.songs.session={'run_id':identifier,'song':song,'capture':False,'preview':True,
                                     'reference':True,**playback_metadata,'warnings':['Unverified reference timing map',*warnings]}
                 self.studio.engine_status=result
@@ -142,6 +148,32 @@ class ReferenceTransport:
             if action=='stop':
                 await self.studio._stop(); self.run=None
                 return {'ok':True}
+            if action=='jump-section':
+                run=self.run
+                section_id=payload.get('section_id')
+                if not isinstance(section_id,str) or not section_id:
+                    raise StudioError('Choose a section in the playing arrangement.',422)
+                if self.position()['pending']:
+                    raise StudioError('Wait for the previous seek to finish.',409)
+                from .reference_count_in import prepare as prepare_count_in
+                source,source_frames,source_plan=run['source']
+                path,frames,plan,padding,count_in=await asyncio.to_thread(
+                    prepare_count_in,source,source_frames,run['map'],source_plan,run['song'],
+                    run['alignment'],run['rate'],'2',{},section_id)
+                try:
+                    await self.studio.engine.call('stop')
+                    result=await self.studio.engine.call('play',rate=run['rate'],seconds=plan['count_in']['start'],
+                        tracks=[{'path':str(path),'outputs':[17,18]}],frames=frames,reference=True,
+                        reference_plan=plan,reference_settings=alignment.settings(run['options'],run['alignment'],run['song']['bpm']))
+                    if not result.get('reference_live'):
+                        raise StudioError('The reference engine did not start.',503)
+                except Exception:
+                    await self.studio._stop()
+                    self.run=None
+                    raise
+                run.update(plan=plan,padding=padding,count_in=count_in,section_lead_in=True)
+                self.studio.engine_status=result
+                return {'position':self.position()}
             if action in ('mix','align','save-alignment','revert-alignment'):
                 run=self.run
                 next_alignment=run['alignment'].copy();next_options=run['options'].copy()
@@ -170,6 +202,8 @@ class ReferenceTransport:
             if action in ('pause','resume'):
                 self.studio.engine_status=await self.studio.engine.call(action)
             elif action=='seek':
+                if self.run.get('section_lead_in') and self.position()['count_in']:
+                    raise StudioError('Wait for the two-bar lead-in to finish before seeking by beat.',409)
                 mapping=alignment.adjusted(self.run['map'],self.run['alignment'],self.run['song']['bpm']) if 'alignment' in self.run else self.run['map']
                 target=next((a for a in mapping['anchors'] if
                     all(a[k]==payload.get(k) for k in ('section_id','bar','beat'))),None)

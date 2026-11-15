@@ -11,11 +11,15 @@ import {
   Download,
   Disc3,
   Headphones,
+  LocateFixed,
   Music2,
   Play,
   Plus,
   Search,
+  SkipBack,
+  SkipForward,
   Square,
+  RotateCcw,
   Trash2,
   Upload,
   Volume2,
@@ -294,6 +298,12 @@ export function Songs() {
   const canStop = !blocked && !referenceBusy && status?.state !== "finalising" &&
     (viewingRun || !!reference.position);
   const captureRunning = viewingRun && status?.songs?.capture;
+  const sectionNavigation = viewingRun && status?.state === "songs" && entries.length > 0 &&
+    !captureRunning && (!status.songs?.preview || referenceMode);
+  const navigationBusy = blocked || referenceBusy || !!reference.position?.pending || !!status?.engine.song_jump_pending;
+  const canJumpTo = (sectionId?: string) => !!sectionId && !navigationBusy &&
+    (!referenceMode || !!reference.info?.anchors.some(anchor =>
+      anchor.section_id === sectionId && anchor.bar === 1 && anchor.beat === 1 && anchor.seconds >= 0));
   const list = (library?.songs || [])
     .filter((song) =>
       `${song.title} ${song.artist}`
@@ -734,6 +744,37 @@ export function Songs() {
       reference.mix({[key]:value});
   }
 
+  function jumpTo(sectionId?: string) {
+    if (!sectionNavigation || !sectionId || !canJumpTo(sectionId)) return;
+    void perform("Moving to section", async () => {
+      if (referenceMode) {
+        await reference.send("jump-section", { section_id: sectionId });
+      } else {
+        await send({ action: "jump-section", run_id: runId, section_id: sectionId });
+      }
+    });
+  }
+
+  const sectionNavigationControls = sectionNavigation && (
+    <div className="song-section-navigation" role="group" aria-label="Section playback navigation">
+      <button aria-label="Previous section" title="Previous section"
+        disabled={activeIndex <= 0 || !canJumpTo(entries[activeIndex - 1]?.section.id)}
+        onClick={() => jumpTo(entries[activeIndex - 1]?.section.id)}>
+        <SkipBack size={17} aria-hidden="true" /><span>Previous</span>
+      </button>
+      <button aria-label="Restart section" title="Restart section"
+        disabled={!canJumpTo(entries[activeIndex]?.section.id)}
+        onClick={() => jumpTo(entries[activeIndex]?.section.id)}>
+        <RotateCcw size={17} aria-hidden="true" /><span>Restart</span>
+      </button>
+      <button aria-label="Next section" title="Next section"
+        disabled={activeIndex < 0 || !canJumpTo(entries[activeIndex + 1]?.section.id)}
+        onClick={() => jumpTo(entries[activeIndex + 1]?.section.id)}>
+        <span>Next</span><SkipForward size={17} aria-hidden="true" />
+      </button>
+    </div>
+  );
+
   const latestConflictSong = conflict?.songs.find((song) => song.id === draft?.id);
   const conflictingOffset = draft ? offsetDrafts[draft.id]?.value : undefined;
   const differences = useMemo(() => {
@@ -844,6 +885,7 @@ export function Songs() {
           {!viewingRun && !reference.position && <button disabled={!canPlay} onClick={()=>void perform('Preparing song',()=>play())}>{playLabel}</button>}
           {reference.position && <button disabled={blocked||referenceBusy||reference.position.pending} onClick={()=>void perform(reference.position?.paused?'Resuming song':'Pausing song',()=>reference.send(reference.position?.paused?'resume':'pause'))}>{reference.position.paused?'Resume':'Pause'}</button>}
           <button disabled={blocked||referenceBusy||status?.state==="finalising"||(!viewingRun&&!reference.position)} onClick={()=>void perform('Stopping song',stop)}>{stopLabel}</button>
+          {sectionNavigationControls}
         </>} />}
 
       <header className="songs-heading page-heading">
@@ -1309,8 +1351,10 @@ export function Songs() {
                   >
                     <Square size={17} /> {stopLabel}
                   </button>
+                  {sectionNavigationControls}
                   {sectionWorkspace && viewingRun && position?.phase === "song" && !awaitingArrangement && (
-                    <button className="song-follow" aria-label="Jump to playing section" onClick={workspaceControls.jumpToSection}>
+                    <button className="song-follow" aria-label="Jump to playing section" title="Jump to playing section" onClick={workspaceControls.jumpToSection}>
+                      <LocateFixed className="song-follow-icon" size={17} aria-hidden="true" />
                       <span className="song-follow-label">Jump to playing section</span>
                       <span className="song-follow-short" aria-hidden="true">Jump to section</span>
                     </button>
@@ -1549,6 +1593,7 @@ export function Songs() {
                           blocked ||
                           referenceBusy ||
                           reference.position.pending ||
+                          reference.position.count_in?.isolated ||
                           !reference.info?.anchors[
                             Number(referenceSelection)
                           ]
@@ -2360,6 +2405,7 @@ export function Songs() {
                       }
                       bypassSectionBpm={bypassSectionBpm}
                       readOnly={viewingRun}
+                      sectionPlayback={sectionNavigation ? { jumpTo, canJumpTo } : undefined}
                       editingLocked={editingLocked}
                       timingWarnings={timingWarnings}
                       onTimingReview={openSectionTiming}
@@ -2935,6 +2981,7 @@ const SectionEditor = memo(function SectionEditor({
   bypassSectionBpm = false,
   readOnly = false,
   editingLocked = false,
+  sectionPlayback,
   sectionExtra,
   timingWarnings,
   onTimingReview,
@@ -2945,6 +2992,7 @@ const SectionEditor = memo(function SectionEditor({
   bypassSectionBpm?: boolean;
   readOnly?: boolean;
   editingLocked?: boolean;
+  sectionPlayback?: { jumpTo: (sectionId: string) => void; canJumpTo: (sectionId: string) => boolean };
   sectionExtra?: (section: SongSection) => ReactNode;
   timingWarnings?: ReadonlyMap<string, TimingWarnings>;
   onTimingReview?: (sectionId: string, kind: TimingKind) => void;
@@ -3022,6 +3070,7 @@ const SectionEditor = memo(function SectionEditor({
               section.bpm != null && invalidSongTempo(section.bpm);
             const prefix = `${fieldId}-${index}`;
             const warnings = timingWarnings?.get(section.id);
+            const mayJump = !!sectionPlayback?.canJumpTo(section.id) && section.id !== activeSectionId;
             return (
               <div className="song-section-card" key={section.id}>
                 <details className="song-section-editor" open={open}>
@@ -3029,9 +3078,14 @@ const SectionEditor = memo(function SectionEditor({
                     id={onTimingReview ? sectionFieldId(section.id, "summary") : undefined}
                     role="button"
                     aria-label={`Section ${index + 1}, ${section.name || "Unnamed section"}, ${start != null && end != null ? `bars ${start} to ${end}` : "bar range unknown"}`}
-                    aria-expanded={open}
+                    aria-expanded={sectionPlayback ? undefined : open}
+                    aria-disabled={sectionPlayback && !mayJump ? true : undefined}
                     onClick={(event) => {
                       event.preventDefault();
+                      if (sectionPlayback) {
+                        if (mayJump) sectionPlayback.jumpTo(section.id);
+                        return;
+                      }
                       setExpanded((previous) =>
                         new Map(previous).set(section.id, !open),
                       );

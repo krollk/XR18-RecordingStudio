@@ -320,6 +320,18 @@ try {
           }
           case "session":
             return json(session);
+          case "jump-section": {
+            assert.equal(status.state, "songs");
+            assert.equal(body.run_id, session.run_id);
+            const index = session.song.arrangement.sections.findIndex(section => section.id === body.section_id);
+            assert.ok(index >= 0);
+            setPosition(index);
+            Object.assign(status.engine.song_position, {
+              phase: "count-in", count_in_bar: 1, count_in_bars: 2, song_bar: 0, section_bar: 0,
+            });
+            broadcast();
+            return json(status.engine);
+          }
           case "stop":
             assert.equal(body.run_id, session.run_id);
             if (status.state === "recording") {
@@ -983,6 +995,22 @@ try {
   await byButton(phone, longSong.title).tap();
   await live(phone).filter({ hasText: "Playing saved song" }).waitFor({ state: "attached" });
   assert.equal(session.song.arrangement.sections[0].bars, 14);
+  const navigation = phone.getByRole("group", { name: "Section playback navigation" });
+  const requestCount = commands.length;
+  const playing = (index) => summaries(phone).nth(index).and(phone.locator("[aria-current=step]"));
+  await byButton(navigation, "Previous section").tap();
+  await playing(0).waitFor();
+  assert.ok(await byButton(navigation, "Previous section").isDisabled());
+  await byButton(navigation, "Restart section").press("Enter");
+  await byButton(navigation, "Next section").tap();
+  await playing(1).waitFor();
+  await summaries(phone).nth(3).tap();
+  await playing(3).waitFor();
+  await live(phone).filter({ hasText: "Count-in. Playing saved song." }).waitFor({ state: "attached" });
+  step(3);
+  assert.deepEqual(commands.slice(requestCount).filter(command => command.action === "jump-section")
+    .map(command => command.section_id), [0, 0, 1, 3].map(index => longSong.arrangement.sections[index].id));
+  await noOverflow(phone);
   await stopButton(phone).tap();
   await phone.close();
 
