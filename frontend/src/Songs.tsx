@@ -805,11 +805,9 @@ export function Songs() {
           {error}
         </p>
       )}
-      {message && (
-        <p className="notice" role="status">
-          {message}
-        </p>
-      )}
+      <p className={message ? "notice song-operation-message" : "song-operation-message"} role="status" aria-atomic="true">
+        {message}
+      </p>
       {busy && (view !== "detail" || showtime) && (
         <p className="hint" role="status">
           {busy}…

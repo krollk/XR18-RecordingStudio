@@ -416,6 +416,7 @@ try {
     await live(page).filter({ hasText: "Playing draft. Section 2, Verse." }).waitFor({ state: "attached" });
     const stop = stopButton(page);
     await tabTo(page, stop);
+    await page.locator(".song-operation-message").evaluate((el) => { window.songOperationMessage = el; });
     const events = [];
     await live(page).evaluate((el) => {
       window.songAnnouncements = [];
@@ -434,6 +435,8 @@ try {
     if (screenReader) await new Promise((resolve) => setTimeout(resolve, 700));
     await page.keyboard.press("Enter");
     await page.getByText("Playback stopped.", { exact: true }).waitFor();
+    assert.ok(await page.locator(".song-operation-message").evaluate((el) =>
+      el === window.songOperationMessage && el.getAttribute("role") === "status" && el.textContent.trim() === "Playback stopped."));
     const save = byButton(page, "Save song");
     await tabTo(page, save);
     await page.keyboard.press("Enter");

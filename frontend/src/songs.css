@@ -432,7 +432,8 @@
 .song-quick-options {
   border-top: 0;
 }
-.song-sr-status {
+.song-sr-status,
+.song-operation-message:empty {
   position: absolute;
   width: 1px;
   height: 1px;

@@ -1,8 +1,8 @@
 # XRSM-12 — Songs workspace acceptance
 
-Scope: a studio operator opens a song, corrects its arrangement, checks the draft, saves it, and plays the saved version in the unified Sections workspace. The acceptance suite exercises the production build on the Windows development PC, with a disposable song library and controlled API and WebSocket responses. Phase 3 was not installed on the Pi. The fixture does not validate hardware, audio output, recording quality, or independent musical accuracy.
+Scope: a studio operator opens a song, corrects its arrangement, checks the draft, saves it, and plays the saved version in the unified Sections workspace. The predeployment suite exercises the production build on the Windows development PC, with a disposable song library and controlled API and WebSocket responses. Separate installed checks are recorded below. Neither pass assesses independent musical accuracy.
 
-## Checks
+## Predeployment checks
 
 | Check | Result and evidence |
 | --- | --- |
@@ -10,16 +10,24 @@ Scope: a studio operator opens a song, corrects its arrangement, checks the draf
 | Long arrangement | Passed with 24 rows, repeated Verse and Chorus labels, mixed BPM and meter, and a wrapping title and section name. The playhead reached the active row without moving keyboard focus; swiping away paused following and Jump returned to the current section and resumed following. |
 | Enlarged text and rehearsal sizes | The playback controls were exercised at 1024 × 768, 844 × 390 and 720 × 450 with the computed root font doubled. The control font doubled; the focused editing field and current row remained between the top and bottom controls without document-level horizontal overflow. The short layout stacks the timing and Sections panels to give the row room to wrap. This is a browser text scaling test, with no system text scaling on a physical device. |
 | Accessibility names, state, focus and update frequency | The browser accessibility snapshot exposes section number, name, bar range and expanded state. The current row is marked independently. The suite checks that focus reaches and stays on the expected controls, avoids obstruction, and returns to the library item. Five beat changes left the transport live region unchanged; a section change produced one update. |
-| Screen-reader correction loop | Not verified. The headed Edge keyboard loop ran with NVDA 2026.3.1, but NVDA did not capture the fixture's announcements; the final foreground check could not activate the fixture at the OS level. The temporary Android emulator reported a crashed TalkBack service with no bound service. Browser accessibility data does not establish speech output or mobile TalkBack/VoiceOver usability. |
+| Screen-reader correction loop | In the predeployment run, NVDA did not capture the fixture's announcements and the temporary Android emulator reported a crashed TalkBack service. Browser accessibility data does not establish speech output or mobile TalkBack/VoiceOver usability. |
 | Minimal and partial songs | A new song has an Add first section action that focuses the section name. The one-section song can be saved and played. A partial research fixture flagged the missing song tempo and section bars; its review links focused the exact inputs and opened the section when needed. |
 | Slow and failed responses | Pending feedback was visible during a blocked prepare response, with the initiating control still focused. On the phone-width check, returning to the library and filtering remained responsive while prepare was pending. The regression suite exercised rejected saves, readback after missing Play/Record/Save replies, reconnect, conflict comparison and recovery across two browser contexts. |
 | Build and regression | TypeScript and Vite production build, 72 frontend tests, and the production browser acceptance suite. Screenshots are written to the ignored `artifacts/xrsm-12/` directory. |
 
 Reproduce: install the frontend dependencies and make Playwright with Chromium available; run `npm --prefix frontend run build`, then `node tests/song-workspace-browser.mjs`. If needed, set `PLAYWRIGHT_MODULE` to the Playwright module location and `CHROMIUM_PATH` to the browser executable. `SONGS_SCREEN_READER=1` runs the keyboard fixture in a headed browser for a real assistive technology session; log and verify the announcements independently. The default test runs on loopback port 5198; headed mode uses 5199.
 
-## Observed scorecard for XRSM-9
+## Installed Pi verification, 15 November 2026
 
-Scores are rubric judgments for the correction workflow and the sampled states. The original 62/120 baseline scored 12 dimensions. The 107/140 and 120/140 phase projections and final 140/140 target are planning figures. The observed result for Phase 3 is **123/140**.
+The Pi now serves `studio-20261115-song-accessibility` from [55fed45](https://github.com/krollk/XR18-RecordingStudio/commit/55fed45cf75a21253db63ce126d7c6ae3239923a). The guarded update, rollback to `studio-20261115-song-recovery-r2` and reinstall passed. All seven served UI files matched their manifest. The engine and backend, saved library and pending timing reviews matched the predeployment state. Both services were active; the physical engine was online and idle.
+
+The desktop correction loop passed in Edge with portable NVDA 2026.3.1 active and a disposable song on the installed Pi. The edit moved Verse to bar 13 in the draft while the original saved value stayed at 10 bars; the saved replay used 12 bars. NVDA reported the named disclosures and their expanded or collapsed state. Its speech log included the initial draft section, the Verse transition, Saved and saved replay. There was no repeated beat speech, and the browser recorded no live-region changes on beat ticks. Stop retained keyboard focus at the section change. The test muted the app's click and spoken cues, created no take, removed only the disposable song and confirmed that the original songs matched and the engine returned idle.
+
+The original installed build showed **Playback stopped** but NVDA did not announce it. The follow-up keeps the operation status region mounted so it can announce changes to its text. The production build, 72 frontend tests and the browser matrix passed with the fix, including a check that the same live region receives the Stop message. See the subsequent installed results for native speech retest and mobile coverage.
+
+## Predeployment scorecard for XRSM-9
+
+Scores are rubric judgments for the correction workflow and the sampled states. The original 62/120 baseline scored 12 dimensions. The 107/140 and 120/140 phase projections and final 140/140 target are planning figures. The predeployment result for Phase 3 was **123/140**.
 
 | Dimension | Score / 10 | Evidence and limit |
 | --- | ---: | --- |
