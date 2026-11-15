@@ -33,7 +33,7 @@ The follow-up release, `studio-20261115-song-accessibility-r2` from [0b232db](ht
 | Android Chrome with TalkBack | The full correction and saved replay passed in native Chrome 145 on the Android emulator with TalkBack 17 active. The native speech overlay showed the Verse transition and Saved. Screenshots captured visible TalkBack focus on the expanded row and on Stop across the playhead change. The actual expanded-state and Stop announcements were not captured. No physical handset or iOS VoiceOver was tested. |
 | Test cleanup | The silent runs created no take. Their disposable songs were removed, original songs matched their snapshots, and the physical engine returned idle. Raw local evidence is under `artifacts/xrsm-12-deploy/`. |
 
-Further accessibility testing was stopped at the owner's direction. The remaining speech coverage stays open in [XRSM-12](https://kelvinkroll.atlassian.net/browse/XRSM-12).
+On 15 November 2026, the owner accepted the remaining accessibility gaps and requested closure of [XRSM-12](https://kelvinkroll.atlassian.net/browse/XRSM-12) without further screen-reader testing. Spoken Stop confirmation and the mobile spoken disclosure state remain unverified. The installed score stays at **124/140**.
 
 ## Scorecard for XRSM-9
 
