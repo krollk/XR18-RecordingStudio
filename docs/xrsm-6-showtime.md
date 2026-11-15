@@ -1,6 +1,6 @@
 # XRSM-6 — Hands-free Showtime
 
-Implemented 15 November 2026. Not deployed; rehearsal acceptance remains pending.
+Implemented and deployed 15 November 2026. Rehearsal acceptance remains pending.
 
 Showtime requests browser fullscreen and falls back to the viewport when unavailable. Its dedicated stage view hides setup and editing. Current lyrics dominate the centre with nearby context, supporting chord changes, section/bar/beat indicators and song progress. Existing clock and reference-position helpers provide timing; no content or timing maps are rewritten.
 
@@ -25,3 +25,11 @@ These are product references, not an exhaustive ranking.
 Real-song dense-chord testing on the rehearsal tablet, native fullscreen behaviour on target devices, touch and reduced-motion checks, and practical band readability acceptance remain pending. No device deployment or hardware playback validation was performed. Existing uncertain musical timings remain uncertain.
 
 The build updates the repository's tracked static UI bundle. A future authorised release should retain the previously installed release and verify rollback to it. No deployment rollback has been exercised for this change. Jira remains In Progress until remaining acceptance is completed or explicitly waived by the owner.
+
+## Pi deployment — 15 November 2026
+
+At the owner's request, installed `studio-20261115-showtime` through the idle-guarded appliance updater. The candidate copied the verified installed release and replaced only `studio/static/ui`; backend and audio-engine manifest hashes are unchanged. Implementation commit: `60ffd04`.
+
+Update → rollback to `studio-20261114-timing-repair-v22` → reinstall passed. The previous release remains available. The saved song library and pending timing reviews matched before/after snapshots. Every served UI asset matched its release hash. The final service state was idle with the engine online.
+
+An installed Chromium check opened Silence Is Talking, entered native fullscreen Showtime, verified the Exit control and exited with Escape. Playback was not started. Screenshot and deployment report are local in `artifacts/xrsm-6-deploy/`. Rehearsal-tablet touch/reduced-motion behaviour, real-song playback readability and band acceptance remain pending. Earlier deployment-pending statements above describe the predeployment handoff; this section supersedes them.
