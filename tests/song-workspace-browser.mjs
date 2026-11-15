@@ -6,7 +6,7 @@ import { preview } from "../frontend/node_modules/vite/dist/node/index.js";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright"
 );
-const output = new URL("../artifacts/xrsm-12/", import.meta.url);
+const output = new URL(process.env.SONGS_BROWSER_ARTIFACTS ?? "../artifacts/xrsm-12/", import.meta.url);
 const screenReader = process.env.SONGS_SCREEN_READER === "1";
 const port = screenReader ? 5199 : 5198;
 mkdirSync(output, { recursive: true });
@@ -860,6 +860,9 @@ try {
     .getByText("Saved", { exact: true })
     .filter({ visible: true })
     .waitFor();
+  const newlySaved = library.songs.find(entry => entry.title === "New workspace song");
+  assert.ok(newlySaved);
+  await page.waitForURL(`${url}/${encodeURIComponent(newlySaved.id)}`);
   await button("Back to songs").click();
   await search.clear();
   await page.locator('input[type="file"]').setInputFiles({
@@ -905,6 +908,47 @@ try {
   await page.close();
 
   library = structuredClone(initialLibrary);
+  const linkedSong = makeSong("special / ? # %2F", "Song with a direct link");
+  library = { ...library, songs: [...library.songs, linkedSong] };
+  const linkedUrl = `${url}/${encodeURIComponent(linkedSong.id)}`;
+  const links = await newClient();
+  await links.goto(url);
+  await byButton(links, linkedSong.title).click();
+  await links.waitForURL(linkedUrl);
+  const linkedHeading = links.getByRole("heading", { name: linkedSong.title, exact: true });
+  await linkedHeading.waitFor();
+  await links.reload();
+  await linkedHeading.waitFor();
+  assert.equal(await links.title(), "Songs · XR18 Studio");
+  await links.goBack();
+  await links.waitForURL(url);
+  await byButton(links, linkedSong.title).waitFor();
+  await links.goForward();
+  await links.waitForURL(linkedUrl);
+  await linkedHeading.waitFor();
+  await byButton(links, "Play song").click();
+  await live(links).filter({ hasText: "Playing saved song" }).waitFor({ state: "attached" });
+  const linkedRun = session.run_id;
+  const startsBeforeReload = commands.filter(command => command.action === "start").length;
+  await links.reload();
+  await live(links).filter({ hasText: "Playing saved song" }).waitFor({ state: "attached" });
+  assert.equal(session.run_id, linkedRun);
+  assert.equal(commands.filter(command => command.action === "start").length, startsBeforeReload);
+  await stopButton(links).click();
+  await links.close();
+
+  const direct = await newClient({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await direct.goto(linkedUrl);
+  await direct.getByRole("heading", { name: linkedSong.title, exact: true }).waitFor();
+  await byButton(direct, "Back to songs").tap();
+  await direct.waitForURL(url);
+  await direct.goto(`${url}/unknown-song`);
+  await direct.getByText("This song could not be found in the saved library.", { exact: true }).waitFor();
+  await byButton(direct, linkedSong.title).tap();
+  await direct.waitForURL(linkedUrl);
+  await direct.close();
+  library = structuredClone(initialLibrary);
+
   await keyboardLoop(await newClient());
   await keyboardLoop(await newClient({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }));
 

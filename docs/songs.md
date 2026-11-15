@@ -4,6 +4,8 @@ Planned work: [rehearsal enhancements and Jira stories, 13 November 2026](songs-
 
 Open **Songs** in the studio navigation. The library stores title, artist, recording version, BPM, key, meter, lyrics and an optional arrangement. The interface uses the existing Inter font and studio colours. **Showtime** fills the browser window. Use the top-right fullscreen button to hide the browser controls or return to the browser window. Escape from native fullscreen keeps Showtime open. **Exit Showtime** returns to the song workspace without stopping playback. See [Showtime delivery and validation](xrsm-6-showtime.md).
 
+Each saved song has a browser link at `#/songs/<song-id>`. Refresh or open that link to return to the song. If it is playing, the workspace reconnects to the existing run. Renaming the song keeps the same link. A new draft gets its link when you save it. [XRSM-15](https://kelvinkroll.atlassian.net/browse/XRSM-15)
+
 The unified song workspace ([XRSM-10](https://kelvinkroll.atlassian.net/browse/XRSM-10)) opens in **Sections**. Expand a row to edit that section. The same row shows its position in the song and highlights when it plays. **Lyrics** shares the transport with **Sections**. Stop the current song to edit its structure.
 
 [XRSM-13](https://kelvinkroll.atlassian.net/browse/XRSM-13) puts the **Reference audio** switch after **Spoken cues**. Turn it on to reveal alignment and seek controls above the Sections and Lyrics tabs. Adjust Reference, Click and Voice volume together under **Playback settings**. Find source notes, reference diagnostics, listening checks and song-wide timing repair under **Song details → Timing and sources**.

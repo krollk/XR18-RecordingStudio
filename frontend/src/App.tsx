@@ -132,10 +132,11 @@ function Empty() {
 export function App() {
   const { status: s, connected, error, setError, busy, run } = useApp();
   const { pathname } = useLocation();
+  const screenPath = pathname.startsWith("/songs/") ? "/songs" : pathname;
   const [screensOpen, setScreensOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
   const currentScreen =
-    pages.find(([url]) => url === pathname)?.[1] || "Record";
+    pages.find(([url]) => url === screenPath)?.[1] || "Record";
   const systemAttention =
     !connected ||
     !s?.engine_online ||
@@ -148,15 +149,15 @@ export function App() {
       : systemAttention
         ? "Check system"
         : "System ready";
-  const previousScreen = useRef(pathname);
+  const previousScreen = useRef(screenPath);
   useEffect(() => {
-    document.title = `${pages.find(([url]) => url === pathname)?.[1] || "Record"} · XR18 Studio`;
-    if (previousScreen.current !== pathname) {
+    document.title = `${currentScreen} · XR18 Studio`;
+    if (previousScreen.current !== screenPath) {
       window.scrollTo(0, 0);
       document.getElementById("main-content")?.focus({ preventScroll: true });
-      previousScreen.current = pathname;
+      previousScreen.current = screenPath;
     }
-  }, [pathname]);
+  }, [screenPath, currentScreen]);
   const active = s?.soundcheck.active || s?.stereo_return_active;
   return (
     <div className="app">
@@ -273,7 +274,7 @@ export function App() {
             <Route path="/library" element={<Library />} />
             <Route path="/shows" element={<Shows />} />
             <Route
-              path="/songs"
+              path="/songs/*"
               element={
                 <Suspense fallback={<p role="status">Opening Songs…</p>}>
                   <Songs />
@@ -295,7 +296,7 @@ export function App() {
               <NavLink key={url} to={url} onClick={() => setScreensOpen(false)}>
                 <Icon size={22} />
                 <span>{name}</span>
-                {pathname === url && <small>Current screen</small>}
+                {screenPath === url && <small>Current screen</small>}
               </NavLink>
             ))}
           </nav>
@@ -374,7 +375,7 @@ function Transport() {
   }, []);
   const navigate = useNavigate();
   const screen = useLocation().pathname;
-  const hasPlaybackDesk = ["/room", "/soundcheck", "/songs"].includes(screen);
+  const hasPlaybackDesk = ["/room", "/soundcheck", "/songs"].includes(screen) || screen.startsWith("/songs/");
   const {
     status: s,
     prefs,

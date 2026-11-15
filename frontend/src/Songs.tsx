@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDown,
   ArrowLeft,
@@ -60,6 +60,18 @@ import {
 import "./songs.css";
 
 const send = <T,>(payload: object) => api<T>("songs", payload);
+const libraryPath = "/songs";
+const songPath = (songId: string) => `${libraryPath}/${encodeURIComponent(songId)}`;
+type SongLocation = { draftId?: string; fromLibrary?: boolean };
+
+function songIdFromPath(path: string) {
+  const encoded = path.slice(libraryPath.length + 1);
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
+}
 type SongRecording = {
   session: string;
   channels: { input: number; name: string }[];
@@ -129,6 +141,12 @@ function summary(song?: Song) {
 }
 
 export function Songs() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const songLocation = location.state as SongLocation | null;
+  const linkedSong = location.pathname.length > libraryPath.length + 1;
+  const linkedId = linkedSong ? songIdFromPath(location.pathname) : null;
+  const routeId = linkedSong ? linkedId : songLocation?.draftId;
   const researchConnection = useResearchConnection();
   const { status, setStatus, connected, songClock, prefs } = useApp();
   const [library, setLibrary] = useState<SongLibrary | null>(null);
@@ -140,7 +158,9 @@ export function Songs() {
   >({});
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState("title");
-  const [view, setView] = useState<"list" | "detail">("list");
+  const view = routeId && draft?.id === routeId ? "detail" : "list";
+  const linkedRecord = linkedId ? library?.songs.find(song => song.id === linkedId) : undefined;
+  const openingSong = linkedSong && view === "list" && (!library || !!linkedRecord);
   const listElement = useRef<HTMLElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const listReturn = useRef<{
@@ -320,6 +340,7 @@ export function Songs() {
     });
 
   useLayoutEffect(() => {
+    if (openingSong) return;
     if (view === "detail") {
       detailHeading.current?.focus({ preventScroll: true });
       window.scrollTo(0, 0);
@@ -330,7 +351,7 @@ export function Songs() {
       else listElement.current?.focus({ preventScroll: true });
       window.scrollTo(x, y);
     }
-  }, [view]);
+  }, [view, openingSong]);
   useLayoutEffect(() => {
     if (!alignmentRequested || !alignmentPanel.current) return;
     const bar = alignmentPanel.current;
@@ -485,7 +506,8 @@ export function Songs() {
   function canReplaceDraft() {
     return !editingLocked && (!dirty || window.confirm("Discard the unsaved song draft?"));
   }
-  function openDetail() {
+  function openDetail(song: Song) {
+    if (routeId === song.id) return;
     if (view === "list") {
       listReturn.current = {
         focus:
@@ -496,11 +518,20 @@ export function Songs() {
         y: window.scrollY,
       };
     }
-    setView("detail");
+    const saved = library?.songs.some(entry => entry.id === song.id);
+    const replacing = linkedSong || !!songLocation?.draftId;
+    navigate(saved ? songPath(song.id) : libraryPath, {
+      replace: replacing,
+      state: {
+        fromLibrary: songLocation?.fromLibrary || !replacing,
+        draftId: saved ? undefined : song.id,
+      } satisfies SongLocation,
+    });
   }
   function backToSongs() {
     setShowtime(false);
-    setView("list");
+    if (songLocation?.fromLibrary) navigate(-1);
+    else if (linkedSong || songLocation?.draftId) navigate(libraryPath, { replace: true });
   }
   function openDraft(song: Song) {
     if (!canReplaceDraft()) return false;
@@ -511,7 +542,7 @@ export function Songs() {
     setPrepared(null);
     setError("");
     setTab("sections");
-    openDetail();
+    openDetail(song);
     return true;
   }
   function showReferenceControls() {
@@ -528,7 +559,7 @@ export function Songs() {
     if (draft?.id === song.id) {
       if (!dirty) setDraft(structuredClone(song));
       openDestination(destination);
-      openDetail();
+      openDetail(song);
       return;
     }
     const saved = library?.songs.find((entry) => entry.id === song.id);
@@ -537,6 +568,10 @@ export function Songs() {
       return;
     }
     if (!canReplaceDraft()) return;
+    loadSavedSong(saved, destination);
+    openDetail(saved);
+  }
+  function loadSavedSong(saved: Song, destination?: "reference" | "lyrics") {
     discardUnsavedSongOffset();
     draftBase.current = saved;
     setDraft(structuredClone(saved));
@@ -545,8 +580,32 @@ export function Songs() {
     setError("");
     setMessage("");
     setPrepared(null);
-    openDetail();
   }
+  const openLinkedSong = useEffectEvent((saved: Song) => {
+    if (draft?.id === saved.id) return;
+    if (!canReplaceDraft()) {
+      if (draft) {
+        const existing = library?.songs.some(entry => entry.id === draft.id);
+        navigate(existing ? songPath(draft.id) : libraryPath, {
+          replace: true,
+          state: { fromLibrary: songLocation?.fromLibrary, draftId: existing ? undefined : draft.id } satisfies SongLocation,
+        });
+      }
+      return;
+    }
+    loadSavedSong(saved);
+  });
+  useEffect(() => {
+    if (linkedRecord && !editingLocked) openLinkedSong(linkedRecord);
+  }, [linkedRecord, editingLocked]);
+  useEffect(() => {
+    const draftId = songLocation?.draftId;
+    if (!draftId || !library?.songs.some(song => song.id === draftId)) return;
+    navigate(songPath(draftId), { replace: true, state: { fromLibrary: songLocation.fromLibrary } satisfies SongLocation });
+  }, [library, navigate, songLocation]);
+  useEffect(() => {
+    if (view === "list") setShowtime(false);
+  }, [view]);
   function discardUnsavedSongOffset() {
     if (!draft || library?.songs.some((song) => song.id === draft.id)) return;
     setOffsetDrafts((previous) => {
@@ -918,6 +977,10 @@ export function Songs() {
           {error}
         </p>
       )}
+      {openingSong && !error && <p role="status">{connected ? "Opening saved song…" : "Waiting for the Pi to open this song…"}</p>}
+      {linkedSong && library && !linkedRecord && view === "list" && (
+        <p className="notice" role="status">This song could not be found in the saved library.</p>
+      )}
       <p className={message ? "notice song-operation-message" : "song-operation-message"} role="status" aria-atomic="true">
         {message}
       </p>
@@ -994,7 +1057,7 @@ export function Songs() {
       <div className="songs-layout">
         <section
           className="song-catalog"
-          hidden={view !== "list"}
+          hidden={view !== "list" || openingSong}
           ref={listElement}
           tabIndex={-1}
           aria-label="Song library"
@@ -1082,7 +1145,7 @@ export function Songs() {
                   <strong>{draft.title}</strong>
                   <span>Unsaved changes stay here while you browse.</span>
                 </div>
-                <button onClick={openDetail}>Continue draft</button>
+                <button onClick={() => openDetail(draft)}>Continue draft</button>
               </div>
             )}
           <div className="searchbar song-catalog-search">
