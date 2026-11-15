@@ -20,9 +20,9 @@ These are product references, not an exhaustive ranking.
 - `node tests/showtime-browser.mjs`: local synthetic fixture checks at 1440×900, 1024×768, 768×1024 and 844×390. Checks progression, Browse/Resume, stale hold, Escape/focus restoration, untimed sections, oversized content and reachable controls. Set PLAYWRIGHT_MODULE to an installed Playwright module URL and CHROMIUM_PATH if using an existing Chromium binary.
 - Screenshots in ignored `artifacts/xrsm-6/`; desktop and tablet screenshots inspected. This is fixture-based visual verification, not a real-song rehearsal or independent musical-accuracy check.
 
-## Remaining acceptance and release work
+## Initial acceptance and release checks
 
-Real-song dense-chord testing on the rehearsal tablet, native fullscreen behaviour on target devices, touch and reduced-motion checks, and practical band readability acceptance remain pending. No device deployment or hardware playback validation was performed. Existing uncertain musical timings remain uncertain.
+At the initial handoff, real-song dense-chord testing on the rehearsal tablet, native fullscreen behaviour on target devices, touch and reduced-motion checks, and practical band readability checks were still pending. Existing uncertain musical timings remain uncertain.
 
 At the initial handoff, the repository's static UI bundle was ready for deployment. Pi deployment, rollback and acceptance were still pending.
 
@@ -32,7 +32,7 @@ At the owner's request, installed `studio-20261115-showtime` through the idle-gu
 
 Update → rollback to `studio-20261114-timing-repair-v22` → reinstall passed. The previous release remains available. The saved song library and pending timing reviews matched before/after snapshots. Every served UI asset matched its release hash. The final service state was idle with the engine online.
 
-An installed Chromium check opened Silence Is Talking, entered native fullscreen Showtime, verified the Exit control and exited with Escape. Playback was not started. Screenshot and deployment report are local in `artifacts/xrsm-6-deploy/`. Rehearsal-tablet touch/reduced-motion behaviour, real-song playback readability and band acceptance remain pending. Earlier deployment-pending statements above describe the predeployment handoff; this section supersedes them.
+An installed Chromium check opened Silence Is Talking, entered native fullscreen Showtime, verified the Exit control and exited with Escape. Playback was not started. The screenshot and deployment report are local in `artifacts/xrsm-6-deploy/`.
 
 ## Lyric display follow-up
 
@@ -56,4 +56,6 @@ The build, 30 timing tests, and Chromium checks at four viewport sizes passed. T
 
 On 15 November 2026 the Pi was updated to `studio-20261115-showtime-r3` from [884f637](https://github.com/krollk/XR18-RecordingStudio/commit/884f637694356571bc9bdaf05121391c3cce232b). The guarded update, rollback to `studio-20261115-showtime-r2` and reinstall passed. The served browser files matched their release hashes. The Pi finished idle with the engine online, and the backend, engine, saved songs and pending reviews matched the pre-update baseline.
 
-Installed Chromium loaded the new lyric styles and passed Showtime entry, fullscreen switching and exit. Live playback of the new layout on the Pi is pending the owner's test.
+Installed Chromium loaded the new lyric styles and passed Showtime entry, fullscreen switching and exit.
+
+On 15 November 2026, the owner accepted the new layout after testing playback on the Pi running `studio-20261115-showtime-r3`. They confirmed that the full lyric section stayed visible and the active line turned bold in place. XRSM-6 remains Done. [Jira acceptance comment](https://kelvinkroll.atlassian.net/browse/XRSM-6?focusedCommentId=11600) · [Notion delivery record](https://app.notion.com/p/4195f174818181b9bd51e450ed4bb253).
