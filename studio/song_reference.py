@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import logging
 import math
 from pathlib import Path
 import re
@@ -11,10 +12,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import aiohttp
 
+from .song_research_audit import redact
 from .storage import StudioError, atomic_json
 
 MAX_BYTES = 30 * 1024 * 1024
 DOWNLOADER = Path(__file__).parent / "vendor" / "yt-dlp"
+LOGGER = logging.getLogger(__name__)
 
 def canonical_audio_url(value):
     if not isinstance(value,str) or len(value)>2048 or any(ord(c)<32 for c in value):
@@ -37,22 +40,35 @@ def canonical_audio_url(value):
     return 'https://www.youtube.com/watch?v='+video
 
 
-def explicit_identity(metadata,query):
+def identity_checks(metadata, query):
+    track, performer = metadata.get('track'), metadata.get('artist')
+    video_title = metadata.get('title') or ''
+    words = lambda value: ' '.join(re.findall(r'\w+', value.casefold()))
+    contains = lambda phrase, value: ' ' + words(phrase) + ' ' in ' ' + words(value) + ' '
+    if track and performer:
+        basis = 'provider_music_metadata'
+        checks = {'title': contains(query['title'], track), 'artist': norm(query['artist']) == norm(performer)}
+    else:
+        basis = 'video_title_and_requested_song'
+        checks = {field: contains(query[field], video_title) for field in ('title', 'artist')}
+    return basis, checks
+
+
+def explicit_identity(metadata,query, *, evaluation=None):
     """Pin a user-chosen video without inventing missing album metadata."""
     title,artist=query['title'],query['artist']
     actual=metadata.get('track');performer=metadata.get('artist')
     video_title=metadata.get('title') or ''
-    # Music videos often omit track/artist/album fields. In that case require
-    # both requested identities in the published video title; never guess an album.
-    words=lambda text:' '.join(re.findall(r'\w+',text.casefold()))
-    contains=lambda phrase,text:' '+words(phrase)+' ' in ' '+words(text)+' '
-    matched=(contains(title,actual) and norm(artist)==norm(performer)) if actual and performer else (
-        contains(title,video_title) and contains(artist,video_title))
-    if not matched:raise StudioError('The supplied video title/artist does not match the requested song. No alternative audio was selected.',422)
+    # Music videos may omit music fields. In that case compare the published video title.
+    basis, checks = evaluation if evaluation is not None else identity_checks(metadata, query)
+    failed = [field for field, matched in checks.items() if not matched]
+    if failed:
+        field = ' and '.join(failed)
+        raise StudioError(f'The supplied video does not match the requested {field}. Check the spelling and download the research log to see the metadata comparison.', 422)
     return {'url':query['audio_reference_url'],'title':actual or title,'artist':performer or artist,
         'album':metadata.get('album') or '', 'channel_id':metadata.get('channel_id'),
         'video_title':video_title,'selection':'user_url',
-        'identity_basis':'provider_music_metadata' if actual and performer else 'video_title_and_requested_song'}
+        'identity_basis':basis}
 
 
 async def retrieve_explicit(query,folder):
@@ -65,13 +81,52 @@ async def retrieve_explicit(query,folder):
             and norm(manifest.get('requested_artist',''))==norm(query['artist'])
             and hashlib.sha256(audio.read_bytes()).hexdigest()==manifest.get('audio_sha256')):
             return audio,manifest
-    if not DOWNLOADER.is_file():raise StudioError('The Pi reference downloader is not installed.',503)
     common=[sys.executable,str(DOWNLOADER),'--ignore-config','--no-playlist','--no-plugin-dirs','--socket-timeout','15','--retries','0','--no-progress']
-    metadata=json.loads(await command([*common,'--skip-download','--dump-single-json',url],timeout=30))
-    if metadata.get('id')!=parse_qs(urlsplit(url).query)['v'][0] or metadata.get('availability')!='public' or metadata.get('is_live'):
-        raise StudioError('The supplied reference is not an accessible public recording. No alternative audio was selected.',422)
-    if not metadata.get('channel_id'):raise StudioError('The supplied reference has no identifiable provider channel.',422)
-    spec=explicit_identity(metadata,{**query,'audio_reference_url':url})
+    flags = ['--skip-download', '--dump-single-json']
+    video_id = parse_qs(urlsplit(url).query)['v'][0]
+    trace = {'provider': 'YouTube via yt-dlp',
+             'request': {'url': url, 'video_id': video_id, 'title': query['title'],
+                         'artist': query['artist'], 'operation': 'metadata_only'},
+             'stage': 'metadata_lookup'}
+    try:
+        if not DOWNLOADER.is_file():raise StudioError('The Pi reference downloader is not installed.',503)
+        metadata = json.loads(await command([*common, *flags, url], timeout=30))
+        if not isinstance(metadata, dict):
+            raise StudioError('The reference provider returned an unexpected metadata response.', 422)
+        # Downloader output can include signed media URLs and request headers.
+        public_fields = ('id', 'title', 'track', 'artist', 'album', 'channel_id',
+                         'channel', 'availability', 'is_live', 'duration')
+        trace['response'] = {
+            field: value[:500] if isinstance(value, str) else value
+            for field in public_fields
+            if ((value := metadata.get(field)) is None or type(value) in (str, bool, int)
+                or type(value) is float and math.isfinite(value))
+        }
+        trace['stage'] = 'metadata_validation'
+        checks = trace['checks'] = {
+            'video_id_matches': metadata.get('id') == video_id,
+            'public': metadata.get('availability') == 'public',
+            'not_live': not metadata.get('is_live'),
+            'channel_present': bool(metadata.get('channel_id')),
+        }
+        if not all(checks[field] for field in ('video_id_matches', 'public', 'not_live')):
+            raise StudioError('The supplied reference is not an accessible public recording. No alternative audio was selected.',422)
+        if not checks['channel_present']:
+            raise StudioError('The supplied reference has no identifiable provider channel.',422)
+        basis, matches = identity_checks(metadata, query)
+        trace.update(identity_basis=basis, identity_matches=matches)
+        spec=explicit_identity(metadata,{**query,'audio_reference_url':url},evaluation=(basis, matches))
+        trace['outcome'] = 'metadata_accepted'
+    except Exception as error:
+        trace.update(outcome='failed', error_type=type(error).__name__)
+        if isinstance(error, StudioError):
+            trace['error'] = str(error)
+        raise
+    finally:
+        try:
+            atomic_json(folder/'provider-lookup.json', redact(trace))
+        except OSError:
+            LOGGER.warning('Could not save supplied reference lookup diagnostics', exc_info=True)
     audio,manifest=await download_reference(spec,metadata,folder,common)
     manifest.update(requested_title=query['title'],requested_artist=query['artist'])
     atomic_json(cached,manifest)

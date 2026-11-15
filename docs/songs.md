@@ -10,6 +10,8 @@ Working-tree reference playback implementation and its validation/deployment sta
 
 **Research song → Audio reference URL (optional)** accepts a public HTTPS YouTube or YouTube Music watch link, or a `youtu.be` link. Enter the song title and artist as usual. The supplied video becomes the timing reference, including a music-video edit or live performance. Leaving both URL and version blank retains the original album default.
 
+If the supplied video fails the title or artist check, select **Download research log** and look for `reference/provider-lookup.json`. It shows the title and artist entered, the canonical URL, the provider's public metadata, and which checks passed. The identity check uses track and artist fields when both are present, or the published video title otherwise. For lookup failures before metadata arrives, the file shows the request and failure type.
+
 The Pi validates the link and title/artist, retrieves that exact recording, checks its decoded duration and records the audio fingerprint before paid discovery starts. An unavailable or mismatched supplied reference stops the job; another recording is never substituted. Playlist and timestamp parameters are discarded because alignment covers the full recording. No credentials, arbitrary websites, local models or manual audio uploads are used by this path.
 
 Published lyric text is preferred, but its previous timestamps and bar positions are cleared for the supplied recording. Cloud services establish the new timing estimates and bar structure. The activity log links the selected recording; the full log retains its duration, fingerprint, selection reason, measurements and unresolved checks. Cached analysis remains subject to the existing shared trial budget and quality gates.

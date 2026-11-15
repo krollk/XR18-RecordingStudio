@@ -19,6 +19,8 @@ def export_job(folder):
     folder=Path(folder)
     names=['job.json','draft.json','quality-report.json','discovery-result.json','discovery-trace.json',
            'discover-song.json','find-album-audio.json','selected-reference.json','audio-candidates.json','activity.json']
+    if not (folder/'reference').is_symlink():
+        names.append('reference/provider-lookup.json')
     names += [p.name for p in sorted(folder.glob('api-[0-9][0-9][0-9].json'))]
     names += [p.name for p in sorted(folder.glob('music-*.json'))]
     files={};total=0

@@ -9,6 +9,7 @@ import pytest
 from studio import song_reference as reference
 from studio.song_audio_profiles import reference_for
 from studio.song_map import research_input, to_song
+from studio.song_research_audit import export_job
 from studio.storage import StudioError
 from test_songs import source_map
 
@@ -81,6 +82,50 @@ async def test_failed_supplied_url_never_selects_another_recording(tmp_path,monk
         await module.find_audio(runner,SimpleNamespace(),None)
     alternate.assert_not_called()
     assert any('supplied' in line.lower() for line in logs)
+
+
+@pytest.mark.parametrize('music_fields', [False, True])
+async def test_lookup_export_shows_title_mismatch(tmp_path, monkeypatch, music_fields):
+    downloader = tmp_path/'downloader'
+    downloader.touch()
+    monkeypatch.setattr(reference, 'DOWNLOADER', downloader)
+    url = 'https://www.youtube.com/watch?v=9DYPfItb2fk'
+    query = {'title': 'Loney Boy', 'artist': 'The Black Keys',
+             'audio_reference_url': url + '&si=tracking'}
+    metadata = {**METADATA, 'id': '9DYPfItb2fk', 'title': 'The Black Keys - Lonely Boy',
+                'http_headers': {'Cookie': 'private-cookie'},
+                'formats': [{'url': 'https://example.com/?sig=signed-media'}]}
+    if music_fields:
+        metadata.update(track='Lonely Boy', artist='The Black Keys')
+    lookup = AsyncMock(return_value=json.dumps(metadata).encode())
+    monkeypatch.setattr(reference, 'command', lookup)
+    with pytest.raises(StudioError, match='does not match the requested title'):
+        await reference.retrieve_explicit(query, tmp_path/'reference')
+
+    assert lookup.await_count == 1
+    assert lookup.await_args.args[0][-3:] == ['--skip-download', '--dump-single-json', url]
+    trace = export_job(tmp_path)['files']['reference/provider-lookup.json']
+    assert trace['request']['url'] == url
+    assert trace['request']['title'] == 'Loney Boy'
+    assert trace['response']['title'] == 'The Black Keys - Lonely Boy'
+    assert trace['identity_basis'] == ('provider_music_metadata' if music_fields else 'video_title_and_requested_song')
+    assert trace['identity_matches'] == {'title': False, 'artist': True}
+    assert trace['outcome'] == 'failed' and trace['stage'] == 'metadata_validation'
+    for private in ('private-cookie', 'signed-media', 'http_headers', 'formats', 'tracking'):
+        assert private not in json.dumps(trace)
+
+
+async def test_lookup_export_preserves_request_when_provider_times_out(tmp_path, monkeypatch):
+    downloader = tmp_path/'downloader'
+    downloader.touch()
+    monkeypatch.setattr(reference, 'DOWNLOADER', downloader)
+    monkeypatch.setattr(reference, 'command', AsyncMock(side_effect=TimeoutError))
+    with pytest.raises(TimeoutError):
+        await reference.retrieve_explicit(QUERY, tmp_path/'reference')
+    trace = export_job(tmp_path)['files']['reference/provider-lookup.json']
+    assert trace['request']['url'] == CANONICAL
+    assert trace['stage'] == 'metadata_lookup' and trace['error_type'] == 'TimeoutError'
+    assert 'response' not in trace
 
 
 async def test_video_uses_sourced_text_but_discards_album_timestamps(tmp_path,monkeypatch):
