@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import {
@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowUp,
   BookOpen,
+  CircleAlert,
   Copy,
   Download,
   Disc3,
@@ -32,6 +33,7 @@ import { SongProgress, useSongPosition } from "./SongClock";
 import { Showtime } from "./Showtime";
 import { SongLyrics } from "./SongLyrics";
 import { TimingRepair } from './TimingRepair';
+import { sectionTimingWarnings, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
 import { SongIndicators, useSongReferenceStatus } from './SongIndicators';
 import { listenerStatus } from './listener-status';
 import { ChordEditor } from "./ChordEditor";
@@ -144,7 +146,9 @@ export function Songs() {
   } | null>(null);
   const [tab, setTab] = useState<"sections" | "lyrics" | "capture">("sections");
   const [alignmentRequested,setAlignmentRequested]=useState(false);
-  const alignmentPanel=useRef<HTMLDetailsElement>(null);
+  const alignmentPanel = useRef<HTMLElement>(null);
+  const [timingToolsSong, setTimingToolsSong] = useState<string>();
+  const [sectionReview, setSectionReview] = useState<{ songId: string; sectionId: string; kind: TimingKind }>();
   const [busy, setBusy] = useState("");
   const operationPending = useRef(false);
   const [uncertainSave, setUncertainSave] = useState<SaveAttempt | null>(null);
@@ -217,9 +221,19 @@ export function Songs() {
       : audiblePosition || status?.engine.song_position
     : null;
   const bypassSectionBpm = !referenceMode && (viewingRun ? !!playingSession?.bypass_section_bpm : options.bypass_section_bpm);
-  const needsTimingReview = !!draft && !!(library?.issues[draft.id]?.length ||
-    draft.unresolved_structure?.length || draft.unresolved_timing_changes?.length ||
-    reference.info?.verification?.needs_review);
+  const timingReferenceIssue = !reference.info
+    ? reference.error || "Checking the reference recording…"
+    : reference.info.asset !== "retained"
+      ? "Prepare the retained reference recording before starting timing review."
+      : reference.info.timing !== "unverified"
+        ? "The current arrangement needs a matching timing map. Play with reference audio to prepare an estimated grid, then align it by ear and save the alignment."
+        : reference.info.alignment_dirty
+          ? "Save or revert the reference alignment before reviewing timing."
+          : undefined;
+  const timingWarnings = useMemo(
+    () => activeSong ? sectionTimingWarnings(activeSong, bypassSectionBpm) : new Map<string, TimingWarnings>(),
+    [activeSong, bypassSectionBpm],
+  );
   const offsetSongId = activeSong?.id;
   const savedOffsetSong = library?.songs.find((s) => s.id === offsetSongId);
   const storedOffset =
@@ -309,12 +323,14 @@ export function Songs() {
   }, [view]);
   useLayoutEffect(() => {
     if (!alignmentRequested || !alignmentPanel.current) return;
-    alignmentPanel.current.open = true;
-    const summary = alignmentPanel.current.querySelector("summary");
-    summary?.scrollIntoView({ block: "center" });
-    summary?.focus({ preventScroll: true });
-    setAlignmentRequested(false);
-  }, [alignmentRequested]);
+    const bar = alignmentPanel.current;
+    const frame = requestAnimationFrame(() => {
+      bar.scrollIntoView({ block: "center" });
+      bar.focus({ preventScroll: true });
+      setAlignmentRequested(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [alignmentRequested, options.reference, view]);
 
   useEffect(() => {
     if (!connected) return;
@@ -488,12 +504,14 @@ export function Songs() {
     openDetail();
     return true;
   }
+  function showReferenceControls() {
+    setOptions(previous => ({ ...previous, reference: true, bypass_section_bpm: false }));
+    setPrepared(null);
+    setAlignmentRequested(true);
+  }
   function openDestination(destination?: "reference" | "lyrics") {
     setTab(destination === "lyrics" ? "lyrics" : "sections");
-    if(destination==='reference') {
-      setOptions(previous=>({...previous,reference:true,bypass_section_bpm:false}));
-      setAlignmentRequested(true);
-    }
+    if (destination === "reference") showReferenceControls();
   }
   function choose(song: Song, destination?: "reference" | "lyrics") {
     if (editingLocked) return;
@@ -737,9 +755,25 @@ export function Songs() {
     }
     return fields;
   }, [draft]);
-  const estimatedResearch = !!draft?.source_map &&
-    (draft.audio_quality?.all_timings_verified !== true ||
-      draft.arrangement?.sections.some((section) => section.chords?.some((chord) => chord.timing_basis === "estimated")));
+  function applyTimingLibrary(value: SongLibrary) {
+    setLibrary(value);
+    const saved = value.songs.find(song => song.id === draft?.id);
+    if (saved) setDraft(current => current === draft ? saved : current);
+  }
+
+  const reviewIndex = view === "detail" && draft?.id === sectionReview?.songId
+    ? entries.findIndex(({ section }) => section.id === sectionReview?.sectionId)
+    : -1;
+  const reviewEntry = entries[reviewIndex];
+  const reviewNeighbours = reviewIndex < 0 ? [] : entries
+    .slice(Math.max(0, reviewIndex - 1), reviewIndex + 2)
+    .filter(({ section }) => section.id !== reviewEntry.section.id && timingWarnings.has(section.id));
+  const reviewScope = reviewEntry ? entries
+    .filter(entry => entry === reviewEntry || reviewNeighbours.includes(entry))
+    .map(({ section }) => section.id) : [];
+  const openSectionTiming = useCallback((sectionId: string, kind: TimingKind) => {
+    if (draft?.id) setSectionReview({ songId: draft.id, sectionId, kind });
+  }, [draft?.id]);
 
   function focusReviewField(id: string, section?: boolean) {
     if (section) setTab("sections");
@@ -756,6 +790,52 @@ export function Songs() {
 
   return (
     <div className="songs-page">
+      {sectionReview && reviewEntry && draft && (
+        <Modal
+          title={`${sectionReview.kind === "lyrics" ? "Lyric" : "Chord"} timing for section ${reviewIndex + 1}, ${reviewEntry.section.name || "Unnamed section"}`}
+          onClose={() => setSectionReview(undefined)}
+          restoreFocusFallback={() => document.getElementById(sectionFieldId(sectionReview.sectionId, "summary")) ?? detailHeading.current}
+        >
+          <p>{reviewEntry.start == null || reviewEntry.end == null
+            ? "Bar range unknown"
+            : `Bars ${reviewEntry.start}–${reviewEntry.end}`}</p>
+          {timingWarnings.get(reviewEntry.section.id)?.[sectionReview.kind].length ? (
+            <ul className="song-timing-reasons">
+              {timingWarnings.get(reviewEntry.section.id)![sectionReview.kind].map((reason, index) => <li key={index}>{reason}</li>)}
+            </ul>
+          ) : <p>This section has no remaining {sectionReview.kind === "lyrics" ? "lyric" : "chord"} timing warning.</p>}
+          {reviewNeighbours.length > 0 && (
+            <>
+              <p>Check these neighbouring sections as well. You can include them in the same review.</p>
+              <ul>
+                {reviewNeighbours.map(({ section, start, end }) => {
+                  const warnings = timingWarnings.get(section.id)!;
+                  return (
+                    <li key={section.id}>
+                      Section {entries.findIndex(entry => entry.section.id === section.id) + 1}, {section.name || "Unnamed section"}
+                      {" · "}{start == null || end == null ? "Bar range unknown" : `Bars ${start}–${end}`}
+                      {" · "}{[warnings.lyrics.length && "Lyric timing", warnings.chords.length && "Chord timing"].filter(Boolean).join(" and ")}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+          <TimingRepair
+            key={reviewEntry.section.id}
+            song={draft}
+            library={library}
+            sectionScope={{ sectionId: reviewEntry.section.id, combinedIds: reviewScope }}
+            disabled={blocked || running || dirty}
+            referenceIssue={timingReferenceIssue}
+            onOpenReference={() => {
+              setSectionReview(undefined);
+              showReferenceControls();
+            }}
+            onSaved={applyTimingLibrary}
+          />
+        </Modal>
+      )}
       {showtime && activeSong && <Showtime key={activeSong.id} song={activeSong} feed={songClock}
         runId={referenceMode ? reference.position?.run_id : viewingRun ? runId : undefined}
         offsetMs={offsetMs} bypassSectionBpm={bypassSectionBpm} reference={referenceMode?reference.info:undefined}
@@ -1280,12 +1360,225 @@ export function Songs() {
                     />{" "}
                     Spoken cues
                   </label>
+                  <label className="song-toggle">
+                    <input
+                      type="checkbox"
+                      checked={options.reference}
+                      disabled={(running && !reference.position) || referenceBusy}
+                      onChange={(e) => {
+                        option("reference", e.target.checked);
+                        setPrepared(null);
+                      }}
+                    />{" "}
+                    Reference audio
+                  </label>
                   {viewingRun && !referenceMode && !captureRunning && !status?.songs?.preview && (
                     <NavLink className="button" to="/record">
                       {status?.state === "recording" ? "View recording" : "Record with click"}
                     </NavLink>
                   )}
                 </div>
+              {options.reference && (
+                <section
+                  className="song-reference-tools"
+                  aria-label="Reference controls"
+                  ref={alignmentPanel}
+                  tabIndex={-1}
+                >
+                  <p role="status">
+                    {reference.info?.timing === "unverified"
+                      ? "Reference + selected click and cues · alignment still unverified."
+                      : reference.info?.timing === "missing"
+                        ? "No matching timing map. Play with reference audio to prepare an estimated grid, then align it by ear and save."
+                        : reference.info?.message || "Checking reference audio…"}
+                  </p>
+                  {reference.position && <p>{reference.position.seconds.toFixed(1)} s</p>}
+                  {reference.error && (
+                    <p role="alert">{reference.error}</p>
+                  )}
+                  {reference.info?.alignment && (
+                    <fieldset className="reference-alignment-editor">
+                      <legend>
+                        Align clicks and cues to the recording
+                      </legend>
+                      <p>
+                        Offset{" "}
+                        {reference.info.alignment.offset_seconds.toFixed(3)}{" "}
+                        s ·{" "}
+                        {reference.info.alignment_dirty
+                          ? "Unsaved — save before stopping"
+                          : "Saved alignment"}
+                      </p>
+                      <div className="song-play-actions">
+                        {[-1, -0.01, 0.01, 1].map((step) => (
+                          <button
+                            key={step}
+                            disabled={
+                              !reference.position ||
+                              blocked ||
+                              referenceBusy ||
+                              !!reference.position.count_in
+                            }
+                            onClick={() =>
+                              void perform("Nudging alignment", () =>
+                                reference.send("align", {
+                                  delta_seconds:
+                                    Math.abs(step) === 1
+                                      ? (step * 60) /
+                                        reference.info!.alignment!.bpm
+                                      : step,
+                                }),
+                              )
+                            }
+                          >
+                            {step < 0 ? "Earlier" : "Later"}{" "}
+                            {Math.abs(step) === 1 ? "1 beat" : "10 ms"}
+                          </button>
+                        ))}
+                        <label>
+                          Grid BPM{" "}
+                          <input
+                            key={reference.info.alignment.bpm}
+                            aria-label="Alignment BPM"
+                            type="number"
+                            step="0.1"
+                            min={(reference.info.base_bpm || 1) / 2}
+                            max={(reference.info.base_bpm || 1) * 2}
+                            defaultValue={reference.info.alignment.bpm}
+                            disabled={
+                              !reference.position ||
+                              blocked ||
+                              referenceBusy ||
+                              !!reference.position.count_in
+                            }
+                            onBlur={(e) => {
+                              const bpm = Number(e.target.value);
+                              if (bpm !== reference.info?.alignment?.bpm)
+                                void perform(
+                                  "Adjusting alignment tempo",
+                                  () => reference.send("align", { bpm }),
+                                );
+                            }}
+                          />
+                        </label>
+                        {[-0.1, 0.1].map((delta) => (
+                          <button
+                            key={delta}
+                            disabled={
+                              !reference.position ||
+                              blocked ||
+                              referenceBusy ||
+                              !!reference.position.count_in
+                            }
+                            onClick={() =>
+                              void perform(
+                                "Adjusting alignment tempo",
+                                () =>
+                                  reference.send("align", {
+                                    bpm: Number(
+                                      (
+                                        reference.info!.alignment!.bpm +
+                                        delta
+                                      ).toFixed(3),
+                                    ),
+                                  }),
+                              )
+                            }
+                          >
+                            {delta > 0 ? "+" : "−"}0.1 BPM
+                          </button>
+                        ))}
+                        <button
+                          className="primary"
+                          disabled={
+                            !reference.position ||
+                            blocked ||
+                            referenceBusy ||
+                            !reference.info.alignment_dirty
+                          }
+                          onClick={() =>
+                            void perform("Saving alignment", () =>
+                              reference.send("save-alignment"),
+                            )
+                          }
+                        >
+                          Save alignment
+                        </button>
+                        <button
+                          disabled={
+                            !reference.position ||
+                            blocked ||
+                            referenceBusy ||
+                            !!reference.position.count_in
+                          }
+                          onClick={() =>
+                            void perform("Restoring saved alignment", () =>
+                              reference.send("revert-alignment"),
+                            )
+                          }
+                        >
+                          Revert
+                        </button>
+                      </div>
+                    </fieldset>
+                  )}
+                  {reference.position && (
+                    <div className="song-play-actions">
+                      <label>
+                        Go to bar or beat{" "}
+                        <select
+                          value={referenceSelection}
+                          onChange={(e) =>
+                            setReferenceSelection(e.target.value)
+                          }
+                        >
+                          {reference.info?.anchors.map((a, i) => (
+                            <option key={i} value={i}>
+                              {
+                                activeSong?.arrangement?.sections.find(
+                                  (s) => s.id === a.section_id,
+                                )?.name
+                              }{" "}
+                              · bar {a.bar}, beat {a.beat}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        disabled={
+                          blocked ||
+                          referenceBusy ||
+                          reference.position.pending ||
+                          !reference.info?.anchors[
+                            Number(referenceSelection)
+                          ]
+                        }
+                        onClick={() =>
+                          void perform("Moving playback", () =>
+                            reference.send(
+                              "seek",
+                              reference.info!.anchors[
+                                Number(referenceSelection)
+                              ],
+                            ),
+                          )
+                        }
+                      >
+                        Go
+                      </button>
+                    </div>
+                  )}
+                  {position && (
+                    <p role="note">
+                      {
+                        reference.info?.review?.sections?.find(
+                          (s) => s.section_id === position.section_id,
+                        )?.note
+                      }
+                    </p>
+                  )}
+                </section>
+              )}
               {prepared && (
                 <div className="notice">
                   <strong>Timeline ready · review speech</strong>
@@ -1321,7 +1614,7 @@ export function Songs() {
                   </div>
                 </div>
               )}
-              {(missingResearchFields.length > 0 || estimatedResearch) && (
+              {missingResearchFields.length > 0 && (
                 <div className="notice">
                   {missingResearchFields.length > 0 && (
                     <>
@@ -1333,9 +1626,6 @@ export function Songs() {
                         ))}
                       </ul>
                     </>
-                  )}
-                  {estimatedResearch && (
-                    <p>Research timing may include estimates. <button onClick={() => focusReviewField("song-review-summary")}>Review timing evidence</button></p>
                   )}
                 </div>
               )}
@@ -1458,6 +1748,25 @@ export function Songs() {
                       />
                     </label>
                     <label>
+                      Reference {Math.round(options.reference_volume * 100)}%
+                      <input
+                        aria-label="Reference volume"
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        disabled={
+                          (running && !reference.position) ||
+                          referenceBusy ||
+                          !options.reference
+                        }
+                        value={options.reference_volume}
+                        onChange={(e) =>
+                          option("reference_volume", Number(e.target.value))
+                        }
+                      />
+                    </label>
+                    <label>
                       Output
                       <select
                         value={options.route}
@@ -1492,372 +1801,6 @@ export function Songs() {
                     >
                       <Volume2 size={16} /> Preview cue
                     </button>
-                  </div>
-                </details>
-                <details
-                  className="song-tool"
-                  ref={alignmentPanel}
-                  key={draft.id}
-                >
-                  <summary>
-                    Reference audio{options.reference ? " (on)" : ""}
-                    {reference.info?.alignment_dirty
-                      ? " - unsaved alignment"
-                      : ""}
-                  </summary>
-                  <div className="song-options">
-                    <label className="song-toggle">
-                      <input
-                        type="checkbox"
-                        checked={options.reference}
-                        disabled={
-                          (running && !reference.position) || referenceBusy
-                        }
-                        onChange={(e) => {
-                          option("reference", e.target.checked);
-                          setPrepared(null);
-                        }}
-                      />
-                      Reference audio
-                    </label>
-                    <label>
-                      Reference {Math.round(options.reference_volume * 100)}%
-                      <input
-                        aria-label="Reference volume"
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        disabled={
-                          (running && !reference.position) ||
-                          referenceBusy ||
-                          !options.reference
-                        }
-                        value={options.reference_volume}
-                        onChange={(e) =>
-                          option("reference_volume", Number(e.target.value))
-                        }
-                      />
-                    </label>
-                  </div>
-                  {options.reference && (
-                    <ReferencePlayback song={draft} info={reference.info} />
-                  )}
-                  {options.reference && (
-                    <div className="song-reference-tools">
-                      {referenceMode && (
-                        <p role="status">
-                          {reference.info?.timing === "unverified"
-                            ? "Reference + selected click and cues · alignment still unverified."
-                            : reference.info?.timing === "missing"
-                              ? "No matching timing map. Play song will use an estimated grid from your saved tempo and bars, starting at recording time zero. Align it by ear and save; timings remain estimated."
-                              : reference.info?.message ||
-                                "Checking reference audio…"}
-                          {reference.position &&
-                            ` ${reference.position.seconds.toFixed(1)} s`}
-                        </p>
-                      )}
-                      {referenceMode && reference.error && (
-                        <p role="alert">{reference.error}</p>
-                      )}
-                      <p className="song-recording-help">
-                        Balance the three tracks while listening. Nudge moves
-                        clicks and cues against the recording; BPM stretches
-                        their grid. Recording is unavailable with reference
-                        audio.
-                      </p>
-                      {reference.info?.alignment && (
-                        <fieldset className="reference-alignment-editor">
-                          <legend>
-                            Align clicks and cues to the recording
-                          </legend>
-                          <p>
-                            Offset{" "}
-                            {reference.info.alignment.offset_seconds.toFixed(3)}{" "}
-                            s ·{" "}
-                            {reference.info.alignment_dirty
-                              ? "Unsaved — save before stopping"
-                              : "Saved alignment"}
-                          </p>
-                          <div className="song-play-actions">
-                            {[-1, -0.01, 0.01, 1].map((step) => (
-                              <button
-                                key={step}
-                                disabled={
-                                  !reference.position ||
-                                  blocked ||
-                                  referenceBusy ||
-                                  !!reference.position.count_in
-                                }
-                                onClick={() =>
-                                  void perform("Nudging alignment", () =>
-                                    reference.send("align", {
-                                      delta_seconds:
-                                        Math.abs(step) === 1
-                                          ? (step * 60) /
-                                            reference.info!.alignment!.bpm
-                                          : step,
-                                    }),
-                                  )
-                                }
-                              >
-                                {step < 0 ? "Earlier" : "Later"}{" "}
-                                {Math.abs(step) === 1 ? "1 beat" : "10 ms"}
-                              </button>
-                            ))}
-                            <label>
-                              Grid BPM{" "}
-                              <input
-                                key={reference.info.alignment.bpm}
-                                aria-label="Alignment BPM"
-                                type="number"
-                                step="0.1"
-                                min={(reference.info.base_bpm || 1) / 2}
-                                max={(reference.info.base_bpm || 1) * 2}
-                                defaultValue={reference.info.alignment.bpm}
-                                disabled={
-                                  !reference.position ||
-                                  blocked ||
-                                  referenceBusy ||
-                                  !!reference.position.count_in
-                                }
-                                onBlur={(e) => {
-                                  const bpm = Number(e.target.value);
-                                  if (bpm !== reference.info?.alignment?.bpm)
-                                    void perform(
-                                      "Adjusting alignment tempo",
-                                      () => reference.send("align", { bpm }),
-                                    );
-                                }}
-                              />
-                            </label>
-                            {[-0.1, 0.1].map((delta) => (
-                              <button
-                                key={delta}
-                                disabled={
-                                  !reference.position ||
-                                  blocked ||
-                                  referenceBusy ||
-                                  !!reference.position.count_in
-                                }
-                                onClick={() =>
-                                  void perform(
-                                    "Adjusting alignment tempo",
-                                    () =>
-                                      reference.send("align", {
-                                        bpm: Number(
-                                          (
-                                            reference.info!.alignment!.bpm +
-                                            delta
-                                          ).toFixed(3),
-                                        ),
-                                      }),
-                                  )
-                                }
-                              >
-                                {delta > 0 ? "+" : "−"}0.1 BPM
-                              </button>
-                            ))}
-                            <button
-                              className="primary"
-                              disabled={
-                                !reference.position ||
-                                blocked ||
-                                referenceBusy ||
-                                !reference.info.alignment_dirty
-                              }
-                              onClick={() =>
-                                void perform("Saving alignment", () =>
-                                  reference.send("save-alignment"),
-                                )
-                              }
-                            >
-                              Save alignment
-                            </button>
-                            <button
-                              disabled={
-                                !reference.position ||
-                                blocked ||
-                                referenceBusy ||
-                                !!reference.position.count_in
-                              }
-                              onClick={() =>
-                                void perform("Restoring saved alignment", () =>
-                                  reference.send("revert-alignment"),
-                                )
-                              }
-                            >
-                              Revert
-                            </button>
-                          </div>
-                        </fieldset>
-                      )}
-                      {reference.position && (
-                        <div className="song-play-actions">
-                          <label>
-                            Go to bar or beat{" "}
-                            <select
-                              value={referenceSelection}
-                              onChange={(e) =>
-                                setReferenceSelection(e.target.value)
-                              }
-                            >
-                              {reference.info?.anchors.map((a, i) => (
-                                <option key={i} value={i}>
-                                  {
-                                    activeSong?.arrangement?.sections.find(
-                                      (s) => s.id === a.section_id,
-                                    )?.name
-                                  }{" "}
-                                  · bar {a.bar}, beat {a.beat}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <button
-                            disabled={
-                              blocked ||
-                              referenceBusy ||
-                              reference.position.pending ||
-                              !reference.info?.anchors[
-                                Number(referenceSelection)
-                              ]
-                            }
-                            onClick={() =>
-                              void perform("Moving playback", () =>
-                                reference.send(
-                                  "seek",
-                                  reference.info!.anchors[
-                                    Number(referenceSelection)
-                                  ],
-                                ),
-                              )
-                            }
-                          >
-                            Go
-                          </button>
-                        </div>
-                      )}
-                      {position && (
-                        <p role="note">
-                          {
-                            reference.info?.review?.sections?.find(
-                              (s) => s.section_id === position.section_id,
-                            )?.note
-                          }
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </details>
-                <details className="song-tool">
-                  <summary id="song-review-summary">
-                    Review timing
-                    {verificationMode ? " (listening checks on)" : ""}
-                    {needsTimingReview ? " - needs attention" : ""}
-                  </summary>
-                  <div className="song-tool-body">
-                    <label className="song-review-toggle">
-                      <input
-                        type="checkbox"
-                        checked={verificationMode}
-                        onChange={(e) => {
-                          setVerificationMode(e.target.checked);
-                          if (e.target.checked) setTab("sections");
-                        }}
-                      />{" "}
-                      Show listening checks in Sections
-                    </label>
-                    {verificationMode && (
-                      <p className="hint" role="status">
-                        {reference.info?.alignment_dirty
-                          ? "Save or revert your alignment before checking sections by ear."
-                          : !reference.info?.verification?.available
-                            ? "Prepare a matching reference timing map and saved alignment to check sections by ear."
-                            : reference.info.verification.needs_review
-                              ? "The arrangement or alignment changed. Please check these sections again."
-                              : "Tick each section after listening. Your checks are saved for this recording, arrangement and alignment."}
-                      </p>
-                    )}
-                    {verificationMode && reference.error && (
-                      <p role="alert">{reference.error}</p>
-                    )}
-                    {library?.issues[draft.id]?.length ? (
-                      <div className="notice">
-                        <strong>Saved structure needs attention</strong>
-                        <ul>
-                          {library.issues[draft.id].map((issue, i) => (
-                            <li key={i}>{issue}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    ) : null}
-                    <SourceNotes song={draft} />
-                    {draft.unresolved_structure?.length ? (
-                      <div className="notice">
-                        <ul>
-                          {draft.unresolved_structure.map((note, index) => (
-                            <li key={index}>{note}</li>
-                          ))}
-                        </ul>
-                        <button
-                          disabled={editingLocked || viewingRun}
-                          onClick={() =>
-                            edit({ ...draft, unresolved_structure: [] })
-                          }
-                        >
-                          I have corrected these source bar conflicts
-                        </button>
-                      </div>
-                    ) : null}
-                    {draft.unresolved_timing_changes?.length ? (
-                      <div className="notice">
-                        <p>
-                          These source changes need section boundaries or manual
-                          correction.
-                        </p>
-                        <pre>
-                          {JSON.stringify(
-                            draft.unresolved_timing_changes,
-                            null,
-                            2,
-                          )}
-                        </pre>
-                        <button
-                          disabled={editingLocked || viewingRun}
-                          onClick={() =>
-                            edit({ ...draft, unresolved_timing_changes: [] })
-                          }
-                        >
-                          I have applied these timing changes
-                        </button>
-                      </div>
-                    ) : null}
-                    {activeSong && savedOffsetSong ? (
-                      <TimingRepair
-                        key={activeSong.id}
-                        song={activeSong}
-                        library={library}
-                        disabled={editingLocked || running || dirty}
-                        onSaved={(value) => {
-                          setLibrary(value);
-                          setDraft((current) =>
-                            current === activeSong
-                              ? value.songs.find((song) => song.id === activeSong.id) ?? current
-                              : current,
-                          );
-                        }}
-                      />
-                    ) : (
-                      <p className="hint">
-                        Save the song to research timing against its recording.
-                      </p>
-                    )}
-                    {dirty && savedOffsetSong && (
-                      <p className="hint">
-                        Save song before starting timing repair.
-                      </p>
-                    )}
                   </div>
                 </details>
                 <details
@@ -2057,6 +2000,105 @@ export function Songs() {
                       </button>
                     </div>
                   </div>
+                  <details className="song-timing-details" onToggle={(event) => {
+                    setTimingToolsSong(event.currentTarget.open ? draft.id : undefined);
+                  }}>
+                    <summary>Timing and sources</summary>
+                  <div className="song-tool-body">
+                    <label className="song-review-toggle">
+                      <input
+                        type="checkbox"
+                        checked={verificationMode}
+                        onChange={(e) => {
+                          setVerificationMode(e.target.checked);
+                          if (e.target.checked) setTab("sections");
+                        }}
+                      />{" "}
+                      Show listening checks in Sections
+                    </label>
+                    {verificationMode && (
+                      <p className="hint" role="status">
+                        {reference.info?.alignment_dirty
+                          ? "Save or revert your alignment before checking sections by ear."
+                          : !reference.info?.verification?.available
+                            ? "Prepare a matching reference timing map and saved alignment to check sections by ear."
+                            : reference.info.verification.needs_review
+                              ? "The arrangement or alignment changed. Please check these sections again."
+                              : "Tick each section after listening. Your checks are saved for this recording, arrangement and alignment."}
+                      </p>
+                    )}
+                    {verificationMode && reference.error && (
+                      <p role="alert">{reference.error}</p>
+                    )}
+                    {library?.issues[draft.id]?.length ? (
+                      <div className="notice">
+                        <strong>Saved structure needs attention</strong>
+                        <ul>
+                          {library.issues[draft.id].map((issue, i) => (
+                            <li key={i}>{issue}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                    <SourceNotes song={draft} />
+                    <ReferencePlayback song={draft} info={reference.info} />
+                    {draft.unresolved_structure?.length ? (
+                      <div className="notice">
+                        <ul>
+                          {draft.unresolved_structure.map((note, index) => (
+                            <li key={index}>{note}</li>
+                          ))}
+                        </ul>
+                        <button
+                          disabled={editingLocked || viewingRun}
+                          onClick={() =>
+                            edit({ ...draft, unresolved_structure: [] })
+                          }
+                        >
+                          I have corrected these source bar conflicts
+                        </button>
+                      </div>
+                    ) : null}
+                    {draft.unresolved_timing_changes?.length ? (
+                      <div className="notice">
+                        <p>
+                          These source changes need section boundaries or manual
+                          correction.
+                        </p>
+                        <pre>
+                          {JSON.stringify(
+                            draft.unresolved_timing_changes,
+                            null,
+                            2,
+                          )}
+                        </pre>
+                        <button
+                          disabled={editingLocked || viewingRun}
+                          onClick={() =>
+                            edit({ ...draft, unresolved_timing_changes: [] })
+                          }
+                        >
+                          I have applied these timing changes
+                        </button>
+                      </div>
+                    ) : null}
+                    {timingToolsSong === draft.id && (activeSong && savedOffsetSong ? (
+                      <TimingRepair
+                        key={activeSong.id}
+                        song={activeSong}
+                        library={library}
+                        disabled={blocked || running || dirty}
+                        referenceIssue={timingReferenceIssue}
+                        onOpenReference={showReferenceControls}
+                        onSaved={applyTimingLibrary}
+                      />
+                    ) : (
+                      <p className="hint">
+                        Save the song to research timing against its recording.
+                      </p>
+                    ))}
+                  </div>
+                  </details>
                 </details>
               </div>
               <div className="song-performance" hidden={tab === "capture"}>
@@ -2287,7 +2329,7 @@ export function Songs() {
                 </section>
                 <section className="song-sections" ref={workspaceControls.sections} hidden={tab !== "sections"}
                   onFocusCapture={(e) => {
-                    if ((e.target as HTMLElement).closest(".song-section-editor"))
+                    if ((e.target as HTMLElement).closest(".song-section-card"))
                       workspaceControls.pauseFollowing();
                   }}>
                   {awaitingArrangement && (
@@ -2319,6 +2361,8 @@ export function Songs() {
                       bypassSectionBpm={bypassSectionBpm}
                       readOnly={viewingRun}
                       editingLocked={editingLocked}
+                      timingWarnings={timingWarnings}
+                      onTimingReview={openSectionTiming}
                       sectionExtra={
                         verificationMode
                           ? (section) => (
@@ -2892,6 +2936,8 @@ const SectionEditor = memo(function SectionEditor({
   readOnly = false,
   editingLocked = false,
   sectionExtra,
+  timingWarnings,
+  onTimingReview,
 }: {
   song: Song;
   onChange: (song: Song) => void;
@@ -2900,6 +2946,8 @@ const SectionEditor = memo(function SectionEditor({
   readOnly?: boolean;
   editingLocked?: boolean;
   sectionExtra?: (section: SongSection) => ReactNode;
+  timingWarnings?: ReadonlyMap<string, TimingWarnings>;
+  onTimingReview?: (sectionId: string, kind: TimingKind) => void;
 }) {
   const arrangement = song.arrangement;
   const [expanded, setExpanded] = useState(() => new Map<string, boolean>());
@@ -2973,10 +3021,12 @@ const SectionEditor = memo(function SectionEditor({
             const badTempo =
               section.bpm != null && invalidSongTempo(section.bpm);
             const prefix = `${fieldId}-${index}`;
+            const warnings = timingWarnings?.get(section.id);
             return (
-              <Fragment key={section.id}>
+              <div className="song-section-card" key={section.id}>
                 <details className="song-section-editor" open={open}>
                   <summary
+                    id={onTimingReview ? sectionFieldId(section.id, "summary") : undefined}
                     role="button"
                     aria-label={`Section ${index + 1}, ${section.name || "Unnamed section"}, ${start != null && end != null ? `bars ${start} to ${end}` : "bar range unknown"}`}
                     aria-expanded={open}
@@ -3318,8 +3368,23 @@ const SectionEditor = memo(function SectionEditor({
                     </label>
                   </fieldset>
                 </details>
+                {onTimingReview && warnings && (
+                  <div className="song-timing-actions">
+                    {(["lyrics", "chords"] as const).map(kind => {
+                      if (!warnings[kind].length) return null;
+                      const label = `Review ${kind === "lyrics" ? "lyric" : "chord"} timing for section ${index + 1}, ${section.name || "Unnamed section"}`;
+                      return (
+                        <button key={kind} type="button" aria-label={label} title={label}
+                          onClick={() => onTimingReview(section.id, kind)}>
+                          {kind === "lyrics" ? <BookOpen size={17} aria-hidden="true" /> : <Music2 size={17} aria-hidden="true" />}
+                          <CircleAlert size={11} aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 {sectionExtra?.(section)}
-              </Fragment>
+              </div>
             );
           })}
           <button

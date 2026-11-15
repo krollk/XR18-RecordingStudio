@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import os
 from types import SimpleNamespace
 import pytest
 from studio.edits import Document, EditConflict
@@ -34,6 +35,18 @@ def test_unmapped_range_and_unstable_result_are_unresolved():
     s,m,d=example();m['review']={'unmapped_ranges':[{'start':4.8,'end':5.2}]}
     d[1]['accepted']=False
     assert all(r['status']=='unresolved' for r in proposals(s,m,'verse',d))
+
+
+def test_pickup_repeated_in_previous_section_is_flagged_only_at_the_same_onset():
+    s, m, d = example()
+    previous = s['arrangement']['sections'][0]
+    previous['lyrics'] = [{'text': 'Repeat!', 'start_seconds': 3.5}]
+    rows = proposals(s, m, 'verse', d)
+    assert rows[0]['status'] == 'unresolved'
+    assert any(previous['name'] in reason for reason in rows[0]['reasons'])
+    assert rows[1]['status'] == 'proposed'
+    previous['lyrics'][0]['repair_position'] = {'start': None, 'end': None}
+    assert proposals(s, m, 'verse', d)[0]['status'] == 'proposed'
 
 
 def manager(tmp_path):
@@ -115,6 +128,87 @@ async def test_start_research_review_and_concurrent_edit(tmp_path, monkeypatch):
     with pytest.raises(EditConflict):
         await repair.command({'action':'timing-repair-apply','id':started['id'],'revision':document.read()['revision']})
     assert document.read()['value']==changed
+
+
+async def test_combined_review_uses_saved_sections_and_flags_overlapping_proposals(tmp_path, monkeypatch):
+    repair, _, document = manager(tmp_path)
+    before = document.read()
+    s = before['value']['songs'][0]
+    intro, verse = s['arrangement']['sections']
+    intro['bars'] = 1
+    intro['lyrics'] = [{'text': 'Shared lyric'}]
+    verse['lyrics'] = [{'text': 'Shared lyric'}, {'text': 'Moved here by the user'}]
+    added = {**intro, 'id': 'new-ending', 'name': 'New ending', 'lyrics': [{'text':'Outside the review'}]}
+    s['arrangement']['sections'].append(added)
+    saved = document.change(before['revision'], before['value'])
+    anchors = [
+        {'seconds': i * .5, 'section_id': sid, 'bar': j // 4 + 1, 'beat': j % 4 + 1}
+        for sid, first, count in [('intro', 0, 4), ('verse', 4, 8), ('new-ending', 12, 4)]
+        for j, i in enumerate(range(first, first + count))
+    ]
+    repair.context = lambda song: {'anchors': anchors}
+    repair.songs.reference = SimpleNamespace(store=SimpleNamespace(
+        retain=lambda song: tmp_path, asset=lambda song: (tmp_path, {'decoded_duration_seconds': 12})))
+    supplied = []
+
+    async def measured(reference, rows, bounds, folder):
+        supplied.append([row['text'] for row in rows])
+        return {index: {'accepted': True, 'start_seconds': onset}
+                for index, onset in enumerate([1.5, 3][:len(rows)], 1)}
+
+    async def chords(*args):
+        return {'events': [], 'unresolved': []}
+
+    monkeypatch.setattr('studio.timing_repair.research', measured)
+    monkeypatch.setattr('studio.timing_repair.research_chords', chords)
+    started = await repair.command({'action': 'timing-repair-start', 'song_id': s['id'],
+                                    'revision': saved['revision'], 'section_ids': ['intro', 'verse']})
+    await repair.tasks[started['id']]
+    job = repair.read(started['id'])
+    assert supplied == [['Shared lyric'], ['Shared lyric', 'Moved here by the user']]
+    first, second = job['sections']
+    assert first['rows'][0]['status'] == second['rows'][0]['status'] == 'unresolved'
+    assert all('matching proposal' in section['rows'][0]['reasons'][0] for section in (first, second))
+    assert second['rows'][1]['status'] == 'proposed'
+    assert document.read() == saved
+    request = {'id': started['id'], 'revision': saved['revision']}
+    await repair.command({**request, 'action':'timing-repair-review', 'item':'verse:lyric:1', 'choice':'accept'})
+    await repair.command({**request, 'action':'timing-repair-apply-selected'})
+    sections = document.read()['value']['songs'][0]['arrangement']['sections']
+    assert sections[0] == intro and sections[2] == added
+    assert sections[1]['bars'] == verse['bars']
+    assert [row['text'] for row in sections[1]['lyrics']] == [row['text'] for row in verse['lyrics']]
+    assert sections[1]['lyrics'][1]['repair_position']['start'] == .5
+
+
+async def test_inspect_reopens_latest_job_containing_requested_section(tmp_path):
+    repair, original, document = manager(tmp_path)
+    for suffix, section_ids, mtime in [('b', ['intro', 'verse'], 100), ('c', ['intro'], 200)]:
+        identifier = suffix * 32
+        path = repair.path(identifier) / 'job.json'
+        path.parent.mkdir()
+        atomic_json(path, {**original, 'id': identifier, 'version': 2, 'section_ids': section_ids})
+        os.utime(path, (mtime, mtime))
+    request = {'action': 'timing-repair-inspect', 'song': document.read()['value']['songs'][0]}
+    assert (await repair.command(request))['latest']['section_ids'] == ['intro']
+    assert (await repair.command({**request, 'section_id': 'verse'}))['latest']['section_ids'] == ['intro', 'verse']
+
+
+async def test_timing_review_requires_a_matching_map_after_adding_a_section(tmp_path):
+    _, _, document = manager(tmp_path)
+    current = document.read()
+    s = current['value']['songs'][0]
+    s['arrangement']['sections'].append({**s['arrangement']['sections'][0], 'id': 'added'})
+    current = document.change(current['revision'], current['value'])
+    store = SimpleNamespace(status=lambda song: {'timing': 'missing', 'asset': 'retained'})
+    studio = SimpleNamespace(lock=asyncio.Lock(), _require_idle=lambda: None,
+                             config=SimpleNamespace(routing_backup=tmp_path/'routing.json'))
+    repair = TimingRepair(SimpleNamespace(studio=studio, document=document, reference=SimpleNamespace(store=store)))
+    with pytest.raises(Exception, match='Prepare the retained reference timing map'):
+        await repair.command({'action':'timing-repair-start', 'song_id':s['id'],
+                              'revision':current['revision'], 'section_ids':['added']})
+    assert not repair.tasks
+    assert document.read() == current
 
 
 def test_detects_edits_and_suppresses_obsolete_highlighting_without_moving_content():

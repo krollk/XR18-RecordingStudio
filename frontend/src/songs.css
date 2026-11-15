@@ -489,7 +489,7 @@
 }
 .song-workspace-tools {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin: 0 24px 18px;
 }
@@ -507,9 +507,15 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.song-tool-body,
-.song-tool > .song-reference-tools {
+.song-tool-body {
   padding: 12px 16px 16px;
+}
+.song-timing-details {
+  margin: 0 16px 12px;
+}
+.song-timing-details > summary {
+  cursor: pointer;
+  padding: 8px 0;
 }
 .song-tool-body .song-metadata {
   margin-bottom: 16px;
@@ -602,11 +608,44 @@
 .song-structure-heading button {
   font-size: 0.875rem;
 }
+.song-section-card {
+  position: relative;
+  margin: 10px 0;
+}
 .song-section-editor {
   border: 1px solid var(--line);
   border-radius: 7px;
-  margin: 10px 0;
   background: var(--panel);
+}
+.song-section-card:has(.song-timing-actions) > details > summary {
+  padding-inline-end: 62px;
+  min-height: 54px;
+}
+.song-section-card:has(.song-timing-actions > button + button) > details > summary {
+  padding-inline-end: 110px;
+}
+.song-timing-actions {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 7px;
+  display: flex;
+  gap: 4px;
+}
+.song-timing-actions button {
+  width: 44px;
+  min-height: 44px;
+  padding: 4px;
+  justify-content: center;
+  gap: 2px;
+  color: #e9bb69;
+}
+.song-timing-reasons {
+  overflow-wrap: anywhere;
+}
+.song-timing-start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .song-section-editor > summary {
   cursor: pointer;
@@ -1190,8 +1229,18 @@
 .research-activity li { display:flex; gap:12px; padding:6px 0; overflow-wrap:anywhere; }
 .research-activity time { flex:0 0 42px; opacity:.7; font-variant-numeric:tabular-nums; }
 .research-activity button { display:inline-flex; align-items:center; gap:6px; }
-/* Alignment extends the same On Stage layout below its shared transport. */
-.song-reference-tools { grid-area: reference; min-width: 0; display: flex; flex-direction: column; gap: 12px; text-align: left; }
+/* Reference controls sit immediately beneath the rehearsal options. */
+.song-reference-tools {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 24px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-align: left;
+}
 .song-reference-tools > p { margin: 0; font-size: 12px; line-height: 1.5; }
 .reference-alignment-editor {
   min-width: 0;
@@ -1214,6 +1263,7 @@
 .song-reference-tools .song-play-actions select,
 .song-reference-tools .song-play-actions input { width: 100%; min-width: 0; }
 @media (max-width: 700px) {
+  .song-reference-tools { margin-inline: 14px; }
   .song-reference-tools .song-play-actions label { flex-basis: auto; }
 }
 /* Keep reference safety controls available even in the fullscreen song view. */

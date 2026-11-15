@@ -36,10 +36,12 @@ export function Modal({
   title,
   children,
   onClose,
+  restoreFocusFallback,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  restoreFocusFallback?: () => HTMLElement | null;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLElement | null>(
@@ -48,6 +50,8 @@ export function Modal({
   const locationAtOpen = useRef(window.location.href);
   const close = useRef(onClose);
   close.current = onClose;
+  const fallback = useRef(restoreFocusFallback);
+  fallback.current = restoreFocusFallback;
   const titleId = useId(),
     formId = useId();
   const app = useOptionalApp();
@@ -96,8 +100,7 @@ export function Modal({
         if (target?.isConnected && (!parent || parent.contains(target)))
           target.focus({ preventScroll: true });
         else if (!parent)
-          document
-            .getElementById("main-content")
+          (fallback.current?.() ?? document.getElementById("main-content"))
             ?.focus({ preventScroll: true });
       });
     };

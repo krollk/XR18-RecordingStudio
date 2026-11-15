@@ -3,10 +3,30 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from '../frontend/node_modules/typescript/lib/typescript.js';
 const js=ts.transpileModule(readFileSync(new URL('../frontend/src/lyric-timeline.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
-const {lyricAt,lyricTimeline,advanceLyricPosition,chordAt,chordsForLine}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const timelineModule='data:text/javascript;base64,'+Buffer.from(js).toString('base64');
+const {lyricAt,lyricTimeline,advanceLyricPosition,chordAt,chordsForLine}=await import(timelineModule);
+const warningJs=ts.transpileModule(readFileSync(new URL('../frontend/src/section-timing-warnings.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
+const {sectionTimingWarnings}=await import('data:text/javascript;base64,'+Buffer.from(warningJs.replace('./lyric-timeline',timelineModule)).toString('base64'));
 const section=(id,bars,extra={})=>({id,name:id,bars,bpm:null,meter:null,spoken_label:'',lyrics:[],...extra});
 const song=(sections,extra={})=>({id:'song',title:'Song',artist:'',recording:'',bpm:120,meter:'4/4',pulse:'dotted',arrangement:{sections,cues:[]},...extra});
 const at=(bar,beat=1,fraction=0,extra={})=>({phase:'song',song_bar:bar,beat,beat_fraction:fraction,beats:4,...extra});
+
+test('indexed research evidence flags its original item and cannot follow a reordered chart',()=>{
+  const original = [
+    section('intro', 2, { start_bar: 1, lyrics: [{ text: 'Original line', start_bar: 1, start_beat: 1 }] }),
+    section('verse', 2, { start_bar: 3, chords: [{ chord: 'Am', bar: 1, beat: 1, timing_basis: 'estimated' }] }),
+  ];
+  const value = song(original, {
+    source_map: { sections: original.map(s => ({ ...s, bar_count: s.bars, chords: s.chords ?? [] })) },
+    audio_quality: { lyric_measurements: [{ index: 0, status: 'needs_review' }],
+      chord_measurements: [{ index: 0, status: 'estimated' }] },
+  });
+  assert.deepEqual([...sectionTimingWarnings(value)], [
+    ['intro', { lyrics: ['Original line · Timing needs review.'], chords: [] }],
+  ]);
+  const reordered = { ...value, arrangement: { sections: [...original].reverse(), cues: [] } };
+  assert.equal(sectionTimingWarnings(reordered).size, 0);
+});
 
 test('accepted repairs override obsolete source coordinates, including unresolved entries',()=>{
   const t=lyricTimeline(song([section('intro',2),section('verse',2,{start_bar:69,start_seconds:123,end_seconds:145,

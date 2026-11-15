@@ -8,7 +8,7 @@ import aiohttp
 from .edits import digest, EditConflict
 from .storage import StudioError, atomic_json
 from . import reference_alignment
-from .song_forced_quality import assess, read_limited
+from .song_forced_quality import assess, read_limited, tokens
 from .song_cue import pair_decision
 
 
@@ -36,10 +36,47 @@ def coordinate(seconds, points, mapping):
     return None
 
 
+def neighbours(sections, index):
+    return sections[max(0, index-1):index] + sections[index+1:index+2]
+
+
+def lyric_words(text):
+    return tuple(tokens(text or ''))
+
+
+def saved_lyric_onset(line, section, offsets, points, mapping):
+    if (line.get('timing_review') or {}).get('status') == 'unresolved':
+        return None
+    origin, pulses = offsets[section['id']]
+    position = line.get('repair_position')
+    if position is not None:
+        start = position.get('start')
+        return origin + start if start is not None else None
+    bar, beat = line.get('start_bar'), line.get('start_beat')
+    if type(bar) in (int, float) and bar >= 1 and bar == int(bar) and type(beat) in (int, float) and 1 <= beat < pulses + 1:
+        source_origin = section.get('start_bar')
+        source_origin = source_origin if type(source_origin) is int and source_origin > 0 else origin + 1
+        return origin + bar - source_origin + (beat - 1) / pulses
+    return coordinate(line.get('start_seconds'), points, mapping)
+
+
+def same_lyric_onset(words, start, other_words, other_start, pulses):
+    return bool(words and words == other_words and start is not None and
+                other_start is not None and abs(start - other_start) <= .5 / pulses)
+
+
 def proposals(song, mapping, section_id, decisions):
     offsets, points = grid(song, mapping)
-    section = next(s for s in song['arrangement']['sections'] if s['id'] == section_id)
-    origin, count = offsets[section_id]; rows = []
+    sections = song['arrangement']['sections']
+    section_index = next(i for i, s in enumerate(sections) if s['id'] == section_id)
+    section = sections[section_index]
+    origin, _ = offsets[section_id]; rows = []
+    nearby = []
+    for neighbour in neighbours(sections, section_index):
+        start, pulses = offsets[neighbour['id']]
+        onsets = [(lyric_words(line['text']), saved_lyric_onset(line, neighbour, offsets, points, mapping))
+                  for line in neighbour['lyrics']]
+        nearby.append((neighbour, start, pulses, onsets))
     for index, line in enumerate(section['lyrics']):
         decision = decisions.get(index+1, {})
         start = coordinate(decision.get('start_seconds'), points, mapping)
@@ -49,6 +86,14 @@ def proposals(song, mapping, section_id, decisions):
         if start is None: reasons.append('No supported reference beat at this onset.')
         elif not origin-1 <= start < origin+section['bars']:
             reasons.append('This phrase does not fit the edited section (up to one bar of pickup allowed).')
+            for neighbour, neighbour_start, _, _ in nearby:
+                if neighbour_start <= start < neighbour_start + neighbour['bars']:
+                    reasons.append(f"The recording places this onset in {neighbour['name']}. Check the section boundary.")
+        words = lyric_words(line['text'])
+        for neighbour, _, pulses, onsets in nearby:
+            if any(same_lyric_onset(words, start, other_words, other_start, pulses)
+                   for other_words, other_start in onsets):
+                reasons.append(f"A matching lyric in {neighbour['name']} has timing at this onset. Check which line belongs here.")
         if end is not None and start is not None and end <= start: reasons.append('Ending is before the onset.')
         rows.append({'kind':'lyrics', 'index':index, 'text':line['text'], 'status':'unresolved' if reasons else 'proposed',
                      'reasons':reasons, 'start_seconds':decision.get('start_seconds'), 'end_seconds':decision.get('end_seconds'),
@@ -65,10 +110,36 @@ def proposals(song, mapping, section_id, decisions):
     return rows
 
 
+def flag_overlapping_proposals(song, mapping, results):
+    """Keep matching lyrics in adjacent sections from claiming the same onset."""
+    offsets, _ = grid(song, mapping)
+    sections = song['arrangement']['sections']
+    by_id = {result['section_id']: result for result in results}
+    changes = []
+    for left, right in zip(sections, sections[1:]):
+        left_result, right_result = by_id.get(left['id']), by_id.get(right['id'])
+        if left_result is None or right_result is None:
+            continue
+        left_origin, left_pulses = offsets[left['id']]
+        right_origin, right_pulses = offsets[right['id']]
+        left_rows = [row for row in left_result.get('rows', []) if row['status'] == 'proposed']
+        right_rows = [row for row in right_result.get('rows', []) if row['status'] == 'proposed']
+        for a in left_rows:
+            for b in right_rows:
+                if same_lyric_onset(lyric_words(a['text']), left_origin + a['repair_position']['start'],
+                                    lyric_words(b['text']), right_origin + b['repair_position']['start'],
+                                    max(left_pulses, right_pulses)):
+                    changes.extend(((a, right), (b, left)))
+    for row, neighbour in changes:
+        row['status'] = 'unresolved'
+        reason = f"A matching proposal in {neighbour['name']} has timing at this onset. Check the section boundary."
+        if reason not in row['reasons']:
+            row['reasons'].append(reason)
+
+
 async def research(reference, rows, bounds, folder):
     """Paired section alignment, then bounded phrase refinement for failures."""
     from .provider_credentials import runtime_token, check_key
-    from .song_forced_quality import tokens
     key = runtime_token('elevenlabs')
     allowance = (await check_key('elevenlabs', key))['allowance']
     if (allowance.get('tier') != 'free' or allowance.get('allowed_to_extend_character_limit') or
@@ -232,6 +303,8 @@ class TimingRepair:
                 try:result['chords']=await research_chords(folder/'reference.webm',song,job['mapping'],sid,work)
                 except Exception as error:result['chord_error']=str(error) if isinstance(error,StudioError) else 'Chord analysis failed; existing chords preserved.'
                 results.append(result)
+            if len(results) > 1:
+                flag_overlapping_proposals(song, job['mapping'], results)
             job.update(status='ready',sections=results,rows=[{**r,'section_id':section['section_id'],'section_name':section['name']} for section in results for r in section.get('rows',[])],
                        message='Research complete. Review the proposed corrections; the saved arrangement is unchanged.')
         except asyncio.CancelledError:
@@ -248,12 +321,18 @@ class TimingRepair:
             from .songs import check_record
             from .timing_health import health
             song=check_record(copy.deepcopy(payload.get('song')))
+            section_id = payload.get('section_id')
+            if 'section_id' in payload and not any(
+                section['id'] == section_id for section in (song.get('arrangement') or {}).get('sections', [])
+            ):
+                raise StudioError('Choose a section in this song.', 422)
             current=self.songs.document.read()
             latest=None
             if self.root.exists():
                 for path in sorted(self.root.glob('*/job.json'),key=lambda p:p.stat().st_mtime,reverse=True):
                     job=self.read(path.parent.name)
-                    if job.get('version')==2 and job['song']['id']==song['id']:
+                    if (job.get('version')==2 and job['song']['id']==song['id'] and
+                        (section_id is None or section_id in job.get('section_ids', []))):
                         latest={**job,'stale':job['revision']!=current['revision'] or job['song']!=song};break
             return {**health(song),'latest':latest}
         if action == 'timing-repair-status':
