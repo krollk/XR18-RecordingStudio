@@ -1,0 +1,190 @@
+.timing-workbench {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid #55716d;
+  border-radius: 12px;
+  background: #141e24;
+  color: #e5edf1;
+  min-width: 0;
+}
+.tw-heading,
+.tw-tools,
+.tw-pan {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.tw-heading {
+  justify-content: space-between;
+}
+.timing-workbench .tw-tools label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+}
+.timing-workbench button,
+.timing-workbench select,
+.timing-workbench input {
+  min-height: 44px;
+}
+.timing-workbench input[type="checkbox"] {
+  min-height: 20px;
+  width: 20px;
+  flex-shrink: 0;
+}
+.tw-clock {
+  margin: 0.75rem 0;
+  font-weight: 600;
+}
+.tw-clock span {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: #aec2ca;
+}
+.tw-wave {
+  display: block;
+  width: 100%;
+  height: 284px;
+  border: 1px solid #45545f;
+  border-radius: 6px;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.tw-wave text {
+  fill: #d5e2e8;
+  font: 12px system-ui;
+  pointer-events: none;
+}
+.tw-wave .tw-lane-name {
+  fill: #91a7b5;
+  font-size: 10px;
+  letter-spacing: 1px;
+}
+.tw-unmapped {
+  fill: #46252b;
+}
+.tw-mapped {
+  fill: #18252d;
+}
+.tw-loop {
+  fill: #a0b3ff;
+  opacity: 0.12;
+}
+.tw-beat {
+  stroke: #354650;
+  stroke-width: 1;
+}
+.tw-bar {
+  stroke: #6a7a85;
+  stroke-width: 1;
+}
+.tw-peaks {
+  stroke: #81b5b5;
+  stroke-width: 1.5;
+  fill: none;
+  pointer-events: none;
+}
+.tw-original {
+  stroke: #d2dbe1;
+  stroke-dasharray: 3 4;
+  opacity: 0.35;
+  pointer-events: none;
+}
+.tw-marker {
+  cursor: ew-resize;
+}
+.tw-marker line,
+.tw-marker path {
+  stroke: #78ddc6;
+  stroke-width: 2;
+}
+.tw-marker text {
+  fill: #d7fff6;
+}
+.tw-chord-fill {
+  fill: #3a8b7b;
+  opacity: 0.3;
+}
+.tw-lyric line {
+  stroke: #e9b573;
+}
+.tw-lyric text {
+  fill: #ffe3bc;
+}
+.tw-hit {
+  fill: transparent;
+  pointer-events: all;
+}
+.is-selected line {
+  stroke-width: 4;
+}
+.is-selected .tw-chord-fill {
+  opacity: 0.65;
+}
+.tw-playhead {
+  stroke: #ffffff;
+  stroke-width: 2;
+  pointer-events: none;
+}
+.tw-editor {
+  margin-top: 1rem;
+  padding: 0.75rem;
+  background: #1c2b33;
+  border-radius: 8px;
+}
+.tw-editor > label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-width: 100%;
+}
+.tw-editor select {
+  width: 100%;
+  min-width: 0;
+}
+.tw-editor input {
+  max-width: 20rem;
+}
+.tw-lyric-text {
+  font-size: 1.05rem;
+  color: #ffe3bc;
+}
+.tw-accept {
+  margin-top: 1rem;
+  display: grid;
+  gap: 0.75rem;
+}
+.timing-workbench .tw-accept label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.6rem;
+}
+.tw-accept button {
+  justify-self: start;
+}
+.tw-pan input {
+  flex: 1;
+  min-width: 90px;
+}
+@media (max-width: 600px) {
+  .timing-workbench {
+    padding: 0.6rem;
+  }
+  .tw-tools {
+    gap: 0.4rem;
+  }
+  .tw-tools label {
+    flex-wrap: wrap;
+  }
+  .tw-heading strong {
+    width: 100%;
+  }
+  .tw-tools select {
+    max-width: 100%;
+  }
+}

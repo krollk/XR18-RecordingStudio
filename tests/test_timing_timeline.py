@@ -1,0 +1,152 @@
+import copy
+import wave
+from types import SimpleNamespace
+
+import pytest
+
+from studio.edits import EditConflict
+from studio.storage import StudioError, atomic_json
+from studio.timing_timeline import model, apply, section_grid, at_time, at_position, interval, peaks
+from test_timing_repair import manager
+
+
+def ready(tmp_path):
+    repair, job, document = manager(tmp_path)
+    # A final anchor in a third section closes the reviewed section exactly.
+    section = job['song']['arrangement']['sections'][1]
+    job['song']['arrangement']['sections'].append({**copy.deepcopy(section), 'id': 'end', 'lyrics': [], 'bars': 1})
+    section['chords'] = [{'chord': 'A', 'bar': 1, 'beat': 1, 'duration_beats': 8, 'timing_basis': 'estimated'}]
+    updated = document.change(document.read()['revision'], {'version': 1, 'songs': [job['song']]})
+    job['mapping']['anchors'].append({'seconds': 8, 'section_id': 'end', 'bar': 1, 'beat': 1})
+    job.update(version=2, section_ids=['verse'], revision=updated['revision'], sections=[{
+        'section_id': 'verse', 'name': 'Verse', 'rows': job['rows'], 'chords': {
+            'events': [], 'unresolved': [{'candidate': 'D:min', 'start_seconds': 5, 'end_seconds': 6, 'reason': 'Conflicting harmonics'}]}}])
+    atomic_json(repair.path(job['id'])/'job.json', job)
+    return repair, job, document
+
+
+def test_candidates_preserve_saved_chart_outside_uncertain_passage(tmp_path):
+    _, job, _ = ready(tmp_path)
+    original = copy.deepcopy(job)
+    data = model(job, 'verse')
+    assert [(c['chord'], c['start'], c['end']) for c in data['chords']] == [('A', 4, 5), ('Dm', 5, 6), ('A', 6, 8)]
+    assert data['lyrics'][0]['start'] == 3.5  # Pickup
+    assert data['lyrics'][2]['start'] is None  # Out of mapped recording
+    assert job == original
+
+
+def test_unmapped_hole_is_never_bridged_even_when_endpoints_are_supported(tmp_path):
+    _, job, _ = ready(tmp_path)
+    job['mapping']['review'] = {'unmapped_ranges': [{'start': 5.1, 'end': 5.3}]}
+    _, _, segments = section_grid(job, 'verse')
+    assert at_time(5.2, segments) is None
+    assert at_time(5, segments) is None  # The gap's start is not a valid onset.
+    assert interval(4.5, 6, segments) is None
+    assert model(job, 'verse')['suggestions'][0]['chord'] == 'Dm'
+    with pytest.raises(StudioError, match='continuous'):
+        apply(job, copy.deepcopy(job['song']), {'section_id': 'verse', 'chords': [{'chord': 'D', 'start': 4.5, 'end': 6}]})
+
+
+@pytest.mark.parametrize('meter,pulse,pulses', [('3/4','written',3), ('6/8','dotted',2), ('6/8','written',6)])
+def test_meter_and_pulse_derive_recording_coordinates(tmp_path, meter, pulse, pulses):
+    _, job, _ = ready(tmp_path)
+    job['song'].update(meter=meter, pulse=pulse)
+    job['mapping']['anchors'] = [{'seconds': i*.7, 'section_id': sid, 'bar': j//pulses+1, 'beat': j%pulses+1}
+        for i, (sid,j) in enumerate([(s,j) for s in ['intro','verse'] for j in range(pulses*2)]+[('end',0)])]
+    _, count, segments = section_grid(job, 'verse')
+    assert count == pulses
+    t = at_position(.5/pulses, segments)
+    assert t == pytest.approx((2*pulses+.5)*.7)
+    assert at_time(t, segments) == pytest.approx(.5/pulses)
+
+
+@pytest.mark.parametrize('rows', [
+    [{'chord': 'D', 'start': None, 'end': 6}],
+    [{'chord': 'D', 'start': 5, 'end': 4}],
+    [{'chord': 'D', 'start': 3.5, 'end': 5}],
+    [{'chord': 'D', 'start': 5, 'end': 20}],
+    [{'chord': 'D', 'start': float('nan'), 'end': 6}],
+    [{'chord': '?', 'start': 5, 'end': 6}],
+    [{'chord': 'D', 'start': 4, 'end': 6}, {'chord': 'F', 'start': 5, 'end': 7}],
+])
+async def test_invalid_chart_never_mutates_song_or_evidence(tmp_path, rows):
+    repair, job, document = ready(tmp_path)
+    before = document.read()
+    with pytest.raises(StudioError):
+        await repair.command({'action': 'timing-repair-timeline-apply', 'id': job['id'], 'revision': before['revision'], 'section_id': 'verse', 'chords': rows})
+    assert document.read() == before
+    assert repair.read(job['id']) == job
+
+
+async def test_human_chords_lyrics_apply_and_durable_undo(tmp_path):
+    repair, job, document = ready(tmp_path)
+    before = document.read()
+    data = model(job, 'verse')
+    data['chords'][1]['chord'] = 'D7'
+    data['lyrics'][1]['start'] = 5.25
+    await repair.command({'action': 'timing-repair-timeline-apply', 'id': job['id'], 'revision': before['revision'],
+                          'section_id': 'verse', 'chords': data['chords'], 'lyrics': data['lyrics']})
+    saved = document.read()['value']['songs'][0]
+    verse = saved['arrangement']['sections'][1]
+    assert [c['chord'] for c in verse['chords']] == ['A', 'D7', 'A']
+    assert verse['lyrics'][1]['repair_position']['start'] == .625
+    assert verse['lyrics'][2]['repair_position'] == {'start': None, 'end': None}
+    assert [l['text'] for l in verse['lyrics']] == [l['text'] for l in job['song']['arrangement']['sections'][1]['lyrics']]
+    assert saved['arrangement']['sections'][0] == job['song']['arrangement']['sections'][0]
+    assert repair.read(job['id'])['sections'] == job['sections']
+    assert model(repair.read(job['id']), 'verse')['chords'][1]['chord'] == 'D7'
+    document.change(document.read()['revision'], action='undo')
+    assert document.read()['value'] == before['value']
+    with pytest.raises(EditConflict):
+        await repair.command({'action': 'timing-repair-timeline-apply', 'id': job['id'], 'revision': document.read()['revision'], 'section_id': 'verse', 'chords': []})
+
+
+async def test_lane_acceptance_is_independent_and_old_evidence_cannot_overwrite_it(tmp_path):
+    repair, job, document = ready(tmp_path)
+    before = document.read()
+    data = model(job, 'verse')
+    data['lyrics'][1]['start'] = 5.25
+    await repair.command({'action': 'timing-repair-timeline-apply', 'id': job['id'], 'revision': before['revision'], 'section_id': 'verse', 'lyrics': data['lyrics']})
+    saved = document.read()['value']['songs'][0]
+    assert saved['arrangement']['sections'][1]['chords'] == job['song']['arrangement']['sections'][1]['chords']
+    assert model(repair.read(job['id']), 'verse')['chords'][1]['chord'] == 'Dm'
+    with pytest.raises(StudioError, match='already been applied'):
+        await repair.command({'action': 'timing-repair-review', 'id': job['id'], 'revision': document.read()['revision'], 'item': 'verse:lyric:1', 'choice': 'accept'})
+
+
+async def test_stale_mapping_and_playback_lock_block_timeline_writes(tmp_path):
+    repair, job, document = ready(tmp_path)
+    before = document.read()
+    repair.context = lambda song: {'anchors': []}
+    with pytest.raises(EditConflict):
+        await repair.command({'action': 'timing-repair-timeline', 'id': job['id'], 'revision': before['revision'], 'section_id': 'verse'})
+    repair.context = lambda song: job['mapping']
+    def active(): raise StudioError('Stop playback', 409)
+    repair.songs.studio._require_idle = active
+    with pytest.raises(StudioError, match='Stop playback'):
+        await repair.command({'action': 'timing-repair-timeline-apply', 'id': job['id'], 'revision': before['revision'], 'section_id': 'verse', 'chords': []})
+    assert document.read() == before
+
+
+async def test_waveform_uses_the_listening_audio_and_cached_clip(tmp_path, monkeypatch):
+    repair, job, document = ready(tmp_path)
+    repair.songs.reference = SimpleNamespace(store=SimpleNamespace(retain=lambda song: tmp_path, asset=lambda song: (tmp_path, {'decoded_duration_seconds': 10})))
+    calls = []
+    async def excerpt(reference, path, start, end):
+        calls.append((start,end))
+        with wave.open(str(path), 'wb') as out:
+            out.setparams((1, 2, 16000, 0, 'NONE', 'none'))
+            out.writeframes(b'\x00\x40' * int((end-start)*16000))
+    monkeypatch.setattr('studio.timing_repair.excerpt', excerpt)
+    payload = {'action': 'timing-repair-timeline', 'id': job['id'], 'revision': document.read()['revision'], 'section_id': 'verse'}
+    a = await repair.command(payload)
+    b = await repair.command(payload)
+    assert a == b and len(calls) == 1
+    assert 0 < len(a['peaks']) <= 1800 and set(a['peaks']) == {.5}
+    assert a['audio'].startswith('/api/timing-review-audio/')
+
+
+@pytest.mark.parametrize('lyrics', [[{'index': 0, 'start': 5}]*3, [{'index': 0, 'start': 5}], [{'index': i, 'start': 40} for i in range(3)]])
+def test_lyric_identity_and_bounds_are_checked(tmp_path, lyrics):
+    _, job, _ = ready(tmp_path)
+    with pytest.raises(StudioError): apply(job, copy.deepcopy(job['song']), {'section_id': 'verse', 'lyrics': lyrics})

@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 
 import { api } from "./api";
+import { TimingTimeline } from "./TimingTimeline";
 
 import { equalSongValue } from "./song-draft";
 import { ranges, type Song, type SongLibrary } from "./song-types";
@@ -78,6 +79,7 @@ export function TimingRepair({
   onOpenReference?: () => void;
 }) {
   const audio = useRef<HTMLAudioElement | null>(null);
+  const [timelineSection, setTimelineSection] = useState<string | null>(null);
 
   const [preview, setPreview] = useState<{
     audio: string;
@@ -177,6 +179,7 @@ export function TimingRepair({
   useEffect(() => {
     audio.current?.pause();
     setPreview(null);
+    setTimelineSection(null);
   }, [song.id, job?.id]);
   useEffect(() => {
     const player = audio.current;
@@ -455,6 +458,27 @@ export function TimingRepair({
                     lyric proposals · {s.chords?.events.length || 0} chord
                     proposals
                   </summary>
+
+                  <button
+                    disabled={busy || disabled || dirty || job.stale}
+                    onClick={() => {
+                      audio.current?.pause();
+                      setPreview(null);
+                      setTimelineSection(s.section_id);
+                    }}
+                  >
+                    Open waveform editor
+                  </button>
+                  {timelineSection === s.section_id && library && (
+                    <TimingTimeline
+                      jobId={job.id}
+                      sectionId={s.section_id}
+                      revision={library.revision}
+                      disabled={busy || disabled || dirty || !!job.stale}
+                      onSaved={onSaved}
+                      onClose={() => setTimelineSection(null)}
+                    />
+                  )}
 
                   {[s.error, s.lyric_error, s.chord_error]
                     .filter(Boolean)

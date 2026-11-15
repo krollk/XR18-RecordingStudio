@@ -373,11 +373,55 @@ class TimingRepair:
                 atomic_json(path/'job.json', job)
                 self.tasks[job['id']] = asyncio.create_task(self.run(job))
                 return job
-            if action not in ('timing-repair-apply','timing-repair-review','timing-repair-listen','timing-repair-apply-selected'): raise StudioError('Unknown timing research operation.', 400)
+            if action not in ('timing-repair-apply','timing-repair-review','timing-repair-listen','timing-repair-apply-selected', 'timing-repair-timeline', 'timing-repair-timeline-apply'): raise StudioError('Unknown timing research operation.', 400)
             job = self.read(payload.get('id'))
             if job['status'] != 'ready' or job['revision'] != current['revision']: raise EditConflict()
             song = next((s for s in current['value']['songs'] if s['id'] == job['song']['id']), None)
             if song != job['song'] or digest(self.context(song)) != digest(job['mapping']): raise EditConflict()
+            if action == 'timing-repair-timeline':
+                from .timing_timeline import model, peaks
+                data = model(job, payload.get('section_id'))
+                store = self.songs.reference.store
+                metadata = store.asset(song)[1]
+                beginning = max(0, data['segments'][0]['start'] - .5)
+                ending = min(metadata['decoded_duration_seconds'], data['segments'][-1]['end'] + .5)
+                if not 0 < ending-beginning <= 150:
+                    raise StudioError('The review timeline must fit within 150 seconds of retained audio.', 422)
+                clip_id = digest({'timeline': data['section_id'], 'mapping': job['mapping'], 'start': beginning, 'end': ending})
+                clip = self.path(job['id']) / ('review-' + clip_id + '.wav')
+                if not clip.exists():
+                    reference = await asyncio.to_thread(store.retain, song)
+                    pending = clip.with_suffix('.pending.wav')
+                    try:
+                        await excerpt(reference/'reference.webm', pending, beginning, ending)
+                        await asyncio.to_thread(peaks, pending)
+                        pending.replace(clip)
+                    finally:
+                        pending.unlink(missing_ok=True)
+                return {**data, 'audio': f"/api/timing-review-audio/{job['id']}/{clip_id}",
+                        'start_seconds': beginning, 'end_seconds': ending, 'peaks': await asyncio.to_thread(peaks, clip)}
+            if action == 'timing-repair-timeline-apply':
+                from .timing_timeline import apply
+                from .timing_review import items
+                from .songs import check_record
+                self.songs.studio.storage.check()
+                sid = apply(job, song, payload)
+                check_record(song)
+                updated = self.songs.document.change(current['revision'], current['value'], label='Apply waveform listening review')
+                job.setdefault('original_song', copy.deepcopy(job['song']))
+                job['song'] = copy.deepcopy(song)
+                job['revision'] = updated['revision']
+                # Retire only evidence in the accepted lane, preventing an old
+                # per-item proposal from overwriting this human correction.
+                accepted = [k for k, (r, kind, _, _) in items(job).items() if r['section_id'] == sid and
+                            payload.get('lyrics' if kind == 'lyric' else 'chords') is not None]
+                job['applied'] = list(dict.fromkeys(job.get('applied', []) + accepted))
+                job['timeline_applied'] = list(dict.fromkeys(job.get('timeline_applied', []) + [sid]))
+                job.setdefault('timeline_history', []).append({'section_id': sid, 'revision': updated['revision'],
+                    'chords': payload.get('chords') is not None, 'lyrics': payload.get('lyrics') is not None})
+                job['message'] = 'Listening review applied. Saved-song Undo restores the previous version.'
+                atomic_json(self.path(job['id'])/'job.json', job)
+                return self.songs.read()
             if action != 'timing-repair-apply':
                 from .timing_review import items, apply_selected
                 evidence=items(job);key=payload.get('item')

@@ -1,0 +1,162 @@
+export type Segment = { start: number; end: number; from: number; to: number };
+export type TimelineChord = {
+  id: string;
+  chord: string;
+  start: number | null;
+  end: number | null;
+  note: string;
+};
+export type TimelineLyric = {
+  id: string;
+  index: number;
+  text: string;
+  start: number | null;
+  note: string;
+};
+export type TimelineDraft = {
+  chords: TimelineChord[];
+  lyrics: TimelineLyric[];
+};
+export type TimelineData = TimelineDraft & {
+  section_id: string;
+  name: string;
+  bars: number;
+  pulses: number;
+  bpm: number;
+  meter: string;
+  segments: Segment[];
+  audio: string;
+  start_seconds: number;
+  end_seconds: number;
+  peaks: number[];
+  suggestions: { chord: string; reason: string }[];
+};
+export function musicalPosition(
+  time: number,
+  segments: Segment[],
+): number | null {
+  const s = segments.find(
+    (s) => time >= s.start - 1e-8 && time <= s.end + 1e-8,
+  );
+  return s
+    ? s.from + ((time - s.start) / (s.end - s.start)) * (s.to - s.from)
+    : null;
+}
+export function recordingTime(
+  position: number,
+  segments: Segment[],
+): number | null {
+  const s = segments.find(
+    (s) => position >= s.from - 1e-8 && position <= s.to + 1e-8,
+  );
+  return s
+    ? s.start + ((position - s.from) / (s.to - s.from)) * (s.end - s.start)
+    : null;
+}
+export function snapTime(
+  time: number,
+  segments: Segment[],
+  pulses: number,
+  snap: string,
+): number {
+  const pos = musicalPosition(time, segments);
+  if (snap === "free" || pos === null) return time;
+  const units = pulses * (snap === "half" ? 2 : 1);
+  return recordingTime(Math.round(pos * units) / units, segments) ?? time;
+}
+export function musicalLabel(
+  time: number | null,
+  data: Pick<TimelineData, "segments" | "pulses">,
+): string {
+  if (time === null) return "Unplaced";
+  const pos = musicalPosition(time, data.segments);
+  if (pos === null) return "Outside mapped beats";
+  const bar = Math.floor(pos + 1e-8),
+    beat = 1 + (pos - bar) * data.pulses;
+  return `${bar < 0 ? "Pickup" : `Bar ${bar + 1}`} · beat ${Number(beat.toFixed(2))}`;
+}
+export function moveMarker(
+  draft: TimelineDraft,
+  id: string,
+  edge: "start" | "end",
+  time: number,
+): TimelineDraft {
+  const chord = draft.chords.find((c) => c.id === id);
+  if (!chord)
+    return {
+      ...draft,
+      lyrics: draft.lyrics.map((l) =>
+        l.id === id ? { ...l, start: time } : l,
+      ),
+    };
+  const previous = draft.chords.find(
+    (c) =>
+      c.id !== id &&
+      c.end !== null &&
+      chord.start !== null &&
+      Math.abs(c.end - chord.start) < 0.001,
+  );
+  const following = draft.chords.find(
+    (c) =>
+      c.id !== id &&
+      c.start !== null &&
+      chord.end !== null &&
+      Math.abs(c.start - chord.end) < 0.001,
+  );
+  return {
+    ...draft,
+    chords: draft.chords.map((c) => {
+      if (c.id === id) return { ...c, [edge]: time };
+      if (edge === "start" && previous?.id === c.id) return { ...c, end: time };
+      if (edge === "end" && following?.id === c.id)
+        return { ...c, start: time };
+      return c;
+    }),
+  };
+}
+export function addChord(
+  draft: TimelineDraft,
+  id: string,
+  chord: string,
+  time: number,
+  data: TimelineData,
+): TimelineDraft {
+  const containing = draft.chords.find(
+    (c) =>
+      c.start !== null && c.end !== null && c.start <= time && time < c.end,
+  );
+  const next = Math.min(
+    ...draft.chords.flatMap((c) =>
+      c.start !== null && c.start > time ? [c.start] : [],
+    ),
+  );
+  const end =
+    containing?.end ??
+    (Number.isFinite(next) ? next : recordingTime(data.bars, data.segments));
+  const chords = draft.chords
+    .filter((c) => c.start === null || Math.abs(c.start - time) > 0.001)
+    .map((c) => (c.id === containing?.id ? { ...c, end: time } : c));
+  return {
+    ...draft,
+    chords: [
+      ...chords,
+      { id, chord, start: time, end, note: "Added in listening review" },
+    ],
+  };
+}
+export function removeChord(draft: TimelineDraft, id: string): TimelineDraft {
+  const item = draft.chords.find((c) => c.id === id);
+  return {
+    ...draft,
+    chords: draft.chords
+      .filter((c) => c.id !== id)
+      .map((c) =>
+        item?.start !== null &&
+        item?.end !== null &&
+        c.end !== null &&
+        Math.abs(c.end - item!.start!) < 0.001
+          ? { ...c, end: item!.end }
+          : c,
+      ),
+  };
+}

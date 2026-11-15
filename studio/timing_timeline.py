@@ -1,0 +1,162 @@
+"""Bounded recording timeline and explicit human timing edits (XRSM-17)."""
+import copy
+import math
+import wave
+from array import array
+
+from .storage import StudioError
+from .timing_repair import grid
+from .timing_review import overlay
+
+
+def section_grid(job, sid):
+    section = next((s for s in job['song']['arrangement']['sections'] if s['id'] == sid), None)
+    if section is None or sid not in job.get('section_ids', []):
+        raise StudioError('Choose a section in this review.', 422)
+    offsets, points = grid(job['song'], job['mapping'])
+    origin, pulses = offsets[sid]
+    gaps = job['mapping'].get('review', {}).get('unmapped_ranges', [])
+    segments = []
+    for (a, x, pulse), (b, y, _) in zip(points, points[1:]):
+        if (b > a and 0 < y-x <= pulse+1e-8 and
+                not any(g['start'] < b and g['end'] > a for g in gaps)):
+            if y >= origin-1 and x <= origin+section['bars']:
+                segments.append({'start': a, 'end': b, 'from': x-origin, 'to': y-origin})
+    if not segments:
+        raise StudioError('This section has no continuous reference beats. Review its reference alignment first.', 422)
+    return section, pulses, segments
+
+
+def at_time(seconds, segments, ending=False):
+    if type(seconds) not in (int, float) or not math.isfinite(seconds):
+        return None
+    for s in segments:
+        if s['start'] <= seconds < s['end'] or (ending and seconds == s['end']):
+            return s['from']+(seconds-s['start'])/(s['end']-s['start'])*(s['to']-s['from'])
+    return None
+
+
+def at_position(position, segments):
+    if type(position) not in (int, float) or not math.isfinite(position):
+        return None
+    for s in segments:
+        if s['from']-1e-9 <= position <= s['to']+1e-9:
+            return s['start']+(position-s['from'])/(s['to']-s['from'])*(s['end']-s['start'])
+    return None
+
+
+def interval(start, end, segments):
+    """Both endpoints and every intervening beat must be mapped."""
+    a, b = at_time(start, segments), at_time(end, segments, ending=True)
+    if a is None or b is None or end <= start:
+        return None
+    cursor = start
+    for s in segments:
+        if s['end'] <= cursor: continue
+        if s['start'] > cursor+1e-7: break
+        cursor = s['end']
+        if cursor >= end-1e-7: return a, b
+    return None
+
+
+def model(job, sid):
+    section, pulses, segments = section_grid(job, sid)
+    chart = copy.deepcopy(section)
+    result = next((r for r in job.get('sections', []) if r['section_id'] == sid), {})
+    suggestions = []
+    history = [h for h in job.get('timeline_history', []) if h['section_id'] == sid]
+    if not any(h['chords'] for h in history):
+        for row in result.get('chords', {}).get('events', []) + result.get('chords', {}).get('unresolved', []):
+            start = row.get('start_seconds')
+            end = row.get('end_seconds') or at_position((row.get('repair_position') or {}).get('end'), segments)
+            span = interval(start, end, segments) if start is not None and end is not None else None
+            symbol = (row.get('chord') or row.get('candidate') or '?').replace(':maj', '').replace(':min', 'm')
+            if span and 0 <= span[0] < span[1] <= section['bars']+1e-8:
+                a, b = span
+                overlay(chart, {'chord': symbol, 'bar': math.floor(a)+1, 'beat': 1+(a % 1)*pulses,
+                    'start_seconds': start, 'duration_beats': (b-a)*pulses,
+                    'repair_position': {'start': a, 'end': b}, 'review_note': row.get('reason') or 'Research proposal'}, pulses)
+            else:
+                suggestions.append({'chord': symbol, 'reason': row.get('reason') or 'No continuous reference timing for this proposal.'})
+    starts = [(r.get('repair_position') or {}).get('start',
+        r['bar']-1+(r['beat']-1)/pulses if r.get('bar') and r.get('beat') else None) for r in chart.get('chords', [])]
+    chords = []
+    for i, (row, pos) in enumerate(zip(chart.get('chords', []), starts)):
+        end = (row.get('repair_position') or {}).get('end')
+        if end is None and pos is not None:
+            end = pos+row['duration_beats']/pulses if row.get('duration_beats') else min([p for p in starts if p is not None and p > pos]+[section['bars']])
+        chords.append({'id': f'chord-{i}', 'chord': row['chord'], 'start': at_position(pos, segments),
+            'end': at_position(end, segments), 'note': row.get('review_note', 'Saved chord')})
+    lyrics = []
+    for i, line in enumerate(section['lyrics']):
+        proposal = next((r for r in result.get('rows', []) if r['index'] == i), {}) if not any(h['lyrics'] for h in history) else {}
+        pos = (line.get('repair_position') or {}).get('start')
+        if pos is None and line.get('start_bar') and line.get('start_beat'):
+            offsets, _ = grid(job['song'], job['mapping'])
+            pos = line['start_bar']-(section.get('start_bar') or offsets[sid][0]+1)+(line['start_beat']-1)/pulses
+        start = proposal.get('start_seconds')
+        if start is None: start = at_position(pos, segments) if pos is not None else line.get('start_seconds')
+        mapped = at_time(start, segments)
+        if mapped is None or not -1 <= mapped < section['bars']: start = None
+        lyrics.append({'id': f'lyric-{i}', 'index': i, 'text': line['text'] or '', 'start': start,
+            'note': ' '.join(proposal.get('reasons', [])) or ('Research proposal' if proposal else 'Saved lyric')})
+    return {'section_id': sid, 'name': section['name'], 'bars': section['bars'], 'pulses': pulses,
+        'meter': section.get('meter') or job['song']['meter'], 'bpm': section.get('bpm') or job['song']['bpm'],
+        'segments': segments, 'chords': chords, 'lyrics': lyrics, 'suggestions': suggestions}
+
+
+def apply(job, song, payload):
+    sid = payload.get('section_id')
+    frozen, pulses, segments = section_grid(job, sid)
+    section = next(s for s in song['arrangement']['sections'] if s['id'] == sid)
+    if payload.get('chords') is None and payload.get('lyrics') is None:
+        raise StudioError('Accept a lane before applying changes.', 422)
+    review = {'status': 'proposed', 'accepted': True, 'reasons': [], 'job_id': job['id'], 'basis': 'human listening review'}
+    if payload.get('chords') is not None:
+        rows = payload['chords']
+        if not isinstance(rows, list) or len(rows) > 512: raise StudioError('Use at most 512 chord changes.', 422)
+        output = []
+        for row in rows:
+            if not isinstance(row, dict): raise StudioError('Invalid chord marker.', 422)
+            symbol = row.get('chord')
+            if not isinstance(symbol, str) or not 1 <= len(symbol.strip()) <= 32 or symbol.strip() == '?':
+                raise StudioError('Give each chord a symbol before accepting the lane.', 422)
+            span = interval(row.get('start'), row.get('end'), segments)
+            if span is None or not 0 <= span[0] < span[1] <= frozen['bars']+1e-8:
+                raise StudioError('Place every chord and its ending inside continuous mapped beats in this section.', 422)
+            a, b = span
+            if abs(a-round(a)) < 1e-9: a = float(round(a))
+            output.append({'chord': symbol.strip(), 'bar': math.floor(a+1e-9)+1, 'beat': 1+(a % 1)*pulses,
+                'duration_beats': (b-a)*pulses, 'start_seconds': row['start'], 'source_url': None,
+                'timing_basis': 'transcription', 'repair_position': {'start': a, 'end': b}, 'timing_review': copy.deepcopy(review)})
+        output.sort(key=lambda r: r['repair_position']['start'])
+        if any(a['repair_position']['end'] > b['repair_position']['start']+1e-8 for a,b in zip(output, output[1:])):
+            raise StudioError('Chord regions overlap. Move their edges before accepting.', 422)
+        section['chords'] = output
+    if payload.get('lyrics') is not None:
+        rows = payload['lyrics']
+        if (not isinstance(rows, list) or len(rows) != len(section['lyrics']) or
+                any(not isinstance(r, dict) or type(r.get('index')) is not int for r in rows) or
+                sorted(r['index'] for r in rows) != list(range(len(rows)))):
+            raise StudioError('Keep every lyric line in its original order.', 422)
+        for row in rows:
+            t = row.get('start')
+            pos = at_time(t, segments)
+            if t is not None and (pos is None or not -1 <= pos < frozen['bars']):
+                raise StudioError('Place lyrics on mapped beats within this section or its one-bar pickup.', 422)
+            line = section['lyrics'][row['index']]
+            line.update(start_seconds=t, end_seconds=None, start_bar=None, start_beat=None, cue_bar=None,
+                repair_position={'start': pos, 'end': None},
+                timing_review=copy.deepcopy(review) if pos is not None else {'status': 'unresolved', 'reasons': ['Unplaced in listening review.'], 'job_id': job['id']})
+    return sid
+
+
+def peaks(path, count=1800):
+    with wave.open(str(path), 'rb') as wav:
+        if wav.getsampwidth() != 2 or wav.getnchannels() != 1:
+            raise StudioError('Unsupported review waveform.', 422)
+        samples = array('h', wav.readframes(wav.getnframes()))
+        import sys
+        if sys.byteorder != 'little': samples.byteswap()
+    stride = max(1, math.ceil(len(samples)/count))
+    return [round(max(abs(v) for v in samples[i:i+stride])/32768, 4) for i in range(0, len(samples), stride)]
