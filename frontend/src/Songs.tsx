@@ -25,6 +25,7 @@ import { ResearchSong } from "./ResearchSong";
 import { useResearchConnection } from "./useResearchConnection";
 import { Modal } from "./Modal";
 import { SongProgress, useSongPosition } from "./SongClock";
+import { Showtime } from "./Showtime";
 import { SongLyrics } from "./SongLyrics";
 import { TimingRepair } from './TimingRepair';
 import { SongIndicators, useSongReferenceStatus } from './SongIndicators';
@@ -322,14 +323,15 @@ export function Songs() {
   useEffect(() => {
     setPrepared(null);
   }, [draft, options]);
+  function exitShowtime() {
+    setShowtime(false);
+    if (document.fullscreenElement) void document.exitFullscreen().catch(()=>{});
+  }
   useEffect(() => {
-    if (!showtime) return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setShowtime(false);
-    };
-    window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
-  }, [showtime]);
+    const changed=()=>{if(!document.fullscreenElement)setShowtime(false);};
+    document.addEventListener('fullscreenchange',changed);
+    return ()=>document.removeEventListener('fullscreenchange',changed);
+  },[]);
   useEffect(() => {
     if (!dirty && !hasOffsetEdits) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -576,7 +578,17 @@ export function Songs() {
   }
 
   return (
-    <div className={`songs-page ${showtime ? "song-showtime" : ""}`}>
+    <div className="songs-page">
+      {showtime && activeSong && <Showtime key={activeSong.id} song={activeSong} feed={songClock}
+        runId={referenceMode ? reference.position?.run_id : viewingRun ? runId : undefined}
+        offsetMs={offsetMs} bypassSectionBpm={bypassSectionBpm} reference={referenceMode?reference.info:undefined}
+        connectionError={!connected || (referenceMode && !!reference.error)} completed={autoFinished} onExit={exitShowtime}
+        controls={<>{error && <span role="alert">{error}</span>}
+          {!viewingRun && !reference.position && <button disabled={!canStart||referenceBusy} onClick={()=>void perform('Preparing song',()=>play())}>Play song</button>}
+          {reference.position && <button disabled={blocked||referenceBusy||reference.position.pending} onClick={()=>void perform(reference.position?.paused?'Resuming song':'Pausing song',()=>reference.send(reference.position?.paused?'resume':'pause'))}>{reference.position.paused?'Resume':'Pause'}</button>}
+          <button disabled={blocked||referenceBusy||(!viewingRun&&!reference.position)} onClick={()=>void perform('Stopping song',stop)}>{status?.state==='recording'?'Stop & save recording':'Stop'}</button>
+        </>} />}
+
       <header className="songs-heading page-heading">
         <div>
           <span className="eyebrow">REHEARSE · ARRANGE · PERFORM</span>
@@ -926,7 +938,8 @@ export function Songs() {
                 <div className="song-tags">
                   <button
                     onClick={() => {
-                      setShowtime((value) => !value);
+                      setShowtime(true);
+                      void document.documentElement.requestFullscreen?.().catch(()=>{});
                       if (tab !== "lyrics") setTab("playback");
                     }}
                   >

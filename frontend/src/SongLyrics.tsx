@@ -17,6 +17,7 @@ export const SongLyrics = memo(function SongLyrics({
   offsetMs = 0,
   bypassSectionBpm = false,
   reference,
+  initialFollow = true,
 }: {
   song: Song;
   feed: SongClockFeed;
@@ -24,6 +25,7 @@ export const SongLyrics = memo(function SongLyrics({
   offsetMs?: number;
   bypassSectionBpm?: boolean;
   reference?: ReferenceInfo|null;
+  initialFollow?: boolean;
 }) {
   const timeline = useMemo(() => lyricTimeline(song, bypassSectionBpm), [song, bypassSectionBpm]);
   const rows = useMemo(
@@ -33,7 +35,7 @@ export const SongLyrics = memo(function SongLyrics({
       ),
     [timeline],
   );
-  const [follow, setFollow] = useState(true);
+  const [follow, setFollow] = useState(initialFollow);
   const [current, setCurrent] = useState<{
     line: string | null;
     section: string;

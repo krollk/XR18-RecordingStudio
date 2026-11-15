@@ -2,7 +2,7 @@
 
 Planned work: [rehearsal enhancements and Jira stories, 13 November 2026](songs-rehearsal-enhancements-2026-11-13.md). This backlog is separate from the implemented behaviour described below.
 
-Open **Songs** in the studio navigation. The library stores title, artist, recording version, BPM, key, meter, lyrics and an optional arrangement. The interface uses the existing Inter font and studio colours. **Showtime** expands playback beside the run of show; Escape or Exit Showtime returns to the library.
+Open **Songs** in the studio navigation. The library stores title, artist, recording version, BPM, key, meter, lyrics and an optional arrangement. The interface uses the existing Inter font and studio colours. **Showtime** opens a dedicated fullscreen performance view; Escape or Exit Showtime returns to the song workspace without stopping playback. See [Showtime delivery and validation](xrsm-6-showtime.md).
 
 ## Optional audio reference
 

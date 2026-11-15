@@ -1089,3 +1089,218 @@
 .song-list-status { flex: 1; }
 .song-checked-badge { color: var(--accent); border-color: var(--accent); }
 .song-review-badge { color: #e9bb69; border-color: #e9bb69; }
+.showtime-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: var(--canvas, #10151c);
+  color: var(--text, #fff);
+  padding: clamp(12px, 2vw, 28px);
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
+  gap: 12px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.showtime-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.showtime-heading h1 {
+  font-size: clamp(18px, 2.5vw, 32px);
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.showtime-heading span {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.showtime-timing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  font-size: clamp(14px, 1.6vw, 22px);
+}
+.showtime-timing progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+.showtime-notice {
+  min-height: 1.3em;
+  color: var(--accent);
+  font-size: 14px;
+}
+.showtime-reading {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.showtime-reading p {
+  margin: 0;
+}
+.showtime-current {
+  font-size: clamp(30px, 5vw, 72px);
+  font-weight: 650;
+  line-height: 1.18;
+  color: var(--text);
+}
+.showtime-current > small {
+  font-size: 14px;
+}
+.showtime-previous,
+.showtime-upcoming {
+  font-size: clamp(20px, 3vw, 40px);
+  color: var(--muted);
+  line-height: 1.2;
+}
+.showtime-previous {
+  opacity: 0.7;
+}
+.showtime-line-chords {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: clamp(16px, 2vw, 26px);
+  color: var(--accent);
+  margin-bottom: 10px;
+}
+.showtime-line-chords small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.showtime-fallback h2 {
+  font-size: clamp(26px, 4vw, 52px);
+}
+.showtime-fallback p {
+  font-size: clamp(24px, 3vw, 40px);
+  margin: 10px 0;
+}
+.showtime-fallback small {
+  font-size: 14px;
+  color: var(--muted);
+}
+.showtime-chords {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.showtime-chords strong {
+  font-size: 24px;
+  color: var(--accent);
+}
+.showtime-chords small {
+  color: var(--muted);
+}
+.showtime-controls {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.showtime-controls button {
+  min-height: 44px;
+  padding: 10px 16px;
+}
+.showtime-browse {
+  overflow: auto;
+  min-height: 0;
+}
+.showtime-browse .song-lyrics-scroll {
+  max-height: none;
+}
+.showtime-stage:focus {
+  outline: none;
+}
+@media (max-height: 700px) {
+  .showtime-second,
+  .showtime-previous {
+    display: none;
+  }
+  .showtime-stage {
+    gap: 6px;
+  }
+  .showtime-reading {
+    gap: 8px;
+  }
+  .showtime-current {
+    font-size: clamp(30px, 4vw, 54px);
+  }
+}
+@media (max-width: 600px) {
+  .showtime-second {
+    display: none;
+  }
+  .showtime-chords {
+    gap: 8px;
+  }
+  .showtime-controls {
+    gap: 5px;
+  }
+  .showtime-controls button {
+    padding: 8px;
+  }
+  .showtime-timing {
+    gap: 6px 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .showtime-stage * {
+    scroll-behavior: auto !important;
+    transition: none !important;
+    animation: none !important;
+  }
+}
+.showtime-reading[data-fit="1"] .showtime-previous,
+.showtime-reading[data-fit="1"] .showtime-second,
+.showtime-reading[data-fit="2"] .showtime-previous,
+.showtime-reading[data-fit="2"] .showtime-upcoming,
+.showtime-reading[data-fit="3"] .showtime-previous,
+.showtime-reading[data-fit="3"] .showtime-upcoming {
+  display: none;
+}
+.showtime-reading[data-fit="3"] {
+  justify-content: flex-start;
+}
+.showtime-reading[data-fit="3"] .showtime-current {
+  font-size: 30px;
+}
+.showtime-browse .song-live-lyrics {
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  padding-bottom: 24px;
+  overflow: visible;
+}
+.showtime-current p {
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+.showtime-reading p {
+  max-width: none;
+}
+.showtime-reading {
+  margin: 0;
+  padding: 0;
+  max-width: none;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+}
+.showtime-stage {
+  height: 100dvh;
+  max-height: 100dvh;
+}
