@@ -38,4 +38,6 @@ An installed Chromium check opened Silence Is Talking, entered native fullscreen
 
 During gaps between timed lines, Showtime keeps the lyric window visible and clears the highlight until the next onset. Before the first cue in a section, the lyric window acts as an unhighlighted preview. Sections with untimed lyrics put the timing note in the footer. The section lyrics themselves stay in the reading area without the extra browsing message.
 
-The production build, 30 lyric and clock tests, and the four-viewport browser fixture passed. The fixture checks the first line before its onset, the gap at the end of that line, highlighting at the next onset, and footer placement for untimed lyrics. Pi deployment and rehearsal acceptance for this follow-up are pending.
+Showtime starts in the browser window. The top-right button toggles native fullscreen on supported browsers. Escape from native fullscreen restores the window view. Escape in the window view or Exit Showtime closes the stage.
+
+The production build, 30 lyric and clock tests, and the four-viewport browser fixture passed. The fixture covers the lyric preview, a gap before the next onset, highlighting at the onset, untimed footer placement, fullscreen and window switching, and a browser with native fullscreen disabled. Pi deployment and rehearsal acceptance for this follow-up are pending.

@@ -2,7 +2,7 @@
 
 Planned work: [rehearsal enhancements and Jira stories, 13 November 2026](songs-rehearsal-enhancements-2026-11-13.md). This backlog is separate from the implemented behaviour described below.
 
-Open **Songs** in the studio navigation. The library stores title, artist, recording version, BPM, key, meter, lyrics and an optional arrangement. The interface uses the existing Inter font and studio colours. **Showtime** opens a dedicated fullscreen performance view; Escape or Exit Showtime returns to the song workspace without stopping playback. See [Showtime delivery and validation](xrsm-6-showtime.md).
+Open **Songs** in the studio navigation. The library stores title, artist, recording version, BPM, key, meter, lyrics and an optional arrangement. The interface uses the existing Inter font and studio colours. **Showtime** fills the browser window. Use the top-right fullscreen button to hide the browser controls or return to the browser window. Escape from native fullscreen keeps Showtime open. **Exit Showtime** returns to the song workspace without stopping playback. See [Showtime delivery and validation](xrsm-6-showtime.md).
 
 The unified song workspace ([XRSM-10](https://kelvinkroll.atlassian.net/browse/XRSM-10)) opens in **Sections**. Expand a row to edit that section. The same row shows its position in the song and highlights when it plays. **Lyrics** shares the transport with **Sections**. Stop the current song to edit its structure. Use **Playback settings** for levels, routing, cue preview and automatic ending, **Reference audio** to align playback, **Review timing** for source warnings, listening checks and repairs, and **Song details** for metadata and song management.
 

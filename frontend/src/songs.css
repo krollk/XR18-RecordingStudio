@@ -1259,8 +1259,17 @@
   white-space: nowrap;
 }
 .showtime-heading span {
+  margin-inline-start: auto;
   color: var(--accent);
   white-space: nowrap;
+}
+.showtime-heading .showtime-fullscreen {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
 }
 .showtime-timing {
   display: flex;

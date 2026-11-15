@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { Maximize, Minimize } from "lucide-react";
 import type { Song } from "./song-types";
 import type { SongClockFeed } from "./song-clock";
 import {
@@ -52,6 +53,8 @@ export function Showtime({
     [song, bypassSectionBpm],
   );
   const [browse, setBrowse] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState(false);
   const [sample, setSample] = useState<{
     position: SongPosition | null;
     lyricCue: ReturnType<typeof lyricCueAt>;
@@ -63,6 +66,26 @@ export function Showtime({
   const root = useRef<HTMLDivElement>(null);
   const latest = useRef({ reference, connectionError });
   latest.current = { reference, connectionError };
+  useEffect(() => {
+    const syncFullscreen = () => {
+      setFullscreen(document.fullscreenElement === root.current);
+      setFullscreenError(false);
+    };
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    return () =>
+      document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
+  async function toggleFullscreen() {
+    const stage = root.current;
+    if (!stage) return;
+    setFullscreenError(false);
+    try {
+      if (document.fullscreenElement === stage) await document.exitFullscreen();
+      else await stage.requestFullscreen();
+    } catch {
+      setFullscreenError(true);
+    }
+  }
   useEffect(() => {
     const prior = document.activeElement as HTMLElement | null;
     const overflow = document.body.style.overflow;
@@ -181,7 +204,9 @@ export function Showtime({
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
-          onExit();
+          if (document.fullscreenElement === root.current)
+            void toggleFullscreen();
+          else onExit();
         }
         if (e.key === "Tab") {
           const nodes = root.current?.querySelectorAll<HTMLElement>(
@@ -207,6 +232,23 @@ export function Showtime({
       <header className="showtime-heading">
         <h1>{song.title}</h1>
         <span>{state}</span>
+        {document.fullscreenEnabled && (
+          <button
+            type="button"
+            className="showtime-fullscreen"
+            aria-label={
+              fullscreen ? "Return to browser window" : "Enter fullscreen"
+            }
+            title={fullscreen ? "Return to browser window" : "Enter fullscreen"}
+            onClick={() => void toggleFullscreen()}
+          >
+            {fullscreen ? (
+              <Minimize size={20} aria-hidden="true" />
+            ) : (
+              <Maximize size={20} aria-hidden="true" />
+            )}
+          </button>
+        )}
       </header>
       <div className="showtime-timing">
         <strong>
@@ -239,9 +281,11 @@ export function Showtime({
           ? "Timing updates lost — holding last position"
           : connectionError
             ? "Connection unavailable"
-            : fit === 3
-              ? "Long content — Browse lyrics for the full text"
-              : p?.cue || " "}
+            : fullscreenError
+              ? "Could not change fullscreen mode"
+              : fit === 3
+                ? "Long content — Browse lyrics for the full text"
+                : p?.cue || " "}
       </div>
       {browse ? (
         <div className="showtime-browse">

@@ -386,15 +386,6 @@ export function Songs() {
   useEffect(() => {
     setPrepared(null);
   }, [draft, options]);
-  function exitShowtime() {
-    setShowtime(false);
-    if (document.fullscreenElement) void document.exitFullscreen().catch(()=>{});
-  }
-  useEffect(() => {
-    const changed=()=>{if(!document.fullscreenElement)setShowtime(false);};
-    document.addEventListener('fullscreenchange',changed);
-    return ()=>document.removeEventListener('fullscreenchange',changed);
-  },[]);
   useEffect(() => {
     if (!dirty && !hasOffsetEdits) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -768,7 +759,7 @@ export function Songs() {
       {showtime && activeSong && <Showtime key={activeSong.id} song={activeSong} feed={songClock}
         runId={referenceMode ? reference.position?.run_id : viewingRun ? runId : undefined}
         offsetMs={offsetMs} bypassSectionBpm={bypassSectionBpm} reference={referenceMode?reference.info:undefined}
-        connectionError={!connected || (referenceMode && !!reference.error)} completed={autoFinished} onExit={exitShowtime}
+        connectionError={!connected || (referenceMode && !!reference.error)} completed={autoFinished} onExit={()=>setShowtime(false)}
         controls={<>{error && <span role="alert">{error}</span>}
           {!viewingRun && !reference.position && <button disabled={!canPlay} onClick={()=>void perform('Preparing song',()=>play())}>{playLabel}</button>}
           {reference.position && <button disabled={blocked||referenceBusy||reference.position.pending} onClick={()=>void perform(reference.position?.paused?'Resuming song':'Pausing song',()=>reference.send(reference.position?.paused?'resume':'pause'))}>{reference.position.paused?'Resume':'Pause'}</button>}
@@ -1149,13 +1140,10 @@ export function Songs() {
                   <button
                     onClick={() => {
                       setShowtime(true);
-                      void document.documentElement
-                        .requestFullscreen?.()
-                        .catch(() => {});
                       if (tab !== "lyrics") setTab("sections");
                     }}
                   >
-                    {showtime ? "Exit Showtime" : "Showtime"}
+                    Showtime
                   </button>
                   <span>{activeSong?.bpm ?? "?"} BPM</span>
                   <span>{activeSong?.meter || "?"}</span>

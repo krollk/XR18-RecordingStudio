@@ -127,6 +127,33 @@ try {
       "Here comes the next line",
   );
   assert.equal(await currentLine.getAttribute("aria-current"), "true");
+  const enterFullscreen = page.getByRole("button", {
+    name: "Enter fullscreen",
+  });
+  const returnToWindow = page.getByRole("button", {
+    name: "Return to browser window",
+  });
+  assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+  assert.equal(
+    await page.locator(".showtime-heading").getByRole("button").count(),
+    1,
+  );
+  await enterFullscreen.click();
+  await returnToWindow.waitFor();
+  assert.equal(
+    await page.evaluate(() => document.fullscreenElement?.className),
+    "showtime-stage",
+  );
+  assert.equal(await currentLine.textContent(), "Here comes the next line");
+  await returnToWindow.click();
+  await enterFullscreen.waitFor();
+  assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+  assert.equal(await currentLine.getAttribute("aria-current"), "true");
+  await enterFullscreen.click();
+  await returnToWindow.waitFor();
+  await page.keyboard.press("Escape");
+  await enterFullscreen.waitFor();
+  assert.equal(await currentLine.textContent(), "Here comes the next line");
   await page.getByText("Browse lyrics", { exact: true }).click();
   assert.equal(
     await page.getByText("Resume auto-scroll", { exact: true }).count(),
@@ -188,9 +215,28 @@ try {
       .evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight),
     true,
   );
+  await enterFullscreen.click();
+  await returnToWindow.waitFor();
+  await page.getByRole("button", { name: "Exit Showtime" }).click();
+  await page.waitForFunction(() => !document.fullscreenElement);
+  assert.equal(await page.getByRole("dialog", { name: "Showtime" }).count(), 0);
+  // A browser that blocks native fullscreen still gets the viewport-sized stage.
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "fullscreenEnabled", { value: false });
+  });
+  await page.reload();
+  await page.getByText("Enter", { exact: true }).click();
+  assert.equal(await enterFullscreen.count(), 0);
+  await currentLine.waitFor();
+  assert.equal(
+    await page
+      .locator(".showtime-stage")
+      .evaluate((stage) => stage.clientHeight),
+    await page.evaluate(() => innerHeight),
+  );
   assert.deepEqual(errors, []);
   console.log(
-    "Showtime browser checks passed: four viewports, lyric previews and timed gaps, progression, browse/resume, stale hold, Escape/focus, untimed footer, long content.",
+    "Showtime browser checks passed: four viewports, fullscreen toggle and fallback, lyric previews and timed gaps, progression, browse/resume, stale hold, Escape/focus, untimed footer, long content.",
   );
 } finally {
   await browser?.close();
