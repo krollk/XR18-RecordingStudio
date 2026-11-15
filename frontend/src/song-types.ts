@@ -156,7 +156,7 @@ export const newSong = (): Song => ({
   key: "",
   meter: "4/4",
   pulse: "dotted",
-  arrangement: { sections: [newSection()], cues: [] },
+  arrangement: null,
 });
 export function ranges(song: Song) {
   let next: number | null = 1;

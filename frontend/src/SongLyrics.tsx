@@ -295,7 +295,7 @@ export const SongLyrics = memo(function SongLyrics({
           </section>
         ))}
         {!song.arrangement?.sections.length && (
-          <p className="hint">Add sections and timed lyrics in Arrangement.</p>
+          <p className="hint">Add sections and timed lyrics in Sections.</p>
         )}
       </div>
     </section>

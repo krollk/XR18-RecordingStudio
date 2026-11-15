@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import { useSongWorkspace } from "./useSongWorkspace";
 import { equalSongValue, invalidSongTempo, invalidWholeBars, songDifferences } from "./song-draft";
 import type { Status } from "./types";
 import { useApp } from "./store";
@@ -68,6 +69,7 @@ type TransportAttempt = {
 const outcomeUnknown = (error: unknown) =>
   !(error instanceof ApiError) || (error.status ?? 0) >= 500;
 const number = (value: string) => (value === "" ? null : Number(value));
+const sectionFieldId = (id: string, field: string) => `song-section-${encodeURIComponent(id)}-${field}`;
 const defaults: SongOptions = {
   bypass_section_bpm: false,
   reference: false,
@@ -237,6 +239,14 @@ export function Songs() {
   );
   const first = entries[0]?.section;
   const activeSection = entries[Math.max(0, activeIndex)]?.section;
+  const sectionWorkspace = view === "detail" && tab === "sections" && !showtime;
+  const workspaceControls = useSongWorkspace(
+    view === "detail",
+    sectionWorkspace && connected && viewingRun && position?.phase === "song" &&
+      !status?.songs?.capture && (!status?.songs?.preview || referenceMode)
+      ? runId : undefined,
+    position?.section_id,
+  );
   const canStart = connected && status?.state === "idle" && !busy && !referenceBusy &&
     !uncertainTransport && !uncertainSave && !!draft;
   const playLabel = dirty ? "Play draft" : "Play song";
@@ -266,6 +276,9 @@ export function Songs() {
     : undefined;
   const editingLocked = !!busy || !!uncertainSave || !!uncertainTransport;
   const blocked = editingLocked || !connected;
+  const canSave = !blocked && !!library && !!draft && (dirty || !!offsetDrafts[draft.id]);
+  const canStop = !blocked && !referenceBusy && status?.state !== "finalising" &&
+    (viewingRun || !!reference.position);
   const captureRunning = viewingRun && status?.songs?.capture;
   const list = (library?.songs || [])
     .filter((song) =>
@@ -720,6 +733,35 @@ export function Songs() {
       ? draft
       : { ...draft, lyric_offset_ms: conflictingOffset });
   }, [latestConflictSong, draft, conflictingOffset]);
+  const missingResearchFields = useMemo(() => {
+    if (!draft?.source_map) return [];
+    const fields: { label: string; id: string; section?: boolean }[] = [];
+    if (invalidSongTempo(draft.bpm)) fields.push({ label: "Set the song tempo", id: "song-base-bpm" });
+    if (!meters.includes(draft.meter ?? "")) fields.push({ label: "Choose the time signature", id: "song-base-meter" });
+    for (const [index, section] of (draft.arrangement?.sections ?? []).entries()) {
+      if (invalidWholeBars(section.bars)) fields.push({
+        label: `Set bars for section ${index + 1}, ${section.name || "Unnamed section"}`,
+        id: sectionFieldId(section.id, "bars"), section: true,
+      });
+    }
+    return fields;
+  }, [draft]);
+  const estimatedResearch = !!draft?.source_map &&
+    (draft.audio_quality?.all_timings_verified !== true ||
+      draft.arrangement?.sections.some((section) => section.chords?.some((chord) => chord.timing_basis === "estimated")));
+
+  function focusReviewField(id: string, section?: boolean) {
+    if (section) setTab("sections");
+    requestAnimationFrame(() => {
+      const field = document.getElementById(id);
+      const details = field?.closest("details");
+      if (details && !details.open) {
+        if (section) details.querySelector("summary")?.click();
+        else details.open = true;
+      }
+      requestAnimationFrame(() => field?.focus());
+    });
+  }
 
   return (
     <div className="songs-page">
@@ -768,7 +810,7 @@ export function Songs() {
           {message}
         </p>
       )}
-      {busy && (
+      {busy && (view !== "detail" || showtime) && (
         <p className="hint" role="status">
           {busy}…
         </p>
@@ -1045,26 +1087,28 @@ export function Songs() {
                   <button
                     key={song.id}
                     className={`song-card ${draft?.id === song.id ? "chosen" : ""}`}
+                    aria-labelledby={`song-card-title-${encodeURIComponent(song.id)}`}
+                    aria-describedby={`song-card-details-${encodeURIComponent(song.id)}`}
                     onClick={() => choose(song)}
                   >
-                    <span className="song-card-title">
+                    <span className="song-card-title" id={`song-card-title-${encodeURIComponent(song.id)}`}>
                       <Music2 size={17} />
                       <strong>{song.title}</strong>
                     </span>
-                    <span>{song.artist || "Artist not set"}</span>
-                    <span>
+                    <span id={`song-card-details-${encodeURIComponent(song.id)}`}>
+                      {song.artist || "Artist not set"} ·{" "}
                       {song.bpm ?? "—"} BPM · {song.meter || "Meter unknown"} ·{" "}
                       {song.key || "Key unknown"}
+                      <SongListStatus
+                        song={song} referenceRun={!!status?.songs?.reference}
+                        playing={playingSongId === song.id}
+                        unsaved={
+                          (draft?.id === song.id && dirty) ||
+                          !!offsetDrafts[song.id]
+                        }
+                        needsReview={!!library.issues[song.id]?.length}
+                      />
                     </span>
-                    <SongListStatus
-                      song={song} referenceRun={!!status?.songs?.reference}
-                      playing={playingSongId === song.id}
-                      unsaved={
-                        (draft?.id === song.id && dirty) ||
-                        !!offsetDrafts[song.id]
-                      }
-                      needsReview={!!library.issues[song.id]?.length}
-                    />
                   </button>
                 ))}
               </div>
@@ -1072,7 +1116,7 @@ export function Songs() {
           )}
         </section>
         {view === "detail" && draft && (
-          <section className="song-workspace">
+          <section className="song-workspace" ref={workspaceControls.workspace}>
             <div className="song-back">
               <button onClick={backToSongs}>
                 <ArrowLeft size={17} /> Back to songs
@@ -1094,9 +1138,8 @@ export function Songs() {
                   </p>
                 </div>
                 <div className="song-tags">
-                  <span role="status">{saveState}</span>
                   {viewingRun && (
-                    <span role="status">
+                    <span>
                       {awaitingArrangement
                         ? "Loading playing arrangement…"
                         : !connected
@@ -1105,20 +1148,6 @@ export function Songs() {
                     </span>
                   )}
                   {pendingOffset && <span>Lyric offset unsaved</span>}
-                  <button
-                    className="primary"
-                    disabled={
-                      blocked || (!dirty && !offsetDrafts[draft.id]) || !library
-                    }
-                    onClick={() => void perform("Saving song", () => save())}
-                  >
-                    Save song
-                    {pendingOffset
-                      ? " and lyric offset"
-                      : draft.source_map
-                        ? " · accept reviewed map"
-                        : ""}
-                  </button>
                   <button
                     onClick={() => {
                       setShowtime(true);
@@ -1135,7 +1164,14 @@ export function Songs() {
                   <span>{activeSong?.key || "Key ?"}</span>
                 </div>
               </header>
-              <div className="song-rehearsal">
+              <div className="song-rehearsal" ref={workspaceControls.toolbar}>
+                <p className="song-sr-status" role="status" aria-atomic="true">
+                  {viewingRun && connected && !awaitingArrangement
+                    ? position?.phase === "count-in"
+                      ? `Count-in. ${playingVersion}.`
+                      : `${playingVersion}.${activeIndex >= 0 && activeSection ? ` Section ${activeIndex + 1}, ${activeSection.name}.` : ""}`
+                    : ""}
+                </p>
                 <div
                   className="song-play-actions song-transport"
                   role="group"
@@ -1143,8 +1179,21 @@ export function Songs() {
                 >
                   <button
                     className="primary"
-                    disabled={!canPlay}
-                    onClick={() => void perform("Preparing song", () => play())}
+                    aria-disabled={!canSave}
+                    onClick={() => { if (canSave) void perform("Saving song", () => save()); }}
+                  >
+                    Save song
+                    {pendingOffset
+                      ? " and lyric offset"
+                      : draft.source_map
+                        ? " · accept reviewed map"
+                        : ""}
+                  </button>
+                  <span className="song-save-state" role="status">{saveState}</span>
+                  <button
+                    className="primary"
+                    aria-disabled={!canPlay}
+                    onClick={() => { if (canPlay) void perform("Preparing song", () => play()); }}
                   >
                     <Play size={18} /> {playLabel}
                   </button>
@@ -1171,6 +1220,7 @@ export function Songs() {
                   {!running && (
                     <button
                       className="record-button"
+                      aria-label="Record song from beginning"
                       disabled={!canStart || !recording || referenceMode}
                       title={
                         referenceMode
@@ -1183,31 +1233,25 @@ export function Songs() {
                         )
                       }
                     >
-                      <Disc3 size={18} /> Record song from beginning
+                      <Disc3 size={18} /> <span className="song-record-label">Record song from beginning</span>
+                      <span className="song-record-short" aria-hidden="true">Record</span>
                     </button>
                   )}
                   <button
-                    disabled={
-                      blocked ||
-                      referenceBusy ||
-                      status?.state === "finalising" ||
-                      (!viewingRun && !reference.position)
-                    }
-                    onClick={() => void perform("Stopping song", stop)}
+                    aria-disabled={!canStop}
+                    onClick={() => { if (canStop) void perform("Stopping song", stop); }}
                   >
                     <Square size={17} /> {stopLabel}
                   </button>
-                  {viewingRun &&
-                    !referenceMode &&
-                    !captureRunning &&
-                    !status?.songs?.preview && (
-                      <NavLink className="button" to="/record">
-                        {status?.state === "recording"
-                          ? "View recording"
-                          : "Record with click"}
-                      </NavLink>
-                    )}
+                  {sectionWorkspace && viewingRun && position?.phase === "song" && !awaitingArrangement && (
+                    <button className="song-follow" aria-label="Jump to playing section" onClick={workspaceControls.jumpToSection}>
+                      <span className="song-follow-label">Jump to playing section</span>
+                      <span className="song-follow-short" aria-hidden="true">Jump to section</span>
+                    </button>
+                  )}
+                  {busy && <span className="song-save-state" role="status">{busy}…</span>}
                 </div>
+              </div>
                 <div
                   className="song-options song-quick-options"
                   role="group"
@@ -1250,8 +1294,12 @@ export function Songs() {
                     />{" "}
                     Spoken cues
                   </label>
+                  {viewingRun && !referenceMode && !captureRunning && !status?.songs?.preview && (
+                    <NavLink className="button" to="/record">
+                      {status?.state === "recording" ? "View recording" : "Record with click"}
+                    </NavLink>
+                  )}
                 </div>
-              </div>
               {prepared && (
                 <div className="notice">
                   <strong>Timeline ready · review speech</strong>
@@ -1285,6 +1333,24 @@ export function Songs() {
                       Back to editing
                     </button>
                   </div>
+                </div>
+              )}
+              {(missingResearchFields.length > 0 || estimatedResearch) && (
+                <div className="notice">
+                  {missingResearchFields.length > 0 && (
+                    <>
+                      <strong>Missing research values</strong>
+                      <ul className="song-review-links">
+                        {missingResearchFields.map(({ id, label, section }) => (
+                          <li key={id}><button disabled={editingLocked || viewingRun}
+                            onClick={() => focusReviewField(id, section)}>{label}</button></li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {estimatedResearch && (
+                    <p>Research timing may include estimates. <button onClick={() => focusReviewField("song-review-summary")}>Review timing evidence</button></p>
+                  )}
                 </div>
               )}
               {viewingRun && status?.songs?.warnings.length ? (
@@ -1699,7 +1765,7 @@ export function Songs() {
                   )}
                 </details>
                 <details className="song-tool">
-                  <summary>
+                  <summary id="song-review-summary">
                     Review timing
                     {verificationMode ? " (listening checks on)" : ""}
                     {needsTimingReview ? " - needs attention" : ""}
@@ -1863,6 +1929,7 @@ export function Songs() {
                       <label>
                         Base BPM
                         <input
+                          id="song-base-bpm"
                           aria-label="Base BPM"
                           aria-invalid={
                             invalidSongTempo(draft.bpm) || undefined
@@ -1902,6 +1969,7 @@ export function Songs() {
                       <label>
                         Base meter
                         <select
+                          id="song-base-meter"
                           aria-label="Base meter"
                           aria-invalid={
                             !meters.includes(draft.meter ?? "") || undefined
@@ -2231,7 +2299,11 @@ export function Songs() {
                     </p>
                   )}
                 </section>
-                <section className="song-sections" hidden={tab !== "sections"}>
+                <section className="song-sections" ref={workspaceControls.sections} hidden={tab !== "sections"}
+                  onFocusCapture={(e) => {
+                    if ((e.target as HTMLElement).closest(".song-section-editor"))
+                      workspaceControls.pauseFollowing();
+                  }}>
                   {awaitingArrangement && (
                     <button
                       disabled={blocked}
@@ -2845,7 +2917,14 @@ const SectionEditor = memo(function SectionEditor({
 }) {
   const arrangement = song.arrangement;
   const [expanded, setExpanded] = useState(() => new Map<string, boolean>());
+  const [firstSection, setFirstSection] = useState<string>();
   const fieldId = useId();
+  const hasSections = !!arrangement?.sections.length;
+  useLayoutEffect(() => {
+    if (!firstSection) return;
+    document.getElementById(sectionFieldId(firstSection, "name"))?.focus();
+    setFirstSection(undefined);
+  }, [firstSection]);
   const change = (next: Arrangement | null) =>
     onChange({ ...song, arrangement: next });
   const update = (section: SongSection) => {
@@ -2879,14 +2958,16 @@ const SectionEditor = memo(function SectionEditor({
         </div>
         <button
           disabled={readOnly || editingLocked}
-          onClick={() =>
+          onClick={() => {
+            const section = newSection();
             change({
-              sections: [...(arrangement?.sections || []), newSection()],
+              sections: [...(arrangement?.sections || []), section],
               cues: arrangement?.cues || [],
-            })
-          }
+            });
+            if (!hasSections) setFirstSection(section.id);
+          }}
         >
-          <Plus size={16} /> Add section
+          <Plus size={16} /> {hasSections ? "Add section" : "Add first section"}
         </button>
       </div>
       {arrangement ? (
@@ -2910,6 +2991,9 @@ const SectionEditor = memo(function SectionEditor({
               <Fragment key={section.id}>
                 <details className="song-section-editor" open={open}>
                   <summary
+                    role="button"
+                    aria-label={`Section ${index + 1}, ${section.name || "Unnamed section"}, ${start != null && end != null ? `bars ${start} to ${end}` : "bar range unknown"}`}
+                    aria-expanded={open}
                     onClick={(event) => {
                       event.preventDefault();
                       setExpanded((previous) =>
@@ -2943,6 +3027,7 @@ const SectionEditor = memo(function SectionEditor({
                       <label>
                         Name
                         <input
+                          id={sectionFieldId(section.id, "name")}
                           aria-label="Name"
                           aria-invalid={missingName || undefined}
                           aria-describedby={
@@ -2964,6 +3049,7 @@ const SectionEditor = memo(function SectionEditor({
                       <label>
                         Whole bars
                         <input
+                          id={sectionFieldId(section.id, "bars")}
                           aria-label="Whole bars"
                           aria-invalid={badBars || undefined}
                           aria-describedby={

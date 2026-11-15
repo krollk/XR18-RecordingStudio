@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { preview } from "../frontend/node_modules/vite/dist/node/index.js";
 
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright"
 );
-const output = new URL("../artifacts/xrsm-11/", import.meta.url);
+const output = new URL("../artifacts/xrsm-12/", import.meta.url);
+const screenReader = process.env.SONGS_SCREEN_READER === "1";
+const port = screenReader ? 5199 : 5198;
 mkdirSync(output, { recursive: true });
 
 const intro = { id: "intro", name: "Percussion intro", bars: 10, lyrics: [] };
@@ -36,6 +38,14 @@ const song = {
   },
 };
 const makeSong = (id, title) => ({ ...structuredClone(song), id, title });
+const longSong = makeSong("long", "Rehearsal fixture with a deliberately long title that wraps on phones");
+longSong.arrangement.sections = Array.from({ length: 24 }, (_, i) => ({
+  ...structuredClone(i % 2 ? verse : intro),
+  id: `long-${i}`,
+  name: i === 19 ? "A long section name to check wrapping while following a repeated part of the rehearsal arrangement" :
+    i % 2 ? "Chorus" : "Verse",
+}));
+longSong.arrangement.cues = [];
 let library = {
   version: 1,
   revision: "1",
@@ -47,8 +57,10 @@ let library = {
       makeSong(`copy-${i}`, `Fixture copy ${i}`),
     ),
     song,
+    longSong,
   ],
 };
+const initialLibrary = structuredClone(library);
 const status = {
   state: "idle",
   engine_online: true,
@@ -84,27 +96,53 @@ let loseStartReply = false,
   rejectSave = false,
   loseTransportCheck = false;
 let finishRecording;
+let prepareGate;
 const commands = [];
 const unexpected = [];
 const broadcast = () =>
   sockets.forEach((socket) => socket.send(JSON.stringify(status)));
+function setPosition(index, beat = 1) {
+  const sections = session.song.arrangement.sections;
+  const section = sections[index];
+  status.engine.song_position = {
+    phase: "song",
+    song_bar: sections.slice(0, index).reduce((total, item) => total + item.bars, 1),
+    section_bar: 1,
+    section_id: section.id,
+    section_name: section.name,
+    section_bars: section.bars,
+    bpm: (session.bypass_section_bpm ? null : section.bpm) ?? session.song.bpm,
+    meter: section.meter ?? session.song.meter,
+    beat,
+    beats: Number((section.meter ?? session.song.meter).split("/")[0]),
+    offset: 0,
+    total_bars: sections.reduce((total, item) => total + item.bars, 0),
+    upcoming: "",
+    cue: "",
+    count_in_bars: 4,
+    count_in_bar: 0,
+  };
+}
 
 const server = await preview({
   configFile: fileURLToPath(
     new URL("../frontend/vite.config.ts", import.meta.url),
   ),
   root: fileURLToPath(new URL("../frontend/", import.meta.url)),
-  preview: { host: "127.0.0.1", port: 5198, strictPort: true, proxy: {} },
+  preview: { host: "127.0.0.1", port, strictPort: true, proxy: {} },
 });
 let browser;
 try {
   browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
+    headless: !screenReader,
+    args: screenReader ? ["--force-renderer-accessibility"] : [],
   });
   const errors = [];
-  async function newClient() {
+  async function newClient(options = {}) {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
+      ...options,
     });
     page.setDefaultTimeout(6000);
     let socket;
@@ -184,6 +222,7 @@ try {
             return json({ affected_ids: [], sections: [], latest: null });
           case "prepare":
             prepared = { ...body, token: `token-${++nextToken}` };
+            if (prepareGate) await prepareGate;
             return json({ token: prepared.token, warnings: [] });
           case "start":
           case "record-start": {
@@ -191,7 +230,6 @@ try {
             assert.equal(status.state, "idle");
             prepared.token = null;
             const recording = body.action === "record-start";
-            const section = prepared.song.arrangement.sections[1];
             session = {
               song: prepared.song,
               run_id: `fixture-run-${++nextRun}`,
@@ -221,24 +259,7 @@ try {
                 channels: body.recording.channels,
                 song_run_id: session.run_id,
               };
-            status.engine.song_position = {
-              phase: "song",
-              song_bar: prepared.song.arrangement.sections[0].bars + 1,
-              section_bar: 1,
-              section_id: section.id,
-              section_name: section.name,
-              section_bars: section.bars,
-              bpm: session.bypass_section_bpm ? session.song.bpm : section.bpm,
-              meter: section.meter,
-              beat: 1,
-              beats: 3,
-              offset: 0,
-              total_bars: 20,
-              upcoming: "",
-              cue: "",
-              count_in_bars: 4,
-              count_in_bar: 0,
-            };
+            setPosition(Math.min(1, session.song.arrangement.sections.length - 1));
             if (loseStartReply) {
               loseStartReply = false;
               sockets.delete(socket);
@@ -291,6 +312,8 @@ try {
           song: {
             ...makeSong("researched", body.title),
             artist: body.artist,
+            bpm: null,
+            arrangement: { sections: [{ ...intro, bars: null }, verse], cues: [] },
             source_map: { song: { title: body.title } },
           },
         };
@@ -305,6 +328,139 @@ try {
     });
     return page;
   }
+
+  const url = `http://127.0.0.1:${port}/static/ui/#/songs`;
+  const byButton = (page, name) => page.getByRole("button", { name, exact: true });
+  const stopButton = (page) => page.getByRole("group", { name: "Playback controls" }).getByRole("button", { name: "Stop", exact: true });
+  const summaries = (page) => page.locator(".song-section-editor > summary");
+  const live = (page) => page.locator(".song-sr-status");
+  const focused = (locator) => locator.evaluate((el) => document.activeElement === el);
+  const step = (index, beat) => {
+    setPosition(index, beat);
+    broadcast();
+  };
+  const noOverflow = async (page) => {
+    const { width, scrollWidth } = await page.evaluate(() => ({
+      width: document.documentElement.clientWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+    }));
+    assert.ok(scrollWidth <= width + 1, `Page overflows: ${scrollWidth}px at ${width}px`);
+  };
+  const visibleBetweenControls = (locator) => locator.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const toolbar = document.querySelector(".song-rehearsal");
+    const top = (el.closest(".song-rehearsal") ? document.querySelector(".topbar") : toolbar)
+      .getBoundingClientRect().bottom;
+    const bottom = document.querySelector(".transport").getBoundingClientRect().top;
+    return rect.top >= top - 1 && rect.bottom <= bottom + 1;
+  });
+  async function tabTo(page, target) {
+    for (let i = 0; i < 120; i++) {
+      if (await focused(target)) {
+        if (await target.evaluate((el) => Boolean(el.closest(".song-rehearsal, .song-section-editor"))))
+          assert.ok(await visibleBetweenControls(target), `Focus obscured: ${await target.evaluate((el) => el.outerHTML.slice(0, 150))}`);
+        return;
+      }
+      await page.keyboard.press("Tab");
+    }
+    assert.fail(`Could not Tab to ${await target.evaluate((el) => el.outerHTML.slice(0, 150))}`);
+  }
+  const waitForFocus = (locator) => locator.evaluate((element) => new Promise((resolve) => {
+    if (document.activeElement === element) return resolve(true);
+    element.addEventListener("focus", () => resolve(true), { once: true });
+    setTimeout(() => resolve(false), 1000);
+  }));
+  async function keyboardLoop(page) {
+    library = { ...library, songs: library.songs.map((entry) => entry.id === song.id ? structuredClone(song) : entry) };
+    await page.goto(url);
+    const search = page.getByRole("textbox", { name: "Search song library" });
+    await search.waitFor();
+    if (screenReader && process.env.SONGS_SR_READY && process.env.SONGS_SR_START) {
+      await page.evaluate(() => { document.title = "XRSM-12 Songs accessibility fixture"; });
+      await page.bringToFront();
+      writeFileSync(process.env.SONGS_SR_READY, "");
+      const timeout = Date.now() + 25000;
+      while (!existsSync(process.env.SONGS_SR_START)) {
+        assert.ok(Date.now() < timeout, "Timed out waiting for the screen-reader operator");
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      assert.ok(await page.evaluate(() => document.hasFocus()), "The Songs fixture window is not foregrounded");
+    }
+    await tabTo(page, search);
+    await page.keyboard.type(song.title);
+    assert.equal(await search.inputValue(), song.title);
+    await tabTo(page, byButton(page, song.title));
+    await page.keyboard.press("Enter");
+    const items = summaries(page);
+    await items.first().waitFor();
+    await tabTo(page, items.first());
+    await page.keyboard.press("Enter");
+    assert.match(await items.first().ariaSnapshot(), /Section 1, Percussion intro, bars 1 to 10.*\[expanded\]/);
+    const bars = page.locator(".song-section-editor").first().getByRole("spinbutton", { name: "Whole bars" });
+    await tabTo(page, bars);
+    await page.keyboard.press("Control+A");
+    await page.keyboard.type("11");
+    const play = byButton(page, "Play draft");
+    await tabTo(page, play);
+    let release;
+    prepareGate = new Promise((resolve) => { release = resolve; });
+    try {
+      await page.keyboard.press("Enter");
+      await page.getByRole("status").filter({ hasText: /Preparing song/ }).waitFor();
+      assert.equal(await play.getAttribute("aria-disabled"), "true");
+      assert.ok(await focused(play));
+    } finally {
+      prepareGate = undefined;
+      release();
+    }
+    await live(page).filter({ hasText: "Playing draft. Section 2, Verse." }).waitFor({ state: "attached" });
+    const stop = stopButton(page);
+    await tabTo(page, stop);
+    const events = [];
+    await live(page).evaluate((el) => {
+      window.songAnnouncements = [];
+      new MutationObserver(() => window.songAnnouncements.push(el.textContent))
+        .observe(el, { subtree: true, childList: true, characterData: true });
+    });
+    for (const beat of [2, 3, 1, 2, 3]) {
+      step(1, beat);
+      if (screenReader) await new Promise((resolve) => setTimeout(resolve, 140));
+    }
+    step(0);
+    await live(page).filter({ hasText: "Playing draft. Section 1, Percussion intro." }).waitFor({ state: "attached" });
+    events.push(...await page.evaluate(() => window.songAnnouncements));
+    assert.deepEqual(events, ["Playing draft. Section 1, Percussion intro."]);
+    assert.ok(await focused(stop));
+    if (screenReader) await new Promise((resolve) => setTimeout(resolve, 700));
+    await page.keyboard.press("Enter");
+    await page.getByText("Playback stopped.", { exact: true }).waitFor();
+    const save = byButton(page, "Save song");
+    await tabTo(page, save);
+    await page.keyboard.press("Enter");
+    await page.locator(".song-save-state").getByText("Saved", { exact: true }).waitFor();
+    assert.ok(await focused(save));
+    await tabTo(page, byButton(page, "Back to songs"));
+    await page.keyboard.press("Enter");
+    await byButton(page, song.title).waitFor();
+    assert.ok(await waitForFocus(byButton(page, song.title)));
+    await page.keyboard.press("Enter");
+    await tabTo(page, byButton(page, "Play song"));
+    await page.keyboard.press("Enter");
+    await live(page).filter({ hasText: "Playing saved song." }).waitFor({ state: "attached" });
+    assert.equal(session.song.arrangement.sections[0].bars, 11);
+    await tabTo(page, stop);
+    await page.keyboard.press("Enter");
+    await page.getByText("Playback stopped.", { exact: true }).waitFor();
+    await noOverflow(page);
+    if (screenReader) await new Promise((resolve) => setTimeout(resolve, 1000));
+    await page.close();
+  }
+  if (screenReader) {
+    await keyboardLoop(await newClient());
+    assert.deepEqual(errors, []);
+    assert.deepEqual(unexpected, []);
+    console.log("Keyboard loop completed in the browser; verify screen-reader output separately.");
+  } else {
   const page = await newClient();
 
   const button = (name) => page.getByRole("button", { name, exact: true });
@@ -670,12 +826,147 @@ try {
     .waitFor();
   await disclosure("Review timing").click();
   await disclosure("Sources and verification notes").waitFor();
+  await byButton(page, "Set the song tempo").click();
+  const missingTempo = page.locator("#song-base-bpm");
+  assert.ok(await waitForFocus(missingTempo));
+  assert.equal(await missingTempo.getAttribute("aria-invalid"), "true");
+  await byButton(page, "Set bars for section 1, Percussion intro").click();
+  assert.ok(await waitForFocus(page.locator("#song-section-intro-bars")));
+  assert.match(await summaries(page).first().ariaSnapshot(), /bar range unknown.*\[expanded\]/);
+  await page.close();
+
+  library = structuredClone(initialLibrary);
+  await keyboardLoop(await newClient());
+  await keyboardLoop(await newClient({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }));
+
+  const phone = await newClient({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await phone.goto(url);
+  await byButton(phone, "New song").tap();
+  const first = byButton(phone, "Add first section");
+  await first.waitFor();
+  assert.equal(await summaries(phone).count(), 0);
+  await first.tap();
+  assert.ok(await waitForFocus(phone.getByLabel("Name", { exact: true })));
+  await phone.getByRole("textbox", { name: "Song title" }).fill("Minimal rehearsal fixture");
+  await byButton(phone, "Save song").tap();
+  await phone.locator(".song-save-state").getByText("Saved", { exact: true }).waitFor();
+  await byButton(phone, "Play song").tap();
+  await live(phone).filter({ hasText: "Playing saved song. Section 1, Intro." }).waitFor({ state: "attached" });
+  await stopButton(phone).tap();
+  await byButton(phone, "Back to songs").tap();
+  await phone.getByRole("textbox", { name: "Search song library" }).fill("deliberately long title");
+  await byButton(phone, longSong.title).tap();
+  await summaries(phone).first().tap();
+  const longBars = phone.locator(".song-section-editor").first().getByRole("spinbutton", { name: "Whole bars" });
+  await longBars.tap();
+  await longBars.fill("14");
+  await noOverflow(phone);
+  await byButton(phone, "Play draft").tap();
+  await live(phone).filter({ hasText: "Playing draft. Section 2, Chorus." }).waitFor({ state: "attached" });
+  const section20 = summaries(phone).nth(19);
+  step(19);
+  await section20.and(phone.locator("[aria-current=step]")).waitFor();
+  await phone.screenshot({ path: fileURLToPath(new URL("mobile-following.png", output)) });
+  assert.ok(await visibleBetweenControls(section20));
+  assert.match(await section20.innerText(), /132 BPM.*3\/4/);
+  const jump = byButton(phone, "Jump to playing section");
+  await jump.waitFor();
+  await noOverflow(phone);
+  const scrollBeforeSwipe = await phone.evaluate(() => scrollY);
+  const cdp = await phone.context().newCDPSession(phone);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 180, y: 370 }] });
+  for (const y of [400, 445, 490, 535, 580, 625]) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 180, y }] });
+    await new Promise((resolve) => setTimeout(resolve, 45));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 160)); // Lift after the gesture has stopped, without a fling.
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
+  await phone.waitForFunction((earlier) => scrollY < earlier - 50, scrollBeforeSwipe);
+  const browsedPosition = await phone.evaluate(() => new Promise((resolve) => {
+    let last = scrollY;
+    let idleFrames = 0;
+    function settled() {
+      idleFrames = last === scrollY ? idleFrames + 1 : 0;
+      last = scrollY;
+      if (idleFrames === 8) resolve(scrollY);
+      else requestAnimationFrame(settled);
+    }
+    requestAnimationFrame(settled);
+  }));
+  step(22);
+  const section23 = summaries(phone).nth(22).and(phone.locator("[aria-current=step]"));
+  await section23.waitFor();
+  assert.ok(await phone.evaluate(() => scrollY) <= browsedPosition + 1);
+  assert.equal(await visibleBetweenControls(section23), false);
+  await jump.tap();
+  assert.ok(await visibleBetweenControls(section23));
+  step(20);
+  await summaries(phone).nth(20).and(phone.locator("[aria-current=step]")).waitFor();
+  assert.ok(await visibleBetweenControls(summaries(phone).nth(20)));
+  await stopButton(phone).tap();
+  await byButton(phone, "Save song").tap();
+  await phone.locator(".song-save-state").getByText("Saved", { exact: true }).waitFor();
+  await byButton(phone, "Back to songs").tap();
+  await byButton(phone, longSong.title).tap();
+  let release;
+  prepareGate = new Promise((resolve) => { release = resolve; });
+  try {
+    await byButton(phone, "Play song").tap();
+    await phone.getByRole("status").filter({ hasText: /Preparing song/ }).waitFor();
+    await byButton(phone, "Back to songs").tap();
+    const search = phone.getByRole("textbox", { name: "Search song library" });
+    await search.fill("deliberately long title");
+    await byButton(phone, longSong.title).waitFor();
+  } finally {
+    prepareGate = undefined;
+    release();
+  }
+  await phone.getByRole("status").filter({ hasText: /Preparing song/ }).waitFor({ state: "hidden" });
+  await byButton(phone, longSong.title).tap();
+  await live(phone).filter({ hasText: "Playing saved song" }).waitFor({ state: "attached" });
+  assert.equal(session.song.arrangement.sections[0].bars, 14);
+  await stopButton(phone).tap();
+  await phone.close();
+
+  for (const [width, height] of [[1024, 768], [844, 390], [720, 450]]) {
+    const rehearsal = await newClient({ viewport: { width, height } });
+    await rehearsal.goto(url);
+    await rehearsal.getByRole("textbox", { name: "Search song library" }).fill("rehearsal fixture");
+    await byButton(rehearsal, longSong.title).click();
+    const controls = rehearsal.locator(".song-rehearsal");
+    const before = await controls.getByRole("button", { name: "Play song" }).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    await rehearsal.evaluate(() => {
+      const root = document.documentElement;
+      root.style.fontSize = `${parseFloat(getComputedStyle(root).fontSize) * 2}px`;
+    });
+    const after = await controls.getByRole("button", { name: "Play song" }).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    assert.equal(after, before * 2);
+    await noOverflow(rehearsal);
+    const firstSummary = summaries(rehearsal).first();
+    await firstSummary.press("Enter");
+    await tabTo(rehearsal, rehearsal.locator(".song-section-editor").first().getByRole("spinbutton", { name: "Whole bars" }));
+    await rehearsal.screenshot({ path: fileURLToPath(new URL(`scaled-${width}x${height}.png`, output)) });
+    await byButton(rehearsal, "Play song").click();
+    await live(rehearsal).filter({ hasText: "Playing saved song" }).waitFor({ state: "attached" });
+    step(19);
+    const active = summaries(rehearsal).nth(19).and(rehearsal.locator("[aria-current=step]"));
+    await active.waitFor();
+    if (!(await visibleBetweenControls(active))) {
+      await rehearsal.screenshot({ path: fileURLToPath(new URL(`scaled-${width}x${height}-playing.png`, output)) });
+      assert.fail(`Playing section is not fully in view at ${width} × ${height} with doubled text`);
+    }
+    await noOverflow(rehearsal);
+    await stopButton(rehearsal).click();
+    await rehearsal.close();
+  }
 
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);
   console.log(
-    "Songs browser acceptance passed: draft and saved playback; start, record and save reply recovery; field errors and rejected save; two-client conflict and remote run; Phase 1 navigation and transport regressions.",
+    "Songs browser acceptance passed: desktop and narrow keyboard loops; mobile touch edit/play/stop/save/reopen/replay; 24-section follow, manual browsing and jump; 200% text scaling; minimal and partial research focus; delayed/rejected/conflicting saves and reply recovery; Phase 1/2 regressions.",
   );
+  }
 } finally {
   await browser?.close();
   await server.close();
