@@ -40,4 +40,8 @@ During gaps between timed lines, Showtime keeps the lyric window visible and cle
 
 Showtime starts in the browser window. The top-right button toggles native fullscreen on supported browsers. Escape from native fullscreen restores the window view. Escape in the window view or Exit Showtime closes the stage.
 
-The production build, 30 lyric and clock tests, and the four-viewport browser fixture passed. The fixture covers the lyric preview, a gap before the next onset, highlighting at the onset, untimed footer placement, fullscreen and window switching, and a browser with native fullscreen disabled. Pi deployment and rehearsal acceptance for this follow-up are pending.
+The production build, 30 lyric and clock tests, and the four-viewport browser fixture passed. The fixture covers the lyric preview, a gap before the next onset, highlighting at the onset, untimed footer placement, fullscreen and window switching, and a browser with native fullscreen disabled.
+
+On 15 November 2026 the Pi was updated to `studio-20261115-showtime-r2` from the browser assets in [0764a9d](https://github.com/krollk/XR18-RecordingStudio/commit/0764a9db8ab5a3558a5994ae9f54bb0fdd3323ae). The guarded update, rollback to `studio-20261115-song-accessibility-r2` and reinstall passed. The served browser files matched the release hashes. The backend and engine hashes, saved song library and pending timing reviews matched the baseline. The Pi finished idle with the engine online.
+
+Installed Chromium opened Showtime from Songs, confirmed it filled the browser window, entered native fullscreen, and returned to the window using both the toggle and Escape. Exit Showtime returned to the song workspace. Playback was not started for the installed check. Rehearsal acceptance, including lyric behaviour during playback on the target device, remains pending.
