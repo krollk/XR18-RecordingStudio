@@ -50,6 +50,7 @@ import {
   ranges,
   safeSource,
   type Arrangement,
+  type SavedSongDetail,
   type Song,
   type SongLibrary,
   type SongOptions,
@@ -568,23 +569,34 @@ export function Songs() {
     setLibrary(value);
     return value;
   }
+  function readSong(songId: string, catalogRevision: string | undefined) {
+    return send<SavedSongDetail>({action: "read-song", song_id: songId, catalog_revision: catalogRevision});
+  }
+  function rememberDetail(detail: SavedSongDetail, requestedRevision: string | undefined) {
+    setLibrary(current => {
+      const base = current?.revision === detail.revision ? current :
+        current?.revision === requestedRevision ? detail.catalog : undefined;
+      if (!base) return current;
+      return {...base, songs: base.songs.map(song => song.id === detail.song.id ? detail.song : song)};
+    });
+  }
   function choose(song: Song, destination?: "reference" | "lyrics") {
     if (editingLocked) return;
-    if (song._catalog) {
-      void perform("Opening song", async () => {
-        const value = await fullLibrary();
-        const saved = value.songs.find(entry => entry.id === song.id);
-        if (!saved) throw new Error("This song is no longer in the library.");
-        if (!canReplaceDraft()) return;
-        loadSavedSong(saved, destination);
-        openDetail(saved);
-      });
-      return;
-    }
-    if (draft?.id === song.id) {
+    if (draft?.id === song.id && (dirty || !song._catalog)) {
       if (!dirty) setDraft(structuredClone(song));
       openDestination(destination);
       openDetail(song);
+      return;
+    }
+    if (song._catalog) {
+      if (!canReplaceDraft()) return;
+      const revision = library?.revision;
+      void perform("Opening song", async () => {
+        const detail = await readSong(song.id, revision);
+        rememberDetail(detail, revision);
+        loadSavedSong(detail.song, destination);
+        openDetail(detail.song);
+      });
       return;
     }
     const saved = library?.songs.find((entry) => entry.id === song.id);
@@ -621,16 +633,21 @@ export function Songs() {
     loadSavedSong(saved);
   });
   useEffect(() => {
-    if (linkedRecord && !editingLocked) {
+    if (linkedRecord && !editingLocked && (linkedRecord._catalog || draft?.id !== linkedRecord.id)) {
       if (linkedRecord._catalog) {
         let live = true;
-        send<SongLibrary>({action: "read"}).then(value => { if (live) setLibrary(value); })
+        const revision = library?.revision;
+        readSong(linkedRecord.id, revision).then(detail => {
+          if (!live) return;
+          rememberDetail(detail, revision);
+          openLinkedSong(detail.song);
+        })
           .catch(error => { if (live) setError(String(error)); });
         return () => { live = false; };
       }
       openLinkedSong(linkedRecord);
     }
-  }, [linkedRecord, editingLocked]);
+  }, [linkedRecord, editingLocked, library?.revision, draft?.id]);
   useEffect(() => {
     const draftId = songLocation?.draftId;
     if (!draftId || !library?.songs.some(song => song.id === draftId)) return;

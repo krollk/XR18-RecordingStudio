@@ -101,7 +101,7 @@ def make_app(config, scratch, state):
         return web.json_response({'song_id':song['id'], 'section_index':section_index, 'release':release.name,
             'copy_bytes':[len(v) if v is not None else 0 for v in baseline], 'fixture_fingerprint': fingerprint})
 
-    allowed = {'read', 'reference-status', 'reference-summary', 'reference-summaries', 'session',
+    allowed = {'read', 'read-song', 'reference-status', 'reference-summary', 'reference-summaries', 'session',
                'timing-repair-timeline-open', 'timing-repair-timeline', 'timing-repair-timeline-apply'}
     async def command(request):
         payload = await request.json()

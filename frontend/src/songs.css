@@ -1326,6 +1326,7 @@ dialog.studio-modal:has(.timing-repair) > .modal-body { flex: 1; padding: 12px 2
 .song-indicator { position:relative; display:inline-flex; padding:6px; border:1px solid currentColor; border-radius:6px; }
 .song-indicator.missing { color:var(--muted); }
 .song-indicator.ready { color:#e9bb69; }
+.song-indicator.verified { color:var(--accent); }
 .song-indicator.active { color:var(--accent); background:#66d9c315; }
 .song-indicator-tip { display:none; position:absolute; right:0; top:100%; z-index:10; width:210px; white-space:normal; padding:8px; border:1px solid var(--line); background:var(--panel); color:var(--text); font-size:12px; line-height:1.5; }
 .song-indicator:hover .song-indicator-tip,.song-indicator:focus .song-indicator-tip { display:block; }

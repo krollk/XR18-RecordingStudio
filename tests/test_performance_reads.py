@@ -77,6 +77,40 @@ async def test_catalog_cannot_overwrite_full_song_and_reads_do_not_block(config,
     await task
 
 
+async def test_single_song_read_and_catalog_lyric_review_follow_the_saved_revision(config, fake_engine):
+    from studio.timing_timeline import acceptance_snapshot
+
+    songs = Studio(config, fake_engine).songs
+    original = song()
+    section = original['arrangement']['sections'][0]
+    line = {'text':'A reviewed line', 'repair_position':{'start':.5, 'end':None}}
+    section['lyrics'] = [line]
+    section['timing_acceptance'] = {'lyrics':{'basis':'test', 'job_id':'fixture',
+                                             'snapshot':acceptance_snapshot(original, section, 'lyrics')}}
+    other = {**copy.deepcopy(original), 'id':'other', 'title':'Other song'}
+    songs.save({'revision':songs.read()['revision'], 'songs':[original, other]})
+    catalog = await songs.command({'action':'read', 'view':'catalog'})
+    summary = catalog['songs'][0]
+    assert summary['_lyrics_reviewed']
+    assert summary['arrangement']['sections'][0]['lyrics'][0]['repair_position'] == line['repair_position']
+    assert 'timing_acceptance' not in summary['arrangement']['sections'][0]
+
+    request = {'action':'read-song', 'song_id':original['id'], 'catalog_revision':catalog['revision']}
+    detail = await songs.command(request)
+    assert detail == {'song':songs.read()['songs'][0], 'revision':catalog['revision']}
+
+    # An external edit invalidates acceptance and brings back a coherent catalog.
+    line['repair_position']['start'] = 1
+    atomic_json(songs.document.path, {'version':1, 'songs':[original, other]})
+    changed = await songs.command(request)
+    assert changed['revision'] != catalog['revision']
+    assert changed['catalog']['revision'] == changed['revision']
+    assert not changed['catalog']['songs'][0]['_lyrics_reviewed']
+    assert changed['song']['arrangement']['sections'][0]['lyrics'][0]['repair_position']['start'] == 1
+    with pytest.raises(StudioError, match='no longer in the library'):
+        await songs.command({**request, 'song_id':'absent'})
+
+
 async def test_reference_conditional_read_invalidates_on_alignment(config, fake_engine):
     studio = Studio(config, fake_engine)
     value, mapping, _ = fixture(studio)

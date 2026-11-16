@@ -2,6 +2,8 @@ import {useEffect, useMemo, useState} from 'react';
 import {Headphones, BookOpen} from 'lucide-react';
 import {api} from './api';
 import {lyricTimeline} from './lyric-timeline';
+import {laneAccepted} from './timing-acceptance';
+import {listenerStatus} from './listener-status';
 import type {Song} from './song-types';
 import type {ReferenceInfo} from './useReferencePlayback';
 
@@ -50,21 +52,32 @@ export function useSongReferenceStatus(song:Song,playing:boolean,referenceRun:bo
 }
 
 export function SongIndicators({song,playing,referenceRun,onReference,onLyrics,reference,failed}:{song:Song;playing:boolean;referenceRun:boolean;onReference:()=>void;onLyrics:()=>void;reference:ReferenceInfo|null;failed:boolean}) {
-  const timeline=useMemo(()=>lyricTimeline(song),[song]);
-  const lines=timeline.lines.filter(l=>l.line.text?.trim());
+  const {lineCount, timed, reviewed} = useMemo(()=>{
+    const timeline = lyricTimeline(song);
+    const sections = (song.arrangement?.sections || []).filter(section=>section.lyrics.some(line=>line.text?.trim()));
+    return {lineCount:timeline.lines.filter(line=>line.line.text?.trim()).length, timed:timeline.timed.length,
+      reviewed:song._catalog ? song._lyrics_reviewed : sections.length>0 && sections.every(section=>laneAccepted(song,section,'lyrics'))};
+  },[song]);
   const identified=!!song.audio_quality?.source_manifest?.audio_sha256;
   const active=playing&&referenceRun&&!!reference?.position;
   const paused=active&&reference?.position?.paused;
+  const verified=listenerStatus(song,reference)==='checked';
+  const verification=reference?.verification;
+  const sections=song.arrangement?.sections || [];
+  const checked=sections.filter(section=>verification?.sections.includes(section.id)).length;
+  const referenceReview=verification?.available && sections.length ? `${checked} of ${sections.length} sections checked by ear` : 'timing unverified';
   const refText=failed?'Reference status unavailable':!identified?'No reference recording':!reference?'Checking reference recording':
     active?(paused?'Reference paused':reference?.live_options?.reference===false?'Reference muted':'Reference playing'):
-    reference.asset==='retained'?(reference.timing==='missing'?'Reference available · no matching timing map':'Reference available · timing unverified'):'Reference recording unavailable';
-  const complete=lines.length>0&&timeline.timed.length===lines.length;
-  const lyricText=!lines.length?'No lyrics':!timeline.timed.length?'Lyrics present · no sync timing':
+    reference.asset==='retained'?(reference.timing==='missing'?'Reference available · no matching timing map':
+      verified?'Reference checked by ear':`Reference available · ${referenceReview}`):'Reference recording unavailable';
+  const complete=lineCount>0&&timed===lineCount;
+  const lyricText=!lineCount?'No lyrics':!timed?'Lyrics present · no sync timing':
     active&&!reference?.position?.anchor?'Lyric sync waiting · audio-only passage':
-    playing?(paused?'Lyric sync paused':'Lyric sync running')+(complete?' · timing unverified':' · partial timing'):
-    complete?'Lyrics timed · sync unverified':`Lyrics partly timed · ${timeline.timed.length} of ${lines.length} lines`;
-  const refTone=active&&!paused&&reference?.live_options?.reference!==false?'active':reference?.asset==='retained'?'ready':'missing';
-  const lyricTone=playing&&complete&&!paused&&(!referenceRun||!!reference?.position?.anchor)?'active':timeline.timed.length?'ready':'missing';
+    playing?(paused?'Lyric sync paused':'Lyric sync running')+(complete?(reviewed?' · lyrics reviewed':' · timing unverified'):' · partial timing'):
+    complete?(reviewed?'Lyrics reviewed · all lines timed':'Lyrics timed · review pending'):
+      `${reviewed?'Lyrics reviewed':'Lyrics partly timed'} · ${timed} of ${lineCount} lines timed`;
+  const refTone=active&&!paused&&reference?.live_options?.reference!==false?'active':reference?.asset==='retained'?(verified?'verified':'ready'):'missing';
+  const lyricTone=playing&&complete&&!paused&&(!referenceRun||!!reference?.position?.anchor)?'active':timed?(reviewed&&complete?'verified':'ready'):'missing';
   return <span className="song-indicators" role="group" aria-label="Reference and lyric status">
     <button type="button" className={`song-indicator ${refTone}`} aria-label={`Open reference alignment: ${refText}`} title={refText} onClick={e=>{e.stopPropagation();onReference();}}><Headphones size={17}/><span className="song-indicator-tip">{refText}</span></button>
     <button type="button" className={`song-indicator ${lyricTone}`} aria-label={`Open lyrics: ${lyricText}`} title={lyricText} onClick={e=>{e.stopPropagation();onLyrics();}}><BookOpen size={17}/><span className="song-indicator-tip">{lyricText}</span></button>

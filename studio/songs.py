@@ -305,37 +305,56 @@ class Songs:
             return result
         return self._read_cache
 
+    def _song_from_snapshot(self, current, identifier):
+        song = next((song for song in current['songs'] if song['id'] == identifier), None)
+        if song is None: raise StudioError('This song is no longer in the library.', 404)
+        return copy.deepcopy(song)
+
     def saved_song(self, identifier):
         with self._read_lock:
-            song = next((song for song in self._read_current()['songs'] if song['id'] == identifier), None)
-            if song is None: raise StudioError('This song is no longer in the library.', 404)
-            return copy.deepcopy(song)
+            return self._song_from_snapshot(self._read_current(), identifier)
+
+    def read_song(self, identifier, catalog_revision):
+        with self._read_lock:
+            current = self._read_current()
+            result = {'song': self._song_from_snapshot(current, identifier), 'revision': current['revision']}
+            if catalog_revision != current['revision']:
+                result['catalog'] = self._catalog_snapshot(current)
+            return result
 
     def catalog(self):
         with self._read_lock:
-            current = self._read_current()
-            if self._catalog_cache is None:
-                result = {key: value for key, value in current.items() if key not in ('history', 'songs')}
-                result['songs'] = []
-                for song in current['songs']:
-                    item = {key: song[key] for key in ('id', 'title', 'artist', 'recording', 'bpm', 'key', 'meter',
-                        'pulse', 'lyric_offset_ms', 'first_downbeat_seconds') if key in song}
-                    item.update(_catalog=True, arrangement=None)
-                    if song.get('arrangement'):
-                        sections = []
-                        for section in song['arrangement']['sections']:
-                            brief = {key: section[key] for key in ('id', 'name', 'spoken_label', 'bars', 'bpm', 'meter',
-                                'start_bar', 'bar_count', 'start_seconds', 'end_seconds') if key in section}
-                            brief['lyrics'] = [{key: line[key] for key in ('text', 'start_seconds', 'end_seconds',
-                                'start_bar', 'start_beat', 'cue_bar') if key in line} for line in section['lyrics']]
-                            sections.append(brief)
-                        item['arrangement'] = {'sections': sections, 'cues': []}
-                    quality = song.get('audio_quality') or {}
-                    if quality.get('source_manifest'):
-                        item['audio_quality'] = {'source_manifest': {'audio_sha256': quality['source_manifest'].get('audio_sha256')}}
-                    result['songs'].append(item)
-                self._catalog_cache = result
-            return copy.deepcopy(self._catalog_cache)
+            return self._catalog_snapshot(self._read_current())
+
+    def _catalog_snapshot(self, current):
+        from .timing_timeline import lane_accepted
+        if self._catalog_cache is None:
+            result = {key: value for key, value in current.items() if key not in ('history', 'songs')}
+            result['songs'] = []
+            for song in current['songs']:
+                item = {key: song[key] for key in ('id', 'title', 'artist', 'recording', 'bpm', 'key', 'meter',
+                    'pulse', 'lyric_offset_ms', 'first_downbeat_seconds') if key in song}
+                item.update(_catalog=True, arrangement=None)
+                if song.get('arrangement'):
+                    sections = []
+                    saved_sections = song['arrangement']['sections']
+                    lyrical_sections = [section for section in saved_sections
+                                        if any((line.get('text') or '').strip() for line in section['lyrics'])]
+                    item['_lyrics_reviewed'] = bool(lyrical_sections) and all(
+                        lane_accepted(song, section, 'lyrics') for section in lyrical_sections)
+                    for section in saved_sections:
+                        brief = {key: section[key] for key in ('id', 'name', 'spoken_label', 'bars', 'bpm', 'meter',
+                            'start_bar', 'bar_count', 'start_seconds', 'end_seconds') if key in section}
+                        brief['lyrics'] = [{key: line[key] for key in ('text', 'start_seconds', 'end_seconds',
+                            'start_bar', 'start_beat', 'cue_bar', 'repair_position') if key in line} for line in section['lyrics']]
+                        sections.append(brief)
+                    item['arrangement'] = {'sections': sections, 'cues': []}
+                quality = song.get('audio_quality') or {}
+                if quality.get('source_manifest'):
+                    item['audio_quality'] = {'source_manifest': {'audio_sha256': quality['source_manifest'].get('audio_sha256')}}
+                result['songs'].append(item)
+            self._catalog_cache = result
+        return copy.deepcopy(self._catalog_cache)
 
     def brief(self):
         if not self.session: return None
@@ -427,6 +446,12 @@ class Songs:
         if action == "read":
             async with self.io_lock:
                 return await asyncio.to_thread(self.catalog if payload.get('view') == 'catalog' else self.read)
+        if action == "read-song":
+            identifier = payload.get('song_id')
+            if not isinstance(identifier, str) or not identifier:
+                raise StudioError('Choose a saved song.', 400)
+            async with self.io_lock:
+                return await asyncio.to_thread(self.read_song, identifier, payload.get('catalog_revision'))
         if action == "session": return copy.deepcopy(self.session)
         if action == "transport-recover":
             async with self.studio.lock:

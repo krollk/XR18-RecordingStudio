@@ -45,6 +45,7 @@ export type SongCue = {
 export type Arrangement = { sections: SongSection[]; cues: SongCue[] };
 export type Song = {
   _catalog?: boolean;
+  _lyrics_reviewed?: boolean;
   id: string;
   title: string;
   artist: string;
@@ -80,6 +81,7 @@ export type SongLibrary = {
   can_redo: boolean;
   issues: Record<string, string[]>;
 };
+export type SavedSongDetail = {song: Song; revision: string; catalog?: SongLibrary};
 export type SongPosition = {
   phase: "count-in" | "song" | "completed";
   song_bar: number;

@@ -187,12 +187,19 @@ try {
       const json = (value) => route.fulfill({ json: value });
       if (path === "/api/songs") {
         commands.push(body);
+        const catalog = () => ({...library, songs: library.songs.map(song => {
+          const { source_map, ...summary } = song;
+          return {...summary, _catalog: true};
+        })});
         switch (body.action) {
           case "read":
-            return json(body.view === 'catalog' ? {...library, songs: library.songs.map(song => {
-              const {_catalog, source_map, ...summary} = song;
-              return {...summary, _catalog: true};
-            })} : library);
+            return json(body.view === 'catalog' ? catalog() : library);
+          case "read-song": {
+            const song = library.songs.find(song => song.id === body.song_id);
+            if (!song) return route.fulfill({status:404, json:{error:'Song not found'}});
+            return json({song, revision:library.revision,
+              ...(body.catalog_revision === library.revision ? {} : {catalog:catalog()})});
+          }
           case "save":
             assert.ok(body.songs.every(song => !song._catalog), 'Catalog entries must never be saved');
             if (rejectSave) {
@@ -604,8 +611,10 @@ try {
   const fixture = button(song.title);
   await fixture.scrollIntoViewIfNeeded();
   const scroll = await page.evaluate(() => scrollY);
+  const beforeOpen = commands.length;
   await fixture.click();
   await expectSections(song.title);
+  assert.deepEqual(commands.slice(beforeOpen).filter(cmd=>['read','read-song'].includes(cmd.action)).map(cmd=>cmd.action), ['read-song']);
   await inFirstView(page.getByRole("heading", { name: song.title }));
   await inFirstView(
     page.getByText("Saved", { exact: true }).filter({ visible: true }),
