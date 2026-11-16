@@ -41,6 +41,11 @@ export type TimelineData = TimelineDraft & {
   peaks: number[];
   suggestions: { chord: string; reason: string }[];
 };
+type TimingGrid = Pick<TimelineData, "segments" | "bars">;
+
+function positionInSegment(time: number, segment: Segment) {
+  return segment.from + ((time - segment.start) / (segment.end - segment.start)) * (segment.to - segment.from);
+}
 export function musicalPosition(
   time: number,
   segments: Segment[],
@@ -48,9 +53,58 @@ export function musicalPosition(
   const s = segments.find(
     (s) => time >= s.start - 1e-8 && time <= s.end + 1e-8,
   );
-  return s
-    ? s.from + ((time - s.start) / (s.end - s.start)) * (s.to - s.from)
-    : null;
+  return s ? positionInSegment(time, s) : null;
+}
+
+// Saved onsets can start at a segment boundary only if mapped audio follows it.
+function markerPosition(time: number, segments: Segment[], ending = false) {
+  const segment = segments.find(s => s.start <= time && (time < s.end || (ending && time === s.end)));
+  return segment ? positionInSegment(time, segment) : null;
+}
+
+function continuousEnd(start: number, segments: Segment[], limit = Infinity) {
+  let cursor = start;
+  for (const segment of segments) {
+    if (segment.end <= cursor) continue;
+    if (segment.start > cursor + 1e-7) break;
+    cursor = segment.end;
+    if (cursor >= limit - 1e-7) break;
+  }
+  return cursor;
+}
+
+export function chordSpan(chord: Pick<TimelineChord, "start" | "end">, grid: TimingGrid) {
+  if (chord.start === null || chord.end === null || chord.end <= chord.start) return null;
+  const from = markerPosition(chord.start, grid.segments);
+  const to = markerPosition(chord.end, grid.segments, true);
+  if (from === null || to === null || from < 0 || to <= from || to > grid.bars + 1e-8) return null;
+  return continuousEnd(chord.start, grid.segments, chord.end) >= chord.end - 1e-7 ? { from, to } : null;
+}
+
+export function placementIssue(before: TimelineDraft, after: TimelineDraft, grid: TimingGrid) {
+  const originals = new Map(before.chords.map(c => [c.id, c]));
+  const placed: { chord: TimelineChord; from: number; to: number; changed: boolean }[] = [];
+  for (const chord of after.chords) {
+    const old = originals.get(chord.id);
+    const changed = !old || old.start !== chord.start || old.end !== chord.end || old.chord !== chord.chord;
+    const span = chordSpan(chord, grid);
+    if (!span && changed) return `Choose a start and end for ${chord.chord || "this chord"} inside continuous mapped beats in the section.`;
+    if (span) placed.push({ chord, changed, ...span });
+  }
+  placed.sort((a, b) => a.from - b.from);
+  for (const [i, first] of placed.entries()) {
+    for (let j = i + 1; j < placed.length && placed[j].from < first.to - 1e-8; j++) {
+      const second = placed[j];
+      if (first.changed || second.changed) return `${first.chord.chord} and ${second.chord.chord} would overlap. Choose a free beat or adjust their shared edge.`;
+    }
+  }
+  const lyricStarts = new Map(before.lyrics.map(l => [l.id, l.start]));
+  for (const lyric of after.lyrics) {
+    if (lyric.start === null || lyric.start === lyricStarts.get(lyric.id)) continue;
+    const pos = markerPosition(lyric.start, grid.segments);
+    if (pos === null || pos < -1 || pos >= grid.bars) return "Place the lyric on a mapped beat in the section or its pickup bar.";
+  }
+  return "";
 }
 export function recordingTime(
   position: number,
@@ -90,6 +144,7 @@ export function moveMarker(
   id: string,
   edge: "start" | "end",
   time: number,
+  grid?: TimingGrid,
 ): TimelineDraft {
   const chord = draft.chords.find((c) => c.id === id);
   if (!chord)
@@ -99,19 +154,28 @@ export function moveMarker(
         l.id === id ? { ...l, start: time } : l,
       ),
     };
+  if (grid && edge === "start" && !chordSpan(chord, grid)) {
+    const mappedEnd = chordSpan({ start: time, end: chord.end }, grid) ? chord.end :
+      grid.segments.find(s => s.start <= time && time < s.end)?.end ?? null;
+    const next = Math.min(...draft.chords.flatMap(c =>
+      c.id !== id && c.start !== null && c.start > time && chordSpan(c, grid) ? [c.start] : []));
+    const end = mappedEnd === null ? null : Math.min(mappedEnd, next);
+    const placed = { ...chord, start: time, end };
+    return { ...draft, chords: draft.chords.map(c => c.id === id ? placed : c) };
+  }
   const previous = draft.chords.find(
     (c) =>
       c.id !== id &&
       c.end !== null &&
       chord.start !== null &&
-      Math.abs(c.end - chord.start) < 0.001,
+      Math.abs(c.end - chord.start) < 0.001 && (!grid || chordSpan(c, grid)),
   );
   const following = draft.chords.find(
     (c) =>
       c.id !== id &&
       c.start !== null &&
       chord.end !== null &&
-      Math.abs(c.start - chord.end) < 0.001,
+      Math.abs(c.start - chord.end) < 0.001 && (!grid || chordSpan(c, grid)),
   );
   return {
     ...draft,
@@ -140,9 +204,8 @@ export function addChord(
       c.start !== null && c.start > time ? [c.start] : [],
     ),
   );
-  const end =
-    containing?.end ??
-    (Number.isFinite(next) ? next : recordingTime(data.bars, data.segments));
+  const limit = containing?.end ?? Math.min(next, recordingTime(data.bars, data.segments) ?? Infinity);
+  const end = Math.min(limit, continuousEnd(time, data.segments, limit));
   const chords = draft.chords
     .filter((c) => c.start === null || Math.abs(c.start - time) > 0.001)
     .map((c) => (c.id === containing?.id ? { ...c, end: time } : c));
@@ -154,18 +217,20 @@ export function addChord(
     ],
   };
 }
-export function removeChord(draft: TimelineDraft, id: string): TimelineDraft {
+export function removeChord(draft: TimelineDraft, id: string, grid?: TimingGrid): TimelineDraft {
   const item = draft.chords.find((c) => c.id === id);
+  if (!item) return draft;
+  const join = !grid || !!chordSpan(item, grid);
   return {
     ...draft,
     chords: draft.chords
       .filter((c) => c.id !== id)
       .map((c) =>
-        item?.start !== null &&
-        item?.end !== null &&
+        join && item.start !== null &&
+        item.end !== null &&
         c.end !== null &&
-        Math.abs(c.end - item!.start!) < 0.001
-          ? { ...c, end: item!.end }
+        Math.abs(c.end - item.start) < 0.001 && (!grid || chordSpan(c, grid))
+          ? { ...c, end: item.end }
           : c,
       ),
   };
@@ -191,14 +256,7 @@ export function previewChordPattern(source: ChordPattern, data: TimelineData, of
     if (i && source.chords[i - 1].to > chord.from + 1e-8) return fail("The source chord regions overlap. Correct that section before copying it.");
     const a = recordingTime(offset + chord.from, data.segments), b = recordingTime(offset + chord.to, data.segments);
     if (a === null || b === null) return fail("A copied chord falls outside mapped reference beats.");
-    let cursor = a;
-    for (const segment of data.segments) {
-      if (segment.end <= cursor) continue;
-      if (segment.start > cursor + 1e-7) break;
-      cursor = segment.end;
-      if (cursor >= b - 1e-7) break;
-    }
-    if (cursor < b - 1e-7) return fail("A copied chord crosses a gap in the reference beats.");
+    if (continuousEnd(a, data.segments, b) < b - 1e-7) return fail("A copied chord crosses a gap in the reference beats.");
     chords.push({ id: `ghost-${i}`, chord: chord.chord, start: a, end: b, note: `Copied from ${source.name}` });
   }
   return { chords, start, end };

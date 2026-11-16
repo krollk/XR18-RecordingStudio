@@ -15,7 +15,7 @@ const js = ts.transpileModule(
   },
 ).outputText;
 const { snapTime, musicalLabel, moveMarker, addChord, removeChord, previewChordCopy, applyChordCopy,
-  captureChordPattern, previewChordPattern, selectChordRange } =
+  captureChordPattern, previewChordPattern, selectChordRange, chordSpan, placementIssue } =
   await import(
     "data:text/javascript;base64," + Buffer.from(js).toString("base64")
   );
@@ -109,4 +109,32 @@ test("a progression keeps fractional beat positions and gaps across tempos", () 
   ]);
   assert.match(previewChordPattern(pattern, destination, 3.75).error, /does not fit/);
   assert.equal(captureChordPattern([first, { ...last, end: null }], { ...destination, segments }), null);
+});
+
+test("edits reject an invalid shared boundary and distinguish mapped starts from ends", () => {
+  const before = draft();
+  const grid = { bars: 2, segments };
+  const crossing = moveMarker(before, "b", "start", 1.5, grid);
+  assert.match(placementIssue(before, crossing, grid), /continuous mapped beats/);
+  const moved = moveMarker(before, "b", "start", 4.5, grid);
+  assert.equal(placementIssue(before, moved, grid), "");
+  assert.equal(moved.chords[0].end, 4.5);
+
+  const gap = { ...grid, segments: segments.filter((_, i) => i !== 2) };
+  assert.deepEqual(chordSpan({ start: 2, end: 3 }, gap), { from: 0, to: 0.5 });
+  assert.equal(chordSpan({ start: 3, end: 3.5 }, gap), null);
+  assert.equal(chordSpan({ start: 2.5, end: 4 }, gap), null);
+});
+
+test("an unresolved chord is placed using a mapped ending without altering other unresolved chords", () => {
+  const grid = { bars: 2, segments };
+  const unresolved = { id: "unresolved", chord: "E5", start: null, end: null };
+  const untouched = { id: "untouched", chord: "F", start: null, end: 4 };
+  const before = { chords: [unresolved, untouched, draft().chords[1]], lyrics: [] };
+  const placed = moveMarker(before, "unresolved", "start", 3.5, grid);
+  assert.deepEqual(placed.chords[0], { ...unresolved, start: 3.5, end: 4 });
+  assert.equal(placementIssue(before, placed, grid), "");
+  assert.equal(placed.chords[1], untouched);
+  const collision = moveMarker(before, "unresolved", "start", 4.5, grid);
+  assert.match(placementIssue(before, collision, grid), /would overlap/);
 });

@@ -44,6 +44,27 @@
   font-weight: 400;
   color: #aec2ca;
 }
+.tw-seek .tw-tools { margin-top: .5rem; }
+.tw-seek input { width: 5rem; }
+.tw-unplaced {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: .5rem 1rem;
+  margin-bottom: .5rem;
+}
+.tw-unplaced summary { padding: .65rem 0; }
+.tw-unplaced ol {
+  max-height: 10rem;
+  overflow-y: auto;
+  padding-inline: 1.75rem .5rem;
+  margin: 0;
+}
+.tw-unplaced li + li { margin-top: .25rem; }
+.tw-placement {
+  padding: .5rem .75rem;
+  border-left: 3px solid #e9b573;
+}
 .tw-wave {
   display: block;
   width: 100%;

@@ -66,7 +66,28 @@ try {
   const zoom = work.getByLabel(/^Zoom/);
   const play = work.getByRole("button", { name: "Play", exact: true });
   const pause = work.getByRole("button", { name: "Pause", exact: true });
-  await zoom.focus();
+  const seekSummary = work.getByText("Go to bar and beat", { exact: true });
+  const seekBar = work.getByLabel("Section bar", { exact: true });
+  const seekBeat = work.getByLabel("Beat", { exact: true });
+  async function goTo(bar, beat) {
+    if (!(await seekBar.isVisible())) await seekSummary.click();
+    await seekBar.fill(String(bar));
+    await seekBeat.fill(String(beat));
+    await seekBeat.press("Enter");
+  }
+  const place = work.getByRole("button", { name: "Place at playhead", exact: true });
+  const undoEdit = work.getByRole("button", { name: "Undo edit", exact: true });
+  await select.selectOption("chord-1");
+  await place.click();
+  assert.match(await work.getByRole("alert").innerText(), /continuous mapped beats/);
+  assert.ok(await undoEdit.isDisabled());
+  assert.match(await select.locator("option:checked").textContent(), /Dm · Bar 1 · beat 3/);
+  await select.selectOption("lyric-2");
+  await place.click();
+  assert.match(await work.getByRole("alert").innerText(), /mapped beat/);
+  assert.ok(await undoEdit.isDisabled());
+
+  await seekSummary.focus();
   await page.keyboard.press("Tab");
   assert.ok(await svg.evaluate(wave => document.activeElement === wave));
   await page.keyboard.press("ArrowRight");
@@ -89,6 +110,17 @@ try {
   await page.keyboard.press("Space");
   await play.waitFor();
   await zoom.selectOption("1");
+  await goTo(0, 4);
+  assert.match(await clock.innerText(), /Pickup · beat 4[\s\S]*3\.50s in recording/);
+  await goTo(1, 3.5);
+  assert.match(await clock.innerText(), /Bar 1 · beat 3\.5[\s\S]*5\.25s in recording/);
+  assert.ok(await svg.evaluate(wave => document.activeElement === wave));
+  await goTo(1, 3);
+  await work.getByRole("button", { name: "Edit Dm at playhead", exact: true }).click();
+  assert.equal(await chordSymbol.inputValue(), "Dm");
+  assert.ok(await chordSymbol.evaluate(input => document.activeElement === input));
+  assert.ok(await undoEdit.isDisabled());
+  await seekSummary.click();
   await svg.click({ position: { x: 100, y: 85 } });
   assert.ok(await svg.evaluate(wave => document.activeElement === wave));
 
@@ -145,6 +177,24 @@ try {
   assert.deepEqual(await labels(), ["A", "Dm", "C"]);
   await work.getByRole("button", { name: "Undo edit", exact: true }).click();
   assert.deepEqual(await labels(), ["G", "C"]);
+  await work.getByText("2 unplaced chords", { exact: true }).click();
+  await work.getByRole("button", { name: "F", exact: true }).click();
+  assert.match(await select.locator("option:checked").textContent(), /F · Unplaced/);
+  await work.getByRole("button", { name: "Next unplaced chord", exact: true }).click();
+  assert.match(await select.locator("option:checked").textContent(), /E5 · Unplaced/);
+  await goTo(1, 2);
+  await place.click();
+  assert.match(await work.getByRole("alert").innerText(), /would overlap/);
+  await select.selectOption("chord-0");
+  await work.getByRole("button", { name: "Remove chord", exact: true }).click();
+  await work.getByRole("button", { name: "Next unplaced chord", exact: true }).click();
+  assert.match(await select.locator("option:checked").textContent(), /F · Unplaced/);
+  await place.click();
+  assert.match(await select.locator("option:checked").textContent(), /F · Bar 1 · beat 2/);
+  await work.getByText("1 unplaced chord", { exact: true }).waitFor();
+  await undoEdit.click();
+  await undoEdit.click();
+  await work.getByText("2 unplaced chords", { exact: true }).waitFor();
   await section.selectOption("verse");
   await chordLabel("chord-1").waitFor();
   await select.selectOption("chord-1");
@@ -181,8 +231,11 @@ try {
     /beat 3.5/,
   );
   await select.selectOption("lyric-2");
-  await work.getByRole("button", { name: "Place at playhead" }).click(); // Too early is rejected on apply, then repaired below.
+  await goTo(1, 4);
+  await place.click();
+  assert.match(await select.locator("option:checked").textContent(), /Bar 1 · beat 4/);
   await work.getByRole("button", { name: "Unplace lyric" }).click();
+  await seekSummary.click();
   await svg.click({ position: { x: ((5.5 - 1) / 7.5) * box.width, y: 85 } });
   await work.getByRole("button", { name: "Add chord at playhead" }).press("Enter");
   assert.deepEqual(await chordSymbol.evaluate(input => [document.activeElement === input, input.selectionStart, input.selectionEnd]),
@@ -258,7 +311,10 @@ try {
   await work.getByLabel(/^Zoom/).selectOption('2');
   const audioBeforeSave = await retainedAudio.evaluate(node => ({time:node.currentTime, speed:node.playbackRate}));
   const saveStarted = performance.now();
-  await work.getByRole("button", { name: "Accept and save both lanes", exact: true }).click();
+  assert.equal(await work.getByRole("button", { name: "Accept and save both lanes", exact: true }).count(), 0);
+  const saveLyrics = work.getByRole("button", { name: "Accept and save lyrics", exact: true });
+  assert.ok(await saveLyrics.evaluate(button => button.classList.contains("primary")));
+  await saveLyrics.click();
   await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor().catch(async error => {
     console.error(await work.innerText());
     await page.screenshot({ path: new URL("save-failure.png", output).pathname.replace(/^\/(\w:)/, "$1"), fullPage: true });
@@ -283,7 +339,7 @@ try {
     before.songs[0].arrangement.sections[0],
   );
   await page.getByRole("button", { name: "Close dialog" }).click();
-  await page.getByText("Sections needing review: 0", { exact: true }).waitFor();
+  await page.getByText("Sections needing review: 1", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Open timeline" }).click();
   await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
   await select.selectOption("chord-1");
@@ -311,16 +367,36 @@ try {
   await work.locator(".tw-wave").waitFor();
   assert.equal(
     await work.getByLabel("Selected marker").locator("option").count(),
-    3,
+    5,
   );
   await work.getByText("Copy chords from another section", { exact: true }).click();
   await work.getByLabel("Source section", { exact: true }).selectOption("verse");
   await work.getByRole('button',{name:'Apply ghost chords',exact:true}).click();
-  await work.getByRole('button',{name:'Accept and save chords',exact:true}).click();
-  await work.getByText(/Chords accepted and saved/).waitFor();
+  await work.getByRole("button", { name: "Accept and save lyrics", exact: true }).click();
+  await work.getByText(/Chord lane awaiting acceptance. Lyrics accepted and saved/).waitFor();
+  await work.getByText("Unplaced chords: 2. Accepting keeps untouched chords at their saved timing.").waitFor();
+  assert.equal(await work.getByRole("button", { name: "Accept and save both lanes", exact: true }).count(), 0);
+  const saveChords = work.getByRole("button", { name: "Accept and save chords", exact: true });
+  assert.ok(await saveChords.evaluate(button => button.classList.contains("primary")));
+  await saveChords.click();
+  await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
   const copied = await api({action:'read'});
-  assert.deepEqual(copied.songs[0].arrangement.sections[0].chords.map(c=>[c.chord,c.bar,c.beat,c.duration_beats]),[['A',1,1,8]]);
+  const introChords = copied.songs[0].arrangement.sections[0].chords;
+  assert.deepEqual(introChords.slice(1), before.songs[0].arrangement.sections[0].chords.slice(2));
+  assert.deepEqual(introChords.slice(0, 1).map(c=>[c.chord,c.bar,c.beat,c.duration_beats]),[['A',1,1,8]]);
   assert.deepEqual(copied.songs[0].arrangement.sections[1],before.songs[0].arrangement.sections[1]);
+  await page.reload();
+  await page.getByLabel("Timeline section").selectOption("intro");
+  await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
+  await work.getByText("2 unplaced chords", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "Open timeline" }).click();
+  const saveBoth = work.getByRole("button", { name: "Accept and save both lanes", exact: true });
+  assert.ok(await saveBoth.evaluate(button => button.classList.contains("primary")));
+  await saveBoth.click();
+  await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
+  const combined = await api({action:'read'});
+  assert.deepEqual(Object.keys(combined.songs[0].arrangement.sections[1].timing_acceptance).sort(), ["chords", "lyrics"]);
   assert.deepEqual(errors, []);
   const report = {
     passed: true,
@@ -335,6 +411,7 @@ try {
       "audible fixture playback and loop",
       "waveform Space play/pause, mapped beat stepping and zoom follow with native chord input",
       "in-place chord editing and cancel, progression preview/apply/undo across sections, and bounded chord and lyric audition",
+      "precise keyboard seek, rejection of invalid edits, explicit occupied chord editing, unplaced worklist, and pending-lane save",
       "reopen draft",
       "desktop and phone layout",
       "explicit lane apply",
@@ -343,7 +420,7 @@ try {
       "clean section opens without a research job",
       "full viewport editor",
       "ghost source preview, apply, undo and persistence without changing source",
-      "accept both persists through close, reopen and refresh and clears review prompts",
+      "lane acceptance persists through close, reopen and refresh, and combined save writes both lanes",
     ],
     playback,
   };

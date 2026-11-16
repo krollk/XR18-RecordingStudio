@@ -4,10 +4,12 @@ import type { SongLibrary } from "./song-types";
 import {
   addChord,
   captureChordPattern,
+  chordSpan,
   previewChordCopy,
   previewChordPattern,
   applyChordCopy,
   moveMarker,
+  placementIssue,
   musicalLabel,
   musicalPosition,
   recordingTime,
@@ -167,6 +169,9 @@ function Workbench({
   const [inlineChordId, setInlineChordId] = useState<string>();
   const [rangeStart, setRangeStart] = useState<string>();
   const [markerNotice, setMarkerNotice] = useState("");
+  const [placementNotice, setPlacementNotice] = useState("");
+  const [seekBar, setSeekBar] = useState("1");
+  const [seekPulse, setSeekPulse] = useState("1");
   const [chordFocusRequest, setChordFocusRequest] = useState(0);
   useLayoutEffect(() => {
     const input = chordSymbol.current;
@@ -233,6 +238,9 @@ function Workbench({
   const activeChord = draft.chords.find((c) => c.id === selected),
     activeLyric = draft.lyrics.find((l) => l.id === selected);
   const active = activeChord || activeLyric;
+  const unplacedChords = useMemo(() => draft.chords.filter(c => !chordSpan(c, data)), [draft.chords, data]);
+  const unplacedChordIds = useMemo(() => new Set(unplacedChords.map(c => c.id)), [unplacedChords]);
+  const unplacedLyrics = draft.lyrics.filter(l => l.start === null).length;
   const inlineChord = inlineChordId ? draft.chords.find(c => c.id === inlineChordId) : undefined;
   const selectedChords = useMemo(() => selectChordRange(draft.chords, rangeStart ?? selected, selected),
     [draft.chords, rangeStart, selected]);
@@ -300,6 +308,19 @@ function Workbench({
     setFuture([]);
     setDraft(value);
     setError("");
+    setPlacementNotice("");
+  }
+  function commitPlacement(value: TimelineDraft, before = draft) {
+    const issue = placementIssue(before, value, data);
+    if (issue) {
+      setPlacementNotice(issue);
+      return false;
+    }
+    commit(value, before);
+    return true;
+  }
+  function placeMarker(id: string, edge: "start" | "end", time: number, before = draft) {
+    commitPlacement(moveMarker(before, id, edge, time, data), before);
   }
   function undo() {
     const value = past.at(-1);
@@ -307,6 +328,7 @@ function Workbench({
     setFuture((f) => [draft, ...f]);
     setPast((p) => p.slice(0, -1));
     setDraft(value);
+    setPlacementNotice("");
   }
   function redo() {
     const value = future[0];
@@ -314,9 +336,11 @@ function Workbench({
     setPast((p) => [...p, draft]);
     setFuture((f) => f.slice(1));
     setDraft(value);
+    setPlacementNotice("");
   }
   function seek(t: number) {
     auditionEnd.current = null;
+    setPlacementNotice("");
     const value = Math.max(data.start_seconds, Math.min(data.end_seconds, t));
     setPosition(value);
     if (audio.current) audio.current.currentTime = value - data.start_seconds;
@@ -329,9 +353,28 @@ function Workbench({
     const candidates = ticks.filter(({ t }) => (t - current) * direction > 1e-4);
     const beat = direction === 1 ? candidates[0] : candidates.at(-1);
     if (!beat) return;
-    if (looping && loop && (beat.t < loop.start || beat.t >= loop.end)) setLooping(false);
-    seek(beat.t);
-    if (beat.t < start || beat.t > end) showTime(beat.t);
+    seekInView(beat.t);
+  }
+  function seekInView(time: number) {
+    if (looping && loop && (time < loop.start || time >= loop.end)) setLooping(false);
+    seek(time);
+    if (time < start || time > end) showTime(time);
+  }
+  function goToBeat() {
+    if (locked) return;
+    const bar = Number(seekBar), beat = Number(seekPulse);
+    if (!seekBar.trim() || !Number.isInteger(bar) || bar < 0 || bar > data.bars ||
+        !Number.isFinite(beat) || beat < 1 || beat >= data.pulses + 1) {
+      setPlacementNotice(`Enter a section bar from 1 to ${data.bars} (0 for a mapped pickup) and a beat within the bar.`);
+      return;
+    }
+    const target = recordingTime(bar - 1 + (beat - 1) / data.pulses, data.segments);
+    if (target === null || !data.segments.some(segment => segment.start <= target && target < segment.end)) {
+      setPlacementNotice("That beat has no reference timing. Choose another bar or beat.");
+      return;
+    }
+    seekInView(target);
+    waveform.current?.focus();
   }
   async function play() {
     const player = audio.current;
@@ -349,14 +392,27 @@ function Workbench({
     }
   }
   const snapped = (t: number) => snapTime(t, data.segments, data.pulses, snap);
+  const playheadTime = snapped(position);
+  const occupiedChord = draft.chords.find(c => c.start !== null && Math.abs(c.start - playheadTime) < 0.001);
   function renameChord(id: string, chord: string) {
     commit({ ...draft, chords: draft.chords.map(c => c.id === id ? { ...c, chord } : c) });
   }
   function selectMarker(id: string) {
     setSelected(id);
+    setPlacementNotice("");
     if (!locked && draft.chords.some(chord => chord.id === id)) {
       setChordFocusRequest(request => request + 1);
     }
+  }
+  function selectUnplaced(id: string) {
+    setRangeStart(undefined);
+    setPlacementNotice("");
+    setSelected(id);
+  }
+  function nextUnplaced() {
+    const index = draft.chords.findIndex(c => c.id === selected);
+    const next = draft.chords.slice(index + 1).find(c => unplacedChordIds.has(c.id)) ?? unplacedChords[0];
+    if (next) selectUnplaced(next.id);
   }
   function copyProgression() {
     const pattern = captureChordPattern(selectedChords, data);
@@ -369,7 +425,7 @@ function Workbench({
   }
   function previewPaste() {
     if (!clipboard.pattern) return;
-    const offset = musicalPosition(snapped(position), data.segments);
+    const offset = musicalPosition(playheadTime, data.segments);
     if (offset === null) {
       setMarkerNotice("Move the playhead to a mapped beat before pasting.");
       return;
@@ -386,7 +442,7 @@ function Workbench({
       setMarkerNotice("Use at most 512 chord changes.");
       return;
     }
-    commit(copied);
+    if (!commitPlacement(copied)) return;
     setSelected(`${id}-0`);
     setRangeStart(undefined);
     setCopySourceId("");
@@ -496,7 +552,7 @@ function Workbench({
       return;
     }
     if (d.id)
-      commit(moveMarker(d.before, d.id, d.edge, snapped(value)), d.before);
+      placeMarker(d.id, d.edge, snapped(value), d.before);
     else {
       const a = snapped(Math.min(d.origin, value)),
         b = snapped(Math.max(d.origin, value));
@@ -508,7 +564,7 @@ function Workbench({
     }
   }
   const shown = drag?.id
-    ? moveMarker(drag.before, drag.id, drag.edge, snapped(drag.value))
+    ? moveMarker(drag.before, drag.id, drag.edge, snapped(drag.value), data)
     : draft;
   function loopBar() {
     const pos = musicalPosition(position, data.segments);
@@ -528,9 +584,14 @@ function Workbench({
     setLooping(true);
     seek(a);
   }
-  function add(symbol = "C") {
+  function add(symbol?: string) {
+    if (occupiedChord) {
+      if (symbol) renameChord(occupiedChord.id, symbol);
+      selectMarker(occupiedChord.id);
+      return;
+    }
     const id = `new-${crypto.randomUUID()}`;
-    commit(addChord(draft, id, symbol, snapped(position), data));
+    if (!commitPlacement(addChord(draft, id, symbol ?? "C", playheadTime, data))) return;
     setSelected(id);
     setChordFocusRequest(request => request + 1);
   }
@@ -545,13 +606,22 @@ function Workbench({
         : pos === null
           ? null
           : recordingTime(pos + direction * step, data.segments);
-    if (value !== null) commit(moveMarker(draft, selected, edge, value));
+    if (value === null) setPlacementNotice("There is no mapped beat in that direction.");
+    else placeMarker(selected, edge, value);
   }
   async function apply(lanes: "both" | "chords" | "lyrics") {
+    const saveChords = lanes !== "lyrics", saveLyrics = lanes !== "chords";
+    const issue = placementIssue(initial, {
+      chords: saveChords ? draft.chords : initial.chords,
+      lyrics: saveLyrics ? draft.lyrics : initial.lyrics,
+    }, data);
+    if (issue) {
+      setError(issue);
+      return;
+    }
     setBusy(true);
     setError("");
     audio.current?.pause();
-    const saveChords = lanes !== "lyrics", saveLyrics = lanes !== "chords";
     try {
       const {library: saved, timeline} = await api<{library: SongLibrary; timeline: SavedTimeline}>("songs", {
         action: "timing-repair-timeline-apply",
@@ -733,6 +803,22 @@ function Workbench({
             : ""}
         </span>
       </div>
+      <details className="tw-seek">
+        <summary>Go to bar and beat</summary>
+        <div className="tw-tools" onKeyDown={event => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing || !(event.target instanceof HTMLInputElement)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          goToBeat();
+        }}>
+          <label>Section bar <input type="number" min="0" max={data.bars} step="1"
+            value={seekBar} disabled={locked} onChange={event => setSeekBar(event.target.value)} /></label>
+          <label>Beat <input type="number" min="1" step="any"
+            value={seekPulse} disabled={locked} onChange={event => setSeekPulse(event.target.value)} /></label>
+          <button type="button" disabled={locked} onClick={goToBeat}>Go to beat</button>
+        </div>
+        <p className="hint">Use bar 0 for a mapped pickup. Decimals place the playhead between beats.</p>
+      </details>
       {zoom > 1 && (
         <label className="tw-pan">
           Scroll passage
@@ -757,6 +843,23 @@ function Workbench({
       <p className="hint" id={shortcutsId}>
         With the waveform focused, <kbd>Space</kbd> plays or pauses and <kbd>←</kbd> <kbd>→</kbd> seek by beat. Shift-click chords to select a progression, then use Copy and Paste at playhead.
       </p>
+      {unplacedChords.length > 0 && (
+        <div className="tw-unplaced">
+          <details>
+            <summary>{unplacedChords.length} unplaced {unplacedChords.length === 1 ? "chord" : "chords"}</summary>
+            <ol>
+              {unplacedChords.map(chord => (
+                <li key={chord.id}>
+                  <button type="button" aria-pressed={selected === chord.id} disabled={locked}
+                    onClick={() => selectUnplaced(chord.id)}>{chord.chord || "Unnamed chord"}</button>
+                </li>
+              ))}
+            </ol>
+          </details>
+          <button type="button" disabled={locked} onClick={nextUnplaced}>Next unplaced chord</button>
+        </div>
+      )}
+      {placementNotice && <p className="tw-placement" role="alert">{placementNotice}</p>}
       <div className="tw-stage">
       <svg
         ref={waveform}
@@ -995,7 +1098,7 @@ function Workbench({
             <optgroup label="Chords">
               {draft.chords.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.chord} · {musicalLabel(c.start, data)}
+                  {c.chord} · {unplacedChordIds.has(c.id) ? "Unplaced" : musicalLabel(c.start, data)}
                 </option>
               ))}
             </optgroup>
@@ -1011,10 +1114,9 @@ function Workbench({
         </label>
         {active && (
           <>
-            <p>
-              {active.note} · {musicalLabel(active.start, data)}
-              {activeChord ? ` → ${musicalLabel(activeChord.end, data)}` : ""}
-            </p>
+            <p>{active.note} · {activeChord && unplacedChordIds.has(activeChord.id)
+              ? "Needs placement. Seek to a mapped beat and choose Place at playhead."
+              : `${musicalLabel(active.start, data)}${activeChord ? ` → ${musicalLabel(activeChord.end, data)}` : ""}`}</p>
             {activeChord && (
               <label>
                 Chord symbol
@@ -1052,11 +1154,7 @@ function Workbench({
               </button>
               <button
                 disabled={locked}
-                onClick={() =>
-                  commit(
-                    moveMarker(draft, selected, "start", snapped(position)),
-                  )
-                }
+                onClick={() => placeMarker(active.id, "start", playheadTime)}
               >
                 Place at playhead
               </button>
@@ -1075,18 +1173,14 @@ function Workbench({
               {activeChord && (
                 <>
                   <button
-                    disabled={locked}
-                    onClick={() =>
-                      commit(
-                        moveMarker(draft, selected, "end", snapped(position)),
-                      )
-                    }
+                    disabled={locked || activeChord.start === null}
+                    onClick={() => placeMarker(activeChord.id, "end", playheadTime)}
                   >
                     End at playhead
                   </button>
                   <button
                     disabled={locked}
-                    onClick={() => commit(removeChord(draft, selected))}
+                    onClick={() => commitPlacement(removeChord(draft, selected, data))}
                   >
                     Remove chord
                   </button>
@@ -1111,7 +1205,7 @@ function Workbench({
           </>
         )}
         <button disabled={locked} onClick={() => add()}>
-          Add chord at playhead
+          {occupiedChord ? `Edit ${occupiedChord.chord || "chord"} at playhead` : "Add chord at playhead"}
         </button>
         <div className="tw-tools tw-progression">
           <button disabled={locked || (!rangeStart && activeChord?.start == null)}
@@ -1172,34 +1266,37 @@ function Workbench({
             <p key={i}>
               {s.chord} · {s.reason}{" "}
               <button disabled={locked} onClick={() => add(s.chord)}>
-                Add {s.chord} at playhead
+                {occupiedChord ? `Replace ${occupiedChord.chord || "chord"} with ${s.chord}` : `Add ${s.chord} at playhead`}
               </button>
             </p>
           ))}
         </details>
       )}
       <p className="hint">
-        Unplaced lyrics: {draft.lyrics.filter((l) => l.start === null).length}.
-        Unplaced chords:{" "}
-        {draft.chords.filter((c) => c.start === null || c.end === null).length}.
-        Untouched unresolved chords keep their saved timing until placed or
-        removed. Red background marks unsupported reference timing. Accept and save
-        records your decision, including any unplaced items. Undo edit restores a draft step;
-        saved-song Undo restores an applied review.
+        Red shading marks unsupported reference timing. Undo edit restores a draft step. Use saved-song Undo after accepting a review.
       </p>
       <div className="tw-accept">
         <p role="status">{busy ? "Saving to the song…" :
           acceptedChords && acceptedLyrics ? "Both lanes accepted and saved." :
           `${acceptedChords ? "Chords accepted and saved." : "Chord lane awaiting acceptance."} ${acceptedLyrics ? "Lyrics accepted and saved." : "Lyric lane awaiting acceptance."}${changed ? " Unsaved edits." : ""}`}</p>
+        {!acceptedChords && unplacedChords.length > 0 && (
+          <p className="hint">Unplaced chords: {unplacedChords.length}. Accepting keeps untouched chords at their saved timing.</p>
+        )}
+        {!acceptedLyrics && unplacedLyrics > 0 && (
+          <p className="hint">Unplaced lyrics: {unplacedLyrics}. Accepting saves these lines without an onset.</p>
+        )}
         <div className="tw-tools">
-        <button
-          disabled={locked || (acceptedChords && acceptedLyrics)}
-          onClick={() => apply("both")}
-        >
-          {busy ? "Saving…" : "Accept and save both lanes"}
-        </button>
-        <button disabled={locked || acceptedChords} onClick={() => apply("chords")}>Accept and save chords</button>
-        <button disabled={locked || acceptedLyrics} onClick={() => apply("lyrics")}>Accept and save lyrics</button>
+          {!acceptedChords && !acceptedLyrics && (
+            <button className="primary" disabled={locked} onClick={() => apply("both")}>Accept and save both lanes</button>
+          )}
+          {!acceptedChords && (
+            <button className={acceptedLyrics ? "primary" : undefined} disabled={locked}
+              onClick={() => apply("chords")}>Accept and save chords</button>
+          )}
+          {!acceptedLyrics && (
+            <button className={acceptedChords ? "primary" : undefined} disabled={locked}
+              onClick={() => apply("lyrics")}>Accept and save lyrics</button>
+          )}
         </div>
         {error && <p role="alert">Not saved: {error}</p>}
       </div>
