@@ -24,6 +24,9 @@ async def test_native_capture_playback_and_render(config, native_process):
         await asyncio.sleep(.5)
         await studio.command("stop", {})
         manifest = studio.storage.manifest("Native","take-0001")
+        telemetry = await engine.call('status')
+        assert 0 <= telemetry['capture_queue_high_water_blocks'] <= telemetry['capture_queue_capacity_blocks']
+        assert telemetry['capture_sync_max_ms'] >= 0
         assert manifest["frames"] >= 1024
         directory = studio.storage.generation("Native","take-0001")
         infos = [inspect_wav(p) for p in sorted(directory.glob("input*.wav"))]

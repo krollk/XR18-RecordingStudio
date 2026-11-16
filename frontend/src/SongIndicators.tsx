@@ -5,6 +5,30 @@ import {lyricTimeline} from './lyric-timeline';
 import type {Song} from './song-types';
 import type {ReferenceInfo} from './useReferencePlayback';
 
+// Coalesce the catalog rows mounted in one render into one request. Responses
+// remain owned by each mounted hook; no cross-library result cache is retained.
+let queued: {id:string;resolve:(value:ReferenceInfo)=>void;reject:(error:unknown)=>void}[]=[];
+let scheduled=false;
+function savedSummary(id:string):Promise<ReferenceInfo> {
+  return new Promise((resolve,reject)=>{
+    queued.push({id,resolve,reject});
+    if(scheduled)return;
+    scheduled=true;
+    queueMicrotask(()=>{
+      const batch=queued;queued=[];scheduled=false;
+      void api<{summaries:Record<string,ReferenceInfo & {error?:string}>}>('songs',{
+        action:'reference-summaries',song_ids:[...new Set(batch.map(item=>item.id))],
+      }).then(({summaries})=>{
+        for(const item of batch){
+          const value=summaries[item.id];
+          if(!value||value.error)item.reject(new Error(value?.error||'Reference status unavailable'));
+          else item.resolve(value);
+        }
+      }).catch(error=>{for(const item of batch)item.reject(error);});
+    });
+  });
+}
+
 export function useSongReferenceStatus(song:Song,playing:boolean,referenceRun:boolean) {
   const [reference,setReference]=useState<ReferenceInfo|null>(null);
   const [failed,setFailed]=useState(false);
@@ -14,7 +38,7 @@ export function useSongReferenceStatus(song:Song,playing:boolean,referenceRun:bo
     setReference(null);setFailed(false);
     const refresh=async()=>{
       try {
-        const value=await api<ReferenceInfo>('songs',{action:'reference-status',song});
+        const value=await savedSummary(song.id);
         if(!disposed){setReference(value);setFailed(false);}
       } catch {if(!disposed)setFailed(true);}
       if(!disposed&&playing&&referenceRun)timer=setTimeout(refresh,1500);

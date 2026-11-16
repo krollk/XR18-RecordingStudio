@@ -151,6 +151,8 @@ class Engine {
     std::atomic<bool> reference_playback{false}, reference_pending{false};
     std::atomic<uint64_t> reference_frame{0}, reference_epoch{0}, reference_request_epoch{0};
     std::atomic<uint64_t> frames{0}, xruns{0};
+    std::atomic<size_t> capture_queue_high_water{0};
+    std::atomic<double> capture_sync_max_ms{0};
     uint64_t play_total = 0, loop_start = 0, loop_end = 0;
     bool loop_enabled = false;
     std::array<std::atomic<float>, CHANNELS> peaks{};
@@ -212,6 +214,8 @@ class Engine {
         }
     }
     void capture(std::unique_ptr<Pcm> pcm, std::vector<int> channels, fs::path directory, json filenames, uint64_t reserve, bool with_song = false) {
+        capture_queue_high_water = 0;
+        capture_sync_max_ms = 0;
         auto ring = std::make_unique<Ring>();
         std::atomic<bool> done{false}, writer_failed{false};
         std::thread writer;
@@ -237,7 +241,10 @@ class Engine {
                             ring->pop();
                             if (with_song) capture_ready.store(true, std::memory_order_release);
                             if (written_frames.load() - checkpoint >= static_cast<uint64_t>(rate)) {
+                                const auto sync_start = std::chrono::steady_clock::now();
                                 for (auto& file : files) file->sync();
+                                capture_sync_max_ms = std::max(capture_sync_max_ms.load(),
+                                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-sync_start).count());
                                 struct statvfs space{};
                                 require(statvfs(directory.c_str(), &space) == 0, "Recording drive disappeared");
                                 require(uint64_t(space.f_bavail) * space.f_frsize > reserve, "Recording drive reached its free-space reserve");
@@ -291,6 +298,7 @@ class Engine {
                 std::copy_n(data.data(), count * CHANNELS, block->data.data());
                 block->frames = count;
                 ring->push();
+                capture_queue_high_water = std::max(capture_queue_high_water.load(), ring->queued());
                 if (end && captured >= end) break;
             }
             done = true;
@@ -645,6 +653,9 @@ public:
                 {"reference_playback",reference_playback.load()},{"reference_live",reference_live},
                 {"reference_pending",reference_pending.load() || reference_request_epoch.load()!=reference_epoch.load()},
                 {"seconds", double(shown_frames) / rate}, {"sample_rate", rate}, {"xruns", xruns.load()},
+                {"capture_queue_high_water_blocks", capture_queue_high_water.load()},
+                {"capture_queue_capacity_blocks", QUEUE},
+                {"capture_sync_max_ms", capture_sync_max_ms.load()},
                 {"song_recording", song_recording.load()},
                 {"song_ending", song_ending.load()}, {"song_auto_finished", song_auto_finished.load()},
                 {"record_tail_remaining_seconds", double(tail_end>captured ? tail_end-captured : 0)/rate},

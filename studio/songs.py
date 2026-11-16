@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 from uuid import uuid4
 import wave
 
@@ -277,6 +278,11 @@ class Songs:
         self.reference_start_requests = {}
         self.preparing = False
         self.session = None
+        self._read_lock = threading.RLock()
+        self._read_cache = None
+        self._read_identity = None
+        self._catalog_cache = None
+        self.io_lock = asyncio.Lock()
         self.capture = None
         from .song_reference_transport import ReferenceTransport
         self.reference = ReferenceTransport(self)
@@ -284,9 +290,52 @@ class Songs:
         self.timing_repair = TimingRepair(self)
 
     def read(self):
-        result = self.document.read()
-        value = result.pop("value")
-        return {**value, **result, "issues": {s["id"]: issues(check_record(s)) for s in value["songs"]}}
+        with self._read_lock:
+            return copy.deepcopy(self._read_current())
+
+    def _read_current(self):
+        identity = self.document.identity()
+        if self._read_cache is None or identity != self._read_identity:
+            self._catalog_cache = None
+            result = self.document.read()
+            value = result.pop("value")
+            result = {**value, **result, "issues": {s["id"]: issues(check_record(s)) for s in value["songs"]}}
+            if self.document.identity() == identity:
+                self._read_identity, self._read_cache = identity, result
+            return result
+        return self._read_cache
+
+    def saved_song(self, identifier):
+        with self._read_lock:
+            song = next((song for song in self._read_current()['songs'] if song['id'] == identifier), None)
+            if song is None: raise StudioError('This song is no longer in the library.', 404)
+            return copy.deepcopy(song)
+
+    def catalog(self):
+        with self._read_lock:
+            current = self._read_current()
+            if self._catalog_cache is None:
+                result = {key: value for key, value in current.items() if key not in ('history', 'songs')}
+                result['songs'] = []
+                for song in current['songs']:
+                    item = {key: song[key] for key in ('id', 'title', 'artist', 'recording', 'bpm', 'key', 'meter',
+                        'pulse', 'lyric_offset_ms', 'first_downbeat_seconds') if key in song}
+                    item.update(_catalog=True, arrangement=None)
+                    if song.get('arrangement'):
+                        sections = []
+                        for section in song['arrangement']['sections']:
+                            brief = {key: section[key] for key in ('id', 'name', 'spoken_label', 'bars', 'bpm', 'meter',
+                                'start_bar', 'bar_count', 'start_seconds', 'end_seconds') if key in section}
+                            brief['lyrics'] = [{key: line[key] for key in ('text', 'start_seconds', 'end_seconds',
+                                'start_bar', 'start_beat', 'cue_bar') if key in line} for line in section['lyrics']]
+                            sections.append(brief)
+                        item['arrangement'] = {'sections': sections, 'cues': []}
+                    quality = song.get('audio_quality') or {}
+                    if quality.get('source_manifest'):
+                        item['audio_quality'] = {'source_manifest': {'audio_sha256': quality['source_manifest'].get('audio_sha256')}}
+                    result['songs'].append(item)
+                self._catalog_cache = result
+            return copy.deepcopy(self._catalog_cache)
 
     def brief(self):
         if not self.session: return None
@@ -327,7 +376,7 @@ class Songs:
             "lyric_offset_ms": (saved if saved is not None else song).get("lyric_offset_ms", 0),
         }
 
-    def save(self, payload):
+    def save(self, payload, *, sync_session=True):
         previous={s['id']:copy.deepcopy(s) for s in self.read()['songs']}
         self.studio.storage.check()
         self.studio.storage.safe(self.studio.storage.root).mkdir(exist_ok=True)
@@ -337,6 +386,8 @@ class Songs:
         else:
             songs = payload.get("songs")
             if not isinstance(songs, list) or len(songs) > 500: raise StudioError("Use up to 500 songs.", 400)
+            if any(isinstance(song, dict) and song.get('_catalog') for song in songs):
+                raise StudioError('Load the full song library before saving.', 409)
             for song in songs: check_record(song)
             from .timing_health import invalidate
             for song in songs:
@@ -347,10 +398,10 @@ class Songs:
         from .reference_song_save import preserve
         for song in result['songs']:
             if song['id'] in previous:preserve(self.reference.store,previous[song['id']],song)
-        self.sync_lyric_offset(result)
+        if sync_session: self.sync_lyric_offset(result)
         return result
 
-    def save_lyric_offset(self, payload):
+    def save_lyric_offset(self, payload, *, sync_session=True):
         offset, expected = payload.get('offset_ms'), payload.get('expected_offset_ms')
         if any(type(n) is not int or not -10000 <= n <= 10000 for n in (offset, expected)):
             raise StudioError('Lyric offset must be whole milliseconds between -10000 and 10000.', 400)
@@ -364,7 +415,7 @@ class Songs:
         check_record(song)
         self.document.change(current['revision'], value, label='Adjust lyric timing')
         result = self.read()
-        self.sync_lyric_offset(result)
+        if sync_session: self.sync_lyric_offset(result)
         return result
 
     async def command(self, payload):
@@ -373,7 +424,9 @@ class Songs:
             return await self.timing_repair.command(payload)
         if isinstance(action, str) and action.startswith('reference-'):
             return await self.reference.command(payload)
-        if action == "read": return self.read()
+        if action == "read":
+            async with self.io_lock:
+                return await asyncio.to_thread(self.catalog if payload.get('view') == 'catalog' else self.read)
         if action == "session": return copy.deepcopy(self.session)
         if action == "transport-recover":
             async with self.studio.lock:
@@ -415,7 +468,11 @@ class Songs:
                         if isinstance(song, dict) and (song.get('audio_quality') or {}).get('source_manifest'):
                             with contextlib.suppress(StudioError):
                                 await asyncio.to_thread(self.reference.store.retain, song)
-                return self.save_lyric_offset(payload) if action == 'lyric-offset' else self.save(payload)
+                async with self.io_lock:
+                    function = self.save_lyric_offset if action == 'lyric-offset' else self.save
+                    result = await asyncio.to_thread(function, payload, sync_session=False)
+                self.sync_lyric_offset(result)
+                return result
         if action == "prepare":
             if self.preparing: raise StudioError("Another song is being prepared.")
             self.preparing = True

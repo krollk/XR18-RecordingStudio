@@ -119,8 +119,9 @@ function useStudio() {
       clockTimer: ReturnType<typeof setInterval>,
       ws: WebSocket;
     const connect = () => {
+      let appliance: Status['appliance'] | undefined;
       ws = new WebSocket(
-        `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?room_meters=1&song_clock=1`,
+        `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?room_meters=1&song_clock=1&compact_status=1`,
       );
       ws.onopen = () => {
         liveCommands.attach(ws);
@@ -137,15 +138,17 @@ function useStudio() {
         if (songClock.receive(message)) return;
         if (roomMeters.receive(message)) return;
         if (liveCommands.receive(message)) return;
-        const s = message as Status;
+        if (message.appliance) appliance = message.appliance;
+        const s = (message.status_partial ? {...message, appliance} : message) as Status;
         setStatus(s);
         const destination = s.armed || s.active;
         if (destination)
-          setPrefs((p) => ({
-            ...p,
-            selection: { session: destination.session, take: destination.take },
-            inputs: destination.channels.map((c) => c.input),
-          }));
+          setPrefs((p) => {
+            const inputs = destination.channels.map((c) => c.input);
+            if (p.selection?.session === destination.session && p.selection?.take === destination.take &&
+              p.inputs.length === inputs.length && p.inputs.every((input, i) => input === inputs[i])) return p;
+            return { ...p, selection: { session: destination.session, take: destination.take }, inputs };
+          });
         if (s.library_change && lastChange.current !== s.library_change.at) {
           lastChange.current = s.library_change.at;
           const c = s.library_change;

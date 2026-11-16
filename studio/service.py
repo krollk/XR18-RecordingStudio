@@ -93,6 +93,8 @@ class Studio:
         self.backup_check_task = None
         self.health = {}
         self.health_task = None
+        self.storage_health_task = None
+        self.display_storage = ("Checking recording drive", None)
         self.live_inputs = []
         self.transition_ms = 0
         self.appliance = Appliance(config.appliance_socket)
@@ -192,11 +194,17 @@ class Studio:
         self.monitor_task = asyncio.create_task(self._monitor())
         self.sharing_task = asyncio.create_task(self._poll_sharing())
         self.health_task = asyncio.create_task(self._poll_health())
+        await self._refresh_display_storage()
+        self.storage_health_task = asyncio.create_task(self._poll_storage_health())
         self.backup_poll = asyncio.create_task(self._poll_backups())
         if self.console.ip:
             self.mixer_task = asyncio.create_task(self._poll_names())
 
     async def close(self):
+        if self.storage_health_task:
+            self.storage_health_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.storage_health_task
         if self.room_exports.active:
             await self.room_exports.cancel()
         if self.usb_check_task and not self.usb_check_task.done():
@@ -239,12 +247,22 @@ class Studio:
             with contextlib.suppress(asyncio.CancelledError):
                 await self.render_task
 
-    def snapshot(self):
-        storage_error, free = None, None
+    def _read_display_storage(self):
         try:
-            free = self.storage.check()
+            return None, self.storage.check()
         except (OSError, StudioError) as error:
-            storage_error = str(error)
+            return str(error), None
+
+    async def _refresh_display_storage(self):
+        self.display_storage = await asyncio.to_thread(self._read_display_storage)
+
+    async def _poll_storage_health(self):
+        while True:
+            await asyncio.sleep(1)
+            await self._refresh_display_storage()
+
+    def snapshot(self, *, display=False):
+        storage_error, free = self.display_storage if display else self._read_display_storage()
         return {"state": self.state, "armed": self.armed, "active": self.active,
                 "playback_mode": self.playback_mode, "playback_generation": self.playback_generation,
                 "songs": self.songs.brief(),

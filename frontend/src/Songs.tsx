@@ -272,7 +272,7 @@ export function Songs() {
   const pendingOffset = offsetSongId ? offsetDrafts[offsetSongId] : undefined;
   const offsetMs = pendingOffset?.value ?? storedOffset;
   const hasOffsetEdits = Object.keys(offsetDrafts).length > 0;
-  const entries = activeSong ? ranges(activeSong) : [];
+  const entries = useMemo(() => activeSong ? ranges(activeSong) : [], [activeSong]);
   const total = entries.length ? entries[entries.length - 1].end : null;
   const activeIndex = entries.findIndex(
     (row) => row.section.id === position?.section_id,
@@ -326,7 +326,7 @@ export function Songs() {
   const canJumpTo = (sectionId?: string) => !!sectionId && !navigationBusy &&
     (!referenceMode || !!reference.info?.anchors.some(anchor =>
       anchor.section_id === sectionId && anchor.bar === 1 && anchor.beat === 1 && anchor.seconds >= 0));
-  const list = (library?.songs || [])
+  const list = useMemo(() => (library?.songs || [])
     .filter((song) =>
       `${song.title} ${song.artist}`
         .toLowerCase()
@@ -339,7 +339,7 @@ export function Songs() {
       if (sort === "tempo")
         return (a.bpm ?? Infinity) - (b.bpm ?? Infinity) || byTitle;
       return byTitle;
-    });
+    }), [library, filter, sort]);
 
   useLayoutEffect(() => {
     if (openingSong) return;
@@ -368,7 +368,7 @@ export function Songs() {
   useEffect(() => {
     if (!connected) return;
     let live = true;
-    send<SongLibrary>({ action: "read" })
+    send<SongLibrary>({ action: "read", view: "catalog" })
       .then((value) => {
         if (live) {
           setLibrary(value);
@@ -561,8 +561,25 @@ export function Songs() {
     setTab(destination === "lyrics" ? "lyrics" : "sections");
     if (destination === "reference") showReferenceControls();
   }
+  async function fullLibrary() {
+    if (library && !library.songs.some(song => song._catalog)) return library;
+    const value = await send<SongLibrary>({action: "read"});
+    setLibrary(value);
+    return value;
+  }
   function choose(song: Song, destination?: "reference" | "lyrics") {
     if (editingLocked) return;
+    if (song._catalog) {
+      void perform("Opening song", async () => {
+        const value = await fullLibrary();
+        const saved = value.songs.find(entry => entry.id === song.id);
+        if (!saved) throw new Error("This song is no longer in the library.");
+        if (!canReplaceDraft()) return;
+        loadSavedSong(saved, destination);
+        openDetail(saved);
+      });
+      return;
+    }
     if (draft?.id === song.id) {
       if (!dirty) setDraft(structuredClone(song));
       openDestination(destination);
@@ -603,7 +620,15 @@ export function Songs() {
     loadSavedSong(saved);
   });
   useEffect(() => {
-    if (linkedRecord && !editingLocked) openLinkedSong(linkedRecord);
+    if (linkedRecord && !editingLocked) {
+      if (linkedRecord._catalog) {
+        let live = true;
+        send<SongLibrary>({action: "read"}).then(value => { if (live) setLibrary(value); })
+          .catch(error => { if (live) setError(String(error)); });
+        return () => { live = false; };
+      }
+      openLinkedSong(linkedRecord);
+    }
   }, [linkedRecord, editingLocked]);
   useEffect(() => {
     const draftId = songLocation?.draftId;
@@ -673,7 +698,7 @@ export function Songs() {
     setMessage("The Pi does not show this save. Your draft is kept. Choose Save song to try again.");
   }
   async function save(reviewed?: SongLibrary) {
-    const base = reviewed ?? library;
+    const base = reviewed ?? await fullLibrary();
     if (!draft || !base) return;
     if (!draft.title.trim()) {
       focusReviewField("song-title-input");
@@ -1070,12 +1095,10 @@ export function Songs() {
               </button>
               <button
                 disabled={!library}
-                onClick={() =>
-                  download(
-                    { version: 1, songs: library?.songs || [] },
-                    "xr18-songs.json",
-                  )
-                }
+                onClick={() => void perform("Exporting library", async () => {
+                  const value = await fullLibrary();
+                  download({version: 1, songs: value.songs}, "xr18-songs.json");
+                })}
               >
                 <Download size={15} /> Export library
               </button>
@@ -2078,10 +2101,11 @@ export function Songs() {
                         }
                         onClick={() =>
                           void perform("Deleting song", async () => {
+                            const current = await fullLibrary();
                             const value = await send<SongLibrary>({
                               action: "save",
-                              revision: library?.revision,
-                              songs: library?.songs.filter(
+                              revision: current.revision,
+                              songs: current.songs.filter(
                                 (s) => s.id !== draft.id,
                               ),
                             });
@@ -2960,6 +2984,7 @@ export function Songs() {
               className="primary"
               onClick={() =>
                 void perform("Importing reviewed songs", async () => {
+                  const current = await fullLibrary();
                   const incoming = new Set(imported.songs.map((s) => s.id));
                   if (!canReplaceDraft()) return;
                   if (
@@ -2973,9 +2998,9 @@ export function Songs() {
                     return;
                   const value = await send<SongLibrary>({
                     action: "save",
-                    revision: library?.revision,
+                    revision: current.revision,
                     songs: [
-                      ...(library?.songs.filter((s) => !incoming.has(s.id)) ||
+                      ...(current.songs.filter((s) => !incoming.has(s.id)) ||
                         []),
                       ...imported.songs,
                     ],

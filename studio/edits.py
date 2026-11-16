@@ -2,6 +2,8 @@
 import copy
 import hashlib
 import json
+import threading
+from functools import wraps
 from uuid import uuid4
 from .storage import StudioError, atomic_json, read_json, utcnow
 
@@ -15,6 +17,14 @@ class EditConflict(StudioError):
         super().__init__("This was changed elsewhere. Your draft has been kept. Reload the latest version before applying your changes.", 409)
 
 
+def synchronized(method):
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return call
+
+
 class Document:
     LIMIT = 50
 
@@ -22,8 +32,36 @@ class Document:
         self.path, self.default, self.safe = path, default, safe
         self.max_bytes = max_bytes
         self.journal = path.with_name("." + path.stem + ".history.json")
+        self._lock = threading.RLock()
+        self._cached_state = None
+        self._cached_identity = None
 
+    def identity(self):
+        result = []
+        for path in (self.path, self.journal):
+            path = self.safe(path)
+            try:
+                stat = path.stat()
+                result.append((stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+            except FileNotFoundError:
+                result.append(None)
+        return tuple(result)
+
+    @synchronized
     def state(self):
+        return copy.deepcopy(self._state())
+
+    def _state(self):
+        identity = self.identity()
+        if self._cached_state is not None and identity == self._cached_identity:
+            return self._cached_state
+        state = self._load_state()
+        # Do not cache a read spanning an external replacement.
+        if self.identity() == identity:
+            self._cached_identity, self._cached_state = identity, state
+        return state
+
+    def _load_state(self):
         raw = read_json(self.safe(self.path)) if self.path.exists() else copy.deepcopy(self.default)
         if not self.journal.exists():
             token = digest(raw)
@@ -41,14 +79,16 @@ class Document:
                      "base_hash": digest(raw), "entries": entries[-self.LIMIT:]}
         return state
 
+    @synchronized
     def read(self):
-        state = self.state()
+        state = self._state()
         return {"value": copy.deepcopy(state["entries"][state["cursor"]]["value"]),
                 "revision": state["revision"], "can_undo": state["cursor"] > 0,
                 "can_redo": state["cursor"] < len(state["entries"])-1,
                 "history": [{k:v for k,v in entry.items() if k != "value"} | {"current": i == state["cursor"]}
                             for i,entry in enumerate(state["entries"])]}
 
+    @synchronized
     def change(self, expected, value=None, *, action="save", label="Edit"):
         state = self.state()
         if not isinstance(expected, str) or expected != state["revision"]:
@@ -76,6 +116,7 @@ class Document:
         else:
             raise StudioError("Unknown history action", 400)
         state.update(revision=uuid4().hex, base_hash=digest(old))
+        self._cached_identity = self._cached_state = None
         atomic_json(self.safe(self.journal), state)
         # This mirror allows older installed releases to read the current data.
         # A failed mirror write never invalidates the committed journal.
@@ -84,6 +125,9 @@ class Document:
         # A later external edit back to the previous value is still a new edit.
         state["base_hash"] = digest(state["entries"][state["cursor"]]["value"])
         atomic_json(self.safe(self.journal), state)
+        # Publish only after every durable write succeeded. Failed writes force
+        # the next read through the existing interrupted-mirror recovery path.
+        self._cached_identity, self._cached_state = self.identity(), copy.deepcopy(state)
         return self.read()
 
 

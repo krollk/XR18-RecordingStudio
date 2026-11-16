@@ -26,6 +26,7 @@ STATIC = Path(__file__).parent / "static"
 LOG = logging.getLogger(__name__)
 STUDIO = web.AppKey("studio", Studio)
 SOCKETS = web.AppKey("sockets", set)
+READ_LIMIT = web.AppKey("read_limit", asyncio.Semaphore)
 
 
 @web.middleware
@@ -57,7 +58,7 @@ async def boundaries(request, handler):
 
 
 async def status(request):
-    return web.json_response(request.app[STUDIO].snapshot())
+    return web.json_response(request.app[STUDIO].snapshot(display=True))
 
 
 async def timing_review_audio(request):
@@ -95,11 +96,15 @@ async def personal_mix(request):
 
 
 async def sessions(request):
-    return web.json_response({"sessions": request.app[STUDIO].storage.sessions()})
+    async with request.app[READ_LIMIT]:
+        result = await asyncio.to_thread(request.app[STUDIO].storage.sessions)
+    return web.json_response({"sessions": result})
 
 
 async def takes(request):
-    return web.json_response({"takes": request.app[STUDIO].storage.takes(request.match_info["session"])})
+    async with request.app[READ_LIMIT]:
+        result = await asyncio.to_thread(request.app[STUDIO].storage.takes, request.match_info["session"])
+    return web.json_response({"takes": result})
 
 
 async def take(request):
@@ -122,8 +127,10 @@ async def websocket(request):
     request.app[SOCKETS].add(ws)
     fast_meters=request.query.get("room_meters")=="1"
     fast_songs=request.query.get("song_clock")=="1"
+    compact_status=request.query.get("compact_status")=="1"
     async def updates():
         next_status=0
+        last_appliance=None
         last_meters=None
         last_song=None
         clock=asyncio.get_running_loop().time
@@ -133,7 +140,15 @@ async def websocket(request):
             try:
                 async with asyncio.timeout(2):
                     if clock()>=next_status:
-                        await ws.send_json(request.app[STUDIO].snapshot())
+                        snapshot = request.app[STUDIO].snapshot(display=True)
+                        if compact_status:
+                            appliance = json.dumps(snapshot['appliance'], sort_keys=True)
+                            if appliance == last_appliance:
+                                snapshot.pop('appliance')
+                                snapshot['status_partial'] = True
+                            else:
+                                last_appliance = appliance
+                        await ws.send_json(snapshot)
                         next_status=clock()+.2
                     if fast_songs:
                         frame=request.app[STUDIO].song_clock_frame()
@@ -314,6 +329,7 @@ def create_app(config, engine=None):
     studio = Studio(config, engine or Engine(config.socket))
     app[STUDIO] = studio
     app[SOCKETS] = set()
+    app[READ_LIMIT] = asyncio.Semaphore(2)
     register_ai(app, config)
     async def close_browsers(app):
         await asyncio.gather(*(ws.close(code=1001, message=b"Studio restarting") for ws in tuple(app[SOCKETS])))

@@ -188,8 +188,12 @@ try {
         commands.push(body);
         switch (body.action) {
           case "read":
-            return json(library);
+            return json(body.view === 'catalog' ? {...library, songs: library.songs.map(song => {
+              const {_catalog, source_map, ...summary} = song;
+              return {...summary, _catalog: true};
+            })} : library);
           case "save":
+            assert.ok(body.songs.every(song => !song._catalog), 'Catalog entries must never be saved');
             if (rejectSave) {
               rejectSave = false;
               return route.fulfill({
@@ -232,7 +236,10 @@ try {
           case "import":
             return json({ songs: body.document.songs, issues: {} });
           case "reference-status":
+          case "reference-summary":
             return json(reference);
+          case "reference-summaries":
+            return json({summaries:Object.fromEntries(body.song_ids.map(id=>[id,reference]))});
           case "reference-position":
             return json({ position: null });
           case "timing-repair-inspect":

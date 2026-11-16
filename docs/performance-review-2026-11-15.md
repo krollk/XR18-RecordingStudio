@@ -2,6 +2,8 @@
 
 Review date: 15 November 2026. Delivery issue: [XRSM-18](https://kelvinkroll.atlassian.net/browse/XRSM-18).
 
+**16 November follow-up:** The owner subsequently authorized implementation. See [changes, measurements and validation](xrsm-18-performance-improvements.md). One finding below needs correction: the local analysis implementation in `studio/song_local.py` is retired in the current `studio/ai_settings.py` routes (start/resume return 410; startup recovery is disabled). Its pause coordination is therefore not a current runtime bottleneck. The original observations below are retained as historical review evidence; they do not describe a deployed optimized release.
+
 ## Conclusion
 
 The reported Songs lag is supported by measurement even with only ten songs. Five read requests made locally on the Pi took approximately 669–701 ms each and returned 844,318 bytes. Three reloads in desktop Chrome showed the song list after approximately 1.24–1.28 seconds, including browser automation overhead. Opening an already-loaded song was much faster in one sample, approximately 183 ms including automation overhead.

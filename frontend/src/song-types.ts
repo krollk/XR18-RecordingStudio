@@ -44,6 +44,7 @@ export type SongCue = {
 };
 export type Arrangement = { sections: SongSection[]; cues: SongCue[] };
 export type Song = {
+  _catalog?: boolean;
   id: string;
   title: string;
   artist: string;

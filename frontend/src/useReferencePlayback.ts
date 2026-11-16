@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import type { Song, SongOptions, SongPosition } from './song-types';
 export type Anchor = {seconds:number;section_id:string;bar:number;beat:number};
-export type ReferenceInfo = {asset:string;timing:string;message:string;warnings?:string[];anchors:Anchor[];
+export type ReferenceInfo = {status_revision?:string; unchanged?:boolean;asset:string;timing:string;message:string;warnings?:string[];anchors:Anchor[];
   verification?:{basis:string;sections:string[];needs_review:boolean;available:boolean};
   alignment?:{offset_seconds:number;bpm:number};saved_alignment?:{offset_seconds:number;bpm:number};
   alignment_dirty?:boolean;base_bpm?:number;live_options?:Partial<SongOptions>;
@@ -12,10 +12,10 @@ export type ReferenceInfo = {asset:string;timing:string;message:string;warnings?
 export function useReferencePlayback(song:Song|null,state:string) {
   const [info,setInfo]=useState<ReferenceInfo|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [mixError,setMixError]=useState('');
-  const signature=JSON.stringify(song);
+  const signature=useMemo(()=>JSON.stringify(song),[song]);
   const mixQueue=useRef<{run_id:string;options:Partial<SongOptions>}|null>(null),mixSending=useRef(false);
   useEffect(()=>{
-    let disposed=false,timer:ReturnType<typeof setTimeout>,loaded=false;
+    let disposed=false,timer:ReturnType<typeof setTimeout>,loaded=false,revision:string|undefined;
     const refresh=async()=>{
       if(!song)return;
       try {
@@ -23,8 +23,9 @@ export function useReferencePlayback(song:Song|null,state:string) {
           const data=await api<{position:ReferenceInfo['position']}>('songs',{action:'reference-position'});
           if(!disposed)setInfo(prior=>prior?{...prior,position:data.position}:prior);
         } else {
-          const data=await api<ReferenceInfo>('songs',{action:'reference-status',song});
-          if(!disposed)setInfo(data);loaded=true;
+          const data=await api<ReferenceInfo>('songs',{action:'reference-status',song,if_revision:revision});
+          if(!disposed&&!data.unchanged)setInfo(data);
+          revision=data.status_revision;loaded=true;
         }
         if(!disposed)setError('');
       } catch(e){if(!disposed)setError(String(e));}

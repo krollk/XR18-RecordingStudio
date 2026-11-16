@@ -3,6 +3,7 @@ import asyncio
 from bisect import bisect_right
 import copy
 import contextlib
+import json
 from uuid import uuid4
 from .storage import StudioError
 from .song_reference_store import ReferenceStore
@@ -16,6 +17,44 @@ class ReferenceTransport:
         self.studio=songs.studio
         self.store=ReferenceStore(self.studio.storage,self.studio.config.routing_backup.parent)
         self.run=None
+        self._status_cache = {}
+        self._status_lock = asyncio.Lock()
+
+    def _saved_status(self, payload):
+        from .songs import check_record
+        from .edits import digest
+        song = self.songs.saved_song(payload['song_id']) if payload.get('song_id') else payload.get('song')
+        if not isinstance(song, dict): check_record(song)
+        paths = []
+        try:
+            folder, _ = self.store.asset(song)
+            path = self.store.map_path(song)
+            paths = [folder/'reference.webm', path, path.with_suffix('.alignment.json'),
+                     path.with_suffix('.verification.json'), verification.record_path(self.store, song)]
+        except StudioError:
+            pass
+        def stamp(path):
+            try:
+                s = path.stat()
+                return (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+            except FileNotFoundError:
+                return None
+        key = digest([song, [stamp(path) for path in paths]])
+        if key not in self._status_cache:
+            song = check_record(copy.deepcopy(song))
+            result = self.store.status(song)
+            if result.get('timing') == 'unverified':
+                saved, _ = alignment.load(self.store, song, result)
+                result.update(alignment=saved, saved_alignment=saved, base_bpm=song['bpm'], alignment_dirty=False)
+            result['verification'] = verification.status(self.store, song, result)
+            result['status_revision'] = key
+            # Bounded by count and bytes; never accumulate historical maps.
+            if len(json.dumps(result)) < 1024*1024:
+                if len(self._status_cache) >= 16:
+                    self._status_cache.pop(next(iter(self._status_cache)))
+                self._status_cache[key] = result
+            return copy.deepcopy(result)
+        return copy.deepcopy(self._status_cache[key])
 
     def position(self):
         if (not self.run or self.studio.state!='songs' or not self.songs.session
@@ -46,17 +85,33 @@ class ReferenceTransport:
     async def command(self,payload):
         from .songs import check_record
         action=payload['action'].removeprefix('reference-')
+        if action == 'summaries':
+            identifiers = payload.get('song_ids')
+            if not isinstance(identifiers, list) or len(identifiers) > 500 or any(not isinstance(i, str) for i in identifiers):
+                raise StudioError('Choose up to 500 saved songs.', 400)
+            result = {}
+            for identifier in dict.fromkeys(identifiers):
+                try:
+                    result[identifier] = await self.command({'action': 'reference-summary', 'song_id': identifier})
+                except StudioError as error:
+                    result[identifier] = {'error': str(error)}
+            return {'summaries': result}
         if action in ('start', 'mix') and (payload.get('options') or {}).get('bypass_section_bpm'):
             raise StudioError("Turn off section BPM bypass before reference playback.", 400)
         if action=='position': return {'position':self.position()}
-        if action=='status':
-            song=check_record(copy.deepcopy(payload.get('song')))
-            result=self.store.status(song)
-            if result.get('timing')=='unverified':
-                saved,_=alignment.load(self.store,song,result)
-                result.update(alignment=saved,saved_alignment=saved,base_bpm=song['bpm'],alignment_dirty=False)
-            result['verification']=verification.status(self.store,song,result)
+        if action in ('status', 'summary'):
+            async with self._status_lock:
+                result = await asyncio.to_thread(self._saved_status, payload)
+            song = payload.get('song') or {'id': payload.get('song_id')}
             position=self.position()
+            if not position and payload.get('if_revision') == result.get('status_revision'):
+                return {'unchanged': True, 'status_revision': result['status_revision']}
+            if action == 'summary':
+                summary = {key: value for key, value in result.items() if key in
+                    ('asset', 'timing', 'message', 'status_revision')}
+                summary['verification'] = {key: value for key, value in result['verification'].items()
+                    if key in ('basis', 'sections', 'needs_review', 'available')}
+                return summary | {'anchors': [], 'position': position if position and position['song_id'] == song['id'] else None}
             if position and position['song_id']==song['id']:
                 result['anchors']=alignment.adjusted(self.run['map'],self.run['alignment'],self.run['song']['bpm'])['anchors'] if 'alignment' in self.run else self.run['map']['anchors']
                 result['review']=self.run['map'].get('review',{})
