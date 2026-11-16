@@ -51,3 +51,9 @@ The restore-and-save regression reproduced the loss against the original impleme
 On 16 November 2026, deployed `studio-20261116-song-save-fix` from [259c2e0](https://github.com/krollk/XR18-RecordingStudio/commit/259c2e0a64400c2a42627e88cfa7d85e3bea714f). The installed file and UI asset checksums passed. The engine binary and the pre-deployment library and version archive matched. `studio-20261116-song-versions` remains the verified rollback target.
 
 Restored Lonely Boy from recovery checkpoint `2cf191db` at 167 BPM. The restore is `199cd2fb`, and the selectable **Before restore** checkpoint `da9345c7` matched the exact preceding song. Submitted **Save song** in Chromium on the installed Pi. The browser sent equivalent whole numbers without decimal points, and the server recognised the submission as unchanged. The save response and persisted song retained all 89 chord positions, 27 lyric positions, eight chord lane approvals and eight lyric lane approvals. The compatible reference beat map and saved alignment were available after the save.
+
+## Live saved Lonely Boy playback after the fix
+
+On 16 November 2026, used **Play song** in the installed Pi app and verified that the playback session loaded the live saved Lonely Boy from library revision `719eb894`, restore `199cd2fb`. The reference played through to its natural end at 167 BPM (193.661 seconds). The Pi reported zero additional audio underruns and returned to idle.
+
+The Lyrics view displayed all 89 chord cues and 27 lyric cues. Across 1,644 reference-playhead samples, the maximum difference between the saved onset and the first matching browser sample was 149 ms for chords and 122 ms for lyrics. There were no mismatches more than 150 ms from a cue boundary. The live song and library revision matched before and after playback. This checks display timing against the saved reference cues. It does not independently verify musical alignment by ear.
