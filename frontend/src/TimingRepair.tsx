@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { TimingTimeline, type TimelineDraftChange } from "./TimingTimeline";
+import type { ChordClipboard } from "./timing-timeline";
 import { equalSongValue } from "./song-draft";
 import { ranges, type Song, type SongLibrary } from "./song-types";
 
@@ -24,6 +25,7 @@ export function TimingRepair({
   referenceChecking = false,
   onOpenReference,
   initialLane = "chords",
+  clipboard,
 }: {
   song: Song;
   library: SongLibrary | null;
@@ -35,6 +37,7 @@ export function TimingRepair({
   referenceChecking?: boolean;
   onOpenReference?: () => void;
   initialLane?: "chords" | "lyrics";
+  clipboard: ChordClipboard;
 }) {
   const [job, setJob] = useState<Job | null>(null),
     [error, setError] = useState(""),
@@ -211,6 +214,7 @@ export function TimingRepair({
               onSaved(value);
             }}
             initialLane={initialLane}
+            clipboard={clipboard}
             onDraftChange={onDraftChange}
           />
         )}

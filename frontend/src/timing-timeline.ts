@@ -18,10 +18,12 @@ export type TimelineDraft = {
   chords: TimelineChord[];
   lyrics: TimelineLyric[];
 };
-export type ChordCopySource = {
-  id: string; name: string; bars: number; meter: string; pulses: number; skipped: number;
+export type ChordPattern = {
+  name: string; bars: number; meter: string; pulses: number;
   chords: { chord: string; from: number; to: number }[];
 };
+export type ChordCopySource = ChordPattern & { id: string; skipped: number };
+export type ChordClipboard = { pattern: ChordPattern | null; onCopy: (pattern: ChordPattern) => void };
 export type ChordCopyPreview = { chords: TimelineChord[]; start: number; end: number; error?: string };
 export type TimelineData = TimelineDraft & {
   copy_sources?: ChordCopySource[];
@@ -170,13 +172,19 @@ export function removeChord(draft: TimelineDraft, id: string): TimelineDraft {
 }
 
 export function previewChordCopy(source: ChordCopySource, data: TimelineData, bar: number): ChordCopyPreview {
+  if (!Number.isInteger(bar) || bar < 1 || bar - 1 + source.bars > data.bars)
+    return { chords: [], start: 0, end: 0, error: `The ${source.bars}-bar pattern does not fit from bar ${bar}. Choose an earlier bar or a shorter section.` };
+  return previewChordPattern(source, data, bar - 1);
+}
+
+export function previewChordPattern(source: ChordPattern, data: TimelineData, offset: number): ChordCopyPreview {
   const fail = (error: string) => ({ chords: [], start: 0, end: 0, error });
   if (!source.chords.length) return fail("This section has no placed chords to copy.");
   if (source.meter !== data.meter || source.pulses !== data.pulses)
     return fail("Choose a section with the same time signature and beat unit.");
-  if (!Number.isInteger(bar) || bar < 1 || bar - 1 + source.bars > data.bars)
-    return fail(`The ${source.bars}-bar pattern does not fit from bar ${bar}. Choose an earlier bar or a shorter section.`);
-  const offset = bar - 1, start = recordingTime(offset, data.segments), end = recordingTime(offset + source.bars, data.segments);
+  if (offset < 0 || offset + source.bars > data.bars + 1e-8)
+    return fail("The progression does not fit from this beat. Choose an earlier playhead position.");
+  const start = recordingTime(offset, data.segments), end = recordingTime(offset + source.bars, data.segments);
   if (start === null || end === null) return fail("The destination range needs mapped reference beats.");
   const chords: TimelineChord[] = [];
   for (const [i, chord] of source.chords.entries()) {
@@ -194,6 +202,28 @@ export function previewChordCopy(source: ChordCopySource, data: TimelineData, ba
     chords.push({ id: `ghost-${i}`, chord: chord.chord, start: a, end: b, note: `Copied from ${source.name}` });
   }
   return { chords, start, end };
+}
+
+export function selectChordRange(chords: TimelineChord[], firstId: string, lastId: string) {
+  const placed = chords.filter(c => c.start !== null).sort((a, b) => a.start! - b.start!);
+  const first = placed.findIndex(c => c.id === firstId), last = placed.findIndex(c => c.id === lastId);
+  return first < 0 || last < 0 ? [] : placed.slice(Math.min(first, last), Math.max(first, last) + 1);
+}
+
+export function captureChordPattern(chords: TimelineChord[], data: TimelineData): ChordPattern | null {
+  const origin = chords[0]?.start;
+  const offset = origin == null ? null : musicalPosition(origin, data.segments);
+  if (offset === null || offset < 0) return null;
+  const parts: ChordPattern["chords"] = [];
+  for (const chord of chords) {
+    if (chord.start === null || chord.end === null) return null;
+    const a = musicalPosition(chord.start, data.segments), b = musicalPosition(chord.end, data.segments);
+    if (a === null || b === null || a < offset - 1e-8 || b <= a || a < (parts.at(-1)?.to ?? 0) + offset - 1e-8) return null;
+    parts.push({ chord: chord.chord, from: a - offset, to: b - offset });
+  }
+  const bars = parts.at(-1)!.to;
+  const pattern = { name: data.name, meter: data.meter, pulses: data.pulses, bars, chords: parts };
+  return previewChordPattern(pattern, data, offset).error ? null : pattern;
 }
 
 export function applyChordCopy(draft: TimelineDraft, preview: ChordCopyPreview, id: string): TimelineDraft {

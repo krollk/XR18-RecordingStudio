@@ -69,6 +69,21 @@
   overflow: hidden;
   pointer-events: none;
 }
+.tw-wave .tw-chord-label text {
+  cursor: text;
+  pointer-events: auto;
+}
+.tw-inline-chord input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.35rem;
+}
+.tw-paste-range {
+  fill: #a58bea;
+  fill-opacity: 0.16;
+  pointer-events: none;
+}
+.tw-progression { margin-top: .5rem; }
 .tw-ghost { pointer-events: none; }
 .tw-stage:has(.tw-ghost) .tw-chord { opacity: .25; }
 .tw-ghost rect { fill: #a58bea; fill-opacity: .25; stroke: #d6b8ff; stroke-width: 2; stroke-dasharray: 6 4; }
@@ -141,6 +156,11 @@
 }
 .is-selected .tw-chord-fill {
   opacity: 0.65;
+}
+.is-in-range .tw-chord-fill {
+  fill: #86c8f1;
+  opacity: 0.45;
+  stroke: #86c8f1;
 }
 .tw-playhead {
   stroke: #ffffff;

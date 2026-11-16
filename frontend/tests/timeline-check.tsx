@@ -6,6 +6,7 @@ import { api } from "../src/api";
 import { Modal } from "../src/Modal";
 import { sectionTimingWarnings } from "../src/section-timing-warnings";
 import type { SongLibrary } from "../src/song-types";
+import type { ChordPattern } from "../src/timing-timeline";
 import "../src/tokens.css";
 import "../src/style.css";
 import "../src/songs.css";
@@ -13,6 +14,7 @@ import "../src/ux.css";
 function Harness() {
   const [library, setLibrary] = useState<SongLibrary | null>(null);
   const [open, setOpen] = useState(true);
+  const [copied, setCopied] = useState<ChordPattern | null>(null);
   useEffect(() => {
     void api<SongLibrary>("songs", { action: "read" }).then(setLibrary);
   }, []);
@@ -37,6 +39,7 @@ function Harness() {
         library={library}
         onSaved={setLibrary}
         disabled={false}
+        clipboard={{ pattern: copied, onCopy: setCopied }}
         sectionScope={{ sectionId: "verse", combinedIds: ["intro", "verse"] }}
       /></Modal>}
     </main>

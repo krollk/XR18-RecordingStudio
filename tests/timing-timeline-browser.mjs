@@ -91,6 +91,62 @@ try {
   await zoom.selectOption("1");
   await svg.click({ position: { x: 100, y: 85 } });
   assert.ok(await svg.evaluate(wave => document.activeElement === wave));
+
+  const chordLabel = id => svg.locator(`.tw-chord[data-marker="${id}"] .tw-chord-label text`);
+  const inline = work.getByRole("textbox", { name: "Edit chord on waveform" });
+  await chordLabel("chord-1").dblclick();
+  await inline.fill("E7");
+  await inline.press("Enter");
+  assert.equal(await chordLabel("chord-1").textContent(), "E7");
+  assert.ok(await svg.evaluate(wave => document.activeElement === wave));
+  await chordLabel("chord-1").dblclick();
+  await inline.fill("F");
+  await inline.press("Escape");
+  assert.equal(await chordLabel("chord-1").textContent(), "E7");
+  await work.getByRole("button", { name: "Undo edit", exact: true }).click();
+  assert.equal(await chordLabel("chord-1").textContent(), "Dm");
+
+  await chordLabel("chord-1").click({ button: "right" });
+  await pause.waitFor();
+  assert.match(await select.locator("option:checked").textContent(), /^Dm/);
+  await play.waitFor({ timeout: 4000 });
+  assert.match(await clock.innerText(), /6\.00s in recording/);
+  await svg.locator('.tw-lyric[data-marker="lyric-0"] .tw-hit').click({ button: "right" });
+  await pause.waitFor();
+  assert.equal(await select.inputValue(), "lyric-0");
+  await play.waitFor({ timeout: 5000 });
+  assert.match(await clock.innerText(), /5\.00s in recording/);
+
+  const labels = () => svg.locator(".tw-chord-label text").allTextContents();
+  const ghosts = () => svg.locator(".tw-ghost .tw-marker-label text").allTextContents();
+  await chordLabel("chord-0").click();
+  await chordLabel("chord-1").click({ modifiers: ["Shift"] });
+  assert.equal(await svg.locator(".tw-chord.is-in-range").count(), 2);
+  await page.keyboard.press("Control+c");
+  await work.getByText(/^Copied 2 chords/).waitFor();
+  const viewport = await svg.boundingBox();
+  await svg.click({ position: { x: (6 - 1) / 7.5 * viewport.width, y: 85 } });
+  await page.keyboard.press("Control+v");
+  assert.deepEqual(await ghosts(), ["A", "Dm"]);
+  assert.deepEqual(await labels(), ["A", "Dm", "A"]);
+  await work.getByRole("button", { name: "Apply paste", exact: true }).click();
+  assert.deepEqual(await labels(), ["A", "Dm", "A", "Dm"]);
+  await work.getByRole("button", { name: "Undo edit", exact: true }).click();
+  assert.deepEqual(await labels(), ["A", "Dm", "A"]);
+
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "Open timeline" }).click();
+  const section = page.getByLabel("Timeline section");
+  await section.selectOption("intro");
+  await work.getByText("Listening workbench · Intro", { exact: true }).waitFor();
+  await work.getByRole("button", { name: "Paste at playhead", exact: true }).click();
+  assert.deepEqual(await ghosts(), ["A", "Dm"]);
+  await work.getByRole("button", { name: "Apply paste", exact: true }).click();
+  assert.deepEqual(await labels(), ["A", "Dm", "C"]);
+  await work.getByRole("button", { name: "Undo edit", exact: true }).click();
+  assert.deepEqual(await labels(), ["G", "C"]);
+  await section.selectOption("verse");
+  await chordLabel("chord-1").waitFor();
   await select.selectOption("chord-1");
   assert.ok(await chordSymbol.evaluate(input => document.activeElement === input));
   await chordSymbol.press("End");
@@ -278,6 +334,7 @@ try {
       "draft undo/redo",
       "audible fixture playback and loop",
       "waveform Space play/pause, mapped beat stepping and zoom follow with native chord input",
+      "in-place chord editing and cancel, progression preview/apply/undo across sections, and bounded chord and lyric audition",
       "reopen draft",
       "desktop and phone layout",
       "explicit lane apply",

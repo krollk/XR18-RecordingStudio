@@ -1,18 +1,25 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { api } from "./api";
 import type { SongLibrary } from "./song-types";
 import {
   addChord,
+  captureChordPattern,
   previewChordCopy,
+  previewChordPattern,
   applyChordCopy,
   moveMarker,
   musicalLabel,
   musicalPosition,
   recordingTime,
   removeChord,
+  selectChordRange,
   snapTime,
+  type ChordClipboard,
+  type ChordPattern,
+  type TimelineChord,
   type TimelineData,
   type TimelineDraft,
+  type TimelineLyric,
 } from "./timing-timeline";
 import "./timing-timeline.css";
 
@@ -28,6 +35,7 @@ export function TimingTimeline({
   onClose,
   onDraftChange,
   initialLane = "chords",
+  clipboard,
 }: {
   jobId: string;
   sectionId: string;
@@ -37,6 +45,7 @@ export function TimingTimeline({
   onClose?: () => void;
   onDraftChange?: TimelineDraftChange;
   initialLane?: "chords" | "lyrics";
+  clipboard: ChordClipboard;
 }) {
   const identity = `${jobId}:${sectionId}:${revision}`;
   const [loaded, setLoaded] = useState<{ identity: string; data: TimelineData } | null>(null);
@@ -99,6 +108,7 @@ export function TimingTimeline({
             onSaved(saved);
           }}
           initialLane={initialLane}
+          clipboard={clipboard}
           onDraftChange={onDraftChange}
         />
       )}
@@ -113,6 +123,7 @@ function Workbench({
   disabled,
   onSaved,
   initialLane,
+  clipboard,
   onDraftChange,
 }: {
   data: TimelineData;
@@ -122,6 +133,7 @@ function Workbench({
   onSaved: (v: SongLibrary, timeline: SavedTimeline) => void;
   onDraftChange?: TimelineDraftChange;
   initialLane: "chords" | "lyrics";
+  clipboard: ChordClipboard;
 }) {
   const cacheKey = `xr18-timeline-v2:${jobId}:${data.section_id}:${revision}`;
   const initial: TimelineDraft = useMemo(
@@ -151,6 +163,10 @@ function Workbench({
       "",
   );
   const chordSymbol = useRef<HTMLInputElement>(null);
+  const inlineSymbol = useRef<HTMLInputElement>(null);
+  const [inlineChordId, setInlineChordId] = useState<string>();
+  const [rangeStart, setRangeStart] = useState<string>();
+  const [markerNotice, setMarkerNotice] = useState("");
   const [chordFocusRequest, setChordFocusRequest] = useState(0);
   useLayoutEffect(() => {
     const input = chordSymbol.current;
@@ -158,6 +174,11 @@ function Workbench({
     input.focus();
     input.select();
   }, [chordFocusRequest]);
+  useLayoutEffect(() => {
+    if (!inlineChordId) return;
+    inlineSymbol.current?.focus({ preventScroll: true });
+    inlineSymbol.current?.select();
+  }, [inlineChordId]);
   const [snap, setSnap] = useState("beat"),
     [zoom, setZoom] = useState(1),
     [offset, setOffset] = useState(0);
@@ -168,8 +189,10 @@ function Workbench({
   const [speed, setSpeed] = useState(1);
   const [copySourceId, setCopySourceId] = useState("");
   const [copyBar, setCopyBar] = useState(1);
+  const [paste, setPaste] = useState<{ pattern: ChordPattern; offset: number }>();
   const copySource = data.copy_sources?.find(s => s.id === copySourceId);
-  const copyPreview = copySource ? previewChordCopy(copySource, data, copyBar) : null;
+  const copyPreview = useMemo(() => paste ? previewChordPattern(paste.pattern, data, paste.offset)
+    : copySource ? previewChordCopy(copySource, data, copyBar) : null, [paste, copySource, data, copyBar]);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [drag, setDrag] = useState<{
@@ -182,6 +205,7 @@ function Workbench({
   const dragRef = useRef<typeof drag>(null),
     audio = useRef<HTMLAudioElement>(null);
   const waveform = useRef<SVGSVGElement>(null);
+  const auditionEnd = useRef<number | null>(null);
   const shortcutsId = useId();
   const [width, setWidth] = useState(1000);
   useEffect(() => {
@@ -209,6 +233,11 @@ function Workbench({
   const activeChord = draft.chords.find((c) => c.id === selected),
     activeLyric = draft.lyrics.find((l) => l.id === selected);
   const active = activeChord || activeLyric;
+  const inlineChord = inlineChordId ? draft.chords.find(c => c.id === inlineChordId) : undefined;
+  const selectedChords = useMemo(() => selectChordRange(draft.chords, rangeStart ?? selected, selected),
+    [draft.chords, rangeStart, selected]);
+  const rangeIds = useMemo(() => rangeStart ? new Set(selectedChords.map(c => c.id)) : null,
+    [rangeStart, selectedChords]);
   const changed = useMemo(
     () => JSON.stringify(draft) !== JSON.stringify(initial),
     [draft, initial],
@@ -247,7 +276,12 @@ function Workbench({
       const player = audio.current;
       if (!player) return;
       let t = data.start_seconds + player.currentTime;
-      if (looping && loop && (t >= loop.end || t < loop.start - 0.03)) {
+      if (auditionEnd.current !== null && t >= auditionEnd.current) {
+        player.pause();
+        seek(auditionEnd.current);
+        return;
+      }
+      if (auditionEnd.current === null && looping && loop && (t >= loop.end || t < loop.start - 0.03)) {
         player.currentTime = loop.start - data.start_seconds;
         t = loop.start;
       }
@@ -282,6 +316,7 @@ function Workbench({
     setDraft(value);
   }
   function seek(t: number) {
+    auditionEnd.current = null;
     const value = Math.max(data.start_seconds, Math.min(data.end_seconds, t));
     setPosition(value);
     if (audio.current) audio.current.currentTime = value - data.start_seconds;
@@ -314,13 +349,98 @@ function Workbench({
     }
   }
   const snapped = (t: number) => snapTime(t, data.segments, data.pulses, snap);
+  function renameChord(id: string, chord: string) {
+    commit({ ...draft, chords: draft.chords.map(c => c.id === id ? { ...c, chord } : c) });
+  }
   function selectMarker(id: string) {
     setSelected(id);
     if (!locked && draft.chords.some(chord => chord.id === id)) {
       setChordFocusRequest(request => request + 1);
     }
   }
-  function pointerTime(e: PointerEvent<SVGSVGElement>) {
+  function copyProgression() {
+    const pattern = captureChordPattern(selectedChords, data);
+    if (!pattern) {
+      setMarkerNotice("Choose chords with complete timing and no overlapping regions.");
+      return;
+    }
+    clipboard.onCopy(pattern);
+    setMarkerNotice(`Copied ${pattern.chords.length} ${pattern.chords.length === 1 ? "chord" : "chords"}. Seek to the destination and choose Paste at playhead.`);
+  }
+  function previewPaste() {
+    if (!clipboard.pattern) return;
+    const offset = musicalPosition(snapped(position), data.segments);
+    if (offset === null) {
+      setMarkerNotice("Move the playhead to a mapped beat before pasting.");
+      return;
+    }
+    setMarkerNotice("");
+    setCopySourceId("");
+    setPaste({ pattern: clipboard.pattern, offset });
+  }
+  function applyPreview() {
+    if (locked || !copyPreview || copyPreview.error) return;
+    const id = `copy-${crypto.randomUUID()}`;
+    const copied = applyChordCopy(draft, copyPreview, id);
+    if (copied.chords.length > 512) {
+      setMarkerNotice("Use at most 512 chord changes.");
+      return;
+    }
+    commit(copied);
+    setSelected(`${id}-0`);
+    setRangeStart(undefined);
+    setCopySourceId("");
+    setPaste(undefined);
+    setMarkerNotice("Progression applied to the draft. Use Undo edit to revert it.");
+  }
+  function selectThrough(id: string) {
+    setRangeStart(rangeStart ?? activeChord?.id ?? id);
+    setSelected(id);
+    waveform.current?.focus({ preventScroll: true });
+  }
+  function audition(marker: TimelineChord | TimelineLyric) {
+    if (locked || !audio.current || marker.start === null) return;
+    const onset = marker.start;
+    const sectionEnd = recordingTime(data.bars, data.segments) ?? data.end_seconds;
+    const finish = "chord" in marker ? marker.end :
+      Math.min(sectionEnd, ...draft.lyrics.flatMap(line => line.start !== null && line.start > onset ? [line.start] : []));
+    if (finish === null || finish <= onset) {
+      setMarkerNotice("This marker needs a playable start and end.");
+      return;
+    }
+    setMarkerNotice("");
+    setSelected(marker.id);
+    setLooping(false);
+    seek(onset);
+    auditionEnd.current = Math.min(finish, data.end_seconds);
+    if (onset < start || onset > end) showTime(onset);
+    void audio.current.play().catch(() => setMarkerNotice("The recording could not play. Try again."));
+  }
+  function contextMenu(e: MouseEvent<SVGSVGElement>) {
+    if (locked || e.button !== 2 || (e.target as Element).closest("input")) return;
+    const id = (e.target as Element).closest("[data-marker]")?.getAttribute("data-marker");
+    const rect = e.currentTarget.getBoundingClientRect();
+    const y = (e.clientY - rect.top) * 360 / rect.height;
+    const t = pointerTime(e);
+    let marker: TimelineChord | TimelineLyric | undefined;
+    if (id) marker = draft.chords.find(c => c.id === id) ?? draft.lyrics.find(l => l.id === id);
+    else if (y >= 195 && y <= 265) {
+      marker = draft.chords.find(c => c.start !== null && c.end !== null && c.start <= t && t < c.end);
+    } else if (y >= 295) {
+      let latest = -Infinity;
+      for (const line of draft.lyrics) {
+        if (line.start === null || line.start > t || line.start <= latest) continue;
+        latest = line.start;
+        marker = line;
+      }
+    }
+    if (!marker) return;
+    e.preventDefault();
+    setRangeStart(undefined);
+    waveform.current?.focus({ preventScroll: true });
+    audition(marker);
+  }
+  function pointerTime(e: MouseEvent<SVGSVGElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
     return Math.max(
       data.start_seconds,
@@ -331,10 +451,20 @@ function Workbench({
     );
   }
   function down(e: PointerEvent<SVGSVGElement>) {
-    if (locked || e.button !== 0) return;
+    if (locked || e.button !== 0 || (e.target as Element).closest("input")) return;
+    if (inlineChordId) {
+      waveform.current?.focus({ preventScroll: true });
+      return;
+    }
     const marker = (e.target as Element).closest("[data-marker]");
     const value = pointerTime(e),
       id = marker?.getAttribute("data-marker") || undefined;
+    if (e.shiftKey && id && draft.chords.some(chord => chord.id === id)) {
+      e.preventDefault();
+      selectThrough(id);
+      return;
+    }
+    if (id) setRangeStart(undefined);
     if (id) setSelected(id);
     else waveform.current?.focus({ preventScroll: true });
     dragRef.current = {
@@ -622,10 +752,10 @@ function Workbench({
       <p className="hint">
         Click the waveform to seek. Drag across it to loop a passage. Drag a
         marker to move it, or a chord’s right edge to change its ending. Select
-        a marker for keyboard editing.
+        a marker for keyboard editing. Double-click a chord name to edit it in place. Right-click a chord or lyric to hear that passage.
       </p>
       <p className="hint" id={shortcutsId}>
-        With the waveform focused, press <kbd>Space</kbd> to play or pause, or <kbd>←</kbd> <kbd>→</kbd> to seek by mapped beat.
+        With the waveform focused, <kbd>Space</kbd> plays or pauses and <kbd>←</kbd> <kbd>→</kbd> seek by beat. Shift-click chords to select a progression, then use Copy and Paste at playhead.
       </p>
       <div className="tw-stage">
       <svg
@@ -635,12 +765,23 @@ function Workbench({
         preserveAspectRatio="none"
         aria-label="Recording waveform with chord and lyric markers"
         aria-describedby={shortcutsId}
-        aria-keyshortcuts="Space ArrowLeft ArrowRight"
+        aria-keyshortcuts="Space ArrowLeft ArrowRight Control+C Meta+C Control+V Meta+V"
         role="img"
         tabIndex={0}
         onKeyDown={(event) => {
-          if (locked || dragRef.current || event.defaultPrevented || event.nativeEvent.isComposing ||
-              event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (locked || dragRef.current || event.target !== event.currentTarget || event.defaultPrevented ||
+              event.nativeEvent.isComposing || event.altKey || event.shiftKey) return;
+          if (event.ctrlKey || event.metaKey) {
+            const key = event.key.toLowerCase();
+            if (key === "c" && selectedChords.length) {
+              event.preventDefault();
+              if (!event.repeat) copyProgression();
+            } else if (key === "v" && clipboard.pattern) {
+              event.preventDefault();
+              if (!event.repeat) previewPaste();
+            }
+            return;
+          }
           if (event.key === " ") {
             event.preventDefault();
             if (!event.repeat) void play();
@@ -650,6 +791,7 @@ function Workbench({
           }
         }}
         onPointerDown={down}
+        onContextMenu={contextMenu}
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={() => {
@@ -718,7 +860,7 @@ function Workbench({
               <g
                 key={c.id}
                 data-marker={c.id}
-                className={`tw-marker tw-chord ${selected === c.id ? "is-selected" : ""}`}
+                className={`tw-marker tw-chord ${selected === c.id ? "is-selected" : ""}${rangeIds?.has(c.id) ? " is-in-range" : ""}`}
               >
                 <rect
                   x={x(c.start)}
@@ -736,7 +878,24 @@ function Workbench({
                 />
                 <line x1={x(c.start)} x2={x(c.start)} y1="195" y2="265" />
                 <svg x={x(c.start) + 5} y={i % 2 ? 233 : 203}
-                  width={labelWidth(shown.chords, i)} height="20" className="tw-marker-label">
+                  width={labelWidth(shown.chords, i)} height="20" className="tw-marker-label tw-chord-label"
+                  onPointerDown={e => {
+                    if (e.button !== 0 || locked) return;
+                    e.stopPropagation();
+                    if (e.shiftKey) selectThrough(c.id);
+                    else {
+                      setRangeStart(undefined);
+                      if (e.pointerType === "mouse") {
+                        setSelected(c.id);
+                        waveform.current?.focus({ preventScroll: true });
+                      } else selectMarker(c.id);
+                    }
+                  }}
+                  onDoubleClick={e => {
+                    if (locked || e.shiftKey) return;
+                    e.preventDefault();
+                    setInlineChordId(c.id);
+                  }}>
                   <text x="0" y="14">{c.chord}</text>
                 </svg>
                 <title>
@@ -757,6 +916,10 @@ function Workbench({
               </g>
             ),
         )}
+        {paste && copyPreview && !copyPreview.error && (
+          <rect className="tw-paste-range" x={x(copyPreview.start)} y="195" height="70"
+            width={x(copyPreview.end) - x(copyPreview.start)} />
+        )}
         {copyPreview && !copyPreview.error && copyPreview.chords.map((c, i) => (
           <g key={c.id} className="tw-ghost" aria-label={`Ghost chord ${c.chord}`}>
             <rect x={x(c.start!)} y="195" width={Math.max(1, x(c.end!) - x(c.start!))} height="70" />
@@ -764,7 +927,7 @@ function Workbench({
               width={labelWidth(copyPreview.chords, i)} height="20" className="tw-marker-label">
               <text x="0" y="14">{c.chord}</text>
             </svg>
-            <title>{c.chord} · preview from {copySource?.name} · {musicalLabel(c.start, data)}</title>
+            <title>{c.chord} · preview from {paste?.pattern.name ?? copySource?.name} · {musicalLabel(c.start, data)}</title>
           </g>
         ))}
         {shown.lyrics.map(
@@ -800,6 +963,26 @@ function Workbench({
           y2="360"
           className="tw-playhead"
         />
+        {inlineChord?.start != null && (
+          <foreignObject key={inlineChord.id} className="tw-inline-chord"
+            x={Math.max(0, Math.min(width - 132, x(inlineChord.start) + 5))}
+            y={shown.chords.findIndex(c => c.id === inlineChord.id) % 2 ? 229 : 199}
+            width={Math.min(132, width)} height="46">
+            <input ref={inlineSymbol} aria-label="Edit chord on waveform" defaultValue={inlineChord.chord}
+              maxLength={32} disabled={locked}
+              onBlur={e => {
+                renameChord(inlineChord.id, e.currentTarget.value);
+                setInlineChordId(undefined);
+              }}
+              onKeyDown={e => {
+                if (e.nativeEvent.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (e.key === "Escape") e.currentTarget.value = inlineChord.chord;
+                waveform.current?.focus({ preventScroll: true });
+              }} />
+          </foreignObject>
+        )}
       </svg>
       <div className="tw-editor">
         <label>
@@ -846,14 +1029,7 @@ function Workbench({
                     event.stopPropagation();
                     waveform.current?.focus({ preventScroll: true });
                   }}
-                  onChange={(e) =>
-                    commit({
-                      ...draft,
-                      chords: draft.chords.map((c) =>
-                        c.id === selected ? { ...c, chord: e.target.value } : c,
-                      ),
-                    })
-                  }
+                  onChange={e => renameChord(activeChord.id, e.target.value)}
                 />
               </label>
             )}
@@ -870,6 +1046,9 @@ function Workbench({
                 }}
               >
                 Listen here
+              </button>
+              <button disabled={locked || active.start === null} onClick={() => audition(active)}>
+                {activeChord ? "Play chord" : "Play lyric"}
               </button>
               <button
                 disabled={locked}
@@ -934,10 +1113,36 @@ function Workbench({
         <button disabled={locked} onClick={() => add()}>
           Add chord at playhead
         </button>
+        <div className="tw-tools tw-progression">
+          <button disabled={locked || (!rangeStart && activeChord?.start == null)}
+            onClick={() => setRangeStart(rangeStart ? undefined : activeChord?.id)}>
+            {rangeStart ? "Clear range" : "Set range start"}
+          </button>
+          <button disabled={locked || !selectedChords.length} onClick={copyProgression}>
+            Copy {selectedChords.length > 1 ? `${selectedChords.length} chords` : "chord"}
+          </button>
+          <button disabled={locked || !clipboard.pattern} onClick={previewPaste}>Paste at playhead</button>
+        </div>
+        {rangeStart && selectedChords.length === 1 && (
+          <p className="hint">Choose the last chord in Selected marker, or Shift-click it on the waveform.</p>
+        )}
+        {markerNotice && <p role="status">{markerNotice}</p>}
+        {paste && (
+          <div className="tw-paste">
+            <p role="status">{copyPreview?.error ?? `Replace chords from ${musicalLabel(copyPreview?.start ?? null, data)} to ${musicalLabel(copyPreview?.end ?? null, data)}?`}</p>
+            <div className="tw-tools">
+              <button disabled={locked || !!copyPreview?.error} onClick={applyPreview}>Apply paste</button>
+              <button onClick={() => setPaste(undefined)}>Cancel paste</button>
+            </div>
+          </div>
+        )}
         <details className="tw-copy">
           <summary>Copy chords from another section</summary>
           <label>Source section
-            <select aria-label="Source section" value={copySourceId} disabled={locked} onChange={e => setCopySourceId(e.target.value)}>
+            <select aria-label="Source section" value={copySourceId} disabled={locked} onChange={e => {
+              setCopySourceId(e.target.value);
+              setPaste(undefined);
+            }}>
               <option value="">Choose a section</option>
               {(data.copy_sources || []).map(s => <option key={s.id} value={s.id}>
                 {s.name} · {s.bars} bars · {s.chords.length} placed chords
@@ -952,15 +1157,7 @@ function Workbench({
           {copySource && <p className="hint">{copySource.skipped > 0 && `${copySource.skipped} unplaced source chords cannot be copied. `}
             {copyPreview?.error || `Purple ghosts preview bars ${copyBar}–${copyBar + copySource.bars - 1}. Apply replaces that range in your draft, then accept and save to keep it.`}</p>}
           <div className="tw-tools">
-            <button disabled={locked || !copyPreview || !!copyPreview.error} onClick={() => {
-              if (!copyPreview || copyPreview.error) return;
-              const id = `copy-${crypto.randomUUID()}`;
-              const copied = applyChordCopy(draft, copyPreview, id);
-              if (copied.chords.length > 512) { setError("Use at most 512 chord changes."); return; }
-              commit(copied);
-              setSelected(`${id}-0`);
-              setCopySourceId("");
-            }}>Apply ghost chords</button>
+            <button disabled={locked || !copySource || !copyPreview || !!copyPreview.error} onClick={applyPreview}>Apply ghost chords</button>
             {copySource && <button onClick={() => setCopySourceId("")}>Clear preview</button>}
           </div>
         </details>

@@ -14,7 +14,8 @@ const js = ts.transpileModule(
     },
   },
 ).outputText;
-const { snapTime, musicalLabel, moveMarker, addChord, removeChord, previewChordCopy, applyChordCopy } =
+const { snapTime, musicalLabel, moveMarker, addChord, removeChord, previewChordCopy, applyChordCopy,
+  captureChordPattern, previewChordPattern, selectChordRange } =
   await import(
     "data:text/javascript;base64," + Buffer.from(js).toString("base64")
   );
@@ -93,4 +94,19 @@ test('applying ghosts replaces only the preview span and keeps the source, lyric
   assert.deepEqual(copied.chords.map(c=>[c.chord,c.start,c.end]),[['A',10,13],['G',13,14.5],['C',14.5,16],['D',16,19],['A',19,22],['F',null,null]]);
   assert.deepEqual(before,original);assert.deepEqual(copySource,source);assert.equal(copied.lyrics,before.lyrics);
   assert.equal(new Set(copied.chords.map(c=>c.id)).size,copied.chords.length);
+});
+
+test("a progression keeps fractional beat positions and gaps across tempos", () => {
+  const first = { id: "first", chord: "E7", start: 2.25, end: 2.75 };
+  const last = { id: "last", chord: "F", start: 3.25, end: 4 };
+  const outside = { id: "outside", chord: "G", start: 4, end: 5 };
+  const selection = selectChordRange([outside, last, first], "last", "first");
+  const pattern = captureChordPattern(selection, { name: "Intro", meter: "4/4", pulses: 4, bars: 2, segments });
+  const preview = previewChordPattern(pattern, destination, 0.5);
+  assert.deepEqual(preview.chords.map(({ chord, start, end }) => [chord, start, end]), [
+    ["E7", 11.5, 12.25],
+    ["F", 13, 14.125],
+  ]);
+  assert.match(previewChordPattern(pattern, destination, 3.75).error, /does not fit/);
+  assert.equal(captureChordPattern([first, { ...last, end: null }], { ...destination, segments }), null);
 });
