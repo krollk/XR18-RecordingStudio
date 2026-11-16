@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { api } from "./api";
 import type { SongLibrary } from "./song-types";
 import {
@@ -182,6 +182,7 @@ function Workbench({
   const dragRef = useRef<typeof drag>(null),
     audio = useRef<HTMLAudioElement>(null);
   const waveform = useRef<SVGSVGElement>(null);
+  const shortcutsId = useId();
   const [width, setWidth] = useState(1000);
   useEffect(() => {
     const element = waveform.current;
@@ -198,6 +199,13 @@ function Workbench({
   const start = data.start_seconds + Math.min(offset, duration - span),
     end = start + span;
   const x = (t: number) => ((t - start) / span) * width;
+  const ticks = useMemo(
+    () => [...new Set(data.segments.flatMap((s) => [s.from, s.to]))].flatMap((pos) => {
+      const t = recordingTime(pos, data.segments);
+      return t !== null && t >= data.start_seconds && t <= data.end_seconds ? [{ pos, t }] : [];
+    }),
+    [data.segments, data.start_seconds, data.end_seconds],
+  );
   const activeChord = draft.chords.find((c) => c.id === selected),
     activeLyric = draft.lyrics.find((l) => l.id === selected);
   const active = activeChord || activeLyric;
@@ -278,6 +286,18 @@ function Workbench({
     setPosition(value);
     if (audio.current) audio.current.currentTime = value - data.start_seconds;
   }
+  function showTime(t: number) {
+    setOffset(Math.max(0, Math.min(duration - span, t - data.start_seconds - span / 2)));
+  }
+  function seekBeat(direction: -1 | 1) {
+    const current = playing && audio.current ? data.start_seconds + audio.current.currentTime : position;
+    const candidates = ticks.filter(({ t }) => (t - current) * direction > 1e-4);
+    const beat = direction === 1 ? candidates[0] : candidates.at(-1);
+    if (!beat) return;
+    if (looping && loop && (beat.t < loop.start || beat.t >= loop.end)) setLooping(false);
+    seek(beat.t);
+    if (beat.t < start || beat.t > end) showTime(beat.t);
+  }
   async function play() {
     const player = audio.current;
     if (!player || locked) return;
@@ -316,6 +336,7 @@ function Workbench({
     const value = pointerTime(e),
       id = marker?.getAttribute("data-marker") || undefined;
     if (id) setSelected(id);
+    else waveform.current?.focus({ preventScroll: true });
     dragRef.current = {
       id,
       edge: marker?.getAttribute("data-edge") === "end" ? "end" : "start",
@@ -444,16 +465,7 @@ function Workbench({
       setBusy(false);
     }
   }
-  const visibleTicks = useMemo(
-    () =>
-      [...new Set(data.segments.flatMap((s) => [s.from, s.to]))].flatMap(
-        (pos) => {
-          const t = recordingTime(pos, data.segments);
-          return t !== null && t >= start && t <= end ? [{ pos, t }] : [];
-        },
-      ),
-    [data.segments, start, end],
-  );
+  const visibleTicks = ticks.filter(({ t }) => t >= start && t <= end);
   // Keep the overview legible on narrow screens. Grid lines and snapping
   // retain every beat; labels appear only when there is room for them.
   const tickLabels = new Map<number, string>();
@@ -602,11 +614,7 @@ function Workbench({
             value={Math.min(offset, duration - span)}
             onChange={(e) => setOffset(+e.target.value)}
           />
-          <button
-            onClick={() =>
-              setOffset(Math.max(0, position - data.start_seconds - span / 2))
-            }
-          >
+          <button onClick={() => showTime(position)}>
             Show playhead
           </button>
         </label>
@@ -614,7 +622,10 @@ function Workbench({
       <p className="hint">
         Click the waveform to seek. Drag across it to loop a passage. Drag a
         marker to move it, or a chord’s right edge to change its ending. Select
-        a marker below for keyboard controls.
+        a marker for keyboard editing.
+      </p>
+      <p className="hint" id={shortcutsId}>
+        With the waveform focused, press <kbd>Space</kbd> to play or pause, or <kbd>←</kbd> <kbd>→</kbd> to seek by mapped beat.
       </p>
       <div className="tw-stage">
       <svg
@@ -623,8 +634,21 @@ function Workbench({
         viewBox={`0 0 ${width} 360`}
         preserveAspectRatio="none"
         aria-label="Recording waveform with chord and lyric markers"
+        aria-describedby={shortcutsId}
+        aria-keyshortcuts="Space ArrowLeft ArrowRight"
         role="img"
-        tabIndex={-1}
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (locked || dragRef.current || event.defaultPrevented || event.nativeEvent.isComposing ||
+              event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.key === " ") {
+            event.preventDefault();
+            if (!event.repeat) void play();
+          } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            seekBeat(event.key === "ArrowLeft" ? -1 : 1);
+          }
+        }}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}

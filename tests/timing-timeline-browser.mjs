@@ -61,8 +61,43 @@ try {
   );
   const select = work.getByLabel("Selected marker");
   const chordSymbol = work.getByLabel("Chord symbol");
+  const svg = work.locator(".tw-wave");
+  const clock = work.locator(".tw-clock");
+  const zoom = work.getByLabel(/^Zoom/);
+  const play = work.getByRole("button", { name: "Play", exact: true });
+  const pause = work.getByRole("button", { name: "Pause", exact: true });
+  await zoom.focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await svg.evaluate(wave => document.activeElement === wave));
+  await page.keyboard.press("ArrowRight");
+  assert.match(await clock.innerText(), /1\.50s in recording/);
+  await zoom.selectOption("8");
+  await svg.focus();
+  for (let step = 0; step < 4; step++) await page.keyboard.press("ArrowRight");
+  assert.match(await clock.innerText(), /3\.50s in recording/);
+  await page.keyboard.press("ArrowLeft");
+  assert.match(await clock.innerText(), /3\.00s in recording/);
+  assert.ok(await svg.evaluate(wave => {
+    const playhead = wave.querySelector(".tw-playhead").x1.baseVal.value;
+    return playhead >= 0 && playhead <= wave.viewBox.baseVal.width;
+  }));
+  await page.keyboard.down("Space");
+  await pause.waitFor();
+  await page.keyboard.down("Space");
+  assert.ok(await pause.isVisible());
+  await page.keyboard.up("Space");
+  await page.keyboard.press("Space");
+  await play.waitFor();
+  await zoom.selectOption("1");
+  await svg.click({ position: { x: 100, y: 85 } });
+  assert.ok(await svg.evaluate(wave => document.activeElement === wave));
   await select.selectOption("chord-1");
   assert.ok(await chordSymbol.evaluate(input => document.activeElement === input));
+  await chordSymbol.press("End");
+  await chordSymbol.press("Space");
+  assert.equal(await chordSymbol.inputValue(), "Dm ");
+  assert.ok(await play.isVisible());
+  await work.getByRole("button", { name: "Undo edit", exact: true }).click();
   await chordSymbol.fill("D7");
   await chordSymbol.press("Enter");
   assert.ok(await work.locator(".tw-wave").evaluate(wave => document.activeElement === wave && wave.matches(":focus-visible")));
@@ -73,8 +108,7 @@ try {
   await work.getByRole("button", { name: "Redo edit", exact: true }).click();
   await work.locator('.tw-chord[data-marker="chord-1"] .tw-chord-fill').click();
   assert.ok(await chordSymbol.evaluate(input => document.activeElement === input));
-  const svg = work.locator(".tw-wave"),
-    box = await svg.boundingBox();
+  const box = await svg.boundingBox();
   // The fixture excerpt starts at 1 second and ends at 8.5 seconds.
   const t = (x) => box.x + ((x - 1) / 7.5) * box.width;
   await page.mouse.move(t(5), box.y + box.height * 160 / 284);
@@ -243,6 +277,7 @@ try {
       "chord add/remove",
       "draft undo/redo",
       "audible fixture playback and loop",
+      "waveform Space play/pause, mapped beat stepping and zoom follow with native chord input",
       "reopen draft",
       "desktop and phone layout",
       "explicit lane apply",
