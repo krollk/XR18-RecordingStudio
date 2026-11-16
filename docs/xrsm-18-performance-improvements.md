@@ -2,6 +2,8 @@
 
 Implementation date: 16 November 2026. [XRSM-18](https://kelvinkroll.atlassian.net/browse/XRSM-18). Follows the [performance review](performance-review-2026-11-15.md) and the owner's request to implement its improvements autonomously.
 
+**Deployment follow-up, 16 November:** The owner subsequently authorized installation. `studio-20261116-performance` is now installed, including the rebuilt Pi native engine. See the deployment evidence below. Earlier statements that deployment was pending describe the source-delivery stage.
+
 ## Outcome and scope
 
 The Songs list now requests a compact catalog backed by an invalidated in-memory cache. Reference indicators batch their requests, idle reference polling can return an unchanged revision, and display/status work avoids repeated storage checks and appliance payloads. Recording queue and periodic disk-sync telemetry make later hardware validation more useful. No database, dependencies, data migration or audio buffer changes were introduced.
@@ -66,3 +68,38 @@ After an explicitly authorized deployment, measure cold/warm Songs list and deta
 ## Deployment and rollback
 
 No deployment or rollback was performed for this change. The temporary benchmark overlay was not a release. Source rollback can revert the implementation commit and rebuild the UI/native binary; persistent metadata formats remain compatible. A later release should preserve the existing installed release and use the project's release/rollback procedure, with idle/unarmed checks, metadata fingerprints and post-install health/browser validation. Cache contents disappear on process restart. No database restore or data migration is required.
+
+## Installed release verification — 16 November 2026
+
+Following explicit deployment authorization, installed `studio-20261116-performance` from implementation commit `e89a9c3f7eae49db79a701b2f095cec85bdd6abf`. The native engine was built on the Pi using its existing compiler/dependencies, CMake Release configuration and one low-priority compiler process. The staged release replaces the five changed backend modules, the production UI and the engine, preserving unrelated installed runtime files. Native binary SHA-256: `d67f010a4c66fe33a92936014ad029d4684cb9efff4ce4d1da6653a3ae4bc63c`.
+
+`scripts/xrsm18_deploy.py` checked idle/unarmed transport, staged a new immutable release, installed it, rolled back to `studio-20261115-waveform-review-r4`, and reinstalled. Full saved-library responses and existing timing-job hashes matched the baseline. All served UI asset hashes passed. Both release manifests subsequently verified, and every patched backend/UI hash matched the local committed files. The old release remains available for rollback. No data migration was needed.
+
+For a cleaner browser comparison, another guarded rollback/reinstall pair was performed after compilation finished. The final current symlink is `studio-20261116-performance`; web, engine and appliance services were active, and the bounded warning-or-higher web/engine journal query returned no entries. These checks are snapshots, not a guarantee about future operation.
+
+### Actual browser timings
+
+`scripts/measure_songs_page.mjs` used the same installed Chromium, Windows client, local-network HTTPS endpoint and 1440×1000 viewport on each release. Each run used a fresh browser context, followed by five reloads. A MutationObserver and animation-frame callback timestamped the visible Caroline list button with the browser's performance clock. This is visible-row timing, not first-contentful-paint or completion of all reference indicators. No network/CPU throttling was applied. The browser's first load has a fresh browser cache; server and OS cache state were not controlled. Background user activity remains a possible source of variance.
+
+The settled runs below had no compiler or deployment running. Values are approximately milliseconds:
+
+| Measurement | Previous r4 | Performance release |
+| --- | --- | --- |
+| First list load in fresh browser context | 1,141.2 | 375.7 |
+| Five subsequent visible-list reloads | 939.8, 933.2, 924.8, 904.0, 911.2 | 135.1, 155.0, 131.8, 132.1, 131.3 |
+| Median of those five reloads | 924.8 | 132.1 |
+| First detail opening after list, one sample including automation | 135.0 | 851.7 |
+
+Warm list median improved by approximately **86%**, or about **793 ms** in this small comparison. The first browser load improved by approximately **67%**. These are observed browser results, separate from the earlier isolated Python benchmark.
+
+**Detail opening regressed in this comparison.** The previous list already held full song data; the new compact list fetches the full library on first detail opening. An earlier exploratory pair measured approximately 150 ms before and 388 ms after, showing substantial variation. That exploratory pair is not the headline comparison because compilation/deployment timing was less controlled. Do not describe all page interactions as faster. A per-song detail payload or carefully bounded prefetch is follow-up work; it must preserve revision conflicts and avoid competing with capture. Save completion times and fully settled reference-indicator timings were not measured in this deployment.
+
+Browser Resource Timing also showed 17 completed Songs requests per old list sample versus two per new sample at the script's observation point (list read plus batched reference summaries). These counts are specific to this ten-song desktop layout, not a general bound. Search, opening detail, returning to list and a 390-pixel layout check passed; no page JavaScript errors were observed.
+
+### Installed functional checks and limits
+
+`scripts/verify_performance_release.py`, using the installed environment and modules, passed live catalog/full-read consistency for ten songs, summaries for every song, unchanged reference revisions, compact WebSocket frames and full initial frames on reconnect, session listing and native telemetry availability. It also exercised durable save/reopen/Undo/external-edit invalidation and the actual Songs save/Undo command path with compact-record rejection in a disposable directory. The live library was unchanged across these checks. The disposable fixture was removed automatically.
+
+The prior local Python/native/browser regression evidence remains applicable to the implementation; it was not relabelled as Pi hardware testing. No production recording, playback, export, research or mixer-setting operation was initiated during deployment verification. The new native engine started and reported healthy idle status, but physical audio and long-session reliability were not retested. Queue/sync telemetry availability is verified; its behaviour under physical capture remains to be measured in an authorized audio trial.
+
+Raw reports and screenshots are local under `artifacts/xrsm-18-deploy/`, excluded from Git. Committed evidence contains aggregate measurements and code only. Credentials, song contents and operational logs are not included.
