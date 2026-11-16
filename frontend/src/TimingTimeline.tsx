@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { api } from "./api";
 import type { SongLibrary } from "./song-types";
 import {
@@ -144,6 +144,14 @@ function Workbench({
       draft.lyrics[0]?.id ||
       "",
   );
+  const chordSymbol = useRef<HTMLInputElement>(null);
+  const [chordFocusRequest, setChordFocusRequest] = useState(0);
+  useLayoutEffect(() => {
+    const input = chordSymbol.current;
+    if (!chordFocusRequest || !input || input.disabled) return;
+    input.focus();
+    input.select();
+  }, [chordFocusRequest]);
   const [snap, setSnap] = useState("beat"),
     [zoom, setZoom] = useState(1),
     [offset, setOffset] = useState(0);
@@ -276,6 +284,12 @@ function Workbench({
     }
   }
   const snapped = (t: number) => snapTime(t, data.segments, data.pulses, snap);
+  function selectMarker(id: string) {
+    setSelected(id);
+    if (!locked && draft.chords.some(chord => chord.id === id)) {
+      setChordFocusRequest(request => request + 1);
+    }
+  }
   function pointerTime(e: PointerEvent<SVGSVGElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
     return Math.max(
@@ -316,7 +330,8 @@ function Workbench({
     if (!d || locked) return;
     const value = pointerTime(e);
     if (Math.abs(value - d.origin) < span * 0.003) {
-      if (!d.id) seek(value);
+      if (d.id) selectMarker(d.id);
+      else seek(value);
       return;
     }
     if (d.id)
@@ -356,6 +371,7 @@ function Workbench({
     const id = `new-${crypto.randomUUID()}`;
     commit(addChord(draft, id, symbol, snapped(position), data));
     setSelected(id);
+    setChordFocusRequest(request => request + 1);
   }
   function nudge(direction: number, edge: "start" | "end" = "start") {
     const t = edge === "end" ? activeChord?.end : active?.start;
@@ -755,7 +771,7 @@ function Workbench({
           Selected marker
           <select
             value={selected}
-            onChange={(e) => setSelected(e.target.value)}
+            onChange={(e) => selectMarker(e.target.value)}
           >
             <option value="">Choose a marker</option>
             <optgroup label="Chords">
@@ -785,6 +801,7 @@ function Workbench({
               <label>
                 Chord symbol
                 <input
+                  ref={chordSymbol}
                   value={activeChord.chord}
                   maxLength={32}
                   disabled={locked}

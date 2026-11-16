@@ -60,11 +60,15 @@ try {
     0,
   );
   const select = work.getByLabel("Selected marker");
+  const chordSymbol = work.getByLabel("Chord symbol");
   await select.selectOption("chord-1");
-  await work.getByLabel("Chord symbol").fill("D7");
+  assert.ok(await chordSymbol.evaluate(input => document.activeElement === input));
+  await chordSymbol.fill("D7");
   await work.getByRole("button", { name: "Undo edit", exact: true }).click();
   assert.equal(await work.getByLabel("Chord symbol").inputValue(), "Dm");
   await work.getByRole("button", { name: "Redo edit", exact: true }).click();
+  await work.locator('.tw-chord[data-marker="chord-1"] .tw-chord-fill').click();
+  assert.ok(await chordSymbol.evaluate(input => document.activeElement === input));
   const svg = work.locator(".tw-wave"),
     box = await svg.boundingBox();
   // The fixture excerpt starts at 1 second and ends at 8.5 seconds.
@@ -86,8 +90,11 @@ try {
   await work.getByRole("button", { name: "Place at playhead" }).click(); // Too early is rejected on apply, then repaired below.
   await work.getByRole("button", { name: "Unplace lyric" }).click();
   await svg.click({ position: { x: ((5.5 - 1) / 7.5) * box.width, y: 85 } });
-  await work.getByRole("button", { name: "Add chord at playhead" }).click();
-  await work.getByLabel("Chord symbol").fill("E7");
+  await work.getByRole("button", { name: "Add chord at playhead" }).press("Enter");
+  assert.deepEqual(await chordSymbol.evaluate(input => [document.activeElement === input, input.selectionStart, input.selectionEnd]),
+    [true, 0, 1]);
+  await page.keyboard.type("E7");
+  assert.equal(await chordSymbol.inputValue(), "E7");
   await work.getByRole("button", { name: "Remove chord", exact: true }).click();
   await work.getByRole("button", { name: "Undo edit", exact: true }).click();
   await work.getByRole("button", { name: "Redo edit", exact: true }).click();
