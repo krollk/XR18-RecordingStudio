@@ -1,11 +1,13 @@
 import copy
+import json
 
 import pytest
 
 from studio import reference_alignment as alignment, reference_verification as verification
-from studio.edits import EditConflict
+from studio.edits import EditConflict, digest
 from studio.service import Studio
 from studio.storage import StudioError, atomic_json, read_json
+from studio.timing_health import _timing_inputs, health, signature
 from studio.timing_timeline import acceptance_snapshot, lane_accepted, model
 from test_song_reference_store import fixture
 from test_timing_timeline import ready
@@ -123,6 +125,47 @@ def test_archived_reference_restore_is_private_and_covered_by_backup(config, fak
     for path in [store.map_path(restored), verification.record_path(store, restored),
                  *songs.versions.root.glob('entries/*/*.json'), *songs.versions.root.glob('references/*.json')]:
         assert path.relative_to(studio.storage.root).as_posix() in files
+
+
+@pytest.mark.parametrize('legacy_stamp', [False, True])
+def test_browser_save_preserves_restored_positions_and_approvals(config, fake_engine, legacy_stamp):
+    songs = Studio(config, fake_engine).songs
+    song, mapping, _ = fixture(songs.studio)
+    song['bpm'] = 167
+    section = song['arrangement']['sections'][0]
+    section['chords'] = [{'chord': 'D', 'bar': 1, 'beat': 2.0, 'duration_beats': 2.0,
+                          'timing_basis': 'transcription', 'repair_position': {'start': .25, 'end': .75}}]
+    section['lyrics'] = [{'text': 'A fixture line', 'repair_position': {'start': .5, 'end': 1.0}}]
+    section['timing_acceptance'] = {lane: {'snapshot': acceptance_snapshot(song, section, lane)}
+                                    for lane in ('chords', 'lyrics')}
+    if legacy_stamp:
+        section['timing_checked_signature'] = digest(_timing_inputs(song, section))
+    current = songs.save({'songs': [song], 'revision': songs.read()['revision']})
+    songs.reference.store.import_map(song, mapping)
+    major = command(songs, 'major', song, revision=current['revision'])
+    restored = restore(songs, song, major['id'])
+    before = command(songs, 'list', song)['versions']
+
+    def browser_number(text):
+        number = float(text)
+        return int(number) if number.is_integer() else number
+
+    # JSON.stringify sends whole numbers without a decimal point.
+    payload = json.loads(json.dumps(restored), parse_float=browser_number)
+    payload['songs'][0]['artist'] = 'Updated artist'
+    saved = songs.save(payload)
+    assert saved['revision'] != restored['revision']
+    actual = saved['songs'][0]
+    assert actual['artist'] == 'Updated artist'
+    timing = actual['arrangement']['sections'][0]
+    previous = restored['songs'][0]['arrangement']['sections'][0]
+    assert timing['chords'] == previous['chords']
+    assert timing['lyrics'] == previous['lyrics']
+    assert section['id'] not in health(actual)['affected_ids']
+    if legacy_stamp:
+        assert timing['timing_checked_signature'] == signature(actual, timing)
+    assert all(lane_accepted(actual, timing, lane) for lane in ('chords', 'lyrics'))
+    assert command(songs, 'list', song)['versions'] == before
 
 
 def test_missing_audio_and_stale_writes_are_rejected_before_restore(config, fake_engine):
