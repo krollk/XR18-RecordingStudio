@@ -60,6 +60,8 @@ try {
   await page.getByRole('heading',{name:title,exact:true}).waitFor();
   assert.equal(page.url(),link);
   await page.getByRole('button',{name:'Back to songs',exact:true}).click();
+  await page.waitForURL(base+'/#/songs');
+  await page.reload({waitUntil:'domcontentloaded'});
   const row = page.getByRole('row').filter({has:page.getByRole('button',{name:title,exact:true})});
   const ref = row.getByRole('button',{name:/Open reference alignment: Reference available/});
   const lyrics = row.getByRole('button',{name:/Open lyrics:/});
