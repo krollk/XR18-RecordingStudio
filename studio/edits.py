@@ -90,17 +90,19 @@ class Document:
 
     @synchronized
     def change(self, expected, value=None, *, action="save", label="Edit"):
-        state = self.state()
+        # Existing entry values are owned by this Document and never mutated.
+        # A save replaces the entry list; undo / redo change only its cursor.
+        state = self._state().copy()
         if not isinstance(expected, str) or expected != state["revision"]:
             raise EditConflict()
-        old = copy.deepcopy(state["entries"][state["cursor"]]["value"])
+        old = state["entries"][state["cursor"]]["value"]
         if action == "save":
             if len(json.dumps(value, ensure_ascii=False).encode()) > self.max_bytes:
                 raise StudioError("This collection is too large. Shorten notes or remove unused entries", 400)
             if value == old:
                 return self.read()
             entries = state["entries"][:state["cursor"]+1]
-            entries.append({"id": uuid4().hex, "at": utcnow(), "label": label, "value": value})
+            entries.append({"id": uuid4().hex, "at": utcnow(), "label": label, "value": copy.deepcopy(value)})
             state["entries"] = entries[-self.LIMIT:]
             sizes = [len(json.dumps(e, ensure_ascii=False).encode()) for e in state["entries"]]
             total = sum(sizes)
@@ -117,17 +119,17 @@ class Document:
             raise StudioError("Unknown history action", 400)
         state.update(revision=uuid4().hex, base_hash=digest(old))
         self._cached_identity = self._cached_state = None
-        atomic_json(self.safe(self.journal), state)
+        atomic_json(self.safe(self.journal), state, compact=True)
         # This mirror allows older installed releases to read the current data.
         # A failed mirror write never invalidates the committed journal.
         atomic_json(self.safe(self.path), state["entries"][state["cursor"]]["value"])
         # Clear the interrupted-mirror allowance after a successful mirror.
         # A later external edit back to the previous value is still a new edit.
         state["base_hash"] = digest(state["entries"][state["cursor"]]["value"])
-        atomic_json(self.safe(self.journal), state)
+        atomic_json(self.safe(self.journal), state, compact=True)
         # Publish only after every durable write succeeded. Failed writes force
         # the next read through the existing interrupted-mirror recovery path.
-        self._cached_identity, self._cached_state = self.identity(), copy.deepcopy(state)
+        self._cached_identity, self._cached_state = self.identity(), state
         return self.read()
 
 

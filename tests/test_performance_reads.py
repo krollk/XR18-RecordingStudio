@@ -38,10 +38,10 @@ def test_failed_mirror_write_recovers_committed_journal(tmp_path, monkeypatch):
     doc = Document(tmp_path/'data.json', {'value': 0})
     old = doc.read()
     original = edits.atomic_json
-    def write(path, value):
+    def write(path, value, **kwargs):
         if path == doc.path:
             raise OSError('interrupted mirror')
-        original(path, value)
+        original(path, value, **kwargs)
     monkeypatch.setattr(edits, 'atomic_json', write)
     with pytest.raises(OSError):
         doc.change(old['revision'], {'value': 1})

@@ -41,9 +41,9 @@ def test_journal_survives_interrupted_mirror(tmp_path,monkeypatch):
     path=tmp_path/'notes.json'
     doc=Document(path,{})
     atomic=edits.atomic_json
-    def fail(target,value):
+    def fail(target,value,**kwargs):
         if target==path: raise OSError('power loss')
-        atomic(target,value)
+        atomic(target,value,**kwargs)
     monkeypatch.setattr(edits,'atomic_json',fail)
     with pytest.raises(OSError):doc.change(doc.read()['revision'],{'saved':True})
     assert Document(path,{}).read()['value']=={'saved':True}

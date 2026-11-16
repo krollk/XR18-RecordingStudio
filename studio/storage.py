@@ -32,12 +32,17 @@ def sync_dir(path):
             os.close(fd)
 
 
-def atomic_json(path, value):
+def atomic_json(path, value, *, compact=False):
     path = Path(path)
     tmp = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
         with tmp.open("x", encoding="utf-8") as f:
-            json.dump(value, f, ensure_ascii=False, allow_nan=False, indent=2)
+            if compact:
+                # Materialize one bounded metadata document using the fast
+                # encoder, avoiding per-token writes and indentation work.
+                f.write(json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+            else:
+                json.dump(value, f, ensure_ascii=False, allow_nan=False, indent=2)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)

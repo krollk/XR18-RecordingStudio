@@ -208,7 +208,7 @@ async def test_interrupted_upload_keeps_previous_document(room, monkeypatch):
     from studio import edits
     r, peer = room; manager = r.studio.personal_mixes
     profile, _ = await saved(manager)
-    def fail_write(path, value): raise OSError("Interrupted storage write")
+    def fail_write(path, value, **kwargs): raise OSError("Interrupted storage write")
     monkeypatch.setattr(edits, "atomic_json", fail_write)
     with pytest.raises(OSError):
         await manager.member(profile["id"], {"action": "rename", "revision": profile["revision"], "id": "test-mix", "name": "Interrupted"})

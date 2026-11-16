@@ -14,7 +14,7 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(45000);
     const errors = [], actions = [];
-    let recording = false, serverMs, responseBytes, saved, timeline;
+    let recording = false, serverMs, responseBytes, saved, timeline, profile;
     page.on('pageerror', e=>errors.push(e.message));
     async function fixtureJson(path, payload) {
       const r = payload === undefined ? await context.request.get(fixture+path) :
@@ -33,6 +33,7 @@ try {
         if (payload.action === 'timing-repair-timeline-apply') {
           assert.ok(response.ok(), `Fixture save: ${response.status()} ${await response.text()}`);
           serverMs = Number(response.headers()['x-fixture-server-ms']);
+          profile = JSON.parse(response.headers()['x-fixture-save-profile'] ?? 'null');
           responseBytes = (await response.body()).length;
           const result = await response.json();
           saved = result.library ?? result;
@@ -87,7 +88,7 @@ try {
     assert.equal(elapsed,true);
     const clickToVisibleMs = await page.evaluate(()=>window.xrsm19Elapsed);
     const mounted = await Promise.all(nodes.map(node=>node.evaluate(n=>n.isConnected)));
-    if (mode==='after') {
+    if (mode==='after' || process.env.XRSM_EXPECT_IN_PLACE === '1') {
       assert.deepEqual(mounted,[true,true,true]);
       assert.deepEqual(actions,['timing-repair-timeline-apply']);
       assert.equal(await marker.inputValue(),'lyric-0');
@@ -105,20 +106,29 @@ try {
     assert.ok(section.timing_acceptance.chords && section.timing_acceptance.lyrics);
     assert.notEqual(section.lyrics[0].start_seconds,before.lyrics[0].start_seconds);
     assert.equal(persisted.revision,saved.revision);
-    const sample = {clickToVisibleMs,serverMs,responseBytes,actions:[...actions],mounted,release:info.release,copyBytes:info.copy_bytes};
+    const sample = {clickToVisibleMs,serverMs,responseBytes,actions:[...actions],mounted,release:info.release,
+      copyBytes:info.copy_bytes,fixtureFingerprint:info.fixture_fingerprint,profile};
     recording = false;
     if (i===4) {
       await page.keyboard.press('Escape');
       await work.waitFor({state:'hidden'});
       await entry.click();
       await work.getByText('Both lanes accepted and saved.',{exact:true}).waitFor();
+      if (process.env.XRSM_VERIFY_ROLLBACK_READER === '1') {
+        assert.ok((await fixtureJson('/check-rollback-reader', {})).old_release_undo_redo_passed);
+        console.log('Previous release read the new journal and undid/redid the save on the disposable copy.');
+      }
     }
     assert.ok((await fixtureJson('/fixture')).production_metadata_unchanged);
     assert.deepEqual(errors,[]);
     samples.push(sample);
-    console.log(JSON.stringify({sample:i+1,...sample}));
+    console.log(JSON.stringify({sample:i+1,...sample,fixtureFingerprint:undefined}));
+    await page.goto('about:blank');
+    await page.unrouteAll({behavior:'wait'});
     await context.close();
   }
-  mkdirSync('artifacts/xrsm-19-deploy',{recursive:true});
-  writeFileSync(`artifacts/xrsm-19-deploy/${mode}.json`,JSON.stringify({samples,reopenPassed:true,productionMetadataUnchanged:true},null,2));
+  const output = process.env.XRSM_SAVE_REPORT_DIR || 'artifacts/xrsm-19-deploy';
+  mkdirSync(output,{recursive:true});
+  writeFileSync(`${output}/${mode}.json`,JSON.stringify({samples,reopenPassed:true,productionMetadataUnchanged:true,
+    rollbackReaderVerified:process.env.XRSM_VERIFY_ROLLBACK_READER === '1'},null,2));
 } finally {await browser.close();}
