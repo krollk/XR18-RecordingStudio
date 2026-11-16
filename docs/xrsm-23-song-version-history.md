@@ -27,3 +27,9 @@ Installed `studio-20261116-song-versions` from [2dbf06b](https://github.com/krol
 In Chromium on the installed HTTPS build, pressing Enter while editing Chord Symbol returned focus to the waveform with a visible focus indicator, kept the typed symbol in the draft, and did not save. This passed both after selecting an existing placed chord and after adding a chord at the playhead on a disposable copy served by the installed Pi code.
 
 In the live Songs page, `4dc19735` was listed and selectable under Lonely Boy at 167 BPM. Its preview showed eight chord approvals, eight lyric approvals, retained audio, and a compatible beat map and saved alignment. No restore was submitted. A private pre-deployment copy was retained. The live song library stayed byte-for-byte identical, and the Undo entries, cursor, revision, saved reference sidecars, timing review files and protected journal were unchanged. Opening Version history imported the archive and added its index to the existing journal, as designed.
+
+## Lonely Boy live restore
+
+On 16 November 2026 at 22:11 UTC, restored legacy checkpoint `4dc19735` at 167 BPM through the installed song history API. The active song and the saved copy agreed. All eight chord lanes and eight lyric lanes retained their approvals, and the song contained 116 repaired positions. The retained recording had a compatible beat map and saved alignment in the song's private reference workspace.
+
+Version history recorded the restore as `0f826976`. The selectable recovery checkpoint `7d1439c1`, labelled **Before restore**, matched every field of the preceding saved song. The other saved songs matched their pre-restore records. The Pi finished idle.
