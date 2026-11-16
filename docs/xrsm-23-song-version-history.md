@@ -33,3 +33,11 @@ In the live Songs page, `4dc19735` was listed and selectable under Lonely Boy at
 On 16 November 2026 at 22:11 UTC, restored legacy checkpoint `4dc19735` at 167 BPM through the installed song history API. The active song and the saved copy agreed. All eight chord lanes and eight lyric lanes retained their approvals, and the song contained 116 repaired positions. The retained recording had a compatible beat map and saved alignment in the song's private reference workspace.
 
 Version history recorded the restore as `0f826976`. The selectable recovery checkpoint `7d1439c1`, labelled **Before restore**, matched every field of the preceding saved song. The other saved songs matched their pre-restore records. The Pi finished idle.
+
+## Lonely Boy playback verification
+
+On 16 November 2026, played restored revision `0f826976` (source `4dc19735`) as a temporary rehearsal on the installed Pi. The exact retained recording played through to its natural end (193.661 seconds). Reference alignment was 167 BPM with a +0.429281 second offset. The saved lyric offset was 0 ms. The engine reported no additional underruns, and the Pi returned to idle.
+
+The Chromium Lyrics view displayed all 89 restored chord cues and all 27 restored lyric cues. Across 1,620 samples against the reference playhead, the largest absolute difference between a cue's scheduled onset and the first matching browser sample was 158 ms for chords and 115 ms for lyrics. There were no mismatches more than 150 ms from a cue boundary. These measurements verify that the display follows the saved cue positions during playback. They do not independently assess the musical accuracy of the positions or measure acoustic latency.
+
+The active saved song had already lost its repaired positions in the 22:14 UTC library save after the 22:11 restore. The recorded timing inputs had the same values across that save. Some numbers changed representation, such as `2.0` becoming `2`, and the installed timing signature treated them as different in all eight sections. Changing only the number representation on a disposable copy reproduced the loss of all 116 positions. Recovery checkpoint `2cf191db` matches the restored version. The temporary playback preserved the active library revision and song record.
