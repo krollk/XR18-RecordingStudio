@@ -19,7 +19,7 @@ import wave
 
 from .edits import Document, EditConflict
 from .song_map import to_song
-from .storage import StudioError, atomic_json
+from .storage import StudioError, atomic_json, utcnow
 
 METERS = ("2/4", "3/4", "4/4", "5/4", "7/4", "6/8", "7/8", "9/8", "12/8")
 MIN_BPM, MAX_BPM = 30, 300
@@ -288,6 +288,8 @@ class Songs:
         self.reference = ReferenceTransport(self)
         from .timing_repair import TimingRepair
         self.timing_repair = TimingRepair(self)
+        from .song_versions import SongVersions
+        self.versions = SongVersions(self)
 
     def read(self):
         with self._read_lock:
@@ -396,23 +398,37 @@ class Songs:
         }
 
     def save(self, payload, *, sync_session=True):
-        previous={s['id']:copy.deepcopy(s) for s in self.read()['songs']}
+        current = self.document.read()
+        if payload.get('revision') != current['revision']:
+            raise EditConflict()
+        previous={s['id']:s for s in current['value']['songs']}
         self.studio.storage.check()
         self.studio.storage.safe(self.studio.storage.root).mkdir(exist_ok=True)
         action = payload.get("action", "save")
         if action in ("undo", "redo"):
-            self.document.change(payload.get("revision"), action=action)
+            self.versions.commit(current, action=action)
         else:
             songs = payload.get("songs")
             if not isinstance(songs, list) or len(songs) > 500: raise StudioError("Use up to 500 songs.", 400)
             if any(isinstance(song, dict) and song.get('_catalog') for song in songs):
                 raise StudioError('Load the full song library before saving.', 409)
-            for song in songs: check_record(song)
-            from .timing_health import invalidate
             for song in songs:
-                if song['id'] in previous: invalidate(previous[song['id']],song)
+                check_record(song)
+                workspace = previous.get(song['id'], {}).get('_reference_workspace')
+                if workspace:
+                    song['_reference_workspace'] = workspace
+                else:
+                    song.pop('_reference_workspace', None)
             if len({s["id"] for s in songs}) != len(songs): raise StudioError("Song IDs must be unique.", 400)
-            self.document.change(payload.get("revision"), {"version": 1, "songs": songs}, label="Save song library")
+            from .timing_health import invalidate
+            index = self.versions.begin(current)
+            for song in songs:
+                old = previous.get(song['id'])
+                if old is not None:
+                    cleared = invalidate(old, song)
+                    if cleared or old.get('bpm') != song.get('bpm'):
+                        self.versions.stage(index, old, 'recovery', at=utcnow(), reason='Before timing change')
+            self.versions.commit({**current, 'value': {'version': 1, 'songs': songs}}, index=index)
         result = self.read()
         from .reference_song_save import preserve
         for song in result['songs']:
@@ -432,7 +448,7 @@ class Songs:
         if song.get('lyric_offset_ms', 0) != expected: raise EditConflict()
         song['lyric_offset_ms'] = offset
         check_record(song)
-        self.document.change(current['revision'], value, label='Adjust lyric timing')
+        self.versions.commit(current, label='Adjust lyric timing')
         result = self.read()
         if sync_session: self.sync_lyric_offset(result)
         return result
@@ -443,6 +459,17 @@ class Songs:
             return await self.timing_repair.command(payload)
         if isinstance(action, str) and action.startswith('reference-'):
             return await self.reference.command(payload)
+        if action in ('version-list', 'version-preview', 'version-major', 'version-restore'):
+            async with self.studio.lock:
+                if self.studio.state in ('backing-up', 'maintenance'):
+                    raise StudioError('Wait for maintenance to finish.')
+                if action == 'version-restore':
+                    self.studio._require_idle()
+                async with self.io_lock:
+                    try:
+                        return await asyncio.to_thread(self.versions.command, payload)
+                    except OSError as error:
+                        raise StudioError('Song version storage could not be read or written.', 503) from error
         if action == "read":
             async with self.io_lock:
                 return await asyncio.to_thread(self.catalog if payload.get('view') == 'catalog' else self.read)

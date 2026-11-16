@@ -17,6 +17,7 @@ import {
 import "./timing-timeline.css";
 
 type SavedTimeline = Omit<TimelineData, "audio" | "start_seconds" | "end_seconds" | "peaks">;
+export type TimelineDraftChange = (dirty: boolean, discard?: () => void) => void;
 
 export function TimingTimeline({
   jobId,
@@ -25,6 +26,7 @@ export function TimingTimeline({
   disabled,
   onSaved,
   onClose,
+  onDraftChange,
   initialLane = "chords",
 }: {
   jobId: string;
@@ -33,6 +35,7 @@ export function TimingTimeline({
   disabled: boolean;
   onSaved: (library: SongLibrary) => void;
   onClose?: () => void;
+  onDraftChange?: TimelineDraftChange;
   initialLane?: "chords" | "lyrics";
 }) {
   const identity = `${jobId}:${sectionId}:${revision}`;
@@ -96,6 +99,7 @@ export function TimingTimeline({
             onSaved(saved);
           }}
           initialLane={initialLane}
+          onDraftChange={onDraftChange}
         />
       )}
     </section>
@@ -109,12 +113,14 @@ function Workbench({
   disabled,
   onSaved,
   initialLane,
+  onDraftChange,
 }: {
   data: TimelineData;
   jobId: string;
   revision: string;
   disabled: boolean;
   onSaved: (v: SongLibrary, timeline: SavedTimeline) => void;
+  onDraftChange?: TimelineDraftChange;
   initialLane: "chords" | "lyrics";
 }) {
   const cacheKey = `xr18-timeline-v2:${jobId}:${data.section_id}:${revision}`;
@@ -199,6 +205,10 @@ function Workbench({
     () => JSON.stringify(draft) !== JSON.stringify(initial),
     [draft, initial],
   );
+  useEffect(() => {
+    onDraftChange?.(changed, changed ? () => localStorage.removeItem(cacheKey) : undefined);
+    return () => onDraftChange?.(false);
+  }, [changed, cacheKey, onDraftChange]);
   const acceptedChords = !!data.accepted?.chords && JSON.stringify(draft.chords) === JSON.stringify(initial.chords);
   const acceptedLyrics = !!data.accepted?.lyrics && JSON.stringify(draft.lyrics) === JSON.stringify(initial.lyrics);
   useEffect(() => {
@@ -614,6 +624,7 @@ function Workbench({
         preserveAspectRatio="none"
         aria-label="Recording waveform with chord and lyric markers"
         role="img"
+        tabIndex={-1}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
@@ -805,6 +816,12 @@ function Workbench({
                   value={activeChord.chord}
                   maxLength={32}
                   disabled={locked}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    waveform.current?.focus({ preventScroll: true });
+                  }}
                   onChange={(e) =>
                     commit({
                       ...draft,

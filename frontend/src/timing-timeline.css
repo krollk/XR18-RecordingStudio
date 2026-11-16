@@ -54,6 +54,12 @@
   touch-action: none;
   user-select: none;
 }
+.tw-wave:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+.song-version-list { display: grid; gap: .5rem; padding: 0; list-style: none; }
+.song-version-list button { width: 100%; justify-content: flex-start; text-align: left; }
 .tw-wave text {
   fill: #d5e2e8;
   font: 12px system-ui;

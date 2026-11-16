@@ -37,11 +37,13 @@ export function Modal({
   children,
   onClose,
   restoreFocusFallback,
+  restoreFocusOnClose,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   restoreFocusFallback?: () => HTMLElement | null;
+  restoreFocusOnClose?: () => boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLElement | null>(
@@ -52,6 +54,8 @@ export function Modal({
   close.current = onClose;
   const fallback = useRef(restoreFocusFallback);
   fallback.current = restoreFocusFallback;
+  const restore = useRef(restoreFocusOnClose);
+  restore.current = restoreFocusOnClose;
   const titleId = useId(),
     formId = useId();
   const app = useOptionalApp();
@@ -86,6 +90,7 @@ export function Modal({
     )?.focus();
     return () => {
       el.close();
+      if (restore.current?.() === false) return;
       requestAnimationFrame(() => {
         const openDialogs = document.querySelectorAll("dialog[open]");
         const parent = openDialogs[openDialogs.length - 1];

@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import pytest
 from studio.edits import Document, EditConflict
 from studio.storage import atomic_json
+from studio.song_reference_store import ReferenceStore
+from studio.song_versions import SongVersions
 from studio.timing_repair import TimingRepair, proposals
 from test_songs import song
 
@@ -53,8 +55,12 @@ def manager(tmp_path):
     s,m,d=example()
     document=Document(tmp_path/'songs.json',{'version':1,'songs':[s]})
     studio=SimpleNamespace(lock=asyncio.Lock(),_require_idle=lambda:None,
-        config=SimpleNamespace(routing_backup=tmp_path/'state'/'routing.json'),storage=SimpleNamespace(check=lambda:None))
+        config=SimpleNamespace(routing_backup=tmp_path/'state'/'routing.json'),
+        storage=SimpleNamespace(check=lambda required=0:None, safe=lambda path:path, root=tmp_path,
+                                config=SimpleNamespace(reserve_bytes=0)))
     songs=SimpleNamespace(studio=studio,document=document,read=document.read)
+    songs.reference=SimpleNamespace(store=ReferenceStore(studio.storage, tmp_path/'state'))
+    songs.versions=SongVersions(songs)
     repair=TimingRepair(songs);repair.context=lambda song:m
     job={'id':'a'*32,'status':'ready','song':s,'mapping':m,'revision':document.read()['revision'],'section_id':'verse','rows':proposals(s,m,'verse',d)}
     repair.path(job['id']).mkdir(parents=True);atomic_json(repair.path(job['id'])/'job.json',job)

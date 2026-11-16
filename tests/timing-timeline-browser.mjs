@@ -64,6 +64,10 @@ try {
   await select.selectOption("chord-1");
   assert.ok(await chordSymbol.evaluate(input => document.activeElement === input));
   await chordSymbol.fill("D7");
+  await chordSymbol.press("Enter");
+  assert.ok(await work.locator(".tw-wave").evaluate(wave => document.activeElement === wave && wave.matches(":focus-visible")));
+  assert.equal(await chordSymbol.inputValue(), "D7");
+  assert.equal((await api({action: "read"})).revision, before.revision);
   await work.getByRole("button", { name: "Undo edit", exact: true }).click();
   assert.equal(await work.getByLabel("Chord symbol").inputValue(), "Dm");
   await work.getByRole("button", { name: "Redo edit", exact: true }).click();

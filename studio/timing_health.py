@@ -30,13 +30,20 @@ def health(song):
 
 def invalidate(old, new):
     previous={s['id']:s for s in (old.get('arrangement') or {}).get('sections',[])}
+    def has_repairs(section):
+        return any((r.get('repair_position') or {}).get('start') is not None
+                   for lane in ('lyrics','chords') for r in section.get(lane, []))
+
+    recovered = False
     for section in (new.get('arrangement') or {}).get('sections',[]):
-        before=previous.get(section['id'])
+        before=previous.pop(section['id'], None)
         if before and signature(old,before)==signature(new,section): continue
+        recovered = recovered or (before is not None and has_repairs(before))
         if not section.get('lyrics') and not section.get('chords'): continue
         section['timing_invalidated']=True
         # Preserve evidence, but do not keep highlighting with coordinates from
-        # an invalidated layout. Undo retains the complete preceding version.
+        # an invalidated layout. The caller checkpoints the previous state.
         for row in section.get('lyrics',[])+section.get('chords',[]):
             row['repair_position']={'start':None,'end':None}
+    return recovered or any(has_repairs(section) for section in previous.values())
 

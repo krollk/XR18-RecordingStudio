@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, useBlocker, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDown,
   ArrowLeft,
@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { useSongWorkspace } from "./useSongWorkspace";
+import { SongVersionHistory } from "./SongVersionHistory";
 import { equalSongValue, invalidSongTempo, invalidWholeBars, songDifferences } from "./song-draft";
 import type { Status } from "./types";
 import { useApp } from "./store";
@@ -152,6 +153,21 @@ export function Songs() {
   const [library, setLibrary] = useState<SongLibrary | null>(null);
   const [draft, setDraft] = useState<Song | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [savedInVisit, setSavedInVisit] = useState<string>();
+  const [historySong, setHistorySong] = useState<string>();
+  const [sectionTimelineDirty, setSectionTimelineDirty] = useState(false);
+  const [toolsTimelineDirty, setToolsTimelineDirty] = useState(false);
+  const discardSectionTimeline = useRef<() => void>(undefined);
+  const discardToolsTimeline = useRef<() => void>(undefined);
+  const onSectionTimelineDraft = useCallback((dirty: boolean, discard?: () => void) => {
+    setSectionTimelineDirty(dirty); discardSectionTimeline.current = discard;
+  }, []);
+  const onToolsTimelineDraft = useCallback((dirty: boolean, discard?: () => void) => {
+    setToolsTimelineDirty(dirty); discardToolsTimeline.current = discard;
+  }, []);
+  const [closeError, setCloseError] = useState("");
+  const bypassClose = useRef(false);
+  const leavingAfterChoice = useRef(false);
   const draftBase = useRef<Song | null>(null);
   const [offsetDrafts, setOffsetDrafts] = useState<
     Record<string, { value: number; base: number }>
@@ -215,7 +231,7 @@ export function Songs() {
   const viewingRun = !!draft && running && draft.id === playingSongId;
   const awaitingArrangement = viewingRun && !playingSession;
   const activeSong = viewingRun ? playingSession?.song ?? null : draft;
-  const reference = useReferencePlayback(view === "detail" ? activeSong : null, status?.state || "offline");
+  const reference = useReferencePlayback(view === "detail" ? activeSong : null, status?.state || "offline", setSavedInVisit);
   const referenceBusy = reference.busy;
   const restoredReferenceRun = useRef("");
   useEffect(() => {
@@ -274,6 +290,19 @@ export function Songs() {
   const pendingOffset = offsetSongId ? offsetDrafts[offsetSongId] : undefined;
   const offsetMs = pendingOffset?.value ?? storedOffset;
   const hasOffsetEdits = Object.keys(offsetDrafts).length > 0;
+  const pendingReferenceEdits = sectionTimelineDirty || toolsTimelineDirty || !!reference.info?.alignment_dirty;
+  const pendingSongEdits = dirty || (!!routeId && !!offsetDrafts[routeId]);
+  const closeGuard = useBlocker(({ nextLocation }) => {
+    if (bypassClose.current || view !== "detail" || !routeId) return false;
+    if (!(pendingSongEdits || pendingReferenceEdits || savedInVisit === routeId || uncertainSave)) return false;
+    const nextPath = nextLocation.pathname.replace(/\/$/, "");
+    const nextId = nextPath.startsWith(`${libraryPath}/`) ? songIdFromPath(nextPath) :
+      nextPath === libraryPath ? (nextLocation.state as SongLocation | null)?.draftId : undefined;
+    return nextId !== routeId;
+  });
+  useEffect(() => {
+    if (closeGuard.state === "blocked") leavingAfterChoice.current = false;
+  }, [closeGuard.state]);
   const entries = useMemo(() => activeSong ? ranges(activeSong) : [], [activeSong]);
   const total = entries.length ? entries[entries.length - 1].end : null;
   const activeIndex = entries.findIndex(
@@ -438,13 +467,13 @@ export function Songs() {
     setPrepared(null);
   }, [draft, options]);
   useEffect(() => {
-    if (!dirty && !hasOffsetEdits) return;
+    if (!dirty && !hasOffsetEdits && !reference.info?.alignment_dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, hasOffsetEdits]);
+  }, [dirty, hasOffsetEdits, reference.info?.alignment_dirty]);
 
   function adjustLyricOffset(value: number) {
     if (!offsetSongId || editingLocked) return;
@@ -476,6 +505,7 @@ export function Songs() {
         expected_offset_ms: pendingOffset.base,
       });
       setLibrary(value);
+      setSavedInVisit(offsetSongId);
       setDraft((previous) =>
         previous?.id === offsetSongId
           ? { ...previous, lyric_offset_ms: saved }
@@ -532,10 +562,12 @@ export function Songs() {
       } satisfies SongLocation,
     });
   }
-  function backToSongs() {
-    setShowtime(false);
-    closeSongDetails();
-    if (songLocation?.fromLibrary) navigate(-1);
+  function backToSongs(replaceAfterRemoval = false) {
+    if (replaceAfterRemoval) {
+      bypassClose.current = true;
+      navigate(libraryPath, { replace: true });
+      bypassClose.current = false;
+    } else if (songLocation?.fromLibrary) navigate(-1);
     else if (linkedSong || songLocation?.draftId) navigate(libraryPath, { replace: true });
   }
   function closeSongDetails() {
@@ -667,7 +699,7 @@ export function Songs() {
       return next;
     });
   }
-  async function perform(label: string, action: () => Promise<void>) {
+  async function perform(label: string, action: () => Promise<unknown>) {
     if (operationPending.current) return;
     operationPending.current = true;
     setBusy(label);
@@ -686,6 +718,7 @@ export function Songs() {
     const saved = value.songs.find((song) => song.id === attempt.song.id);
     if (!saved) throw new Error("The Pi did not return the saved song. Your draft is kept.");
     setLibrary(value);
+    setSavedInVisit(saved.id);
     setDraft(saved);
     draftBase.current = saved;
     if (attempt.includedOffset)
@@ -706,7 +739,7 @@ export function Songs() {
     setUncertainSave(null);
     if (saved) {
       acceptSave(latest, attempt);
-      return;
+      return latest.revision;
     }
     setLibrary(latest);
     if (!equalSongValue(latest.songs.find((song) => song.id === attempt.song.id) ?? null, attempt.original)) {
@@ -743,6 +776,7 @@ export function Songs() {
         songs,
       });
       acceptSave(value, attempt);
+      return value.revision;
     } catch (e) {
       if (e instanceof ApiError && e.code === "edit_conflict") {
         const latest = await send<SongLibrary>({ action: "read" });
@@ -751,8 +785,70 @@ export function Songs() {
       } else if (outcomeUnknown(e)) {
         setUncertainSave(attempt);
         setConflict(null);
-        await recoverSave(attempt);
+        return await recoverSave(attempt);
       } else throw e;
+    }
+  }
+  function leaveSong(proceed: () => void) {
+    leavingAfterChoice.current = true;
+    setSavedInVisit(undefined);
+    setShowtime(false);
+    closeSongDetails();
+    setSectionReview(undefined);
+    setCloseError("");
+    proceed();
+  }
+
+  async function closeWithMajor(proceed: () => void) {
+    if (!draft || operationPending.current || uncertainSave) return;
+    const songId = draft.id;
+    let saved = false;
+    operationPending.current = true;
+    setBusy("Saving major revision");
+    setCloseError("");
+    try {
+      if (pendingReferenceEdits) {
+        setCloseError("Choose Keep editing, then save or close the waveform draft and save or revert any alignment preview first.");
+        return;
+      }
+      const revision = pendingSongEdits ? await save() : library?.revision;
+      if (!revision) {
+        setCloseError("The pending song edits were not confirmed. Keep editing to review the draft or resolve a conflict.");
+        return;
+      }
+      saved = pendingSongEdits;
+      await send({ action: "version-major", song_id: songId, revision });
+      leaveSong(proceed);
+    } catch (e) {
+      const failure = e instanceof Error ? e.message : String(e);
+      setCloseError(saved ? `The song edits were saved, but the major revision could not be confirmed: ${failure}` :
+        `${pendingSongEdits ? "The song save" : "The major revision"} could not be confirmed: ${failure}`);
+    } finally {
+      operationPending.current = false;
+      setBusy("");
+    }
+  }
+
+  async function closeWithoutMajor(proceed: () => void) {
+    if (operationPending.current || uncertainSave) return;
+    if ((pendingSongEdits || pendingReferenceEdits) && !window.confirm("Close this song without saving the pending edits?")) return;
+    operationPending.current = true;
+    setBusy("Closing song");
+    try {
+      if (reference.info?.alignment_dirty) await reference.send("revert-alignment");
+      discardSectionTimeline.current?.();
+      discardToolsTimeline.current?.();
+      setDraft(draftBase.current);
+      setDirty(false);
+      if (draft) setOffsetDrafts(previous => {
+        const next = { ...previous }; delete next[draft.id]; return next;
+      });
+      leaveSong(proceed);
+    } catch (e) {
+      setCloseError(`Could not discard the pending edits: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      operationPending.current = false;
+      setBusy("");
     }
   }
   async function recoverTransport(attempt: TransportAttempt) {
@@ -909,7 +1005,10 @@ export function Songs() {
   function applyTimingLibrary(value: SongLibrary) {
     setLibrary(value);
     const saved = value.songs.find(song => song.id === draft?.id);
-    if (saved) setDraft(current => equalSongValue(current, draft) ? saved : current);
+    if (saved) {
+      setSavedInVisit(saved.id);
+      setDraft(current => equalSongValue(current, draft) ? saved : current);
+    }
   }
 
   const reviewIndex = view === "detail" && draft?.id === sectionReview?.songId
@@ -974,6 +1073,7 @@ export function Songs() {
               showReferenceControls();
             }}
             onSaved={applyTimingLibrary}
+            onDraftChange={onSectionTimelineDraft}
           />
         </Modal>
       )}
@@ -1323,7 +1423,7 @@ export function Songs() {
         {view === "detail" && draft && (
           <section className="song-workspace" ref={workspaceControls.workspace}>
             <div className="song-back">
-              <button onClick={backToSongs}>
+              <button onClick={() => backToSongs()}>
                 <ArrowLeft size={17} /> Back to songs
               </button>
             </div>
@@ -1343,6 +1443,8 @@ export function Songs() {
                   </p>
                 </div>
                 <div className="song-tags">
+                  {library?.songs.some(song => song.id === draft.id) &&
+                    <button disabled={editingLocked} onClick={() => setHistorySong(draft.id)}>Version history</button>}
                   {viewingRun && (
                     <span>
                       {awaitingArrangement
@@ -2136,7 +2238,7 @@ export function Songs() {
                               delete next[draft.id];
                               return next;
                             });
-                            backToSongs();
+                            backToSongs(true);
                             setMessage("Song removed. Undo restores it.");
                           })
                         }
@@ -2240,6 +2342,7 @@ export function Songs() {
                           showReferenceControls();
                         }}
                         onSaved={applyTimingLibrary}
+                        onDraftChange={onToolsTimelineDraft}
                       />
                     ) : (
                       <p className="hint">
@@ -2945,7 +3048,7 @@ export function Songs() {
                   delete next[draft.id];
                   return next;
                 });
-                if (!saved) backToSongs();
+                if (!saved) backToSongs(true);
                 setDirty(false);
                 setConflict(null);
               }}
@@ -3041,7 +3144,7 @@ export function Songs() {
                   setDirty(false);
                   setImported(null);
                   setPrepared(null);
-                  backToSongs();
+                  backToSongs(true);
                   setMessage(
                     `Imported ${imported.songs.length} ${imported.songs.length === 1 ? "song" : "songs"}.`,
                   );
@@ -3051,6 +3154,30 @@ export function Songs() {
               Accept reviewed import
             </button>
             <button onClick={() => setImported(null)}>Cancel</button>
+          </div>
+        </Modal>
+      )}
+      {historySong && view === "detail" && draft?.id === historySong && (
+        <SongVersionHistory songId={historySong} canRestore={!pendingSongEdits && !pendingReferenceEdits && !running && !editingLocked}
+          onClose={() => setHistorySong(undefined)} onRestore={(value) => {
+            applyTimingLibrary(value);
+            setHistorySong(undefined);
+            setMessage("Song version restored. The previous state is in Version history.");
+          }} />
+      )}
+      {closeGuard.state === "blocked" && (
+        <Modal title="Close edited song?" restoreFocusOnClose={() => !leavingAfterChoice.current} onClose={() => {
+          if (operationPending.current) return;
+          setCloseError(""); closeGuard.reset();
+        }}>
+          <p>Save a major revision to mark the song as it stands at the end of this visit. Accepted lane revisions are kept either way.</p>
+          {closeError && <p role="alert" className="notice">{closeError}</p>}
+          <div className="actions">
+            <button className="primary" disabled={!!busy || !!uncertainSave}
+              onClick={() => void closeWithMajor(closeGuard.proceed)}>Save major revision</button>
+            <button disabled={!!busy || !!uncertainSave} onClick={() => void closeWithoutMajor(closeGuard.proceed)}>
+              Close without a major revision</button>
+            <button disabled={!!busy} onClick={() => { setCloseError(""); closeGuard.reset(); }}>Keep editing</button>
           </div>
         </Modal>
       )}

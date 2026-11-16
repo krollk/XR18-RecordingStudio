@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { TimingTimeline } from "./TimingTimeline";
+import { TimingTimeline, type TimelineDraftChange } from "./TimingTimeline";
 import { equalSongValue } from "./song-draft";
 import { ranges, type Song, type SongLibrary } from "./song-types";
 
@@ -17,6 +17,7 @@ export function TimingRepair({
   song,
   library,
   onSaved,
+  onDraftChange,
   disabled,
   sectionScope,
   referenceIssue,
@@ -27,6 +28,7 @@ export function TimingRepair({
   song: Song;
   library: SongLibrary | null;
   onSaved: (v: SongLibrary) => void;
+  onDraftChange?: TimelineDraftChange;
   disabled: boolean;
   sectionScope?: SectionScope;
   referenceIssue?: string;
@@ -209,6 +211,7 @@ export function TimingRepair({
               onSaved(value);
             }}
             initialLane={initialLane}
+            onDraftChange={onDraftChange}
           />
         )}
       {job?.status === "running" && (

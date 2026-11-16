@@ -111,6 +111,7 @@ let loseStartReply = false,
   loseSaveReply = false,
   rejectSave = false,
   loseTransportCheck = false;
+let rejectMajor = false;
 let finishRecording;
 let prepareGate;
 let timingJob;
@@ -235,6 +236,20 @@ try {
                   library.songs.find((entry) => entry.id === body.song.id),
                 ) === JSON.stringify(body.song),
             });
+          case "version-major":
+            assert.equal(body.revision, library.revision);
+            if (rejectMajor) {
+              rejectMajor = false;
+              return route.fulfill({status: 503, json: {error: "Fixture archive write failed."}});
+            }
+            return json({id: 'major-fixture'});
+          case "version-list":
+            return json({revision: library.revision, versions: [{id: 'legacy-fixture', kind: 'legacy',
+              source: '4dc19735-sample', at: '2026-11-16T19:17:33.402Z', bpm: 167}]});
+          case "version-preview":
+            return json({id: body.version_id, title: 'Fixture checkpoint', kind: 'legacy', bpm: 167,
+              audio: 'missing', reference: [], approved: {chords: 8, lyrics: 8}, sections: 8,
+              revision: library.revision, basis: 'fixture-restore-basis'});
           case "transport-recover":
             if (loseTransportCheck) {
               loseTransportCheck = false;
@@ -425,6 +440,7 @@ try {
         return json(job);
       }
       if (path === "/api/openai/cloud-status") return json(job);
+      if (path === "/api/shows") return json({version: 1, shows: [], revision: "fixture-shows"});
       unexpected.push({ path, action: body.action });
       return route.fulfill({
         status: 404,
@@ -436,6 +452,15 @@ try {
 
   const url = `http://127.0.0.1:${port}/static/ui/#/songs`;
   const byButton = (page, name) => page.getByRole("button", { name, exact: true });
+  const closePrompt = (page) => page.getByRole("dialog", { name: "Close edited song?" });
+  async function backToList(client, method = "click") {
+    await byButton(client, "Back to songs")[method]();
+    const list = client.getByRole("textbox", { name: "Search song library" });
+    const prompt = closePrompt(client);
+    await list.or(prompt).waitFor();
+    if (await prompt.isVisible()) await byButton(prompt, "Close without a major revision")[method]();
+    await list.waitFor();
+  }
   const stopButton = (page) => page.getByRole("group", { name: "Playback controls" }).getByRole("button", { name: "Stop", exact: true });
   const summaries = (page) => page.locator(".song-section-editor > summary");
   const live = (page) => page.locator(".song-sr-status");
@@ -549,6 +574,9 @@ try {
     assert.ok(await focused(save));
     await tabTo(page, byButton(page, "Back to songs"));
     await page.keyboard.press("Enter");
+    await closePrompt(page).waitFor();
+    await tabTo(page, byButton(closePrompt(page), "Close without a major revision"));
+    await page.keyboard.press("Enter");
     await byButton(page, song.title).waitFor();
     assert.ok(await waitForFocus(byButton(page, song.title)));
     await page.keyboard.press("Enter");
@@ -605,11 +633,13 @@ try {
       .waitFor();
   }
 
+  const beforeList = commands.length;
   await page.goto("http://127.0.0.1:5198/static/ui/#/songs");
   const search = page.getByRole("textbox", { name: "Search song library" });
   await search.fill("fixture");
   const fixture = button(song.title);
   await fixture.scrollIntoViewIfNeeded();
+  assert.deepEqual(commands.slice(beforeList).filter(cmd=>['read','read-song'].includes(cmd.action)).map(cmd=>[cmd.action, cmd.view]), [['read', 'catalog']]);
   const scroll = await page.evaluate(() => scrollY);
   const beforeOpen = commands.length;
   await fixture.click();
@@ -632,12 +662,22 @@ try {
   );
   assert.equal(await page.evaluate(() => scrollY), scroll);
   await fixture.click();
+  await byButton(page, "Version history").click();
+  const versionHistory = page.getByRole("dialog", {name: "Version history"});
+  await versionHistory.getByRole("button", {name: /Legacy.*167 BPM.*4dc19735/}).click();
+  await versionHistory.getByText(/Approved lanes: 8 chord · 8 lyric/).waitFor();
+  await byButton(versionHistory, "Restore this version").click();
+  await byButton(versionHistory, "Confirm song-only restore").waitFor();
+  await byButton(versionHistory, "Cancel restore").click();
+  await byButton(versionHistory, "Close").last().click();
+  await versionHistory.waitFor({state: 'hidden'});
+  assert.equal(commands.filter(cmd => cmd.action === 'version-restore').length, 0);
 
   const introRow = row("Percussion intro");
   const verseRow = row("Verse").filter({
     has: page.locator("summary strong", { hasText: /^Verse$/ }),
   });
-  await introRow.locator(":scope > summary").press("Enter");
+  await introRow.locator(":scope > summary").click();
   await introRow.getByRole("spinbutton", { name: "Whole bars" }).fill("12");
   assert.match(
     await verseRow.locator(":scope > summary").innerText(),
@@ -704,6 +744,17 @@ try {
     12,
   );
   await button("Back to songs").click();
+  const majorPrompt = closePrompt(page);
+  await majorPrompt.waitFor();
+  await byButton(majorPrompt, "Keep editing").click();
+  await majorPrompt.waitFor({ state: "hidden" });
+  await expectSections(song.title);
+  await page.goBack();
+  await majorPrompt.waitFor();
+  await byButton(majorPrompt, "Save major revision").click();
+  await search.waitFor();
+  assert.equal(commands.filter(({ action }) => action === "save").length, 2);
+  assert.equal(commands.filter(({ action }) => action === "version-major").length, 1);
   await fixture.click();
   await introRow.locator(":scope > summary").press("Enter");
   assert.equal(await length.inputValue(), "12");
@@ -870,7 +921,7 @@ try {
   await page.keyboard.press("Escape");
   await page.locator(".showtime-stage").waitFor({ state: "hidden" });
 
-  await button("Back to songs").click();
+  await backToList(page);
   const libraryRow = page.getByRole("row").filter({ has: fixture });
   await libraryRow
     .getByRole("button", { name: /Open reference alignment/ })
@@ -919,7 +970,7 @@ try {
   const newlySaved = library.songs.find(entry => entry.title === "New workspace song");
   assert.ok(newlySaved);
   await page.waitForURL(`${url}/${encodeURIComponent(newlySaved.id)}`);
-  await button("Back to songs").click();
+  await backToList(page);
   await search.clear();
   await page.locator('input[type="file"]').setInputFiles({
     name: "import.json",
@@ -1034,7 +1085,7 @@ try {
   await byButton(phone, "Play song").tap();
   await live(phone).filter({ hasText: "Playing saved song. Section 1, Intro." }).waitFor({ state: "attached" });
   await stopButton(phone).tap();
-  await byButton(phone, "Back to songs").tap();
+  await backToList(phone, "tap");
   await phone.getByRole("textbox", { name: "Search song library" }).fill("deliberately long title");
   await byButton(phone, longSong.title).tap();
   await summaries(phone).first().tap();
@@ -1088,7 +1139,7 @@ try {
   await stopButton(phone).tap();
   await byButton(phone, "Save song").tap();
   await phone.locator(".song-save-state").getByText("Saved", { exact: true }).waitFor();
-  await byButton(phone, "Back to songs").tap();
+  await backToList(phone, "tap");
   await byButton(phone, longSong.title).tap();
   let release;
   prepareGate = new Promise((resolve) => { release = resolve; });
@@ -1216,11 +1267,32 @@ try {
   await clean.locator('.tw-wave').waitFor();
   assert.equal(await clean.getByLabel('Chord symbol').inputValue(), 'G');
   assert.equal(commands.filter(command => command.action === 'timing-repair-start').length, 2);
+  await reviewPage.keyboard.press('Escape');
+  await byButton(reviewPage, 'Back to songs').click();
+  const closeReview = closePrompt(reviewPage);
+  await closeReview.waitFor();
+  await byButton(closeReview, 'Keep editing').click();
+  await closeReview.waitFor({state: 'hidden'});
+  await byButton(reviewPage, 'Song details').click();
+  await reviewPage.getByRole('textbox', {name: 'Song title'}).fill('Edited after minor');
+  await reviewPage.keyboard.press('Escape');
+  await reviewPage.getByRole('link', {name: 'Shows', exact: true}).click();
+  await closeReview.waitFor();
+  reviewPage.once('dialog', dialog => dialog.dismiss());
+  await byButton(closeReview, 'Close without a major revision').click();
+  assert.ok(await closeReview.isVisible());
+  rejectMajor = true;
+  await byButton(closeReview, 'Save major revision').click();
+  await closeReview.getByRole('alert').filter({hasText: 'The song edits were saved, but the major revision'}).waitFor();
+  assert.equal(library.songs.find(song => song.id === timingSong.id).title, 'Edited after minor');
+  await byButton(closeReview, 'Save major revision').click();
+  await closeReview.waitFor({state: 'hidden'});
+  await reviewPage.waitForURL('**/#/shows');
   await reviewPage.close();
 
   const reviewPhone = await newClient({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await reviewPhone.goto(url);
-  await byButton(reviewPhone, timingSong.title).tap();
+  await byButton(reviewPhone, 'Edited after minor').tap();
   await byButton(reviewPhone, 'Edit chord timing for section 4, Outro').tap();
   await reviewPhone.getByRole('dialog', { name: 'Timeline · section 4, Outro' }).locator('.tw-wave').waitFor();
   await noOverflow(reviewPhone);

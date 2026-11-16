@@ -75,7 +75,7 @@ class Document:
         if digest(raw) not in (digest(value), state["base_hash"]):
             token = digest([state["revision"], raw])
             entries = state["entries"][:state["cursor"]+1] + [{"id": token, "at": None, "label": "External edit", "value": raw}]
-            state = {"revision": token, "cursor": len(entries[-self.LIMIT:])-1,
+            state = {**state, "revision": token, "cursor": len(entries[-self.LIMIT:])-1,
                      "base_hash": digest(raw), "entries": entries[-self.LIMIT:]}
         return state
 
@@ -89,17 +89,30 @@ class Document:
                             for i,entry in enumerate(state["entries"])]}
 
     @synchronized
-    def change(self, expected, value=None, *, action="save", label="Edit"):
+    def version_index(self, expected=None):
+        state = self._state()
+        if expected is not None and expected != state['revision']:
+            raise EditConflict()
+        return copy.deepcopy(state.get('song_versions', {}))
+
+    @synchronized
+    def change(self, expected, value=None, *, action="save", label="Edit", versions=None):
         # Existing entry values are owned by this Document and never mutated.
         # A save replaces the entry list; undo / redo change only its cursor.
         state = self._state().copy()
         if not isinstance(expected, str) or expected != state["revision"]:
             raise EditConflict()
         old = state["entries"][state["cursor"]]["value"]
+        old_versions = state.get('song_versions')
+        if versions is not None:
+            state['song_versions'] = copy.deepcopy(versions)
         if action == "save":
             if len(json.dumps(value, ensure_ascii=False).encode()) > self.max_bytes:
                 raise StudioError("This collection is too large. Shorten notes or remove unused entries", 400)
             if value == old:
+                if versions is not None and versions != old_versions:
+                    self._cached_identity = self._cached_state = None
+                    atomic_json(self.safe(self.journal), state, compact=True)
                 return self.read()
             entries = state["entries"][:state["cursor"]+1]
             entries.append({"id": uuid4().hex, "at": utcnow(), "label": label, "value": copy.deepcopy(value)})
@@ -122,11 +135,21 @@ class Document:
         atomic_json(self.safe(self.journal), state, compact=True)
         # This mirror allows older installed releases to read the current data.
         # A failed mirror write never invalidates the committed journal.
-        atomic_json(self.safe(self.path), state["entries"][state["cursor"]]["value"])
+        try:
+            atomic_json(self.safe(self.path), state["entries"][state["cursor"]]["value"])
+        except OSError:
+            if versions is None:
+                raise
+            return self.read()  # Song and archive are already committed together.
         # Clear the interrupted-mirror allowance after a successful mirror.
         # A later external edit back to the previous value is still a new edit.
         state["base_hash"] = digest(state["entries"][state["cursor"]]["value"])
-        atomic_json(self.safe(self.journal), state, compact=True)
+        try:
+            atomic_json(self.safe(self.journal), state, compact=True)
+        except OSError:
+            if versions is None:
+                raise
+            return self.read()
         # Publish only after every durable write succeeded. Failed writes force
         # the next read through the existing interrupted-mirror recovery path.
         self._cached_identity, self._cached_state = self.identity(), state

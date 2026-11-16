@@ -9,7 +9,7 @@ export type ReferenceInfo = {status_revision?:string; unchanged?:boolean;asset:s
   review?:{summary?:string;sections?:{section_id:string;note:string}[];limitations?:string[];unmapped_ranges?:{start:number;end:number;reason:string}[]};
   position?:{run_id:string;song_id:string;seconds:number;paused:boolean;pending:boolean;anchor:Anchor|null;
     count_in?:{bar:number;bars:number;beat:number;beats:number;bpm:number;section_id?:string;isolated?:boolean}|null}|null};
-export function useReferencePlayback(song:Song|null,state:string) {
+export function useReferencePlayback(song:Song|null,state:string,onSaved?:(songId:string)=>void) {
   const [info,setInfo]=useState<ReferenceInfo|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [mixError,setMixError]=useState('');
   const signature=useMemo(()=>JSON.stringify(song),[song]);
@@ -40,6 +40,7 @@ export function useReferencePlayback(song:Song|null,state:string) {
     setBusy(true);setError('');
     try {
       await api('songs',{action:'reference-'+action,song,run_id:position?.run_id,...extra});
+      if (action === 'save-alignment' || action === 'verify-section' || action === 'map') onSaved?.(song.id);
       setInfo(await api<ReferenceInfo>('songs',{action:'reference-status',song}));
     } catch(e){setError(String(e));throw e;} finally{setBusy(false);}
   };

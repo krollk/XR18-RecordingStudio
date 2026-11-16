@@ -431,7 +431,8 @@ class TimingRepair:
                 self.songs.studio.storage.check()
                 sid = apply(job, song, payload)
                 check_record(song)
-                updated = await asyncio.to_thread(self.songs.document.change, current['revision'], current['value'], label='Apply waveform listening review')
+                lanes = [lane for lane in ('chords', 'lyrics') if payload.get(lane) is not None]
+                updated = await asyncio.to_thread(self.songs.versions.minor, current, song, sid, lanes)
                 job.setdefault('original_song', copy.deepcopy(job['song']))
                 job['song'] = copy.deepcopy(song)
                 job['revision'] = updated['revision']
@@ -443,7 +444,7 @@ class TimingRepair:
                 job['timeline_applied'] = list(dict.fromkeys(job.get('timeline_applied', []) + [sid]))
                 job.setdefault('timeline_history', []).append({'section_id': sid, 'revision': updated['revision'],
                     'chords': payload.get('chords') is not None, 'lyrics': payload.get('lyrics') is not None})
-                job['message'] = 'Listening review applied. Saved-song Undo restores the previous version.'
+                job['message'] = 'Listening review applied and added to Version history.'
                 await asyncio.to_thread(atomic_json, self.path(job['id'])/'job.json', job)
                 library = await asyncio.to_thread(self.songs.read)
                 if payload.get('include_timeline'):
@@ -477,7 +478,7 @@ class TimingRepair:
                 selected=apply_selected(job,song)
                 from .songs import check_record
                 check_record(song)
-                updated=self.songs.document.change(current['revision'],current['value'],label='Apply accepted timing changes')
+                updated=await asyncio.to_thread(self.songs.versions.commit,current,label='Apply accepted timing changes')
                 job.setdefault('original_song',copy.deepcopy(job['song']))
                 job['song']=copy.deepcopy(song);job['revision']=updated['revision']
                 job['applied']=job.get('applied',[])+selected
@@ -498,5 +499,5 @@ class TimingRepair:
                         if row['kind'] == 'lyrics': item['end_seconds'] = row.get('end_seconds')
             from .songs import check_record
             check_record(song)
-            self.songs.document.change(current['revision'], current['value'], label='Accept reviewed timing corrections')
+            await asyncio.to_thread(self.songs.versions.commit, current, label='Accept reviewed timing corrections')
             return self.songs.read()

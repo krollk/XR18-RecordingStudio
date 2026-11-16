@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -71,7 +72,13 @@ class ReferenceStore:
 
     def map_path(self, song):
         folder, _ = self.asset(song)
-        return folder / ('map-' + structure(song) + '.json')
+        workspace = song.get('_reference_workspace')
+        if workspace is not None:
+            if not isinstance(workspace, str) or not re.fullmatch('[a-f0-9]{32}', workspace):
+                raise StudioError('Invalid song reference workspace.', 422)
+            owner = hashlib.sha256(song['id'].encode()).hexdigest()
+            folder = folder / 'workspaces' / owner / workspace
+        return self.storage.safe(folder / ('map-' + structure(song) + '.json'))
 
     def validate_map(self, song, value):
         _, manifest = self.asset(song)
@@ -148,9 +155,11 @@ class ReferenceStore:
             return {'asset':'unavailable','timing':'unavailable','anchors':[],'message':str(error)}
 
     def import_map(self, song, value):
-        folder = self.retain(song)
+        self.retain(song)
         checked = self.validate_map(song, value)
-        atomic_json(self.map_path(song), checked)
+        path = self.map_path(song)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(path, checked)
         return self.status(song)
 
     def create_bpm_grid(self, song):

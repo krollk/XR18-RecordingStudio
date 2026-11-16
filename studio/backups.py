@@ -210,9 +210,15 @@ class Backups:
                 files[name] = path
         references=self.storage.safe(self.storage.root/'.song-references')
         if references.is_dir():
-            for path in sorted(references.glob('*/*')):
+            paths = [*references.glob('*/*'), *references.glob('*/workspaces/*/*/map-*.json')]
+            for path in sorted(paths):
                 if path.is_file() and not path.is_symlink() and (path.name in ('reference.webm','manifest.json') or path.name.startswith('map-')):
                     files[path.relative_to(self.storage.root).as_posix()]=self.storage.safe(path)
+        versions = self.storage.safe(self.storage.root / '.song-versions')
+        for pattern in ('entries/*/*.json', 'references/*.json', 'legacy-journals/*.json'):
+            for path in sorted(versions.glob(pattern)):
+                if path.is_file() and not path.is_symlink():
+                    files[path.relative_to(self.storage.root).as_posix()] = self.storage.safe(path)
         return files, takes
 
     def create(self):

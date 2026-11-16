@@ -7,6 +7,7 @@ import {
   type FormEvent,
 } from "react";
 import {
+  Link,
   NavLink,
   Navigate,
   Route,
@@ -172,13 +173,13 @@ export function App() {
         Skip to screen controls
       </a>
       <aside className="sidebar">
-        <a className="brand" href="#/record">
+        <Link className="brand" to="/record">
           <AudioLines />
           <span>
             XR18 <b>STUDIO</b>
             <small>RECORD · REFINE · PERFORM</small>
           </span>
-        </a>
+        </Link>
         <nav aria-label="Studio screens">
           {pages.map(([url, name, Icon]) => (
             <NavLink key={url} to={url} title={name}>
