@@ -247,8 +247,9 @@ export function Songs() {
       : audiblePosition || status?.engine.song_position
     : null;
   const bypassSectionBpm = !referenceMode && (viewingRun ? !!playingSession?.bypass_section_bpm : options.bypass_section_bpm);
+  const checkingTimingReference = !reference.info && !reference.error;
   const timingReferenceIssue = !reference.info
-    ? reference.error || "Checking the reference recording…"
+    ? reference.error || undefined
     : reference.info.asset !== "retained"
       ? "Prepare the retained reference recording before starting timing review."
       : reference.info.timing !== "unverified"
@@ -950,6 +951,7 @@ export function Songs() {
             initialLane={sectionReview.kind}
             disabled={blocked || running || dirty}
             referenceIssue={timingReferenceIssue}
+            referenceChecking={checkingTimingReference}
             onOpenReference={() => {
               setSectionReview(undefined);
               showReferenceControls();
@@ -2215,6 +2217,7 @@ export function Songs() {
                         library={library}
                         disabled={blocked || running || dirty}
                         referenceIssue={timingReferenceIssue}
+                        referenceChecking={checkingTimingReference}
                         onOpenReference={() => {
                           closeSongDetails();
                           showReferenceControls();

@@ -20,6 +20,7 @@ export function TimingRepair({
   disabled,
   sectionScope,
   referenceIssue,
+  referenceChecking = false,
   onOpenReference,
   initialLane = "chords",
 }: {
@@ -29,6 +30,7 @@ export function TimingRepair({
   disabled: boolean;
   sectionScope?: SectionScope;
   referenceIssue?: string;
+  referenceChecking?: boolean;
   onOpenReference?: () => void;
   initialLane?: "chords" | "lyrics";
 }) {
@@ -46,10 +48,12 @@ export function TimingRepair({
     : song.arrangement?.sections[0]?.id || "";
   const saved = library?.songs.find((s) => s.id === song.id),
     dirty = !equalSongValue(saved, song);
-  const locked = disabled || dirty || busy;
+  // Saving updates the parent song, which briefly rechecks its reference.
+  // Keep our just-saved workbench mounted until the check resolves.
+  const ownRevision = ownSave.current === `${song.id}:${sectionId}:${library?.revision}:${attempt}`;
+  const locked = disabled || dirty || busy || referenceChecking;
   useEffect(() => {
-    if (!library || !sectionId || dirty || disabled || referenceIssue) return;
-    if (ownSave.current === `${song.id}:${sectionId}:${library.revision}:${attempt}`) return;
+    if (!library || !sectionId || dirty || disabled || referenceIssue || referenceChecking || ownRevision) return;
     let stopped = false;
     setBusy(true);
     setError("");
@@ -79,6 +83,8 @@ export function TimingRepair({
     dirty,
     disabled,
     referenceIssue,
+    referenceChecking,
+    ownRevision,
     attempt,
   ]);
   useEffect(() => {
@@ -176,6 +182,7 @@ export function TimingRepair({
           )}
         </p>
       )}
+      {referenceChecking && !ownRevision && <p role="status">Checking the reference recording…</p>}
       {busy && !job && <p role="status">Opening section timeline…</p>}
       {job?.stale && (
         <p role="alert">
@@ -189,6 +196,7 @@ export function TimingRepair({
         !job.stale &&
         library &&
         !dirty &&
+        (!referenceChecking || ownRevision) &&
         !referenceIssue && (
           <TimingTimeline
             jobId={job.id}

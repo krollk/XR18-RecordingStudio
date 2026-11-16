@@ -114,6 +114,7 @@ let loseStartReply = false,
 let finishRecording;
 let prepareGate;
 let timingJob;
+let pendingReferenceRefresh;
 const commands = [];
 const unexpected = [];
 const broadcast = () =>
@@ -236,6 +237,8 @@ try {
           case "import":
             return json({ songs: body.document.songs, issues: {} });
           case "reference-status":
+            if (pendingReferenceRefresh && body.song.id === timingSong.id) await pendingReferenceRefresh;
+            return json(reference);
           case "reference-summary":
             return json(reference);
           case "reference-summaries":
@@ -269,7 +272,9 @@ try {
             section.chords = body.chords.map(c => ({ chord: c.chord, bar: 1, beat: 1, timing_basis: 'transcription' }));
             library = { ...library, revision: String(Number(library.revision)+1), songs: library.songs.map(s => s.id === result.id ? result : s) };
             timingJob = { ...timingJob, song: result };
-            return json(library);
+            return json(body.include_timeline ? {library, timeline: {
+              accepted: {chords:true, lyrics:false}, chords:body.chords,
+            }} : library);
           }
           case "timing-repair-start":
             assert.equal(body.song_id, timingSong.id);
@@ -1181,7 +1186,17 @@ try {
   await resumed.locator('.tw-wave').waitFor();
   await resumed.getByLabel('Timeline section').selectOption('edited');
   await resumed.getByText('Listening workbench · Edited verse', { exact: true }).waitFor();
+  const waveformBeforeSave = await resumed.locator('.tw-wave').elementHandle();
+  let finishReferenceRefresh;
+  pendingReferenceRefresh = new Promise(resolve => { finishReferenceRefresh = resolve; });
+  const refresh = reviewPage.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/songs') &&
+    req.postDataJSON().action === 'reference-status' &&
+    req.postDataJSON().song.arrangement.sections.find(s => s.id === 'edited').chords?.[0]?.timing_basis === 'transcription');
   await resumed.getByRole('button', { name: 'Accept and save chords', exact: true }).click();
+  await refresh;
+  assert.ok(await waveformBeforeSave.evaluate(node => node.isConnected), 'Reference refresh must keep the waveform mounted');
+  finishReferenceRefresh();
+  pendingReferenceRefresh = undefined;
   await byButton(reviewPage, 'Edit chord timing for section 2, Edited verse').waitFor({ state: 'attached' });
   await reviewPage.keyboard.press('Escape');
   assert.deepEqual(commands.filter(command => command.action === 'timing-repair-start').map(command => command.section_ids), [['edited'], ['previous', 'edited', 'next']]);
