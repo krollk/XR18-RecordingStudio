@@ -16,6 +16,8 @@ import {
 } from "./timing-timeline";
 import "./timing-timeline.css";
 
+type SavedTimeline = Omit<TimelineData, "audio" | "start_seconds" | "end_seconds" | "peaks">;
+
 export function TimingTimeline({
   jobId,
   sectionId,
@@ -35,12 +37,14 @@ export function TimingTimeline({
 }) {
   const identity = `${jobId}:${sectionId}:${revision}`;
   const [loaded, setLoaded] = useState<{ identity: string; data: TimelineData } | null>(null);
+  const ownSave = useRef<string | null>(null);
   // Never mount a new-revision draft using the previous request's proposals.
   // Effects run after render; clearing data only in the effect is too late.
   const data = loaded?.identity === identity ? loaded.data : null;
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (ownSave.current === `${identity}:${attempt}`) return;
     let stopped = false;
     setLoaded(null);
     setError("");
@@ -80,12 +84,17 @@ export function TimingTimeline({
         <p role="status">Preparing the recording waveform…</p>
       ) : (
         <Workbench
-          key={`${jobId}:${sectionId}:${revision}`}
+          key={`${jobId}:${sectionId}`}
           data={data}
           jobId={jobId}
           revision={revision}
           disabled={disabled}
-          onSaved={onSaved}
+          onSaved={(saved, timeline) => {
+            const nextIdentity = `${jobId}:${sectionId}:${saved.revision}`;
+            ownSave.current = `${nextIdentity}:${attempt}`;
+            setLoaded({identity: nextIdentity, data: {...data, ...timeline}});
+            onSaved(saved);
+          }}
           initialLane={initialLane}
         />
       )}
@@ -105,7 +114,7 @@ function Workbench({
   jobId: string;
   revision: string;
   disabled: boolean;
-  onSaved: (v: SongLibrary) => void;
+  onSaved: (v: SongLibrary, timeline: SavedTimeline) => void;
   initialLane: "chords" | "lyrics";
 }) {
   const cacheKey = `xr18-timeline-v2:${jobId}:${data.section_id}:${revision}`;
@@ -367,11 +376,12 @@ function Workbench({
     audio.current?.pause();
     const saveChords = lanes !== "lyrics", saveLyrics = lanes !== "chords";
     try {
-      const saved = await api<SongLibrary>("songs", {
+      const {library: saved, timeline} = await api<{library: SongLibrary; timeline: SavedTimeline}>("songs", {
         action: "timing-repair-timeline-apply",
         id: jobId,
         section_id: data.section_id,
         revision,
+        include_timeline: true,
         ...(saveChords ? { chords: draft.chords } : {}),
         ...(saveLyrics ? { lyrics: draft.lyrics } : {}),
       });
@@ -393,7 +403,15 @@ function Workbench({
       } catch {
         /* No durable browser storage. */
       }
-      onSaved(saved);
+      setDraft({chords: saveChords ? timeline.chords : draft.chords,
+        lyrics: saveLyrics ? timeline.lyrics : draft.lyrics});
+      if (saveChords && activeChord) {
+        const canonical = timeline.chords.find(chord => chord.chord === activeChord.chord &&
+          chord.start === activeChord.start && chord.end === activeChord.end);
+        if (canonical) setSelected(canonical.id);
+      }
+      setPast([]); setFuture([]);
+      onSaved(saved, timeline);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

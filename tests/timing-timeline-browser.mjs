@@ -8,6 +8,7 @@ const output = new URL("../artifacts/xrsm-17/", import.meta.url);
 mkdirSync(output, { recursive: true });
 const vite = await createServer({
   configFile: false,
+  cacheDir: '../artifacts/xrsm-19-vite',
   root: new URL("../frontend/", import.meta.url).pathname.replace(
     /^\/(\w:)/,
     "$1",
@@ -144,12 +145,33 @@ try {
   await work.getByText(/Chords accepted and saved.*Lyric lane awaiting acceptance/).waitFor();
   await select.selectOption("lyric-1");
   assert.match(await select.locator("option:checked").textContent(), /beat 3.5/);
+  const saveRequests = [];
+  const observeSave = request => {
+    if (request.url().endsWith('/api/songs') && request.method() === 'POST')
+      saveRequests.push(request.postDataJSON().action);
+  };
+  page.on('request', observeSave);
+  const retainedWave = await work.locator('.tw-wave').elementHandle();
+  const retainedAudio = await work.locator('audio').elementHandle();
+  const selectionBeforeSave = await select.inputValue();
+  await work.getByLabel(/^Zoom/).selectOption('2');
+  const audioBeforeSave = await retainedAudio.evaluate(node => ({time:node.currentTime, speed:node.playbackRate}));
+  const saveStarted = performance.now();
   await work.getByRole("button", { name: "Accept and save both lanes", exact: true }).click();
   await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor().catch(async error => {
     console.error(await work.innerText());
     await page.screenshot({ path: new URL("save-failure.png", output).pathname.replace(/^\/(\w:)/, "$1"), fullPage: true });
     throw error;
   });
+  const saveElapsed = performance.now() - saveStarted;
+  assert.ok(await retainedWave.evaluate(node => node.isConnected), 'Save must retain the waveform element');
+  assert.ok(await retainedAudio.evaluate(node => node.isConnected), 'Save must retain the audio element');
+  assert.equal(await select.inputValue(), selectionBeforeSave);
+  assert.equal(await work.getByLabel(/^Zoom/).inputValue(), '2');
+  assert.deepEqual(await retainedAudio.evaluate(node => ({time:node.currentTime, speed:node.playbackRate})), audioBeforeSave);
+  assert.deepEqual(saveRequests, ['timing-repair-timeline-apply']);
+  page.off('request', observeSave);
+  console.log(JSON.stringify({save_to_confirmation_ms: saveElapsed, waveform_remounted:false, save_requests:saveRequests}));
   let after = await api({ action: "read" });
   const verse = after.songs[0].arrangement.sections[1];
   assert.equal(verse.chords[1].chord, "D7");

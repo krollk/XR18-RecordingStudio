@@ -10,7 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'.venv/Lib/site-packages'))
+if sys.platform == 'win32':
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'.venv/Lib/site-packages'))
 from aiohttp import web
 from test_timing_timeline import ready
 from studio.storage import StudioError, atomic_json

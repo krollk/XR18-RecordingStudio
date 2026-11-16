@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { TimingTimeline } from "./TimingTimeline";
 import { equalSongValue } from "./song-draft";
@@ -40,6 +40,7 @@ export function TimingRepair({
   );
   const [attempt, setAttempt] = useState(0);
   const [saveNotice, setSaveNotice] = useState("");
+  const ownSave = useRef<string | null>(null);
   const sectionId = song.arrangement?.sections.some((s) => s.id === chosen)
     ? chosen
     : song.arrangement?.sections[0]?.id || "";
@@ -48,6 +49,7 @@ export function TimingRepair({
   const locked = disabled || dirty || busy;
   useEffect(() => {
     if (!library || !sectionId || dirty || disabled || referenceIssue) return;
+    if (ownSave.current === `${song.id}:${sectionId}:${library.revision}:${attempt}`) return;
     let stopped = false;
     setBusy(true);
     setError("");
@@ -194,6 +196,7 @@ export function TimingRepair({
             revision={library.revision}
             disabled={locked}
             onSaved={(value) => {
+              ownSave.current = `${song.id}:${sectionId}:${value.revision}:${attempt}`;
               setSaveNotice("Review saved to the song. Closing this editor keeps your changes.");
               onSaved(value);
             }}

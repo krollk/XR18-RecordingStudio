@@ -101,6 +101,18 @@ async def test_human_chords_lyrics_apply_and_durable_undo(tmp_path):
         await repair.command({'action': 'timing-repair-timeline-apply', 'id': job['id'], 'revision': document.read()['revision'], 'section_id': 'verse', 'chords': []})
 
 
+async def test_save_can_return_canonical_timeline_without_waveform_reload(tmp_path):
+    repair, job, document = ready(tmp_path)
+    data = model(job, 'verse')
+    result = await repair.command({'action': 'timing-repair-timeline-apply', 'id': job['id'],
+        'revision': job['revision'], 'section_id': 'verse', 'chords': data['chords'],
+        'lyrics': data['lyrics'], 'include_timeline': True})
+    assert result['library']['revision'] == document.read()['revision']
+    assert result['timeline'] == model(repair.read(job['id']), 'verse')
+    assert result['timeline']['accepted'] == {'chords': True, 'lyrics': True}
+    assert 'peaks' not in result['timeline'] and 'audio' not in result['timeline']
+
+
 async def test_lane_acceptance_is_independent_and_old_evidence_cannot_overwrite_it(tmp_path):
     repair, job, document = ready(tmp_path)
     before = document.read()

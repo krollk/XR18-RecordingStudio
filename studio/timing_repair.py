@@ -425,13 +425,13 @@ class TimingRepair:
                 return {**data, 'audio': f"/api/timing-review-audio/{job['id']}/{clip_id}",
                         'start_seconds': beginning, 'end_seconds': ending, 'peaks': await asyncio.to_thread(peaks, clip)}
             if action == 'timing-repair-timeline-apply':
-                from .timing_timeline import apply
+                from .timing_timeline import apply, model
                 from .timing_review import items
                 from .songs import check_record
                 self.songs.studio.storage.check()
                 sid = apply(job, song, payload)
                 check_record(song)
-                updated = self.songs.document.change(current['revision'], current['value'], label='Apply waveform listening review')
+                updated = await asyncio.to_thread(self.songs.document.change, current['revision'], current['value'], label='Apply waveform listening review')
                 job.setdefault('original_song', copy.deepcopy(job['song']))
                 job['song'] = copy.deepcopy(song)
                 job['revision'] = updated['revision']
@@ -444,8 +444,11 @@ class TimingRepair:
                 job.setdefault('timeline_history', []).append({'section_id': sid, 'revision': updated['revision'],
                     'chords': payload.get('chords') is not None, 'lyrics': payload.get('lyrics') is not None})
                 job['message'] = 'Listening review applied. Saved-song Undo restores the previous version.'
-                atomic_json(self.path(job['id'])/'job.json', job)
-                return self.songs.read()
+                await asyncio.to_thread(atomic_json, self.path(job['id'])/'job.json', job)
+                library = await asyncio.to_thread(self.songs.read)
+                if payload.get('include_timeline'):
+                    return {'library': library, 'timeline': model(job, sid)}
+                return library
             if action != 'timing-repair-apply':
                 from .timing_review import items, apply_selected
                 evidence=items(job);key=payload.get('item')
