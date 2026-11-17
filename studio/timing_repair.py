@@ -8,6 +8,7 @@ import aiohttp
 from .edits import digest, EditConflict
 from .storage import StudioError, atomic_json
 from . import reference_alignment
+from .timing_cache import matching_timing_jobs
 from .song_forced_quality import assess, read_limited, tokens
 from .song_cue import pair_decision
 
@@ -364,13 +365,23 @@ class TimingRepair:
                 mapping = self.context(song)
                 # Reuse current evidence (and its browser draft) where available.
                 # Opening a clean section requires no research/provider request.
-                if self.root.exists():
-                    for path in sorted(self.root.glob('*/job.json'), key=lambda p: p.stat().st_mtime, reverse=True):
-                        previous = self.read(path.parent.name)
-                        if (previous.get('version') == 2 and previous.get('status') == 'ready' and
-                            sid in previous.get('section_ids', []) and previous['revision'] == current['revision'] and
-                            previous['song'] == song and digest(previous['mapping']) == digest(mapping)):
-                            return previous
+                candidates = await asyncio.to_thread(
+                    matching_timing_jobs, self.root, song['id'], sid, current['revision'],
+                )
+                for identifier in candidates:
+                    try:
+                        previous = self.read(identifier)
+                        matches = (
+                            previous.get('version') == 2 and previous.get('status') == 'ready'
+                            and sid in previous.get('section_ids', [])
+                            and previous.get('revision') == current['revision']
+                            and previous.get('song') == song
+                            and digest(previous.get('mapping')) == digest(mapping)
+                        )
+                    except (OSError, ValueError, StudioError, KeyError, TypeError, AttributeError):
+                        continue
+                    if matches:
+                        return previous
                 job = {'id': uuid4().hex, 'version': 2, 'status': 'ready', 'manual_timeline': True,
                        'song': copy.deepcopy(song), 'mapping': mapping, 'revision': current['revision'],
                        'section_ids': [sid], 'sections': [], 'message': 'Edit the saved section against its recording.'}
@@ -403,7 +414,7 @@ class TimingRepair:
             song = next((s for s in current['value']['songs'] if s['id'] == job['song']['id']), None)
             if song != job['song'] or digest(self.context(song)) != digest(job['mapping']): raise EditConflict()
             if action == 'timing-repair-timeline':
-                from .timing_timeline import model, peaks
+                from .timing_timeline import model, peaks, review_peaks
                 data = model(job, payload.get('section_id'))
                 store = self.songs.reference.store
                 metadata = store.asset(song)[1]
@@ -413,17 +424,19 @@ class TimingRepair:
                     raise StudioError('The review timeline must fit within 150 seconds of retained audio.', 422)
                 clip_id = digest({'timeline': data['section_id'], 'mapping': job['mapping'], 'start': beginning, 'end': ending})
                 clip = self.path(job['id']) / ('review-' + clip_id + '.wav')
+                values = None
                 if not clip.exists():
                     reference = await asyncio.to_thread(store.retain, song)
                     pending = clip.with_suffix('.pending.wav')
                     try:
                         await excerpt(reference/'reference.webm', pending, beginning, ending)
-                        await asyncio.to_thread(peaks, pending)
+                        values = await asyncio.to_thread(peaks, pending)
                         pending.replace(clip)
                     finally:
                         pending.unlink(missing_ok=True)
                 return {**data, 'audio': f"/api/timing-review-audio/{job['id']}/{clip_id}",
-                        'start_seconds': beginning, 'end_seconds': ending, 'peaks': await asyncio.to_thread(peaks, clip)}
+                        'start_seconds': beginning, 'end_seconds': ending,
+                        'peaks': await asyncio.to_thread(review_peaks, clip, values)}
             if action == 'timing-repair-timeline-apply':
                 from .timing_timeline import apply, model
                 from .timing_review import items

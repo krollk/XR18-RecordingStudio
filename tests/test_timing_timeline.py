@@ -144,18 +144,37 @@ async def test_waveform_uses_the_listening_audio_and_cached_clip(tmp_path, monke
     repair, job, document = ready(tmp_path)
     repair.songs.reference = SimpleNamespace(store=SimpleNamespace(retain=lambda song: tmp_path, asset=lambda song: (tmp_path, {'decoded_duration_seconds': 10})))
     calls = []
+    peak_reads = []
+    def count_peaks(path):
+        peak_reads.append(path)
+        return peaks(path)
     async def excerpt(reference, path, start, end):
         calls.append((start,end))
         with wave.open(str(path), 'wb') as out:
             out.setparams((1, 2, 16000, 0, 'NONE', 'none'))
             out.writeframes(b'\x00\x40' * int((end-start)*16000))
     monkeypatch.setattr('studio.timing_repair.excerpt', excerpt)
+    monkeypatch.setattr('studio.timing_timeline.peaks', count_peaks)
     payload = {'action': 'timing-repair-timeline', 'id': job['id'], 'revision': document.read()['revision'], 'section_id': 'verse'}
     a = await repair.command(payload)
     b = await repair.command(payload)
     assert a == b and len(calls) == 1
+    assert len(peak_reads) == 1
     assert 0 < len(a['peaks']) <= 1800 and set(a['peaks']) == {.5}
     assert a['audio'].startswith('/api/timing-review-audio/')
+
+    clip = next(repair.path(job['id']).glob('review-*.wav'))
+    clip.with_suffix('.peaks-v1.json').write_text('{bad cache', encoding='utf-8')
+    assert await repair.command(payload) == a
+    assert len(peak_reads) == 2 and len(calls) == 1
+
+    replacement = clip.with_suffix('.replacement')
+    with wave.open(str(replacement), 'wb') as out:
+        out.setparams((1, 2, 16000, 0, 'NONE', 'none'))
+        out.writeframes(b'\x00\x20' * 16000)
+    replacement.replace(clip)
+    assert set((await repair.command(payload))['peaks']) == {.25}
+    assert len(peak_reads) == 3 and len(calls) == 1
 
 
 @pytest.mark.parametrize('lyrics', [[{'index': 0, 'start': 5}]*3, [{'index': 0, 'start': 5}], [{'index': i, 'start': 40} for i in range(3)]])
@@ -176,6 +195,37 @@ async def test_open_clean_section_without_research_and_reuse_session(tmp_path):
     assert document.read() == before
     # Existing evidence is reused for another section.
     assert (await repair.command({**payload, 'section_id': 'verse'}))['id'] == job['id']
+
+
+async def test_workbench_index_skips_unchanged_history_and_tracks_new_evidence(tmp_path, monkeypatch):
+    from studio import timing_cache
+
+    repair, job, document = ready(tmp_path)
+    archived = {**job, 'id': 'b'*32, 'revision': 'old'}
+    path = repair.path(archived['id']) / 'job.json'
+    path.parent.mkdir()
+    atomic_json(path, archived)
+    payload = {'action': 'timing-repair-timeline-open', 'song_id': job['song']['id'],
+               'section_id': 'verse', 'revision': document.read()['revision']}
+    assert (await repair.command(payload))['id'] == job['id']
+
+    reads = []
+    read_json = timing_cache.read_json
+    def track_reads(path):
+        reads.append(path)
+        return read_json(path)
+    monkeypatch.setattr(timing_cache, 'read_json', track_reads)
+    assert (await repair.command(payload))['id'] == job['id']
+    assert path not in reads
+
+    atomic_json(path, {**archived, 'revision': payload['revision']})
+    assert (await repair.command(payload))['id'] == archived['id']
+    assert path in reads
+    atomic_json(path, {**archived, 'revision': payload['revision'], 'status': 'cancelled'})
+    assert (await repair.command(payload))['id'] == job['id']
+
+    (repair.root / 'job-index-v1.json').write_text('invalid index', encoding='utf-8')
+    assert (await repair.command(payload))['id'] == job['id']
 
 
 @pytest.mark.parametrize('lanes', [('chords',), ('lyrics',), ('chords', 'lyrics')])

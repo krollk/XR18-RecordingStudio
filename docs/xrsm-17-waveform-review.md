@@ -136,3 +136,18 @@ The production build and Windows Chrome timeline regression passed. The test che
 Installed `studio-20261117-timeline-header` from [ac6cc3c](https://github.com/krollk/XR18-RecordingStudio/commit/ac6cc3c3a8a41ac119f560741667e92a531e19f6) through the guarded updater. All seven served UI files matched the release manifest. The backend and engine matched the preceding release, `studio-20261117-timeline-clipboard`, which was verified and retained for rollback. The recorder was idle and the web, engine, and appliance services were active.
 
 Windows Chrome verified the installed editor over HTTPS at 1440 × 1000 and 320 × 568. The waveform used the available width and the save buttons stayed visible when the editor scrolled. The buttons fit below the title on the narrow screen. Saving from the header on a disposable copy of Lonely Boy kept the waveform mounted and removed the fixture's unplaced chords. The checks also covered reopening a saved section, Space and arrow keys, right-click playback, inline chord editing, and clipboard paste with draft Undo and Redo. The live library, undo history and existing timing jobs matched their pre-deployment hashes. The temporary fixture and deployment staging files were removed. Playback was verified against the saved timings.
+
+## Faster workbench opens
+
+The workbench keeps a lightweight index of ready timing jobs by song, section, and library revision. It parses newly added or changed job files and verifies the selected job against the current song and timing map before reusing it. Each listening excerpt now keeps its waveform peaks alongside the WAV. The editor rebuilds either cache when it is missing, invalid, or out of date.
+
+Windows Chrome measured the time from clicking **Edit** to seeing the waveform with the installed Pi frontend and isolated backends running on the Pi. The baseline and candidate used the same two Lonely Boy sections, 86 copied timing jobs and the existing retained reference audio. First opens started without cached audio or a matching job for the fixture revision. Reopens are medians of three timings per section. The table shows approximate times in seconds.
+
+| Section | Baseline first open | Indexed first open | Baseline reopen | Cached reopen |
+| --- | ---: | ---: | ---: | ---: |
+| Intro 1 | 2.24 | 1.14 | 0.38 | 0.21 |
+| Verse 1 | 2.15 | 0.95 | 0.31 | 0.23 |
+
+Building the index took about 0.96–0.98 seconds. When the first Intro 1 open also built the index, it took 2.13 seconds. Playback was ready after about 1.10–1.39 seconds on a first open with the index built and 0.36–0.43 seconds on reopen. The browser received identical editor data and waveform peaks across the runs. The live library and undo journal matched their baseline bytes.
+
+65 focused Python tests passed, with one skipped. The legacy Whisky review test failed on both builds because its fixture lacks the Versions service. The candidate was tested in isolation on the Pi. Production rollout is pending. The caches are disposable, and the previous backend can read the same job and audio files. [XRSM-31](https://kelvinkroll.atlassian.net/browse/XRSM-31)

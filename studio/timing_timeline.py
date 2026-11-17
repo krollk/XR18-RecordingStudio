@@ -5,6 +5,7 @@ import wave
 from array import array
 
 from .storage import StudioError
+from .timing_cache import file_stamp, read_cache, write_cache
 from .timing_repair import grid
 from .timing_review import overlay
 
@@ -244,3 +245,22 @@ def peaks(path, count=1800):
         if sys.byteorder != 'little': samples.byteswap()
     stride = max(1, math.ceil(len(samples)/count))
     return [round(max(abs(v) for v in samples[i:i+stride])/32768, 4) for i in range(0, len(samples), stride)]
+
+
+def review_peaks(clip, values=None):
+    """Reuse peaks only while the WAV file that produced them is unchanged."""
+    stamp = file_stamp(clip.stat())
+    cache_path = clip.with_suffix('.peaks-v1.json')
+    if values is None:
+        cached = read_cache(cache_path)
+        peaks_on_disk = cached.get('values')
+        if (
+            cached.get('clip') == stamp and isinstance(peaks_on_disk, list)
+            and 0 < len(peaks_on_disk) <= 1800
+            and all(type(value) in (int, float) and 0 <= value <= 1 for value in peaks_on_disk)
+        ):
+            return peaks_on_disk
+        values = peaks(clip)
+    if file_stamp(clip.stat()) == stamp:
+        write_cache(cache_path, {'clip': stamp, 'values': values})
+    return values
