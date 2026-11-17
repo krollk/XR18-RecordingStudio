@@ -80,4 +80,8 @@ Installed Chromium tested the Pi-served UI in fullscreen with simulated playback
 
 On 17 November 2026 the owner confirmed that the left-aligned chords looked right during Pi playback and that the separate chord list appeared only in instrumental sections.
 
-At the owner's request, the chart now starts 20% across the viewport in windowed and fullscreen Showtime. The production build and Chromium checks at four viewport sizes passed. The margin update is pending Pi deployment.
+At the owner's request, the chart now starts 20% across the viewport in windowed and fullscreen Showtime. The production build and Chromium checks at four viewport sizes passed.
+
+On 17 November 2026 the Pi was updated to `studio-20261117-showtime-margin` from [25bc54f](https://github.com/krollk/XR18-RecordingStudio/commit/25bc54f4676198596cce022e947d5845157c88b2). The updater reported the release installed and the engine online. The seven served browser files matched the release hashes. The backend and engine manifest entries and saved song library matched the pre-update records. Song playback began after installation before the planned rollback test. The previous release, `studio-20261117-showtime-chord-alignment`, passed the file hash check and is available for rollback.
+
+Chromium tested the Pi-served UI with simulated playback. The chart began at 256 CSS pixels in a 1280 pixel window and at 192 CSS pixels after resizing to 960 pixels, rounded to the nearest pixel. Fullscreen and the instrumental progression also began at 20% of the available width. The owner's visual check is pending.
