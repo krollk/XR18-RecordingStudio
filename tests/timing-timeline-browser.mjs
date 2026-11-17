@@ -86,9 +86,11 @@ try {
     await seekBeat.fill(String(beat));
     await seekBeat.press("Enter");
   }
-  const place = work.getByRole("button", { name: "Place at playhead", exact: true });
+  const place = work.getByRole("button", { name: "Place", exact: true });
+  const end = work.getByRole("button", { name: "End", exact: true });
   const undoEdit = work.getByRole("button", { name: "Undo edit", exact: true });
   await select.selectOption("chord-1");
+  assert.equal(await work.getByRole("button", { name: /^(Listen here|Play chord|Earlier|Later)$/ }).count(), 0);
   await place.click();
   assert.match(await work.getByRole("alert").innerText(), /continuous mapped beats/);
   assert.ok(await undoEdit.isDisabled());
@@ -378,8 +380,13 @@ try {
   assert.match(await select.locator("option:checked").textContent(), /beat 4/);
   await work.getByRole("button", { name: "Undo edit", exact: true }).click();
   await work.getByLabel("Snap to").selectOption("half");
+  await goTo(1, 4);
+  await end.click();
+  assert.match(await select.locator('option[value="chord-2"]').textContent(), /Bar 1 · beat 4/);
+  await undoEdit.click();
   await select.selectOption("lyric-1");
-  await work.getByRole("button", { name: "Later", exact: true }).click();
+  await goTo(1, 3.5);
+  await place.click();
   assert.match(
     await select.locator("option:checked").textContent(),
     /beat 3.5/,
@@ -666,7 +673,7 @@ try {
       "actual TimingRepair API and Document persistence",
       "uncertain chord correction",
       "pointer drag and beat snapping",
-      "half-beat lyric nudge",
+      "playhead placement of a half-beat lyric onset and a shared chord ending",
       "lyric unplace",
       "chord add/remove",
       "draft undo/redo",

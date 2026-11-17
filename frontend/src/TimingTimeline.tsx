@@ -695,20 +695,6 @@ function Workbench({
     setSelected(id);
     setChordFocusRequest(request => request + 1);
   }
-  function nudge(direction: number, edge: "start" | "end" = "start") {
-    const t = edge === "end" ? activeChord?.end : active?.start;
-    if (t == null) return;
-    const pos = musicalPosition(t, data.segments),
-      step = 1 / data.pulses / (snap === "half" ? 2 : 1);
-    const value =
-      snap === "free"
-        ? t + direction * 0.02
-        : pos === null
-          ? null
-          : recordingTime(pos + direction * step, data.segments);
-    if (value === null) setPlacementNotice("There is no mapped beat in that direction.");
-    else placeMarker(selected, edge, value);
-  }
   async function apply(lanes: "both" | "chords" | "lyrics") {
     const saveChords = lanes !== "lyrics", saveLyrics = lanes !== "chords";
     const placedChords = draft.chords.filter(chord => !unplacedChordIds.has(chord.id));
@@ -1214,7 +1200,7 @@ function Workbench({
           {active && (
             <>
               <p>{active.note} · {activeChord && unplacedChordIds.has(activeChord.id)
-                ? "Needs placement. Seek to a mapped beat and choose Place at playhead."
+                ? "Needs placement. Seek to a mapped beat and choose Place."
                 : `${musicalLabel(active.start, data)}${activeChord ? ` → ${musicalLabel(activeChord.end, data)}` : ""}`}</p>
               {activeChord && (
                 <label>
@@ -1236,38 +1222,16 @@ function Workbench({
               )}
               {activeLyric && <p className="tw-lyric-text">{activeLyric.text}</p>}
               <div className="tw-tools">
-                <button
-                  disabled={locked || active.start === null}
-                  onClick={() => {
-                    seek(Math.max(data.start_seconds, active.start! - 0.8));
-                    setLooping(false);
-                    void audio.current
-                      ?.play()
-                      .catch(() => setError("Press Play to hear this passage."));
-                  }}
-                >
-                  Listen here
-                </button>
-                <button disabled={locked || active.start === null} onClick={() => audition(active)}>
-                  {activeChord ? "Play chord" : "Play lyric"}
-                </button>
+                {activeLyric && (
+                  <button disabled={locked || activeLyric.start === null} onClick={() => audition(activeLyric)}>
+                    Play lyric
+                  </button>
+                )}
                 <button
                   disabled={locked}
                   onClick={() => placeMarker(active.id, "start", playheadTime)}
                 >
-                  Place at playhead
-                </button>
-                <button
-                  disabled={locked || active.start === null}
-                  onClick={() => nudge(-1)}
-                >
-                  Earlier
-                </button>
-                <button
-                  disabled={locked || active.start === null}
-                  onClick={() => nudge(1)}
-                >
-                  Later
+                  Place
                 </button>
                 {activeChord && (
                   <>
@@ -1275,7 +1239,7 @@ function Workbench({
                       disabled={locked || activeChord.start === null}
                       onClick={() => placeMarker(activeChord.id, "end", playheadTime)}
                     >
-                      End at playhead
+                      End
                     </button>
                     <button
                       disabled={locked}
