@@ -14,7 +14,9 @@ import {
   lyricTimeline,
   lyricCueAt,
   chordAt,
+  chordsForLine,
   advanceLyricPosition,
+  type ChordEntry,
   type LyricEntry,
 } from "./lyric-timeline";
 import {
@@ -25,8 +27,10 @@ import {
 import { SongLyrics } from "./SongLyrics";
 import type { SongPosition } from "./song-types";
 
-function revealCurrentLyric(viewport: HTMLElement) {
-  const row = viewport.querySelector('[aria-current="true"]');
+function revealCurrentCue(viewport: HTMLElement) {
+  const row =
+    viewport.querySelector('.showtime-lyric-row[aria-current="true"]') ??
+    viewport.querySelector('.showtime-chord-chip[aria-current="true"]');
   if (!row) return;
   const bounds = viewport.getBoundingClientRect();
   const { top, bottom, height } = row.getBoundingClientRect();
@@ -37,12 +41,46 @@ function revealCurrentLyric(viewport: HTMLElement) {
   }
 }
 
-function ShowtimeSectionLyrics({
-  lines,
-  activeLine,
+type ShowtimeChord = { entry: ChordEntry; position: string };
+type ShowtimeLyricRow = { line: LyricEntry; chords: ChordEntry[] };
+
+function ShowtimeChordChip({
+  entry,
+  position,
+  current,
 }: {
-  lines: LyricEntry[];
+  entry: ChordEntry;
+  position?: string;
+  current: boolean;
+}) {
+  const basis =
+    entry.chord.timing_basis === "estimated"
+      ? "Estimated timing"
+      : "Chart timing";
+  return (
+    <span
+      className="showtime-chord-chip"
+      aria-current={current || undefined}
+      title={entry.start === null ? "Chord timing unavailable" : basis}
+    >
+      <strong>{entry.chord.chord}</strong>
+      {position && <small>{position}</small>}
+    </span>
+  );
+}
+
+function ShowtimeSectionChart({
+  rows,
+  sectionChords,
+  activeLine,
+  activeChord,
+  position,
+}: {
+  rows: ShowtimeLyricRow[];
+  sectionChords: ShowtimeChord[];
   activeLine?: string;
+  activeChord: string | null;
+  position: SongPosition | null;
 }) {
   const reading = useRef<HTMLElement>(null);
   const lyrics = useRef<HTMLDivElement>(null);
@@ -70,7 +108,7 @@ function ShowtimeSectionLyrics({
         section.style.setProperty("--showtime-lyric-size", `${low}px`);
       }
       setOverflowing(viewport.scrollHeight > viewport.clientHeight);
-      revealCurrentLyric(viewport);
+      revealCurrentCue(viewport);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -83,33 +121,84 @@ function ShowtimeSectionLyrics({
       mounted = false;
       observer.disconnect();
     };
-  }, [lines]);
+  }, [rows, sectionChords]);
 
   useLayoutEffect(() => {
-    if (reading.current) revealCurrentLyric(reading.current);
-  }, [activeLine]);
+    if (reading.current) revealCurrentCue(reading.current);
+  }, [activeLine, activeChord]);
+
+  const instrumental = rows.length === 0;
+  const sectionProgress =
+    instrumental &&
+    position?.phase === "song" &&
+    position.section_bars > 0 &&
+    position.beats > 0
+      ? position.section_bar - 1 + (position.beat - 1) / position.beats
+      : null;
 
   return (
     <main
       ref={reading}
       className="showtime-reading"
-      aria-label="Section lyrics"
+      aria-label={instrumental ? "Instrumental progression" : "Section lyrics"}
       tabIndex={overflowing ? 0 : undefined}
     >
       <div ref={lyrics} className="showtime-section-lyrics">
-        {lines.map((entry) => (
-          <p
-            key={entry.id}
-            className="showtime-lyric-row"
-            aria-current={entry.id === activeLine || undefined}
-          >
-            {/* Reserve room for bold text so cues cannot move or rewrap the other rows. */}
-            <span className="showtime-lyric-sizing" aria-hidden="true">
-              {entry.line.text}
-            </span>
-            <span>{entry.line.text}</span>
-          </p>
+        {rows.map(({ line, chords }) => (
+          <div key={line.id} className="showtime-lyric-entry">
+            {chords.length > 0 && (
+              <div
+                className="showtime-inline-chords"
+                role="group"
+                aria-label="Chords for this line"
+              >
+                {chords.map((entry) => (
+                  <ShowtimeChordChip
+                    key={entry.id}
+                    entry={entry}
+                    current={entry.id === activeChord}
+                  />
+                ))}
+              </div>
+            )}
+            <p
+              className="showtime-lyric-row"
+              aria-current={line.id === activeLine || undefined}
+            >
+              {/* Reserve room for bold text so cues cannot move or rewrap the other rows. */}
+              <span className="showtime-lyric-sizing" aria-hidden="true">
+                {line.line.text}
+              </span>
+              <span>{line.line.text}</span>
+            </p>
+          </div>
         ))}
+        {sectionChords.length > 0 && (
+          <section
+            className={
+              instrumental ? "showtime-instrumental" : "showtime-section-chords"
+            }
+          >
+            <h2>{instrumental ? "Instrumental chords" : "Section chords"}</h2>
+            {sectionProgress !== null && position && (
+              <progress
+                aria-label="Instrumental section progress"
+                value={sectionProgress}
+                max={position.section_bars}
+              />
+            )}
+            <div className="showtime-chord-sequence">
+              {sectionChords.map(({ entry, position }) => (
+                <ShowtimeChordChip
+                  key={entry.id}
+                  entry={entry}
+                  position={position}
+                  current={entry.id === activeChord}
+                />
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     </main>
   );
@@ -258,6 +347,34 @@ export function Showtime({
       ),
     [timeline, sectionId],
   );
+  const { rows, sectionChords } = useMemo(() => {
+    const inlineIds = new Set<string>();
+    const rows = sectionLines.map((line) => {
+      // Show a sustained chord once. Later lines need a badge only for a change.
+      const chords = chordsForLine(timeline, line).filter(
+        (chord) => !inlineIds.has(chord.id),
+      );
+      for (const chord of chords) inlineIds.add(chord.id);
+      return { line, chords };
+    });
+    const span = timeline.sections.find(
+      (item) => item.section.id === sectionId,
+    );
+    const sectionChords = timeline.chords
+      .filter(
+        (chord) => chord.sectionId === sectionId && !inlineIds.has(chord.id),
+      )
+      .sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity))
+      .map((entry) => {
+        if (!span || entry.start === null)
+          return { entry, position: "Untimed" };
+        const offset = entry.start - span.start;
+        const bar = Math.floor(offset);
+        const beat = Number(((offset - bar) * span.pulses + 1).toFixed(2));
+        return { entry, position: `Bar ${bar + 1} · Beat ${beat}` };
+      });
+    return { rows, sectionChords };
+  }, [timeline, sectionId, sectionLines]);
   const hasUntimed = sectionLines.some((l) => l.start === null);
   const hasTimed = sectionLines.some((l) => l.start !== null);
   const lyricNote = hasUntimed
@@ -390,11 +507,14 @@ export function Showtime({
             reference={reference}
           />
         </div>
-      ) : sectionLines.length ? (
-        <ShowtimeSectionLyrics
+      ) : rows.length || sectionChords.length ? (
+        <ShowtimeSectionChart
           key={sectionId}
-          lines={sectionLines}
+          rows={rows}
+          sectionChords={sectionChords}
           activeLine={cue?.active ? cue.id : undefined}
+          activeChord={sample.chord}
+          position={p}
         />
       ) : (
         <main className="showtime-reading">

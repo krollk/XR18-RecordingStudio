@@ -1434,6 +1434,64 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 .showtime-reading .showtime-lyric-row[aria-current="true"] {
   font-weight: 700;
 }
+.showtime-inline-chords,
+.showtime-chord-sequence {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.35em;
+}
+.showtime-inline-chords {
+  margin-bottom: 0.15em;
+  font-size: max(0.875rem, 0.62em);
+}
+.showtime-chord-chip {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4em;
+  padding: 0.1em 0.45em;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+}
+.showtime-chord-chip small {
+  color: var(--muted);
+  font-size: max(0.75rem, 0.55em);
+}
+.showtime-chord-chip[aria-current="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--canvas);
+}
+.showtime-chord-chip[aria-current="true"] small {
+  color: inherit;
+}
+.showtime-instrumental,
+.showtime-section-chords {
+  display: grid;
+  justify-items: center;
+  gap: 0.45em;
+}
+.showtime-section-chords {
+  margin-top: 0.3em;
+  font-size: max(0.875rem, 0.62em);
+}
+.showtime-instrumental h2,
+.showtime-section-chords h2 {
+  margin: 0;
+  font-size: max(1rem, 0.65em);
+}
+.showtime-instrumental progress {
+  width: min(100%, 32rem);
+  height: 0.5rem;
+  accent-color: var(--accent);
+}
+.showtime-instrumental .showtime-chord-chip {
+  font-size: max(1.125rem, 0.9em);
+}
 .showtime-fallback {
   flex: none;
   margin-block: auto;
@@ -1487,6 +1545,12 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 @media (max-height: 700px) {
   .showtime-stage {
     gap: 6px;
+  }
+}
+@media (max-height: 480px) {
+  .showtime-stage {
+    gap: 4px;
+    padding: 12px;
   }
 }
 @media (max-width: 600px) {

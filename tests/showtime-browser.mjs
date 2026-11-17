@@ -9,11 +9,13 @@ const html = new URL("../frontend/showtime.fixture.html", import.meta.url);
 writeFileSync(
   fixture,
   `import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{Showtime}from'./src/Showtime';import './src/tokens.css';import './src/style.css';import './src/songs.css';
-const section={id:'verse',name:'Verse',bars:8,lyrics:[{text:'The current lyric is clear',repair_position:{start:.25,end:.5}},{text:'Here comes the next line',start_bar:2,start_beat:1},{text:'And another line follows',start_bar:3,start_beat:1},...['The fourth row','The fifth row','The final row'].map((text,index)=>({text,start_bar:4+index,start_beat:1}))],chords:[{chord:'Am',bar:1,beat:1,timing_basis:'estimated'},{chord:'G',bar:2,beat:1,timing_basis:'transcription'}]};
-const song={id:'fixture',title:'Showtime · performance check',bpm:120,meter:'4/4',pulse:'written',arrangement:{sections:[section],cues:[]}};
-let position={phase:'song',song_bar:1,section_bar:1,section_id:'verse',section_name:'Verse',section_bars:8,beat:2,beats:4,bpm:120,total_bars:8,upcoming:'Chorus'};
+const section={id:'verse',name:'Verse',bars:8,lyrics:[{text:'The current lyric is clear',repair_position:{start:.25,end:.5}},{text:'Here comes the next line',start_bar:2,start_beat:1},{text:'And another line follows',start_bar:3,start_beat:1},...['The fourth row','The fifth row','The final row'].map((text,index)=>({text,start_bar:4+index,start_beat:1}))],chords:[{chord:'Am',bar:1,beat:1,timing_basis:'estimated'},{chord:'C',bar:1,beat:2.5,timing_basis:'transcription'},{chord:'G',bar:2,beat:1,timing_basis:'transcription'}]};
+const solo={id:'solo',name:'Solo',bars:2,lyrics:[],chords:[{chord:'Em',bar:1,beat:1,timing_basis:'transcription'},{chord:'A',repair_position:{start:.5,end:null},timing_basis:'estimated'},{chord:'D',bar:2,beat:1,timing_basis:'transcription'},{chord:'E5',timing_basis:'estimated'}].map(chord=>({bar:null,beat:null,start_seconds:null,source_url:null,...chord}))};
+const song={id:'fixture',title:'Showtime · performance check',bpm:120,meter:'4/4',pulse:'written',arrangement:{sections:[section,solo],cues:[]}};
+const firstPosition={phase:'song',song_bar:1,section_bar:1,section_id:'verse',section_name:'Verse',section_bars:8,beat:2,beats:4,bpm:120,total_bars:10,upcoming:'Solo'};
+let position=firstPosition;
 const feed={read:()=>position,readDelayed:()=>position};
-function App(){const[open,setOpen]=useState(false),[version,setVersion]=useState(0);window.advance=(bar,beat=1)=>{position={...position,song_bar:bar,section_bar:bar,beat};};window.stale=()=>{position=null;};window.untimed=()=>{section.lyrics=section.lyrics.map(l=>({text:l.text}));setVersion(v=>v+1);};window.long=()=>{section.lyrics[0].text='Long words '.repeat(150);setVersion(v=>v+1);};return <><button onClick={()=>setOpen(true)}>Enter</button>{open&&<Showtime key={version} song={{...song}} feed={feed} runId="fixture" offsetMs={0} bypassSectionBpm={false} connectionError={false} completed={false} controls={<button>Stop</button>} onExit={()=>setOpen(false)}/>}</>};createRoot(document.getElementById('root')).render(<App/>);`,
+function App(){const[open,setOpen]=useState(false),[version,setVersion]=useState(0);window.advance=(bar,beat=1,fraction=0)=>{const current=bar>8?solo:section;position={...firstPosition,song_bar:bar,section_bar:bar>8?bar-8:bar,section_id:current.id,section_name:current.name,section_bars:current.bars,beat,beat_fraction:fraction};};window.stale=()=>{position=null;};window.untimed=()=>{section.lyrics=section.lyrics.map(l=>({text:l.text}));setVersion(v=>v+1);};window.long=()=>{section.lyrics[0].text='Long words '.repeat(150);setVersion(v=>v+1);};return <><button onClick={()=>setOpen(true)}>Enter</button>{open&&<Showtime key={version} song={{...song}} feed={feed} runId="fixture" offsetMs={0} bypassSectionBpm={false} connectionError={false} completed={false} controls={<button>Stop</button>} onExit={()=>setOpen(false)}/>}</>};createRoot(document.getElementById('root')).render(<App/>);`,
 );
 writeFileSync(
   html,
@@ -52,6 +54,12 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   const reading = page.locator(".showtime-reading");
   const rows = reading.locator(".showtime-lyric-row");
+  const currentChord = reading.locator(
+    '.showtime-chord-chip[aria-current="true"] strong',
+  );
+  const firstLineChords = reading
+    .getByRole("group", { name: "Chords for this line" })
+    .first();
   const currentLine = rows
     .and(page.locator('[aria-current="true"]'))
     .locator("span:last-child");
@@ -82,11 +90,15 @@ try {
     await page.getByText("Enter", { exact: true }).click();
     assert.equal(await currentLine.textContent(), "The current lyric is clear");
     assert.deepEqual(await readLyrics(), expectedLyrics);
-    assert.equal(
-      await reading.evaluate(
-        (element) => element.scrollHeight <= element.clientHeight,
-      ),
-      true,
+    const { scrollHeight, clientHeight } = await reading.evaluate(
+      (element) => ({
+        scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight,
+      }),
+    );
+    assert.ok(
+      scrollHeight <= clientHeight,
+      `${width}×${height}: section needs ${scrollHeight}px, reading area has ${clientHeight}px`,
     );
     assert.equal(
       await page.evaluate(
@@ -112,6 +124,19 @@ try {
     await document.fonts.ready;
   });
   const initialPositions = await rowPositions();
+  assert.deepEqual(await firstLineChords.locator("strong").allTextContents(), [
+    "Am",
+    "C",
+  ]);
+  assert.equal(await currentChord.textContent(), "Am");
+  await page.evaluate(() => window.advance(1, 2, 0.5));
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.showtime-chord-chip[aria-current="true"] strong')
+        ?.textContent === "C",
+  );
+  assert.equal(await currentLine.textContent(), expectedLyrics[0]);
+  assert.deepEqual(await rowPositions(), initialPositions);
   assert.equal(
     await currentLine.evaluate((el) => getComputedStyle(el).fontWeight),
     "700",
@@ -164,6 +189,7 @@ try {
   );
   await enterFullscreen.click();
   await returnToWindow.waitFor();
+  assert.equal(await currentChord.textContent(), "G");
   assert.equal(
     await page.evaluate(() => document.fullscreenElement?.className),
     "showtime-stage",
@@ -179,10 +205,7 @@ try {
   await enterFullscreen.waitFor();
   assert.equal(await currentLine.textContent(), "Here comes the next line");
   await page.getByText("Browse lyrics", { exact: true }).click();
-  assert.equal(
-    await page.getByText("Resume auto-scroll", { exact: true }).count(),
-    1,
-  );
+  await page.getByText("Resume auto-scroll", { exact: true }).waitFor();
   await page.evaluate(() => window.advance(3));
   await page.getByText("Resume following", { exact: true }).click();
   await page.waitForFunction(
@@ -197,6 +220,43 @@ try {
     .getByText("Timing updates lost — holding last position", { exact: true })
     .waitFor();
   assert.equal(await currentLine.textContent(), "And another line follows");
+  await page.evaluate(() => window.advance(9));
+  const instrumental = page.getByRole("main", {
+    name: "Instrumental progression",
+  });
+  const sectionProgress = instrumental.getByRole("progressbar", {
+    name: "Instrumental section progress",
+  });
+  await sectionProgress.waitFor();
+  assert.equal(await rows.count(), 0);
+  assert.deepEqual(
+    await instrumental.locator(".showtime-chord-chip strong").allTextContents(),
+    ["Em", "A", "D", "E5"],
+  );
+  assert.equal(await currentChord.textContent(), "Em");
+  assert.equal(await sectionProgress.getAttribute("max"), "2");
+  await page.evaluate(() => window.advance(9, 3));
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.showtime-chord-chip[aria-current="true"] strong')
+        ?.textContent === "A",
+  );
+  assert.equal(await sectionProgress.getAttribute("value"), "0.5");
+  assert.equal(
+    await instrumental.getByText("Bar 1 · Beat 3", { exact: true }).count(),
+    1,
+  );
+  assert.equal(
+    await instrumental.getByText("Untimed", { exact: true }).count(),
+    1,
+  );
+  await page.evaluate(() => window.advance(10));
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.showtime-chord-chip[aria-current="true"] strong')
+        ?.textContent === "D",
+  );
+  assert.equal(await sectionProgress.getAttribute("value"), "1");
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".showtime-stage").count(), 0);
   assert.equal(
@@ -215,8 +275,14 @@ try {
     .waitFor();
   assert.deepEqual(await readLyrics(), expectedLyrics);
   assert.equal(await currentLine.count(), 0);
-  assert.equal(await reading.getByRole("heading").count(), 0);
-  assert.equal(await reading.locator("small").count(), 0);
+  assert.equal(
+    await reading.getByRole("heading", { name: "Section chords" }).count(),
+    1,
+  );
+  assert.equal(
+    await reading.getByRole("group", { name: "Chords for this line" }).count(),
+    0,
+  );
   console.log("next scenario");
   await page.reload();
   await page.getByText("Enter", { exact: true }).click();
@@ -263,7 +329,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "Showtime browser checks passed: four viewports, identical section lyrics for timed and untimed data, in-place bold cues and gaps, oversized sections, fullscreen, browse/resume, and stale hold.",
+    "Showtime browser checks passed: inline chord changes, instrumental progress, untimed chords, four viewports, fullscreen, lyric cues and gaps, overflow, browse/resume, and stale hold.",
   );
 } finally {
   await browser?.close();

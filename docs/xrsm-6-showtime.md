@@ -59,3 +59,9 @@ On 15 November 2026 the Pi was updated to `studio-20261115-showtime-r3` from [88
 Installed Chromium loaded the new lyric styles and passed Showtime entry, fullscreen switching and exit.
 
 On 15 November 2026, the owner accepted the new layout after testing playback on the Pi running `studio-20261115-showtime-r3`. They confirmed that the full lyric section stayed visible and the active line turned bold in place. XRSM-6 remains Done. [Jira acceptance comment](https://kelvinkroll.atlassian.net/browse/XRSM-6?focusedCommentId=11600) · [Notion delivery record](https://app.notion.com/p/4195f174818181b9bd51e450ed4bb253).
+
+## Chord display follow-up
+
+Showtime uses the saved playback intervals to put chord badges above the matching lyric rows. This is line-level alignment. Sustained chords have one badge and the sounding chord is highlighted as the playback clock advances. Chords outside timed lyric rows appear separately. An instrumental section with chords shows its progression in order, labels timed changes by section bar and beat, and shows progress through the section. Untimed chord entries remain visible without becoming active. [XRSM-30](https://kelvinkroll.atlassian.net/browse/XRSM-30)
+
+The production build, 32 timing tests and browser checks at four viewport sizes passed. The browser fixture covered a chord changing mid-line, fullscreen, instrumental progress, and an untimed chord. Pi deployment and rehearsal verification are pending.
