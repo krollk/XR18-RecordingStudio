@@ -151,3 +151,13 @@ test("an unresolved chord is placed using a mapped ending without altering other
   const collision = moveMarker(before, "unresolved", "start", 4.5, grid);
   assert.match(placementIssue(before, collision, grid), /would overlap/);
 });
+
+test("repairing an unplaced chord ending keeps a placed chord across the gap", () => {
+  const grid = { bars: 2, segments: segments.filter((_, i) => i !== 2) };
+  const first = { id: "first", chord: "E5", start: 2, end: 3.5 };
+  const second = { id: "second", chord: "F", start: 3.5, end: 4 };
+  const before = { chords: [first, second], lyrics: [] };
+  const after = moveMarker(before, "first", "end", 3, grid);
+  assert.deepEqual(after.chords, [{ ...first, end: 3 }, second]);
+  assert.equal(placementIssue(before, after, grid), "");
+});

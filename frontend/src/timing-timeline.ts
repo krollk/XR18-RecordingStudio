@@ -153,14 +153,15 @@ export function moveMarker(
         l.id === id ? { ...l, start: time } : l,
       ),
     };
-  if (grid && edge === "start" && !chordSpan(chord, grid)) {
+  const placed = !grid || chordSpan(chord, grid);
+  if (grid && edge === "start" && !placed) {
     const mappedEnd = chordSpan({ start: time, end: chord.end }, grid) ? chord.end :
       grid.segments.find(s => s.start <= time && time < s.end)?.end ?? null;
     const next = Math.min(...draft.chords.flatMap(c =>
       c.id !== id && c.start !== null && c.start > time && chordSpan(c, grid) ? [c.start] : []));
     const end = mappedEnd === null ? null : Math.min(mappedEnd, next);
-    const placed = { ...chord, start: time, end };
-    return { ...draft, chords: draft.chords.map(c => c.id === id ? placed : c) };
+    const moved = { ...chord, start: time, end };
+    return { ...draft, chords: draft.chords.map(c => c.id === id ? moved : c) };
   }
   const previous = draft.chords.find(
     (c) =>
@@ -169,7 +170,7 @@ export function moveMarker(
       chord.start !== null &&
       Math.abs(c.end - chord.start) < 0.001 && (!grid || chordSpan(c, grid)),
   );
-  const following = draft.chords.find(
+  const following = placed && draft.chords.find(
     (c) =>
       c.id !== id &&
       c.start !== null &&

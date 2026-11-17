@@ -1,5 +1,6 @@
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ArrowLeftToLine, ArrowRightToLine, Minus, Pencil, Plus } from "lucide-react";
 import { api } from "./api";
 import type { SongLibrary } from "./song-types";
 import { TimelineSaveTarget } from "./TimelineDialog";
@@ -283,6 +284,7 @@ function Workbench({
   const active = activeChord || activeLyric;
   const unplacedChords = useMemo(() => draft.chords.filter(c => !chordSpan(c, data)), [draft.chords, data]);
   const unplacedChordIds = useMemo(() => new Set(unplacedChords.map(c => c.id)), [unplacedChords]);
+  const activeUnplaced = activeChord ? unplacedChordIds.has(activeChord.id) : activeLyric?.start === null;
   const unplacedLyrics = draft.lyrics.filter(l => l.start === null).length;
   const inlineChord = inlineChordId ? draft.chords.find(c => c.id === inlineChordId) : undefined;
   const selectedChords = useMemo(() => selectChordRange(draft.chords, rangeStart ?? selected, selected),
@@ -440,6 +442,9 @@ function Workbench({
   const snapped = (t: number) => snapTime(t, data.segments, data.pulses, snap);
   const playheadTime = snapped(position);
   const occupiedChord = draft.chords.find(c => c.start !== null && Math.abs(c.start - playheadTime) < 0.001);
+  const addChordLabel = occupiedChord
+    ? `Edit ${occupiedChord.chord || "chord"} at playhead`
+    : "Add chord at playhead";
   function renameChord(id: string, chord: string) {
     commit({ ...draft, chords: draft.chords.map(c => c.id === id ? { ...c, chord } : c) });
   }
@@ -1173,103 +1178,104 @@ function Workbench({
         </section>
         <section className="tw-panel tw-editor" aria-labelledby={`${panelId}-editing`}>
           <h3 id={`${panelId}-editing`}>Marker editing</h3>
-          <label>
-            Selected marker
-            <select
-              value={selected}
-              onChange={(e) => selectMarker(e.target.value)}
+          <div className="tw-field-actions">
+            <label>
+              Selected marker
+              <select
+                value={selected}
+                onChange={(e) => selectMarker(e.target.value)}
+              >
+                <option value="">Choose a marker</option>
+                <optgroup label="Chords">
+                  {draft.chords.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.chord} · {unplacedChordIds.has(c.id) ? "Unplaced" : musicalLabel(c.start, data)}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Lyrics">
+                  {draft.lyrics.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.index + 1}. {l.text || "(blank line)"} ·{" "}
+                      {musicalLabel(l.start, data)}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+            </label>
+            <button
+              type="button"
+              aria-label="Place start at playhead"
+              title="Place start at playhead"
+              disabled={locked || !activeUnplaced}
+              onClick={() => active && placeMarker(active.id, "start", playheadTime)}
             >
-              <option value="">Choose a marker</option>
-              <optgroup label="Chords">
-                {draft.chords.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.chord} · {unplacedChordIds.has(c.id) ? "Unplaced" : musicalLabel(c.start, data)}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Lyrics">
-                {draft.lyrics.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.index + 1}. {l.text || "(blank line)"} ·{" "}
-                    {musicalLabel(l.start, data)}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-          </label>
+              <ArrowLeftToLine size={18} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Place chord end at playhead"
+              title="Place chord end at playhead"
+              disabled={locked || !activeUnplaced || activeChord?.start == null}
+              onClick={() => activeChord && placeMarker(activeChord.id, "end", playheadTime)}
+            >
+              <ArrowRightToLine size={18} aria-hidden="true" />
+            </button>
+          </div>
           {active && (
+            <p>{active.note} · {activeUnplaced
+              ? "Needs placement. Seek to a mapped beat and set its timing at the playhead."
+              : `${musicalLabel(active.start, data)}${activeChord ? ` → ${musicalLabel(activeChord.end, data)}` : ""}`}</p>
+          )}
+          <div className="tw-field-actions">
+            <label>
+              Chord symbol
+              <input
+                ref={chordSymbol}
+                value={activeChord?.chord ?? ""}
+                maxLength={32}
+                disabled={locked || !activeChord}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  waveform.current?.focus({ preventScroll: true });
+                }}
+                onChange={e => activeChord && renameChord(activeChord.id, e.target.value)}
+              />
+            </label>
+            <button type="button" aria-label={addChordLabel} title={addChordLabel} disabled={locked} onClick={() => add()}>
+              {occupiedChord ? <Pencil size={18} aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              aria-label="Remove chord"
+              title="Remove chord"
+              disabled={locked || !activeChord}
+              onClick={() => commitPlacement(removeChord(draft, selected, data))}
+            >
+              <Minus size={18} aria-hidden="true" />
+            </button>
+          </div>
+          {activeLyric && (
             <>
-              <p>{active.note} · {activeChord && unplacedChordIds.has(activeChord.id)
-                ? "Needs placement. Seek to a mapped beat and choose Place."
-                : `${musicalLabel(active.start, data)}${activeChord ? ` → ${musicalLabel(activeChord.end, data)}` : ""}`}</p>
-              {activeChord && (
-                <label>
-                  Chord symbol
-                  <input
-                    ref={chordSymbol}
-                    value={activeChord.chord}
-                    maxLength={32}
-                    disabled={locked}
-                    onKeyDown={(event) => {
-                      if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      waveform.current?.focus({ preventScroll: true });
-                    }}
-                    onChange={e => renameChord(activeChord.id, e.target.value)}
-                  />
-                </label>
-              )}
-              {activeLyric && <p className="tw-lyric-text">{activeLyric.text}</p>}
+              <p className="tw-lyric-text">{activeLyric.text}</p>
               <div className="tw-tools">
-                {activeLyric && (
-                  <button disabled={locked || activeLyric.start === null} onClick={() => audition(activeLyric)}>
-                    Play lyric
-                  </button>
-                )}
-                <button
-                  disabled={locked}
-                  onClick={() => placeMarker(active.id, "start", playheadTime)}
-                >
-                  Place
+                <button disabled={locked || activeLyric.start === null} onClick={() => audition(activeLyric)}>
+                  Play lyric
                 </button>
-                {activeChord && (
-                  <>
-                    <button
-                      disabled={locked || activeChord.start === null}
-                      onClick={() => placeMarker(activeChord.id, "end", playheadTime)}
-                    >
-                      End
-                    </button>
-                    <button
-                      disabled={locked}
-                      onClick={() => commitPlacement(removeChord(draft, selected, data))}
-                    >
-                      Remove chord
-                    </button>
-                  </>
-                )}
-                {activeLyric && (
-                  <button
-                    disabled={locked || active.start === null}
-                    onClick={() =>
-                      commit({
-                        ...draft,
-                        lyrics: draft.lyrics.map((l) =>
-                          l.id === selected ? { ...l, start: null } : l,
-                        ),
-                      })
-                    }
-                  >
-                    Unplace lyric
-                  </button>
-                )}
+                <button
+                  disabled={locked || activeLyric.start === null}
+                  onClick={() => commit({
+                    ...draft,
+                    lyrics: draft.lyrics.map((l) => l.id === selected ? { ...l, start: null } : l),
+                  })}
+                >
+                  Unplace lyric
+                </button>
               </div>
             </>
           )}
-          <button disabled={locked} onClick={() => add()}>
-            {occupiedChord ? `Edit ${occupiedChord.chord || "chord"} at playhead` : "Add chord at playhead"}
-          </button>
           <div className="tw-tools">
             <label>
               Snap to

@@ -257,22 +257,31 @@ dialog.timeline-dialog > .modal-body {
   max-width: 100%;
 }
 .tw-panel .tw-tools + .tw-tools,
-.tw-editor > button + .tw-tools,
+.tw-field-actions + .tw-tools,
 .tw-editor > .tw-unplaced {
   margin-top: .5rem;
 }
-.tw-editor > label {
+.tw-field-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+  align-items: end;
+  gap: .5rem;
+}
+.tw-field-actions + .tw-field-actions {
+  margin-top: .5rem;
+}
+.tw-field-actions > label {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  max-width: 100%;
+  min-width: 0;
+}
+.tw-field-actions > button {
+  padding: 0;
 }
 .tw-editor select {
   width: 100%;
   min-width: 0;
-}
-.tw-editor input {
-  max-width: 20rem;
 }
 .tw-lyric-text {
   font-size: 1.05rem;
