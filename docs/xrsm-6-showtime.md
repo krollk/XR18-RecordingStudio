@@ -72,4 +72,8 @@ Installed Chromium opened Lonely Boy, loaded the chord display styles, and verif
 
 The layout refinement left-aligns lyrics and spaces chord badges along the line in proportion to the time before each change. The spacing is approximate because saved lyric timing describes the line as a whole. Sections with lyrics omit the separate chord list. Instrumental sections retain their progression and playback progress.
 
-The production build, 32 timing tests and Chromium checks at four viewport sizes passed. The browser check verified the shared left edge, later chord placement without overlap, fullscreen and the instrumental list. This refinement is pending Pi deployment.
+The production build, 32 timing tests and Chromium checks at four viewport sizes passed. The browser check verified the shared left edge, later chord placement without overlap, fullscreen and the instrumental list.
+
+On 17 November 2026 the Pi was updated to `studio-20261117-showtime-chord-alignment` from [8867f52](https://github.com/krollk/XR18-RecordingStudio/commit/8867f529199dafcbd9b1c388f09d0ef2febbd315). Update, rollback to `studio-20261117-workbench-cache` and reinstall passed. The served browser files matched the release hashes, and the Pi finished idle with the engine online. The backend, engine, saved songs and pending reviews matched the pre-update baseline.
+
+Installed Chromium tested the Pi-served UI in fullscreen with simulated playback. It verified the shared left edge, the gap before a later chord, the absence of a separate chord list during lyrics, and the instrumental chord list, active chord and progress. Live playback on the Pi is ready for the owner's test.
