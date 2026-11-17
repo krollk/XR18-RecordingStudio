@@ -150,4 +150,19 @@ Windows Chrome measured the time from clicking **Edit** to seeing the waveform w
 
 Building the index took about 0.96–0.98 seconds. When the first Intro 1 open also built the index, it took 2.13 seconds. Playback was ready after about 1.10–1.39 seconds on a first open with the index built and 0.36–0.43 seconds on reopen. The browser received identical editor data and waveform peaks across the runs. The live library and undo journal matched their baseline bytes.
 
-65 focused Python tests passed, with one skipped. The legacy Whisky review test failed on both builds because its fixture lacks the Versions service. The candidate was tested in isolation on the Pi. Production rollout is pending. The caches are disposable, and the previous backend can read the same job and audio files. [XRSM-31](https://kelvinkroll.atlassian.net/browse/XRSM-31)
+65 focused Python tests passed, with one skipped. The legacy Whisky review test failed on both builds because its fixture lacks the Versions service. The candidate was first tested in isolation on the Pi. [XRSM-31](https://kelvinkroll.atlassian.net/browse/XRSM-31)
+
+### Installed workbench cache on the Pi
+
+Installed `studio-20261117-workbench-cache` from [1b1c0e2](https://github.com/krollk/XR18-RecordingStudio/commit/1b1c0e2ebfc428dbd88120071505ee1c827276e5) through the guarded updater. The three timing backend files matched the candidate package. The UI, native engine, and other backend files matched the verified rollback release, `studio-20261117-showtime-chords`.
+
+Windows Chrome measured click to waveform directly against the installed HTTPS app. Intro 1 was the first open after activation and built the index. Verse 1 used the built index. Both opened fresh WAV excerpts and created peak files. Each section reused its excerpt on three reopens. The table shows approximate times in seconds.
+
+| Lonely Boy section | Installed first open | Installed median reopen |
+| --- | ---: | ---: |
+| Intro 1, including the index build | 2.42 | 0.43 |
+| Verse 1, with the index built | 1.18 | 0.35 |
+
+For a matched comparison, Chrome used the same installed frontend with separate copies of the song and 88 timing jobs. The two temporary backends loaded code from the rollback and active Pi releases. Once the index was built, first open went from 2.30 to 1.15 seconds in Intro 1 and from 2.05 to 0.95 seconds in Verse 1. Median reopens went from 0.37 to 0.26 seconds and from 0.33 to 0.22 seconds. The index took about one second to build, and the editor data and peaks matched across releases.
+
+The live library, undo journal, and existing timing jobs matched their pre-deployment hashes. The direct browser opens created two manual jobs, which were kept with their cached excerpts. The Pi later switched to `studio-20261117-showtime-chord-alignment`. Its three workbench files matched the tested release byte for byte. The timing measurements above were taken before that switch. The temporary comparison fixtures and deployment staging were removed.
