@@ -178,4 +178,17 @@ Windows Chrome measured click to waveform with the old and new bundles and isola
 | Intro 1 | 1,079 → 1,032 ms | 198 → 124 ms | 187.3 → 29.2 kB |
 | Verse 1 | 943 → 848 ms | 207 → 114 ms | 185.1 → 27.1 kB |
 
-All 54 focused Python tests, the production build, the Chromium timeline integration, and the production Songs browser regression passed. The browser confirmed one request for a normal open and for a section switch, and confirmed save without remounting the waveform. The isolated Pi trials verified the live library and undo journal against their starting bytes. No storage migration is required. Production deployment is pending. [XRSM-32](https://kelvinkroll.atlassian.net/browse/XRSM-32)
+All 54 focused Python tests, the production build, the Chromium timeline integration, and the production Songs browser regression passed. The browser confirmed one request for a normal open and for a section switch, and confirmed save without remounting the waveform. The isolated Pi trials verified the live library and undo journal against their starting bytes. No storage migration is required. [XRSM-32](https://kelvinkroll.atlassian.net/browse/XRSM-32)
+
+### Installed one-request workbench on the Pi
+
+Installed `studio-20261117-workbench-one-request` from [5fdfde0](https://github.com/krollk/XR18-RecordingStudio/commit/5fdfde090d9977d44a29118368a752b37e077790). Playback resumed before the installer finished waiting for idle. A separate check confirmed that the updater had completed and that the active backend and all seven served UI files matched the release. The engine and unrelated backend files matched the verified rollback release, `studio-20261117-showtime-margin`.
+
+Windows Chrome measured click to waveform directly on the installed HTTPS app after the recorder went idle. The timing index already existed. Both Lonely Boy sections produced fresh excerpts on their first open and reused them across three reopens.
+
+| Section | First open | Median reopen | JSON per open |
+| --- | ---: | ---: | ---: |
+| Intro 1 | 1,265 ms | 182 ms | 28,918 bytes |
+| Verse 1 | 932 ms | 186 ms | 26,754 bytes |
+
+All eight opens used one workbench request, with the compact response. The live song library, undo journal, and existing jobs matched their pre-deployment hashes. The two manual timing jobs and their cache files were kept, as was a separate timing job that appeared during the deployment window. Temporary staging was removed, the services were active, and the recorder was idle at the final check.
