@@ -86,4 +86,8 @@ On 17 November 2026 the Pi was updated to `studio-20261117-showtime-margin` from
 
 Chromium tested the Pi-served UI with simulated playback. The chart began at 256 CSS pixels in a 1280 pixel window and at 192 CSS pixels after resizing to 960 pixels, rounded to the nearest pixel. Fullscreen and the instrumental progression also began at 20% of the available width.
 
-The owner asked to return to centered lyrics after reviewing the inset. Each lyric line is centered again and its chord badges use that line's width and saved timing for approximate placement. The build and Chromium checks passed at four viewport sizes, including fullscreen and lines with different widths. Pi deployment of the centered layout is pending.
+The owner asked to return to centered lyrics after reviewing the inset. Each lyric line is centered again and its chord badges use that line's width and saved timing for approximate placement. The build and Chromium checks passed at four viewport sizes, including fullscreen and lines with different widths.
+
+On 17 November 2026 the Pi was updated to `studio-20261117-showtime-centered` from [462e048](https://github.com/krollk/XR18-RecordingStudio/commit/462e048101d4cb87cbecbcaebfdb0d295344f64b). Update, rollback to `studio-20261117-timeline-research-card` and reinstall passed. The served browser files matched the release hashes, and the Pi finished idle with the engine online. The backend, engine, saved songs and pending reviews matched the pre-update baseline.
+
+Chromium used simulated playback against the Pi-served UI. It confirmed that lines of different lengths stayed centered at two window widths and in fullscreen, that later chords appeared farther along their lyric lines, and that the instrumental chord list and progress worked. The owner's live playback and visual check are pending.
