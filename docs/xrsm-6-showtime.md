@@ -90,4 +90,6 @@ The owner asked to return to centered lyrics after reviewing the inset. Each lyr
 
 On 17 November 2026 the Pi was updated to `studio-20261117-showtime-centered` from [462e048](https://github.com/krollk/XR18-RecordingStudio/commit/462e048101d4cb87cbecbcaebfdb0d295344f64b). Update, rollback to `studio-20261117-timeline-research-card` and reinstall passed. The served browser files matched the release hashes, and the Pi finished idle with the engine online. The backend, engine, saved songs and pending reviews matched the pre-update baseline.
 
-Chromium used simulated playback against the Pi-served UI. It confirmed that lines of different lengths stayed centered at two window widths and in fullscreen, that later chords appeared farther along their lyric lines, and that the instrumental chord list and progress worked. The owner's live playback and visual check are pending.
+Chromium used simulated playback against the Pi-served UI. It confirmed that lines of different lengths stayed centered at two window widths and in fullscreen, that later chords appeared farther along their lyric lines, and that the instrumental chord list and progress worked.
+
+The owner approved the centered Showtime layout after it was deployed to the Pi. This is visual acceptance of the layout. [XRSM-30](https://kelvinkroll.atlassian.net/browse/XRSM-30)
