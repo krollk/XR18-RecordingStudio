@@ -64,4 +64,8 @@ On 15 November 2026, the owner accepted the new layout after testing playback on
 
 Showtime uses the saved playback intervals to put chord badges above the matching lyric rows. This is line-level alignment. Sustained chords have one badge and the sounding chord is highlighted as the playback clock advances. Chords outside timed lyric rows appear separately. An instrumental section with chords shows its progression in order, labels timed changes by section bar and beat, and shows progress through the section. Untimed chord entries remain visible without becoming active. [XRSM-30](https://kelvinkroll.atlassian.net/browse/XRSM-30)
 
-The production build, 32 timing tests and browser checks at four viewport sizes passed. The browser fixture covered a chord changing mid-line, fullscreen, instrumental progress, and an untimed chord. Pi deployment and rehearsal verification are pending.
+The production build, 32 timing tests and browser checks at four viewport sizes passed. The browser fixture covered a chord changing mid-line, fullscreen, instrumental progress, and an untimed chord.
+
+On 17 November 2026 the Pi was updated to `studio-20261117-showtime-chords` from [0be1b3b](https://github.com/krollk/XR18-RecordingStudio/commit/0be1b3be3fa109f7188ff8ed31657249dacd0031). The guarded update, rollback to `studio-20261117-timeline-header` and reinstall passed. The served browser files matched their release hashes. The backend, engine, saved song library and pending timing reviews matched the pre-update baseline. The Pi finished idle with the engine online.
+
+Installed Chromium opened Lonely Boy, loaded the chord display styles, and verified Showtime fullscreen and exit. The owner's playback test of the chords and instrumental progress is pending.
