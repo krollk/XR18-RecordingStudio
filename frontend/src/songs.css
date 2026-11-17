@@ -1336,14 +1336,12 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 .song-checked-badge { color: var(--accent); border-color: var(--accent); }
 .song-review-badge { color: #e9bb69; border-color: #e9bb69; }
 .showtime-stage {
-  --showtime-padding: clamp(12px, 2vw, 28px);
-  --showtime-chart-inset: 20vw;
   position: fixed;
   inset: 0;
   z-index: 10000;
   background: var(--canvas, #10151c);
   color: var(--text, #fff);
-  padding: var(--showtime-padding);
+  padding: clamp(12px, 2vw, 28px);
   display: grid;
   grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
   gap: 12px;
@@ -1408,13 +1406,9 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   height: 100%;
   box-sizing: border-box;
 }
-.showtime-chart {
-  scrollbar-gutter: stable;
-}
 .showtime-section-lyrics {
   flex: none;
   margin-block: auto;
-  margin-inline-start: max(0px, calc(var(--showtime-chart-inset) - var(--showtime-padding)));
   display: grid;
   gap: 0.22em;
   font-size: var(--showtime-lyric-size, clamp(1.125rem, 3.2vw, 3rem));
@@ -1441,10 +1435,10 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   font-weight: 700;
 }
 .showtime-lyric-entry {
+  justify-self: center;
   width: fit-content;
   min-width: 0;
   max-width: 100%;
-  text-align: start;
 }
 .showtime-inline-chords,
 .showtime-chord-sequence {
@@ -1564,7 +1558,7 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 @media (max-height: 480px) {
   .showtime-stage {
     gap: 4px;
-    --showtime-padding: 12px;
+    padding: 12px;
   }
 }
 @media (max-width: 600px) {

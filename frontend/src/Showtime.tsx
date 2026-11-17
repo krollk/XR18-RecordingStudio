@@ -145,7 +145,7 @@ function ShowtimeSectionChart({
   return (
     <main
       ref={reading}
-      className="showtime-reading showtime-chart"
+      className="showtime-reading"
       aria-label={instrumental ? "Instrumental progression" : "Section lyrics"}
       tabIndex={overflowing ? 0 : undefined}
     >

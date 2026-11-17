@@ -90,12 +90,15 @@ try {
     await page.getByText("Enter", { exact: true }).click();
     assert.equal(await currentLine.textContent(), "The current lyric is clear");
     assert.deepEqual(await readLyrics(), expectedLyrics);
-    const lyricLeft = await rows
-      .first()
-      .evaluate((element) => element.getBoundingClientRect().left);
+    const lyricCentres = await rows.evaluateAll((elements) =>
+      elements.map((element) => {
+        const { left, width } = element.getBoundingClientRect();
+        return left + width / 2;
+      }),
+    );
     assert.ok(
-      Math.abs(lyricLeft - width * 0.2) < 1,
-      `The chart starts at 20% of a ${width}px viewport`,
+      lyricCentres.every((centre) => Math.abs(centre - width / 2) < 1),
+      `Lyrics are centered in a ${width}px viewport`,
     );
     const { scrollHeight, clientHeight } = await reading.evaluate(
       (element) => ({
@@ -138,9 +141,10 @@ try {
   const left = await rows.evaluateAll((elements) =>
     elements.map((element) => element.getBoundingClientRect().left),
   );
-  assert.ok(
-    left.every((x) => x === left[0]),
-    "Lyric lines share a left edge",
+  assert.notEqual(
+    left[0],
+    left.at(-1),
+    "Different-length lines start at different positions",
   );
   const [first, later] = await firstLineChords
     .locator(".showtime-chord-chip")
@@ -161,6 +165,15 @@ try {
   assert.ok(
     later.right <= left[0] + lyricWidth + 1,
     "Chord badges stay within the row",
+  );
+  const secondLineChord = await reading
+    .getByRole("group", { name: "Chords for this line" })
+    .nth(1)
+    .locator(".showtime-chord-chip")
+    .evaluate((element) => element.getBoundingClientRect().left);
+  assert.ok(
+    Math.abs(secondLineChord - left[1]) < 1,
+    "Each chord row starts relative to its own lyric line",
   );
   assert.equal(await currentChord.textContent(), "Am");
   await page.evaluate(() => window.advance(1, 2, 0.5));
@@ -229,12 +242,10 @@ try {
     "showtime-stage",
   );
   assert.equal(
-    await rows
-      .first()
-      .evaluate(
-        (element) =>
-          Math.abs(element.getBoundingClientRect().left - innerWidth * 0.2) < 1,
-      ),
+    await rows.first().evaluate((element) => {
+      const { left, width } = element.getBoundingClientRect();
+      return Math.abs(left + width / 2 - innerWidth / 2) < 1;
+    }),
     true,
   );
   assert.equal(await currentLine.textContent(), "Here comes the next line");
@@ -272,12 +283,10 @@ try {
   });
   await sectionProgress.waitFor();
   assert.equal(
-    await instrumental
-      .locator(".showtime-instrumental")
-      .evaluate(
-        (element) =>
-          Math.abs(element.getBoundingClientRect().left - innerWidth * 0.2) < 1,
-      ),
+    await instrumental.locator(".showtime-instrumental").evaluate((element) => {
+      const { left, width } = element.getBoundingClientRect();
+      return Math.abs(left + width / 2 - innerWidth / 2) < 1;
+    }),
     true,
   );
   assert.equal(await rows.count(), 0);
