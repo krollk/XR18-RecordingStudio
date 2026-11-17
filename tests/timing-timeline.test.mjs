@@ -15,7 +15,7 @@ const js = ts.transpileModule(
   },
 ).outputText;
 const { snapTime, musicalLabel, moveMarker, addChord, removeChord, previewChordCopy, applyChordCopy,
-  captureChordPattern, previewChordPattern, selectChordRange, chordSpan, placementIssue } =
+  captureChordPattern, previewChordPattern, selectChordRange, chordSpan, placementIssue, formatChordProgression, parseChordProgression } =
   await import(
     "data:text/javascript;base64," + Buffer.from(js).toString("base64")
   );
@@ -25,6 +25,19 @@ const segments = Array.from({ length: 8 }, (_, i) => ({
   from: i / 4,
   to: (i + 1) / 4,
 }));
+test("versioned clipboard text round-trips compound beat timing and rejects corrupt rows", () => {
+  const pattern = {
+    name: "Source", meter: "6/8", pulses: 2, bars: 2,
+    chords: [{ chord: "B♭/D", from: 0, to: 0.25 }, { chord: "F7", from: 1.125, to: 2 }],
+  };
+  const text = formatChordProgression(pattern);
+  assert.deepEqual(parseChordProgression(text.replaceAll("\n", "\r\n")), { ...pattern, name: "clipboard" });
+  for (const invalid of [
+    text.replace("v1", "v2"), text.replace('"F7"\t2.25', '"F7"\t0.25'),
+    text.replace("2.25", "Infinity"), text.replace('"F7"', '"?"'),
+    text.replace("2.25", "0x2"), text.replaceAll("\t", " "),
+  ]) assert.equal(parseChordProgression(invalid), null, invalid);
+});
 test("beat, half-beat and free timing stay relative to the recording downbeat", () => {
   assert.equal(snapTime(2.31, segments, 4, "beat"), 2.5);
   assert.equal(snapTime(2.31, segments, 4, "half"), 2.25);

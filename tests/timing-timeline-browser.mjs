@@ -33,6 +33,8 @@ try {
       viewport: { width: 1200, height: 1000 },
     }),
     page = await context.newPage();
+  const fixtureUrl = "http://127.0.0.1:5200/timeline-check.html";
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(fixtureUrl).origin });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (dialog) => dialog.accept());
   const api = async (payload) => {
@@ -44,7 +46,7 @@ try {
     return response.json();
   };
   const before = await api({ action: "read" });
-  await page.goto("http://127.0.0.1:5200/timeline-check.html");
+  await page.goto(fixtureUrl);
   const work = page.getByRole("region", { name: "Waveform listening review" });
   await work.locator(".tw-wave").waitFor();
   assert.equal(
@@ -87,8 +89,10 @@ try {
   assert.match(await work.getByRole("alert").innerText(), /mapped beat/);
   assert.ok(await undoEdit.isDisabled());
 
-  await seekSummary.focus();
+  await svg.focus();
   await page.keyboard.press("Tab");
+  assert.ok(await play.evaluate(button => document.activeElement === button));
+  await page.keyboard.press("Shift+Tab");
   assert.ok(await svg.evaluate(wave => document.activeElement === wave));
   await page.keyboard.press("ArrowRight");
   assert.match(await clock.innerText(), /1\.50s in recording/);
@@ -151,6 +155,145 @@ try {
 
   const labels = () => svg.locator(".tw-chord-label text").allTextContents();
   const ghosts = () => svg.locator(".tw-ghost .tw-marker-label text").allTextContents();
+
+  // The Intro has a one-beat gap at the end of its first bar.
+  const section = page.getByLabel("Timeline section");
+  await section.selectOption("intro");
+  await work.getByText("Listening workbench · Intro", { exact: true }).waitFor();
+  await chordLabel("chord-0").click();
+  await chordLabel("chord-2").click({ modifiers: ["Shift"] });
+  await page.keyboard.press("Control+c");
+  await work.getByText(/^Copied 2 chords/).waitFor();
+  const destination = await context.newPage();
+  destination.on("pageerror", (e) => errors.push(e.message));
+  await destination.goto(`${fixtureUrl}?song=2`);
+  await destination.getByRole("heading", { name: /Clipboard destination/ }).waitFor();
+  const target = destination.getByRole("region", { name: "Waveform listening review" });
+  const targetWave = target.locator(".tw-wave");
+  await destination.getByLabel("Timeline section").selectOption("intro");
+  await target.getByText("Listening workbench · Intro", { exact: true }).waitFor();
+  await target.getByText("Go to bar and beat", { exact: true }).click();
+  await target.getByLabel("Section bar", { exact: true }).fill("1");
+  await target.getByLabel("Beat", { exact: true }).fill("1");
+  await target.getByRole("button", { name: "Go to beat", exact: true }).click();
+  const targetLabels = () => targetWave.locator(".tw-chord-label text").allTextContents();
+  const targetApply = target.getByRole("button", { name: "Apply paste", exact: true });
+  const gapRectangles = targetWave.locator(".tw-ghost rect");
+  await destination.keyboard.press("Control+v");
+  await targetApply.waitFor();
+  assert.deepEqual(await targetLabels(), ["E", "C"]);
+  assert.deepEqual(await targetWave.locator(".tw-ghost text").allTextContents(), ["G", "C"]);
+  const geometry = () => gapRectangles.evaluateAll(rects => rects.map(rect => [rect.x.baseVal.value, rect.width.baseVal.value]));
+  const gapLayout = await geometry();
+  const [[firstStart, firstWidth], [secondStart, secondWidth]] = gapLayout;
+  assert.ok(Math.abs(secondStart - firstStart - 4 * firstWidth / 3) < 0.01, JSON.stringify(gapLayout));
+  assert.ok(Math.abs(secondWidth - 4 * firstWidth / 3) < 0.01, JSON.stringify(gapLayout));
+  await target.getByRole("button", { name: "Cancel paste", exact: true }).click();
+
+  const scratch = await context.newPage();
+  await scratch.goto(`${fixtureUrl}?text=1`);
+  const scratchText = scratch.getByRole("textbox", { name: "Clipboard text fixture" });
+  await scratchText.press("Control+v");
+  const clipboardText = (await scratchText.inputValue()).replaceAll("\r\n", "\n");
+  assert.match(clipboardText, /^XR18 chord progression v1\nTime signature\t4\/4\nBeats per bar\t4\n/);
+  assert.match(clipboardText, /"G"\t0\t3\n"C"\t4\t8$/);
+  async function writeClipboard(value) {
+    await scratch.bringToFront();
+    await scratchText.fill(value);
+    await scratchText.press("Control+a");
+    await scratchText.press("Control+c");
+    await destination.bringToFront();
+    await targetWave.focus();
+    await destination.keyboard.press("Control+v");
+  }
+  await writeClipboard(clipboardText.replaceAll("\n", "\r\n"));
+  await targetApply.waitFor();
+  assert.deepEqual(await geometry(), gapLayout);
+  await writeClipboard("A Dm A");
+  await target.getByText("The clipboard does not contain a timed XR18 chord progression.").waitFor();
+  assert.equal(await targetApply.count(), 0);
+  assert.deepEqual(await targetLabels(), ["E", "C"]);
+  await writeClipboard(clipboardText.replace("4/4", "3/4").replace("per bar\t4", "per bar\t3"));
+  await target.getByText("Choose a section with the same time signature and beat unit.").waitFor();
+  assert.ok(await targetApply.isDisabled());
+  assert.deepEqual(await targetLabels(), ["E", "C"]);
+  await writeClipboard(clipboardText);
+  await targetApply.click();
+  assert.deepEqual(await targetLabels(), ["G", "C"]);
+  await targetWave.focus();
+  await destination.keyboard.press("Control+z");
+  assert.deepEqual(await targetLabels(), ["E", "C"]);
+  await target.getByRole("button", { name: "Play", exact: true }).focus();
+  await destination.keyboard.press("Control+y");
+  assert.deepEqual(await targetLabels(), ["G", "C"]);
+  await destination.keyboard.press("Control+z");
+  await destination.keyboard.press("Control+Shift+z");
+  assert.deepEqual(await targetLabels(), ["G", "C"]);
+  assert.equal((await api({ action: "read" })).revision, before.revision);
+
+  // Inline text editing keeps native clipboard and text history, even with draft
+  // edits available to undo.
+  await scratch.bringToFront();
+  await scratchText.fill("F#");
+  await scratchText.press("Control+a");
+  await scratchText.press("Control+c");
+  await destination.bringToFront();
+  await targetWave.locator(".tw-chord-label text").first().dblclick();
+  const field = target.getByRole("textbox", { name: "Edit chord on waveform" });
+  await field.press("Control+a");
+  await field.press("Control+v");
+  assert.equal(await field.inputValue(), "F#");
+  await field.press("Control+z");
+  assert.equal(await field.inputValue(), "G");
+  await field.press("Control+y");
+  assert.equal(await field.inputValue(), "F#");
+  await field.press("Escape");
+  assert.deepEqual(await targetLabels(), ["G", "C"]);
+
+  const copyButton = target.getByRole("button", { name: "Copy chord", exact: true });
+  await copyButton.click();
+  await target.getByText("Copied 1 chord to the clipboard.").waitFor();
+  await scratch.bringToFront();
+  await scratchText.fill("");
+  await scratchText.press("Control+v");
+  assert.match(await scratchText.inputValue(), /XR18 chord progression v1[\s\S]+"G"\t0\t3$/);
+
+  await destination.bringToFront();
+  await target.getByRole("button", { name: "Play", exact: true }).focus();
+  await target.getByRole("heading", { name: "Playback and navigation" }).evaluate(heading => {
+    const range = document.createRange();
+    range.selectNodeContents(heading);
+    const selected = window.getSelection();
+    selected.removeAllRanges();
+    selected.addRange(range);
+  });
+  assert.equal(await destination.evaluate(() => window.getSelection().toString()), "Playback and navigation");
+  await destination.keyboard.press("Control+c");
+  await scratch.bringToFront();
+  await scratchText.fill("");
+  await scratchText.press("Control+v");
+  assert.equal(await scratchText.inputValue(), "Playback and navigation");
+
+  await destination.bringToFront();
+  await destination.evaluate(() => {
+    window.getSelection().removeAllRanges();
+    const deny = async () => { throw new DOMException("Clipboard permission denied", "NotAllowedError"); };
+    Object.defineProperty(navigator, "clipboard", { value: { readText: deny, writeText: deny } });
+  });
+  await copyButton.click();
+  await target.getByText(/^Use Ctrl\+C or ⌘C/).waitFor();
+  await target.getByRole("button", { name: "Paste at playhead", exact: true }).click();
+  await target.getByText(/^Use Ctrl\+V or ⌘V/).waitFor();
+  await writeClipboard(clipboardText);
+  await targetApply.waitFor();
+  assert.deepEqual(await geometry(), gapLayout);
+
+  await scratch.close();
+  await destination.close();
+  await page.bringToFront();
+  await section.selectOption("verse");
+  await work.getByText("Listening workbench · Verse 1", { exact: true }).waitFor();
+
   await chordLabel("chord-0").click();
   await chordLabel("chord-1").click({ modifiers: ["Shift"] });
   assert.equal(await svg.locator(".tw-chord.is-in-range").count(), 2);
@@ -168,10 +311,10 @@ try {
 
   await page.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Open timeline" }).click();
-  const section = page.getByLabel("Timeline section");
   await section.selectOption("intro");
   await work.getByText("Listening workbench · Intro", { exact: true }).waitFor();
   await work.getByRole("button", { name: "Paste at playhead", exact: true }).click();
+  await svg.locator(".tw-ghost").first().waitFor();
   assert.deepEqual(await ghosts(), ["A", "Dm"]);
   await work.getByRole("button", { name: "Apply paste", exact: true }).click();
   assert.deepEqual(await labels(), ["A", "Dm", "C"]);
@@ -277,8 +420,45 @@ try {
     path: new URL("desktop.png", output).pathname.replace(/^\/(\w:)/, "$1"),
     fullPage: true,
   });
+  async function checkPanels(stacked) {
+    const panels = ["Playback and navigation", "Marker editing", "Progressions"]
+      .map(name => work.getByRole("region", { name, exact: true }));
+    const wave = await svg.boundingBox();
+    const boxes = await Promise.all(panels.map(panel => panel.boundingBox()));
+    assert.ok(boxes.every(box => box.x >= wave.x - 1 && box.y > wave.y + wave.height));
+    if (stacked) {
+      assert.ok(boxes.every(box => Math.abs(box.width - wave.width) < 1));
+      assert.ok(boxes[1].y > boxes[0].y && boxes[2].y > boxes[1].y);
+    } else {
+      assert.ok(boxes[0].x < boxes[1].x && boxes[1].x < boxes[2].x);
+      assert.ok(boxes[0].y === boxes[1].y && boxes[1].y === boxes[2].y);
+      assert.ok(Math.abs(boxes[2].x + boxes[2].width - wave.x - wave.width) < 1);
+    }
+    assert.ok(await work.evaluate(node => node.scrollWidth <= node.clientWidth));
+  }
+  async function checkPanelTabOrder() {
+    await svg.focus();
+    const visited = [];
+    for (let i = 0; i < 45 && visited.length < 3; i++) {
+      await page.keyboard.press("Tab");
+      const focus = await page.evaluate(() => {
+        const field = document.activeElement;
+        const panel = field.closest(".tw-panel")?.querySelector("h3")?.textContent;
+        const { x, y, width, height } = field.getBoundingClientRect();
+        return { panel, reachable: field.contains(document.elementFromPoint(x + width / 2, y + height / 2)) };
+      });
+      if (focus.panel) {
+        assert.ok(focus.reachable, `Focused control covered in ${focus.panel}`);
+        if (focus.panel !== visited.at(-1)) visited.push(focus.panel);
+      }
+    }
+    assert.deepEqual(visited, ["Playback and navigation", "Marker editing", "Progressions"]);
+  }
+  await checkPanels(false);
+  await checkPanelTabOrder();
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 900 });
+    await checkPanels(true);
     assert.ok(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -286,6 +466,7 @@ try {
       `overflow at ${width}`,
     );
   }
+  await checkPanelTabOrder();
   await page.screenshot({
     path: new URL("phone.png", output).pathname.replace(/^\/(\w:)/, "$1"),
     fullPage: true,
@@ -425,6 +606,9 @@ try {
       "precise keyboard seek, rejection of invalid edits, explicit occupied chord editing, unplaced worklist, and pending-lane save",
       "reopen draft",
       "desktop and phone layout",
+      "native keyboard cross-song and cross-tab clipboard with plain-text round trip, timing gaps and draft undo/redo",
+      "invalid or incompatible clipboard rejection, inline text paste and native text history",
+      "system clipboard buttons and denied-permission shortcut fallback, plus normal selected page text copy",
       "explicit lane apply",
       "saved-song undo",
       "automatic visual editor without old proposal controls",

@@ -1,6 +1,5 @@
 """Disposable local integration API. Never uses a Pi, a provider or real songs."""
-import asyncio
-import json
+import copy
 import math
 import sys
 import tempfile
@@ -21,11 +20,13 @@ from studio import timing_repair
 async def make_app(root):
     repair, job, document = ready(root)
     job['song']['arrangement']['sections'][0]['chords'] = [
-        {'chord': 'G', 'bar': 1, 'beat': 1, 'duration_beats': 4, 'timing_basis': 'transcription'},
+        {'chord': 'G', 'bar': 1, 'beat': 1, 'duration_beats': 3, 'timing_basis': 'transcription'},
         {'chord': 'F', 'bar': None, 'beat': None, 'duration_beats': 1, 'timing_basis': 'estimated'},
         {'chord': 'C', 'bar': 2, 'beat': 1, 'duration_beats': 4, 'timing_basis': 'transcription'},
         {'chord': 'E5', 'bar': 6, 'beat': 1, 'duration_beats': 1, 'timing_basis': 'estimated'}]
-    updated = document.change(document.read()['revision'], {'version': 1, 'songs': [job['song']]})
+    destination = {**copy.deepcopy(job['song']), 'id': 'clipboard-destination', 'title': 'Clipboard destination'}
+    destination['arrangement']['sections'][0]['chords'][0]['chord'] = 'E'
+    updated = document.change(document.read()['revision'], {'version': 1, 'songs': [job['song'], destination]})
     job['revision'] = updated['revision']
     atomic_json(repair.path(job['id'])/'job.json', job)
     def library():

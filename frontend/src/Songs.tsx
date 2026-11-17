@@ -38,7 +38,6 @@ import { SongProgress, useSongPosition } from "./SongClock";
 import { Showtime } from "./Showtime";
 import { SongLyrics } from "./SongLyrics";
 import { TimingRepair } from './TimingRepair';
-import type { ChordPattern } from './timing-timeline';
 import { sectionTimingWarnings, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
 import { SongIndicators, useSongReferenceStatus } from './SongIndicators';
 import { listenerStatus } from './listener-status';
@@ -157,7 +156,6 @@ export function Songs() {
   const [savedInVisit, setSavedInVisit] = useState<string>();
   const [historySong, setHistorySong] = useState<string>();
   const [sectionTimelineDirty, setSectionTimelineDirty] = useState(false);
-  const [copiedChords, setCopiedChords] = useState<{ songId: string; pattern: ChordPattern }>();
   const [toolsTimelineDirty, setToolsTimelineDirty] = useState(false);
   const discardSectionTimeline = useRef<() => void>(undefined);
   const discardToolsTimeline = useRef<() => void>(undefined);
@@ -1050,12 +1048,6 @@ export function Songs() {
     </div>
   );
 
-  const chordClipboard = {
-    pattern: copiedChords && copiedChords.songId === draft?.id ? copiedChords.pattern : null,
-    onCopy: (pattern: ChordPattern) => {
-      if (draft) setCopiedChords({ songId: draft.id, pattern });
-    },
-  };
   return (
     <div className="songs-page">
       {sectionReview && reviewEntry && draft && (
@@ -1073,7 +1065,6 @@ export function Songs() {
             library={library}
             sectionScope={{ sectionId: reviewEntry.section.id, combinedIds: reviewScope }}
             initialLane={sectionReview.kind}
-            clipboard={chordClipboard}
             disabled={blocked || running || dirty}
             referenceIssue={timingReferenceIssue}
             referenceChecking={checkingTimingReference}
@@ -2343,7 +2334,6 @@ export function Songs() {
                         key={activeSong.id}
                         song={activeSong}
                         library={library}
-                        clipboard={chordClipboard}
                         disabled={blocked || running || dirty}
                         referenceIssue={timingReferenceIssue}
                         referenceChecking={checkingTimingReference}

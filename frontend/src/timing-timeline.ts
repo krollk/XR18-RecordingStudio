@@ -23,7 +23,6 @@ export type ChordPattern = {
   chords: { chord: string; from: number; to: number }[];
 };
 export type ChordCopySource = ChordPattern & { id: string; skipped: number };
-export type ChordClipboard = { pattern: ChordPattern | null; onCopy: (pattern: ChordPattern) => void };
 export type ChordCopyPreview = { chords: TimelineChord[]; start: number; end: number; error?: string };
 export type TimelineData = TimelineDraft & {
   copy_sources?: ChordCopySource[];
@@ -282,6 +281,46 @@ export function captureChordPattern(chords: TimelineChord[], data: TimelineData)
   const bars = parts.at(-1)!.to;
   const pattern = { name: data.name, meter: data.meter, pulses: data.pulses, bars, chords: parts };
   return previewChordPattern(pattern, data, offset).error ? null : pattern;
+}
+
+const progressionHeader = "XR18 chord progression v1";
+const progressionColumns = "Chord\tStart beat\tEnd beat";
+const beatNumber = /^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
+
+export function formatChordProgression(pattern: ChordPattern): string {
+  return [
+    progressionHeader,
+    `Time signature\t${pattern.meter}`,
+    `Beats per bar\t${pattern.pulses}`,
+    progressionColumns,
+    ...pattern.chords.map(({ chord, from, to }) =>
+      `${JSON.stringify(chord)}\t${from * pattern.pulses}\t${to * pattern.pulses}`),
+  ].join("\n");
+}
+
+export function parseChordProgression(text: string): ChordPattern | null {
+  if (text.length > 256 * 1024) return null;
+  const [header, meterLine, pulseLine, columns, ...rows] = text.trim().split(/\r?\n/);
+  if (header !== progressionHeader || columns !== progressionColumns || !rows.length || rows.length > 512) return null;
+  const meter = /^Time signature\t([1-9]\d*\/[1-9]\d*)$/.exec(meterLine)?.[1];
+  const pulses = Number(/^Beats per bar\t([1-9]\d*)$/.exec(pulseLine)?.[1]);
+  if (!meter || !Number.isSafeInteger(pulses)) return null;
+
+  const chords: ChordPattern["chords"] = [];
+  let end = 0;
+  for (const row of rows) {
+    const fields = row.split("\t");
+    if (fields.length !== 3 || !beatNumber.test(fields[1]) || !beatNumber.test(fields[2])) return null;
+    const from = Number(fields[1]) / pulses, to = Number(fields[2]) / pulses;
+    if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || to <= from || from < end - 1e-8) return null;
+    let symbol: unknown;
+    try { symbol = JSON.parse(fields[0]); }
+    catch { return null; }
+    if (typeof symbol !== "string" || !symbol.trim() || symbol.trim() === "?" || symbol.trim().length > 32) return null;
+    chords.push({ chord: symbol, from, to });
+    end = to;
+  }
+  return { name: "clipboard", bars: end, meter, pulses, chords };
 }
 
 export function applyChordCopy(draft: TimelineDraft, preview: ChordCopyPreview, id: string): TimelineDraft {
