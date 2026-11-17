@@ -77,3 +77,7 @@ The production build, 32 timing tests and Chromium checks at four viewport sizes
 On 17 November 2026 the Pi was updated to `studio-20261117-showtime-chord-alignment` from [8867f52](https://github.com/krollk/XR18-RecordingStudio/commit/8867f529199dafcbd9b1c388f09d0ef2febbd315). Update, rollback to `studio-20261117-workbench-cache` and reinstall passed. The served browser files matched the release hashes, and the Pi finished idle with the engine online. The backend, engine, saved songs and pending reviews matched the pre-update baseline.
 
 Installed Chromium tested the Pi-served UI in fullscreen with simulated playback. It verified the shared left edge, the gap before a later chord, the absence of a separate chord list during lyrics, and the instrumental chord list, active chord and progress. Live playback on the Pi is ready for the owner's test.
+
+On 17 November 2026 the owner confirmed that the left-aligned chords looked right during Pi playback and that the separate chord list appeared only in instrumental sections.
+
+At the owner's request, the chart now starts 20% across the viewport in windowed and fullscreen Showtime. The production build and Chromium checks at four viewport sizes passed. The margin update is pending Pi deployment.

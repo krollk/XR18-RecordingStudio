@@ -90,6 +90,13 @@ try {
     await page.getByText("Enter", { exact: true }).click();
     assert.equal(await currentLine.textContent(), "The current lyric is clear");
     assert.deepEqual(await readLyrics(), expectedLyrics);
+    const lyricLeft = await rows
+      .first()
+      .evaluate((element) => element.getBoundingClientRect().left);
+    assert.ok(
+      Math.abs(lyricLeft - width * 0.2) < 1,
+      `The chart starts at 20% of a ${width}px viewport`,
+    );
     const { scrollHeight, clientHeight } = await reading.evaluate(
       (element) => ({
         scrollHeight: element.scrollHeight,
@@ -221,6 +228,15 @@ try {
     await page.evaluate(() => document.fullscreenElement?.className),
     "showtime-stage",
   );
+  assert.equal(
+    await rows
+      .first()
+      .evaluate(
+        (element) =>
+          Math.abs(element.getBoundingClientRect().left - innerWidth * 0.2) < 1,
+      ),
+    true,
+  );
   assert.equal(await currentLine.textContent(), "Here comes the next line");
   await returnToWindow.click();
   await enterFullscreen.waitFor();
@@ -255,6 +271,15 @@ try {
     name: "Instrumental section progress",
   });
   await sectionProgress.waitFor();
+  assert.equal(
+    await instrumental
+      .locator(".showtime-instrumental")
+      .evaluate(
+        (element) =>
+          Math.abs(element.getBoundingClientRect().left - innerWidth * 0.2) < 1,
+      ),
+    true,
+  );
   assert.equal(await rows.count(), 0);
   assert.deepEqual(
     await instrumental.locator(".showtime-chord-chip strong").allTextContents(),
