@@ -309,6 +309,9 @@ try {
             assert.equal(body.options.click, false);
             assert.equal(body.options.voice, true);
             assert.equal(body.options.route, "right");
+            status.state = "routing";
+            broadcast();
+            await new Promise(resolve => setTimeout(resolve, 150));
             timelinePlayback = { requestId: body.request_id,
               position: { seconds: body.seconds, paused: false, pending: false } };
             status.state = "songs";

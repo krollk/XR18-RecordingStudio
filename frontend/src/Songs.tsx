@@ -237,7 +237,7 @@ export function Songs() {
   const awaitingArrangement = viewingRun && !playingSession;
   const activeSong = viewingRun ? playingSession?.song ?? null : draft;
   const reference = useReferencePlayback(view === "detail" ? activeSong : null,
-    mixerPreview ? "idle" : status?.state || "offline", setSavedInVisit);
+    status?.state === "songs" && !mixerPreview ? "songs" : "idle", setSavedInVisit);
   const referenceBusy = reference.busy;
   const restoredReferenceRun = useRef("");
   useEffect(() => {
