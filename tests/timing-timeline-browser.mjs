@@ -86,16 +86,17 @@ try {
     await seekBeat.fill(String(beat));
     await seekBeat.press("Enter");
   }
-  const place = work.getByRole("button", { name: "Place", exact: true });
-  const end = work.getByRole("button", { name: "End", exact: true });
+  const place = work.getByRole("button", { name: "Place start at playhead", exact: true });
+  const end = work.getByRole("button", { name: "Place chord end at playhead", exact: true });
   const undoEdit = work.getByRole("button", { name: "Undo edit", exact: true });
   await select.selectOption("chord-1");
   assert.equal(await work.getByRole("button", { name: /^(Listen here|Play chord|Earlier|Later)$/ }).count(), 0);
-  await place.click();
-  assert.match(await work.getByRole("alert").innerText(), /continuous mapped beats/);
+  assert.ok(await place.isDisabled());
+  assert.ok(await end.isDisabled());
   assert.ok(await undoEdit.isDisabled());
   assert.match(await select.locator("option:checked").textContent(), /Dm · Bar 1 · beat 3/);
   await select.selectOption("lyric-2");
+  assert.ok(await end.isDisabled());
   await place.click();
   assert.match(await work.getByRole("alert").innerText(), /mapped beat/);
   assert.ok(await undoEdit.isDisabled());
@@ -336,6 +337,7 @@ try {
   await work.getByText("2 unplaced chords", { exact: true }).click();
   await work.getByRole("button", { name: "F", exact: true }).click();
   assert.match(await select.locator("option:checked").textContent(), /F · Unplaced/);
+  assert.ok(await end.isDisabled());
   await work.getByRole("button", { name: "Next unplaced chord", exact: true }).click();
   assert.match(await select.locator("option:checked").textContent(), /E5 · Unplaced/);
   await goTo(1, 2);
@@ -347,6 +349,8 @@ try {
   assert.match(await select.locator("option:checked").textContent(), /F · Unplaced/);
   await place.click();
   assert.match(await select.locator("option:checked").textContent(), /F · Bar 1 · beat 2/);
+  assert.ok(await place.isDisabled());
+  assert.ok(await end.isDisabled());
   await work.getByText("1 unplaced chord", { exact: true }).waitFor();
   await undoEdit.click();
   await undoEdit.click();
@@ -380,11 +384,11 @@ try {
   assert.match(await select.locator("option:checked").textContent(), /beat 4/);
   await work.getByRole("button", { name: "Undo edit", exact: true }).click();
   await work.getByLabel("Snap to").selectOption("half");
-  await goTo(1, 4);
-  await end.click();
-  assert.match(await select.locator('option[value="chord-2"]').textContent(), /Bar 1 · beat 4/);
-  await undoEdit.click();
   await select.selectOption("lyric-1");
+  assert.ok(await place.isDisabled());
+  assert.ok(await chordSymbol.isDisabled());
+  assert.ok(await work.getByRole("button", { name: "Remove chord", exact: true }).isDisabled());
+  await work.getByRole("button", { name: "Unplace lyric" }).click();
   await goTo(1, 3.5);
   await place.click();
   assert.match(
@@ -513,12 +517,25 @@ try {
     }
     assert.deepEqual(visited, ["Playback and navigation", "Marker editing", "Progressions"]);
   }
+  async function checkMarkerActions() {
+    const add = work.getByRole("button", { name: /^(Add chord|Edit .+) at playhead$/ });
+    const remove = work.getByRole("button", { name: "Remove chord", exact: true });
+    for (const [field, first, last] of [[select, place, end], [chordSymbol, add, remove]]) {
+      const [fieldBox, firstBox, lastBox] = await Promise.all([field, first, last].map(control => control.boundingBox()));
+      assert.ok(fieldBox.x + fieldBox.width <= firstBox.x && firstBox.x + firstBox.width <= lastBox.x);
+      assert.ok(Math.abs(fieldBox.y + fieldBox.height - lastBox.y - lastBox.height) < 1);
+      assert.equal(await first.textContent(), "");
+      assert.equal(await last.textContent(), "");
+    }
+  }
   await checkPanels(false);
+  await checkMarkerActions();
   await checkHeader(false);
   await checkPanelTabOrder();
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await checkPanels(true);
+    await checkMarkerActions();
     await checkHeader(true);
     assert.ok(
       await page.evaluate(
@@ -666,6 +683,31 @@ try {
   await save.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
   const combined = await api({action:'read'});
   assert.deepEqual(Object.keys(combined.songs[0].arrangement.sections[1].timing_acceptance).sort(), ["chords", "lyrics"]);
+  const repairEnd = await browser.newPage();
+  repairEnd.on("pageerror", e => errors.push(e.message));
+  await repairEnd.route("**/api/songs", async route => {
+    const request = route.request();
+    if (request.postDataJSON().action !== "timing-repair-timeline-open") return route.continue();
+    const response = await route.fetch();
+    const value = await response.json();
+    value.timeline.chords[0].end = null;
+    await route.fulfill({ response, json: value });
+  });
+  await repairEnd.goto(fixtureUrl);
+  const repairMarker = repairEnd.getByLabel("Selected marker");
+  await repairMarker.selectOption("chord-0");
+  assert.match(await repairMarker.locator("option:checked").textContent(), /Unplaced/);
+  await repairEnd.getByText("Go to bar and beat", { exact: true }).click();
+  await repairEnd.getByLabel("Section bar", { exact: true }).fill("1");
+  const endBeat = repairEnd.getByLabel("Beat", { exact: true });
+  await endBeat.fill("2");
+  await endBeat.press("Enter");
+  const repairButton = repairEnd.getByRole("button", { name: "Place chord end at playhead", exact: true });
+  await repairButton.click();
+  assert.doesNotMatch(await repairMarker.locator("option:checked").textContent(), /Unplaced/);
+  await repairEnd.getByText(/→ Bar 1 · beat 2/).waitFor();
+  assert.ok(await repairButton.isDisabled());
+  await repairEnd.close();
   assert.deepEqual(errors, []);
   const report = {
     passed: true,
@@ -673,7 +715,7 @@ try {
       "actual TimingRepair API and Document persistence",
       "uncertain chord correction",
       "pointer drag and beat snapping",
-      "playhead placement of a half-beat lyric onset and a shared chord ending",
+      "playhead placement of unplaced markers and a half-beat lyric onset",
       "lyric unplace",
       "chord add/remove",
       "draft undo/redo",
