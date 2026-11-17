@@ -77,23 +77,36 @@ async def test_catalog_cannot_overwrite_full_song_and_reads_do_not_block(config,
     await task
 
 
-async def test_single_song_read_and_catalog_lyric_review_follow_the_saved_revision(config, fake_engine):
+async def test_single_song_read_and_catalog_timing_follow_the_saved_revision(config, fake_engine):
     from studio.timing_timeline import acceptance_snapshot
 
     songs = Studio(config, fake_engine).songs
     original = song()
     section = original['arrangement']['sections'][0]
-    line = {'text':'A reviewed line', 'repair_position':{'start':.5, 'end':None}}
+    line = {'text':'A reviewed line', 'repair_position':{'start':None, 'end':None}}
     section['lyrics'] = [line]
     section['timing_acceptance'] = {'lyrics':{'basis':'test', 'job_id':'fixture',
                                              'snapshot':acceptance_snapshot(original, section, 'lyrics')}}
+    chord = {'chord':'D', 'bar':1, 'beat':1, 'timing_basis':'estimated', 'source_url':'https://example.com'}
+    original['arrangement']['sections'][1]['chords'] = [chord]
+    original['source_map'] = {'evidence':'source detail', 'sections':[
+        {'name':s['name'], 'bar_count':s['bars'], 'chords':copy.deepcopy(s.get('chords', []))}
+        for s in original['arrangement']['sections']]}
+    original['audio_quality'] = {'chord_measurements':[
+        {'index':0, 'status':'needs_review', 'detail':'measurement detail'}, {'index':1, 'status':'verified'}]}
     other = {**copy.deepcopy(original), 'id':'other', 'title':'Other song'}
     songs.save({'revision':songs.read()['revision'], 'songs':[original, other]})
     catalog = await songs.command({'action':'read', 'view':'catalog'})
     summary = catalog['songs'][0]
-    assert summary['_lyrics_reviewed']
-    assert summary['arrangement']['sections'][0]['lyrics'][0]['repair_position'] == line['repair_position']
-    assert 'timing_acceptance' not in summary['arrangement']['sections'][0]
+    intro, verse, *_ = summary['arrangement']['sections']
+    assert intro['_timing_accepted'] == ['lyrics']
+    assert intro['lyrics'] == [line]
+    assert 'timing_acceptance' not in intro
+    chord_fields = {key: value for key, value in chord.items() if key != 'source_url'}
+    assert verse['chords'] == [chord_fields]
+    assert summary['source_map']['sections'][1]['chords'] == [chord_fields]
+    assert 'evidence' not in summary['source_map']
+    assert summary['audio_quality'] == {'chord_measurements':[{'index':0, 'status':'needs_review'}]}
 
     request = {'action':'read-song', 'song_id':original['id'], 'catalog_revision':catalog['revision']}
     detail = await songs.command(request)
@@ -105,7 +118,7 @@ async def test_single_song_read_and_catalog_lyric_review_follow_the_saved_revisi
     changed = await songs.command(request)
     assert changed['revision'] != catalog['revision']
     assert changed['catalog']['revision'] == changed['revision']
-    assert not changed['catalog']['songs'][0]['_lyrics_reviewed']
+    assert '_timing_accepted' not in changed['catalog']['songs'][0]['arrangement']['sections'][0]
     assert changed['song']['arrangement']['sections'][0]['lyrics'][0]['repair_position']['start'] == 1
     with pytest.raises(StudioError, match='no longer in the library'):
         await songs.command({**request, 'song_id':'absent'})

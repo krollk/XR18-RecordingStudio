@@ -76,6 +76,13 @@ let library = {
     timingSong,
   ],
 };
+const acceptedSection = library.songs[0].arrangement.sections[1];
+acceptedSection.lyrics = [...acceptedSection.lyrics, { text: "Accepted without an onset" }];
+acceptedSection.timing_acceptance = { lyrics: { snapshot: {
+  bars: 8, bpm: 132, meter: "3/4", pulse: "written", origin: null,
+  items: [["A fixture line", null, null, 1, 1, null], ["Accepted without an onset", null, null, null, null, null]],
+} } };
+library.songs[1].arrangement.sections[1].chords = [{ chord: "Am" }];
 const initialLibrary = structuredClone(library);
 const status = {
   state: "idle",
@@ -94,12 +101,6 @@ const reference = {
   anchors: [],
   alignment: { offset_seconds: 0, bpm: 116 },
   base_bpm: 116,
-  verification: {
-    basis: "fixture-map",
-    sections: [],
-    available: true,
-    needs_review: false,
-  },
 };
 const gridAnchors = [
   ...Array.from({ length: intro.bars * 4 }, (_, i) => ({
@@ -213,7 +214,11 @@ try {
       if (path === "/api/songs") {
         commands.push(body);
         const catalog = () => ({...library, songs: library.songs.map(song => {
-          const { source_map, ...summary } = song;
+          const { source_map, ...summary } = structuredClone(song);
+          for (const section of summary.arrangement?.sections ?? []) {
+            section._timing_accepted = Object.keys(section.timing_acceptance ?? {});
+            delete section.timing_acceptance;
+          }
           return {...summary, _catalog: true};
         })});
         switch (body.action) {
@@ -297,8 +302,6 @@ try {
             return json(reference);
           case "reference-summary":
             return json(reference);
-          case "reference-summaries":
-            return json({summaries:Object.fromEntries(body.song_ids.map(id=>[id,reference]))});
           case "reference-position":
             return json({ position: referencePosition ?? null });
           case "reference-timeline-start":
@@ -545,12 +548,6 @@ try {
             delete status.engine.song_position;
             broadcast();
             return json({ ok: true });
-          case "reference-verify-section":
-            assert.equal(body.basis, reference.verification.basis);
-            reference.verification.sections = body.checked
-              ? [body.section_id]
-              : [];
-            return json({});
         }
       }
       if (path === "/api/backup-check") return json({});
@@ -787,8 +784,27 @@ try {
   const search = page.getByRole("textbox", { name: "Search song library" });
   await search.fill("fixture");
   const fixture = button(song.title);
+  const libraryRow = page.getByRole("row").filter({ has: fixture });
   await fixture.scrollIntoViewIfNeeded();
   assert.deepEqual(commands.slice(beforeList).filter(cmd=>['read','read-song'].includes(cmd.action)).map(cmd=>[cmd.action, cmd.view]), [['read', 'catalog']]);
+  const bookFor = (scope, title, status) => scope.filter({ has: button(title) })
+    .getByRole("button", { name: `Open lyrics: ${status}`, exact: true });
+  const clearBook = bookFor(page.getByRole("row"), "Fixture copy 0", "No section timing warnings");
+  const warningBook = bookFor(page.getByRole("row"), "Fixture copy 1", "Sections have timing warnings");
+  assert.equal(await clearBook.evaluate(el => getComputedStyle(el).color), "rgb(102, 217, 195)");
+  assert.equal(await warningBook.evaluate(el => getComputedStyle(el).color), "rgb(233, 187, 105)");
+  assert.equal(await page.getByRole("button", { name: /Open reference alignment/ }).count(), 0);
+  assert.equal(commands.slice(beforeList).filter(cmd=>cmd.action === "reference-summaries").length, 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileBook = bookFor(page.locator(".song-card"), "Fixture copy 0", "No section timing warnings");
+  assert.equal(await mobileBook.evaluate(el => getComputedStyle(el).color), "rgb(102, 217, 195)");
+  await mobileBook.click();
+  await page.getByRole("heading", { name: "Fixture copy 0", exact: true }).waitFor();
+  await page.getByText("Accepted without an onset", { exact: true }).waitFor();
+  await button("Back to songs").click();
+  assert.equal(await mobileBook.evaluate(el => document.activeElement === el), true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixture.scrollIntoViewIfNeeded();
   const scroll = await page.evaluate(() => scrollY);
   const beforeOpen = commands.length;
   await fixture.click();
@@ -1004,17 +1020,9 @@ try {
     .getByText("Fixture timing needs review", { exact: true })
     .waitFor();
   await page.getByRole('region', { name: 'Waveform listening review' }).waitFor();
-  await page.getByLabel("Show listening checks in Sections").check();
+  assert.equal(await page.getByLabel("Show listening checks in Sections").count(), 0);
   await byButton(detailsDialog, "Done").click();
-  const verseCheck = page.getByRole("checkbox", {
-    name: "Checked by ear: Verse",
-  });
-  await verseCheck.click();
-  await page.waitForFunction(
-    () =>
-      document.querySelector('[aria-label="Checked by ear: Verse"]')?.checked,
-  );
-  assert.deepEqual(reference.verification.sections, ["verse"]);
+  assert.equal(await page.getByRole("checkbox", { name: /Checked by ear/ }).count(), 0);
   const other = await newClient();
   await other.goto("http://127.0.0.1:5198/static/ui/#/songs");
   await other.getByRole("button", { name: song.title, exact: true }).click();
@@ -1052,7 +1060,6 @@ try {
     .click();
   await page.getByText("Song saved.", { exact: true }).waitFor();
   assert.equal(savedBars(), 14);
-  assert.deepEqual(reference.verification.sections, ["verse"]);
   await otherLength.fill("16");
   await other.getByRole("button", { name: "Play draft", exact: true }).click();
   await page.getByText("Playing draft", { exact: true }).waitFor();
@@ -1071,10 +1078,10 @@ try {
   await page.locator(".showtime-stage").waitFor({ state: "hidden" });
 
   await backToList(page);
-  const libraryRow = page.getByRole("row").filter({ has: fixture });
-  await libraryRow
-    .getByRole("button", { name: /Open reference alignment/ })
-    .click();
+  await fixture.click();
+  await expectSections(song.title);
+  const editAlignment = button("Edit alignment");
+  await editAlignment.click();
   const alignmentDialog = page.getByRole("dialog", { name: "Edit alignment" });
   const referenceTool = alignmentDialog.getByRole("region", { name: "Reference controls" });
   await alignmentDialog.waitFor();
@@ -1085,7 +1092,6 @@ try {
   await page.keyboard.press("Escape");
   await alignmentDialog.waitFor({ state: "detached" });
   await expectSections(song.title);
-  const editAlignment = button("Edit alignment");
   assert.ok(await waitForFocus(editAlignment));
   assert.equal(await editAlignment.evaluate(el => el.nextElementSibling?.textContent?.trim()), "Add section");
   const referenceToggle = page.getByRole("checkbox", { name: "Reference audio", exact: true });

@@ -21,6 +21,7 @@ export type ChordEvent = {
   duration_beats?: number | null;
 };
 export type SongSection = {
+  _timing_accepted?: ("chords" | "lyrics")[];
   timing_acceptance?: Partial<Record<"chords" | "lyrics", { basis: string; job_id: string; snapshot: unknown }>>;
   id: string;
   name: string;
@@ -45,7 +46,6 @@ export type SongCue = {
 export type Arrangement = { sections: SongSection[]; cues: SongCue[] };
 export type Song = {
   _catalog?: boolean;
-  _lyrics_reviewed?: boolean;
   id: string;
   title: string;
   artist: string;

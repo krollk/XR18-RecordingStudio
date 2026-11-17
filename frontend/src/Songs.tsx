@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode, Ref } from "react";
+import type { Ref } from "react";
 import { NavLink, useBlocker, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDown,
@@ -10,7 +10,6 @@ import {
   Copy,
   Download,
   Disc3,
-  Headphones,
   LocateFixed,
   Music2,
   Play,
@@ -40,8 +39,6 @@ import { SongLyrics } from "./SongLyrics";
 import { TimingRepair } from './TimingRepair';
 import { TimelineDialog } from './TimelineDialog';
 import { sectionTimingWarnings, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
-import { SongIndicators, useSongReferenceStatus } from './SongIndicators';
-import { listenerStatus } from './listener-status';
 import { ReferenceAlignment } from './ReferenceAlignment';
 import { ReferencePlayback } from './ReferencePlayback';
 import { useReferencePlayback, referenceSongPosition } from './useReferencePlayback';
@@ -202,7 +199,6 @@ export function Songs() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [options, setOptions] = useState(readOptions);
-  const [verificationMode, setVerificationMode] = useState(false);
   const [referenceSelection, setReferenceSelection] = useState('0');
   const openAlignment = useCallback((songId: string) => setAlignmentSongId(songId), []);
   const [session, setSession] = useState<SongSession | null>(null);
@@ -377,6 +373,9 @@ export function Songs() {
         return (a.bpm ?? Infinity) - (b.bpm ?? Infinity) || byTitle;
       return byTitle;
     }), [library, filter, sort]);
+  const bookStatuses = useMemo(() => new Map(library?.songs.map(song => [song.id,
+    !song.arrangement?.sections.length ? "neutral" : sectionTimingWarnings(song).size ? "warning" : "clear",
+  ] as const)), [library]);
 
   useLayoutEffect(() => {
     if (openingSong) return;
@@ -581,10 +580,9 @@ export function Songs() {
     openDetail(song);
     return true;
   }
-  function openDestination(songId: string, destination?: "reference" | "lyrics") {
-    setTab(destination === "lyrics" ? "lyrics" : "sections");
-    if (destination === "reference") openAlignment(songId);
-    else setAlignmentSongId(undefined);
+  function openDestination(destination: "sections" | "lyrics") {
+    setTab(destination);
+    setAlignmentSongId(undefined);
   }
   async function fullLibrary() {
     if (library && !library.songs.some(song => song._catalog)) return library;
@@ -603,11 +601,11 @@ export function Songs() {
       return {...base, songs: base.songs.map(song => song.id === detail.song.id ? detail.song : song)};
     });
   }
-  function choose(song: Song, destination?: "reference" | "lyrics") {
+  function choose(song: Song, destination: "sections" | "lyrics" = "sections") {
     if (editingLocked) return;
     if (draft?.id === song.id && (dirty || !song._catalog)) {
       if (!dirty) setDraft(structuredClone(song));
-      openDestination(song.id, destination);
+      openDestination(destination);
       openDetail(song);
       return;
     }
@@ -624,19 +622,19 @@ export function Songs() {
     }
     const saved = library?.songs.find((entry) => entry.id === song.id);
     if (!saved) {
-      if (openDraft(song)) openDestination(song.id, destination);
+      if (openDraft(song)) openDestination(destination);
       return;
     }
     if (!canReplaceDraft()) return;
     loadSavedSong(saved, destination);
     openDetail(saved);
   }
-  function loadSavedSong(saved: Song, destination?: "reference" | "lyrics") {
+  function loadSavedSong(saved: Song, destination: "sections" | "lyrics" = "sections") {
     discardUnsavedSongOffset();
     draftBase.current = saved;
     setDraft(structuredClone(saved));
     setDirty(false);
-    openDestination(saved.id, destination);
+    openDestination(destination);
     setError("");
     setMessage("");
     setPrepared(null);
@@ -1387,8 +1385,8 @@ export function Songs() {
                         <td>{song.key || "—"}</td>
                         <td><div className="song-status-cell">
                           <SongListStatus
-                            song={song} referenceRun={!!status?.songs?.reference}
-                            onReference={()=>choose(song,"reference")} onLyrics={()=>choose(song,"lyrics")}
+                            bookStatus={bookStatuses.get(song.id)}
+                            onLyrics={() => choose(song, "lyrics")}
                             playing={playingSongId === song.id}
                             unsaved={
                               (draft?.id === song.id && dirty) ||
@@ -1404,32 +1402,37 @@ export function Songs() {
               </div>
               <div className="song-cards">
                 {list.map((song) => (
-                  <button
+                  <div
                     key={song.id}
                     className={`song-card ${draft?.id === song.id ? "chosen" : ""}`}
-                    aria-labelledby={`song-card-title-${encodeURIComponent(song.id)}`}
-                    aria-describedby={`song-card-details-${encodeURIComponent(song.id)}`}
-                    onClick={() => choose(song)}
                   >
-                    <span className="song-card-title" id={`song-card-title-${encodeURIComponent(song.id)}`}>
-                      <Music2 size={17} />
-                      <strong>{song.title}</strong>
-                    </span>
-                    <span id={`song-card-details-${encodeURIComponent(song.id)}`}>
-                      {song.artist || "Artist not set"} ·{" "}
-                      {song.bpm ?? "—"} BPM · {song.meter || "Meter unknown"} ·{" "}
-                      {song.key || "Key unknown"}
-                      <SongListStatus
-                        song={song} referenceRun={!!status?.songs?.reference}
-                        playing={playingSongId === song.id}
-                        unsaved={
-                          (draft?.id === song.id && dirty) ||
-                          !!offsetDrafts[song.id]
-                        }
-                        needsReview={!!library.issues[song.id]?.length}
-                      />
-                    </span>
-                  </button>
+                    <button
+                      className="song-card-open"
+                      aria-labelledby={`song-card-title-${encodeURIComponent(song.id)}`}
+                      aria-describedby={`song-card-details-${encodeURIComponent(song.id)}`}
+                      onClick={() => choose(song)}
+                    >
+                      <span className="song-card-title" id={`song-card-title-${encodeURIComponent(song.id)}`}>
+                        <Music2 size={17} />
+                        <strong>{song.title}</strong>
+                      </span>
+                      <span id={`song-card-details-${encodeURIComponent(song.id)}`}>
+                        {song.artist || "Artist not set"} ·{" "}
+                        {song.bpm ?? "—"} BPM · {song.meter || "Meter unknown"} ·{" "}
+                        {song.key || "Key unknown"}
+                      </span>
+                    </button>
+                    <SongListStatus
+                      bookStatus={bookStatuses.get(song.id)}
+                      onLyrics={() => choose(song, "lyrics")}
+                      playing={playingSongId === song.id}
+                      unsaved={
+                        (draft?.id === song.id && dirty) ||
+                        !!offsetDrafts[song.id]
+                      }
+                      needsReview={!!library.issues[song.id]?.length}
+                    />
+                  </div>
                 ))}
               </div>
             </>
@@ -2073,31 +2076,6 @@ export function Songs() {
                   }}>
                     <summary>Timing and sources</summary>
                   <div className="song-tool-body">
-                    <label className="song-review-toggle">
-                      <input
-                        type="checkbox"
-                        checked={verificationMode}
-                        onChange={(e) => {
-                          setVerificationMode(e.target.checked);
-                          if (e.target.checked) setTab("sections");
-                        }}
-                      />{" "}
-                      Show listening checks in Sections
-                    </label>
-                    {verificationMode && (
-                      <p className="hint" role="status">
-                        {reference.info?.alignment_dirty
-                          ? "Save or revert your alignment before checking sections by ear."
-                          : !reference.info?.verification?.available
-                            ? "Prepare a matching reference timing map and saved alignment to check sections by ear."
-                            : reference.info.verification.needs_review
-                              ? "The arrangement or alignment changed. Please check these sections again."
-                              : "Tick each section after listening. Your checks are saved for this recording, arrangement and alignment."}
-                      </p>
-                    )}
-                    {verificationMode && reference.error && (
-                      <p role="alert">{reference.error}</p>
-                    )}
                     {library?.issues[draft.id]?.length ? (
                       <div className="notice">
                         <strong>Saved structure needs attention</strong>
@@ -2448,41 +2426,6 @@ export function Songs() {
                       onEditAlignment={openAlignment}
                       timingWarnings={timingWarnings}
                       onTimingReview={openSectionTiming}
-                      sectionExtra={
-                        verificationMode
-                          ? (section) => (
-                              <label className="song-ear-check">
-                                <input
-                                  type="checkbox"
-                                  aria-label={`Checked by ear: ${section.name}`}
-                                  checked={
-                                    !reference.info?.alignment_dirty &&
-                                    !!reference.info?.verification?.sections.includes(
-                                      section.id,
-                                    )
-                                  }
-                                  disabled={
-                                    blocked ||
-                                    referenceBusy ||
-                                    !!reference.info?.alignment_dirty ||
-                                    !reference.info?.verification?.available
-                                  }
-                                  onChange={(e) =>
-                                    void perform("Saving listener check", () =>
-                                      reference.send("verify-section", {
-                                        section_id: section.id,
-                                        checked: e.target.checked,
-                                        basis:
-                                          reference.info?.verification?.basis,
-                                      }),
-                                    )
-                                  }
-                                />{" "}
-                                Checked by ear
-                              </label>
-                            )
-                          : undefined
-                      }
                     />
                   </div>
                   <p className="hint song-tail">
@@ -2773,7 +2716,7 @@ export function Songs() {
               </details>
               <footer className="song-footer">
                 <span>
-                  <Headphones size={15} /> {referenceMode ? 'Selected audio tracks' : 'Click + cues'} → Aux return · USB 17/18
+                  {referenceMode ? 'Selected audio tracks' : 'Click + cues'} → Aux return · USB 17/18
                 </span>
                 <span>
                   Pi audio clock ·{" "}
@@ -3070,29 +3013,36 @@ export function Songs() {
 }
 
 function SongListStatus({
-  song,referenceRun,onReference,onLyrics,
+  bookStatus = "neutral",
+  onLyrics,
   playing,
   unsaved,
   needsReview,
 }: {
-  song:Song;referenceRun:boolean;onReference?:()=>void;onLyrics?:()=>void;
+  bookStatus?: "neutral" | "warning" | "clear";
+  onLyrics: () => void;
   playing: boolean;
   unsaved: boolean;
   needsReview: boolean;
 }) {
-  const {reference,failed}=useSongReferenceStatus(song,playing,referenceRun);
-  const listener=failed?null:listenerStatus(song,reference);
+  const bookText = {
+    neutral: "No sections",
+    warning: "Sections have timing warnings",
+    clear: "No section timing warnings",
+  }[bookStatus];
   return (
     <span className="song-list-status">
       {playing && <span className="badge song-playing-badge">Playing</span>}
       {unsaved && <span className="badge">Unsaved changes</span>}
-      {(needsReview||listener==='review') && <span className="badge song-review-badge" title="Some sections need checking by ear or have other review issues">Needs review</span>}
-      {listener==='checked' && !needsReview && <span className="badge song-checked-badge">Checked by ear</span>}
-      {!playing && !unsaved && !needsReview && !listener && (
+      {needsReview && <span className="badge song-review-badge" title="Saved song has structure issues">Needs review</span>}
+      {!playing && !unsaved && !needsReview && (
         <span className="badge">Saved</span>
       )}
-      {onReference&&onLyrics&&<SongIndicators song={song} playing={playing} referenceRun={referenceRun}
-        reference={reference} failed={failed} onReference={onReference} onLyrics={onLyrics}/>}
+      <button type="button" className={`song-indicator ${bookStatus}`} aria-label={`Open lyrics: ${bookText}`}
+        onClick={event => { event.stopPropagation(); onLyrics(); }}>
+        <BookOpen size={17} aria-hidden="true" />
+        <span className="song-indicator-tip" aria-hidden="true">{bookText}</span>
+      </button>
     </span>
   );
 }
@@ -3105,7 +3055,6 @@ const SectionEditor = memo(function SectionEditor({
   readOnly = false,
   editingLocked = false,
   sectionPlayback,
-  sectionExtra,
   alignmentButtonRef,
   onEditAlignment,
   timingWarnings,
@@ -3118,7 +3067,6 @@ const SectionEditor = memo(function SectionEditor({
   readOnly?: boolean;
   editingLocked?: boolean;
   sectionPlayback?: { jumpTo: (sectionId: string) => void; canJumpTo: (sectionId: string) => boolean };
-  sectionExtra?: (section: SongSection) => ReactNode;
   alignmentButtonRef?: Ref<HTMLButtonElement>;
   onEditAlignment?: (songId: string) => void;
   timingWarnings?: ReadonlyMap<string, TimingWarnings>;
@@ -3569,7 +3517,6 @@ const SectionEditor = memo(function SectionEditor({
                     })}
                   </div>
                 )}
-                {sectionExtra?.(section)}
               </div>
             );
           })}

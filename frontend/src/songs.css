@@ -558,11 +558,6 @@
 .studio-modal .song-timing-details > .song-tool-body {
   padding-inline: 0;
 }
-.song-review-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .song-footer {
   padding: 14px 24px;
   border-top: 1px solid var(--line);
@@ -1123,13 +1118,19 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   }
   .songs-page .song-card {
     display: grid;
+    gap: 6px;
+    border-bottom: 1px solid var(--line);
+    padding: 16px 18px;
+    min-width: 0;
+  }
+  .songs-page .song-card-open {
+    display: grid;
     justify-content: stretch;
     text-align: left;
     border: 0;
-    border-bottom: 1px solid var(--line);
     border-radius: 0;
     background: transparent;
-    padding: 16px 18px;
+    padding: 0;
     font-size: 13px;
     gap: 6px;
     overflow-wrap: anywhere;
@@ -1369,18 +1370,14 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 .transport:has(.reference-transport-pause) { z-index: 95; }
 .song-showtime { padding-bottom: calc(var(--transport-height, 90px) + 24px); }
 .song-status-cell { display:flex; align-items:center; gap:12px; }
-.song-indicators { display:inline-flex; gap:7px; margin-left:auto; }
-.song-indicator { position:relative; display:inline-flex; padding:6px; border:1px solid currentColor; border-radius:6px; }
-.song-indicator.missing { color:var(--muted); }
-.song-indicator.ready { color:#e9bb69; }
-.song-indicator.verified { color:var(--accent); }
-.song-indicator.active { color:var(--accent); background:#66d9c315; }
-.song-indicator-tip { display:none; position:absolute; right:0; top:100%; z-index:10; width:210px; white-space:normal; padding:8px; border:1px solid var(--line); background:var(--panel); color:var(--text); font-size:12px; line-height:1.5; }
+.songs-page .song-list-status .song-indicator { position:relative; display:inline-flex; justify-content:center; width:auto; margin-left:auto; padding:6px; border:1px solid currentColor; border-radius:6px; }
+.song-indicator.neutral { color:var(--muted); }
+.song-indicator.warning { color:#e9bb69; }
+.song-indicator.clear { color:var(--accent); }
+.song-indicator-tip { display:none; position:absolute; right:0; bottom:100%; z-index:10; width:210px; white-space:normal; padding:8px; border:1px solid var(--line); background:var(--panel); color:var(--text); font-size:12px; line-height:1.5; }
 .song-indicator:hover .song-indicator-tip,.song-indicator:focus .song-indicator-tip { display:block; }
-.song-ear-check { display: flex; align-items: center; gap: .5rem; margin-top: .5rem; font-size: .85rem; }
 
 .song-list-status { flex: 1; }
-.song-checked-badge { color: var(--accent); border-color: var(--accent); }
 .song-review-badge { color: #e9bb69; border-color: #e9bb69; }
 .showtime-stage {
   position: fixed;

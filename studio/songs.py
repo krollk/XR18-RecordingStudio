@@ -24,6 +24,58 @@ from .storage import StudioError, atomic_json, utcnow
 METERS = ("2/4", "3/4", "4/4", "5/4", "7/4", "6/8", "7/8", "9/8", "12/8")
 MIN_BPM, MAX_BPM = 30, 300
 
+# Keep the source comparison fields used by section-timing-warnings.ts.
+CATALOG_TIMING_FIELDS = {
+    'lyrics': ('text', 'line_number', 'start_seconds', 'end_seconds', 'start_bar', 'start_beat'),
+    'chords': ('chord', 'bar', 'beat', 'start_seconds', 'duration_beats', 'timing_basis'),
+}
+
+
+def _catalog_fields(row, fields):
+    return {key: row[key] for key in fields if key in row}
+
+
+def _catalog_timing_row(row, fields):
+    brief = _catalog_fields(row, (*fields, 'repair_position'))
+    review = row.get('timing_review') or {}
+    if review.get('status') == 'unresolved':
+        brief['timing_review'] = review
+    return brief
+
+
+def _catalog_timing_evidence(song, item):
+    quality = song.get('audio_quality') or {}
+    source_map = song.get('source_map')
+    source = source_map.get('sections') if isinstance(source_map, dict) else None
+    if not isinstance(source, list):
+        return
+    lanes = {}
+    measurements = {}
+    for lane, key in (('lyrics', 'lyric_measurements'), ('chords', 'chord_measurements')):
+        rows = quality.get(key)
+        flagged = [_catalog_fields(row, ('index', 'status')) for row in rows
+                   if isinstance(row, dict) and row.get('status') in ('needs_review', 'unmeasured')
+                   ] if isinstance(rows, list) else []
+        if flagged:
+            lanes[lane] = CATALOG_TIMING_FIELDS[lane]
+            measurements[key] = flagged
+    if not lanes:
+        return
+
+    sections = []
+    for original in source:
+        if not isinstance(original, dict):
+            sections.append(None)
+            continue
+        brief = _catalog_fields(original, ('name', 'bar_count', 'start_bar', 'start_seconds'))
+        for lane, fields in lanes.items():
+            rows = original.get(lane)
+            if isinstance(rows, list):
+                brief[lane] = [_catalog_fields(row, fields) if isinstance(row, dict) else None for row in rows]
+        sections.append(brief)
+    item['source_map'] = {'sections': sections}
+    item['audio_quality'] = measurements
+
 
 def whole(value, low=1, high=10000):
     return type(value) is int and low <= value <= high
@@ -339,21 +391,17 @@ class Songs:
                 item.update(_catalog=True, arrangement=None)
                 if song.get('arrangement'):
                     sections = []
-                    saved_sections = song['arrangement']['sections']
-                    lyrical_sections = [section for section in saved_sections
-                                        if any((line.get('text') or '').strip() for line in section['lyrics'])]
-                    item['_lyrics_reviewed'] = bool(lyrical_sections) and all(
-                        lane_accepted(song, section, 'lyrics') for section in lyrical_sections)
-                    for section in saved_sections:
+                    for section in song['arrangement']['sections']:
                         brief = {key: section[key] for key in ('id', 'name', 'spoken_label', 'bars', 'bpm', 'meter',
                             'start_bar', 'bar_count', 'start_seconds', 'end_seconds') if key in section}
-                        brief['lyrics'] = [{key: line[key] for key in ('text', 'start_seconds', 'end_seconds',
-                            'start_bar', 'start_beat', 'cue_bar', 'repair_position') if key in line} for line in section['lyrics']]
+                        for lane, fields in CATALOG_TIMING_FIELDS.items():
+                            brief[lane] = [_catalog_timing_row(row, fields) for row in section.get(lane, [])]
+                        accepted = [lane for lane in CATALOG_TIMING_FIELDS if lane_accepted(song, section, lane)]
+                        if accepted:
+                            brief['_timing_accepted'] = accepted
                         sections.append(brief)
                     item['arrangement'] = {'sections': sections, 'cues': []}
-                quality = song.get('audio_quality') or {}
-                if quality.get('source_manifest'):
-                    item['audio_quality'] = {'source_manifest': {'audio_sha256': quality['source_manifest'].get('audio_sha256')}}
+                    _catalog_timing_evidence(song, item)
                 result['songs'].append(item)
             self._catalog_cache = result
         return copy.deepcopy(self._catalog_cache)

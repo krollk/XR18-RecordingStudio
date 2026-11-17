@@ -1,6 +1,6 @@
 import { lyricTimeline } from "./lyric-timeline";
 import { laneAccepted } from "./timing-acceptance";
-import type { Song } from "./song-types";
+import type { Song, SongSection } from "./song-types";
 
 export type TimingKind = "lyrics" | "chords";
 export type TimingWarnings = Record<TimingKind, string[]>;
@@ -65,8 +65,10 @@ function matchesSource(song: Song, kind: TimingKind, fields: string[]) {
 
 export function sectionTimingWarnings(song: Song, bypassSectionBpm = false) {
   const timeline = lyricTimeline(song, bypassSectionBpm);
+  const isAccepted = (section: SongSection, kind: TimingKind) =>
+    song._catalog ? section._timing_accepted?.includes(kind) : laneAccepted(song, section, kind);
   const accepted = new Map((song.arrangement?.sections || []).map(section => [section.id, {
-    chords: laneAccepted(song, section, "chords"), lyrics: laneAccepted(song, section, "lyrics"),
+    chords: isAccepted(section, "chords"), lyrics: isAccepted(section, "lyrics"),
   }]));
   const quality = song.audio_quality;
   const flagged = (measurements?: { index: number; status: string }[]) =>

@@ -22,6 +22,11 @@ test('owner acceptance clears review prompts without inventing timing and expire
     bars:2,bpm:120,meter:'4/4',pulse:'dotted',origin:null,items:[['Untimed lyric',null,null,null,null,[null,null]]]}}};
   assert.equal(sectionTimingWarnings(value).size,0);
   assert.equal(lyricTimeline(value).lines[0].start,null);
+  const catalog = song([{ ...s, timing_acceptance: undefined, _timing_accepted: ['lyrics'],
+    chords: [{ chord: 'Am', bar: null, beat: null }] }], { _catalog: true });
+  assert.deepEqual([...sectionTimingWarnings(catalog)], [
+    ['verse', { lyrics: [], chords: ['Am · No usable playback timing.'] }],
+  ]);
   s.lyrics[0].text='Changed after acceptance';
   assert.equal(sectionTimingWarnings(value).get('verse').lyrics.length,1);
 });

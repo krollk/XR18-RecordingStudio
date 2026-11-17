@@ -3,7 +3,6 @@ import { api } from './api';
 import type { Song, SongOptions, SongPosition } from './song-types';
 export type Anchor = {seconds:number;section_id:string;bar:number;beat:number};
 export type ReferenceInfo = {status_revision?:string; unchanged?:boolean;asset:string;audio_sha256?:string;timing:string;message:string;warnings?:string[];anchors:Anchor[];
-  verification?:{basis:string;sections:string[];needs_review:boolean;available:boolean};
   alignment?:{offset_seconds:number;bpm:number};saved_alignment?:{offset_seconds:number;bpm:number};
   alignment_dirty?:boolean;base_bpm?:number;live_options?:Partial<SongOptions>;
   review?:{summary?:string;sections?:{section_id:string;note:string}[];limitations?:string[];unmapped_ranges?:{start:number;end:number;reason:string}[]};
@@ -40,7 +39,7 @@ export function useReferencePlayback(song:Song|null,state:string,onSaved?:(songI
     setBusy(true);setError('');
     try {
       await api('songs',{action:'reference-'+action,song,run_id:position?.run_id,...extra});
-      if (action === 'save-alignment' || action === 'verify-section' || action === 'map') onSaved?.(song.id);
+      if (action === 'save-alignment' || action === 'map') onSaved?.(song.id);
       setInfo(await api<ReferenceInfo>('songs',{action:'reference-status',song}));
     } catch(e){setError(String(e));throw e;} finally{setBusy(false);}
   };
