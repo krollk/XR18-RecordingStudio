@@ -48,6 +48,7 @@ try {
   const before = await api({ action: "read" });
   await page.goto(fixtureUrl);
   const work = page.getByRole("region", { name: "Waveform listening review" });
+  const save = page.getByRole("group", { name: "Save timeline" });
   await work.locator(".tw-wave").waitFor();
   assert.equal(
     await page.getByRole("button", { name: "Accept", exact: true }).count(),
@@ -416,6 +417,9 @@ try {
   await select.selectOption('chord-1');
   assert.equal(await work.getByLabel("Chord symbol").inputValue(), "D7");
   await work.getByText("Copy chords from another section", { exact: true }).click();
+  const timelineDialog = page.getByRole("dialog", { name: "Timeline fixture" });
+  const scrollBody = timelineDialog.locator(".modal-body");
+  await scrollBody.evaluate(body => { body.scrollTop = 0; });
   await page.screenshot({
     path: new URL("desktop.png", output).pathname.replace(/^\/(\w:)/, "$1"),
     fullPage: true,
@@ -436,6 +440,44 @@ try {
     }
     assert.ok(await work.evaluate(node => node.scrollWidth <= node.clientWidth));
   }
+  async function checkHeader(stacked) {
+    const metrics = await timelineDialog.evaluate(dialog => {
+      const header = dialog.querySelector("header");
+      const body = dialog.querySelector(".modal-body");
+      const scrollBefore = body.scrollTop;
+      body.scrollTop = 0;
+      const wave = body.querySelector(".tw-wave").getBoundingClientRect();
+      const save = header.querySelector(".tw-save-buttons");
+      const title = header.querySelector("h2").getBoundingClientRect();
+      const close = header.querySelector(":scope > button").getBoundingClientRect();
+      const first = save.querySelector("button");
+      const saveBox = save.getBoundingClientRect();
+      const origin = body.getBoundingClientRect();
+      const y = first.getBoundingClientRect().y;
+      body.scrollTop = body.scrollHeight;
+      const { x, y: buttonY, width, height } = first.getBoundingClientRect();
+      const stayReachable = y === buttonY && first.contains(document.elementFromPoint(x + width / 2, buttonY + height / 2));
+      body.scrollTop = scrollBefore;
+      return {
+        left: wave.left - origin.left,
+        right: origin.left + body.clientWidth - wave.right,
+        saveAtRight: Math.abs(saveBox.right - close.right) <= 1 ||
+          (close.left - saveBox.right >= 0 && close.left - saveBox.right < 16),
+        titleAbove: title.bottom <= saveBox.top,
+        sameRow: title.top < saveBox.bottom && title.bottom > saveBox.top,
+        stayReachable,
+        waveVisible: innerHeight - wave.top,
+        bodyHeight: body.clientHeight,
+        bodyOverflow: body.scrollWidth > body.clientWidth,
+        headerOverflow: header.scrollWidth > header.clientWidth,
+      };
+    });
+    assert.ok(metrics.left <= 13 && metrics.right <= 13, JSON.stringify(metrics));
+    assert.ok(metrics.saveAtRight && (stacked ? metrics.titleAbove : metrics.sameRow), JSON.stringify(metrics));
+    assert.ok(metrics.stayReachable && !metrics.bodyOverflow && !metrics.headerOverflow, JSON.stringify(metrics));
+    assert.ok(metrics.bodyHeight >= 200, JSON.stringify(metrics));
+    assert.ok(metrics.waveVisible >= 150, JSON.stringify(metrics));
+  }
   async function checkPanelTabOrder() {
     await svg.focus();
     const visited = [];
@@ -455,10 +497,12 @@ try {
     assert.deepEqual(visited, ["Playback and navigation", "Marker editing", "Progressions"]);
   }
   await checkPanels(false);
+  await checkHeader(false);
   await checkPanelTabOrder();
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await checkPanels(true);
+    await checkHeader(true);
     assert.ok(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -467,17 +511,31 @@ try {
     );
   }
   await checkPanelTabOrder();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await checkHeader(true);
+  await scrollBody.evaluate(body => { body.scrollTop = 0; });
   await page.screenshot({
     path: new URL("phone.png", output).pathname.replace(/^\/(\w:)/, "$1"),
     fullPage: true,
   });
+  const firstSave = save.getByRole("button", { name: "Accept and save chords", exact: true });
+  const failSave = async route => {
+    if (route.request().postDataJSON()?.action === "timing-repair-timeline-apply") {
+      await route.fulfill({ status: 409, json: { error: "Fixture declined the save." } });
+    } else await route.fallback();
+  };
+  await page.route("**/api/songs", failSave);
+  await firstSave.click();
+  await save.getByRole("alert").filter({ hasText: "Fixture declined the save." }).waitFor();
+  assert.equal((await api({ action: "read" })).revision, before.revision);
+  await page.unroute("**/api/songs", failSave);
+  await firstSave.click();
+  await save.getByText(/Chords accepted and saved.*Lyric lane awaiting acceptance/).waitFor();
   await page.setViewportSize({ width: 1200, height: 1000 });
-  await work.getByRole("button", { name: "Accept and save chords", exact: true }).click();
-  await work.getByText(/Chords accepted and saved.*Lyric lane awaiting acceptance/).waitFor();
   const chordsOnly = await api({ action: "read" });
   await page.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Open timeline" }).click();
-  await work.getByText(/Chords accepted and saved.*Lyric lane awaiting acceptance/).waitFor();
+  await save.getByText(/Chords accepted and saved.*Lyric lane awaiting acceptance/).waitFor();
   await select.selectOption("lyric-1");
   assert.match(await select.locator("option:checked").textContent(), /beat 3.5/);
   const saveRequests = [];
@@ -492,12 +550,12 @@ try {
   await work.getByLabel(/^Zoom/).selectOption('2');
   const audioBeforeSave = await retainedAudio.evaluate(node => ({time:node.currentTime, speed:node.playbackRate}));
   const saveStarted = performance.now();
-  assert.equal(await work.getByRole("button", { name: "Accept and save both lanes", exact: true }).count(), 0);
-  const saveLyrics = work.getByRole("button", { name: "Accept and save lyrics", exact: true });
+  assert.equal(await save.getByRole("button", { name: "Accept and save both lanes", exact: true }).count(), 0);
+  const saveLyrics = save.getByRole("button", { name: "Accept and save lyrics", exact: true });
   assert.ok(await saveLyrics.evaluate(button => button.classList.contains("primary")));
   await saveLyrics.click();
-  await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor().catch(async error => {
-    console.error(await work.innerText());
+  await save.getByText("Both lanes accepted and saved.", { exact: true }).waitFor().catch(async error => {
+    console.error(await save.innerText());
     await page.screenshot({ path: new URL("save-failure.png", output).pathname.replace(/^\/(\w:)/, "$1"), fullPage: true });
     throw error;
   });
@@ -522,11 +580,11 @@ try {
   await page.getByRole("button", { name: "Close dialog" }).click();
   await page.getByText("Sections needing review: 1", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Open timeline" }).click();
-  await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
+  await save.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
   await select.selectOption("chord-1");
   assert.equal(await work.getByLabel("Chord symbol").inputValue(), "D7");
   await page.reload();
-  await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
+  await save.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
   assert.equal((await api({ action: "read" })).revision, after.revision);
   const dialog = await page.getByRole("dialog").boundingBox();
   assert.equal(Math.round(dialog.width), 1200);
@@ -550,11 +608,13 @@ try {
     await work.getByLabel("Selected marker").locator("option").count(),
     5,
   );
-  await work.getByText("Any save here discards 2 unplaced chords in this section.", { exact: true }).waitFor();
+  const discardWarning = save.getByText("Any save here discards 2 unplaced chords in this section.", { exact: true });
+  await discardWarning.waitFor();
+  assert.equal(await save.getByRole("button", { name: "Accept and save lyrics", exact: true }).getAttribute("aria-describedby"), await discardWarning.getAttribute("id"));
   await select.selectOption("chord-2");
   await chordSymbol.fill("C7");
-  await work.getByRole("button", { name: "Accept and save lyrics", exact: true }).click();
-  await work.getByText(/Chord lane awaiting acceptance. Lyrics accepted and saved/).waitFor();
+  await save.getByRole("button", { name: "Accept and save lyrics", exact: true }).click();
+  await save.getByText(/Chord lane awaiting acceptance. Lyrics accepted and saved/).waitFor();
   await work.getByText("2 unplaced chords", { exact: true }).waitFor({ state: "hidden" });
   assert.equal(await select.inputValue(), "chord-1");
   assert.equal(await chordSymbol.inputValue(), "C7");
@@ -562,31 +622,31 @@ try {
   assert.deepEqual(lyricsOnly.songs[0].arrangement.sections[0].chords.map(c => c.chord), ["G", "C"]);
   await page.reload();
   await page.getByLabel("Timeline section").selectOption("intro");
-  await work.getByText(/Chord lane awaiting acceptance. Lyrics accepted and saved/).waitFor();
+  await save.getByText(/Chord lane awaiting acceptance. Lyrics accepted and saved/).waitFor();
   assert.deepEqual(await labels(), ["G", "C7"]);
   await work.getByText("Copy chords from another section", { exact: true }).click();
   await work.getByLabel("Source section", { exact: true }).selectOption("verse");
   await work.getByRole('button',{name:'Apply ghost chords',exact:true}).click();
-  assert.equal(await work.getByRole("button", { name: "Accept and save both lanes", exact: true }).count(), 0);
-  const saveChords = work.getByRole("button", { name: "Accept and save chords", exact: true });
+  assert.equal(await save.getByRole("button", { name: "Accept and save both lanes", exact: true }).count(), 0);
+  const saveChords = save.getByRole("button", { name: "Accept and save chords", exact: true });
   assert.ok(await saveChords.evaluate(button => button.classList.contains("primary")));
   await saveChords.click();
-  await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
+  await save.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
   const copied = await api({action:'read'});
   const introChords = copied.songs[0].arrangement.sections[0].chords;
   assert.deepEqual(introChords.map(c=>[c.chord,c.bar,c.beat,c.duration_beats]),[['A',1,1,8]]);
   assert.deepEqual(copied.songs[0].arrangement.sections[1],before.songs[0].arrangement.sections[1]);
   await page.reload();
   await page.getByLabel("Timeline section").selectOption("intro");
-  await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
+  await save.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
   assert.deepEqual(await labels(), ["A"]);
   await work.getByText("2 unplaced chords", { exact: true }).waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Open timeline" }).click();
-  const saveBoth = work.getByRole("button", { name: "Accept and save both lanes", exact: true });
+  const saveBoth = save.getByRole("button", { name: "Accept and save both lanes", exact: true });
   assert.ok(await saveBoth.evaluate(button => button.classList.contains("primary")));
   await saveBoth.click();
-  await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
+  await save.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
   const combined = await api({action:'read'});
   assert.deepEqual(Object.keys(combined.songs[0].arrangement.sections[1].timing_acceptance).sort(), ["chords", "lyrics"]);
   assert.deepEqual(errors, []);
@@ -606,6 +666,7 @@ try {
       "precise keyboard seek, rejection of invalid edits, explicit occupied chord editing, unplaced worklist, and pending-lane save",
       "reopen draft",
       "desktop and phone layout",
+      "flat waveform with compact margins, top-right save buttons that stay visible while scrolling, and narrow-screen save and error feedback",
       "native keyboard cross-song and cross-tab clipboard with plain-text round trip, timing gaps and draft undo/redo",
       "invalid or incompatible clipboard rejection, inline text paste and native text history",
       "system clipboard buttons and denied-permission shortcut fallback, plus normal selected page text copy",

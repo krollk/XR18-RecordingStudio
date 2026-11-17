@@ -38,6 +38,7 @@ import { SongProgress, useSongPosition } from "./SongClock";
 import { Showtime } from "./Showtime";
 import { SongLyrics } from "./SongLyrics";
 import { TimingRepair } from './TimingRepair';
+import { TimelineDialog } from './TimelineDialog';
 import { sectionTimingWarnings, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
 import { SongIndicators, useSongReferenceStatus } from './SongIndicators';
 import { listenerStatus } from './listener-status';
@@ -1051,14 +1052,11 @@ export function Songs() {
   return (
     <div className="songs-page">
       {sectionReview && reviewEntry && draft && (
-        <Modal
+        <TimelineDialog
           title={`Timeline · section ${reviewIndex + 1}, ${reviewEntry.section.name || "Unnamed section"}`}
           onClose={() => setSectionReview(undefined)}
           restoreFocusFallback={() => document.getElementById(sectionFieldId(sectionReview.sectionId, "summary")) ?? detailHeading.current}
         >
-          <p>{reviewEntry.start == null || reviewEntry.end == null
-            ? "Bar range unknown"
-            : `Bars ${reviewEntry.start}–${reviewEntry.end}`}</p>
           <TimingRepair
             key={reviewEntry.section.id}
             song={draft}
@@ -1075,7 +1073,7 @@ export function Songs() {
             onSaved={applyTimingLibrary}
             onDraftChange={onSectionTimelineDraft}
           />
-        </Modal>
+        </TimelineDialog>
       )}
       {showtime && activeSong && <Showtime key={activeSong.id} song={activeSong} feed={songClock}
         runId={referenceMode ? reference.position?.run_id : viewingRun ? runId : undefined}

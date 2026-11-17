@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TimingRepair } from "../src/TimingRepair";
 import { api } from "../src/api";
-import { Modal } from "../src/Modal";
+import { TimelineDialog } from "../src/TimelineDialog";
 import { sectionTimingWarnings } from "../src/section-timing-warnings";
 import type { SongLibrary } from "../src/song-types";
 import "../src/tokens.css";
@@ -34,13 +34,13 @@ function Harness() {
       >
         Undo saved review
       </button>
-      {open && <Modal title="Timeline fixture" onClose={() => setOpen(false)}><TimingRepair
+      {open && <TimelineDialog title="Timeline fixture" onClose={() => setOpen(false)}><TimingRepair
         song={song}
         library={library}
         onSaved={setLibrary}
         disabled={false}
         sectionScope={{ sectionId: "verse", combinedIds: ["intro", "verse"] }}
-      /></Modal>}
+      /></TimelineDialog>}
     </main>
   );
 }

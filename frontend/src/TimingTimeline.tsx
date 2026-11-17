@@ -1,6 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { api } from "./api";
 import type { SongLibrary } from "./song-types";
+import { TimelineSaveTarget } from "./TimelineDialog";
 import {
   addChord,
   captureChordPattern,
@@ -109,8 +111,9 @@ export function TimingTimeline({
     };
   }, [jobId, sectionId, revision, attempt]);
   return (
-    <section
+    <div
       className="timing-workbench"
+      role="region"
       aria-label="Waveform listening review"
     >
       <div className="tw-heading">
@@ -143,7 +146,7 @@ export function TimingTimeline({
           onDraftChange={onDraftChange}
         />
       )}
-    </section>
+    </div>
   );
 }
 
@@ -164,6 +167,8 @@ function Workbench({
   onDraftChange?: TimelineDraftChange;
   initialLane: "chords" | "lyrics";
 }) {
+  const saveTarget = useContext(TimelineSaveTarget);
+  const discardWarningId = useId();
   const cacheKey = `xr18-timeline-v2:${jobId}:${data.section_id}:${revision}`;
   const initial: TimelineDraft = useMemo(
     () => ({ chords: data.chords, lyrics: data.lyrics }),
@@ -799,12 +804,48 @@ function Workbench({
         .join(" "),
     [data, duration, start, end, span, width],
   );
+  const describedBy = unplacedChords.length > 0 ? discardWarningId : undefined;
+  const saveActions = (
+    <div className="tw-accept" role="group" aria-label="Save timeline">
+      {(pendingChords || !acceptedLyrics) && (
+        <div className="tw-tools tw-save-buttons">
+          {pendingChords && !acceptedLyrics && (
+            <button type="button" className="primary" disabled={locked} aria-label="Accept and save both lanes"
+              aria-describedby={describedBy} onClick={() => apply("both")}>Save both lanes</button>
+          )}
+          {pendingChords && (
+            <button type="button" className={acceptedLyrics ? "primary" : undefined} disabled={locked}
+              aria-label="Accept and save chords" aria-describedby={describedBy}
+              onClick={() => apply("chords")}>Save chords</button>
+          )}
+          {!acceptedLyrics && (
+            <button type="button" className={!pendingChords ? "primary" : undefined} disabled={locked}
+              aria-label="Accept and save lyrics" aria-describedby={describedBy}
+              onClick={() => apply("lyrics")}>Save lyrics</button>
+          )}
+        </div>
+      )}
+      <div className="tw-save-feedback">
+        <p role="status">{busy ? "Saving to the song…" :
+          acceptedChords && acceptedLyrics ? "Both lanes accepted and saved." :
+          `${acceptedChords ? "Chords accepted and saved. Lyric lane awaiting acceptance." :
+            acceptedLyrics ? "Chord lane awaiting acceptance. Lyrics accepted and saved." :
+            "Chords and lyrics pending."}${changed ? " Unsaved edits." : ""}`}</p>
+        {unplacedChords.length > 0 && (
+          <p className="hint" id={discardWarningId}>Any save here discards {unplacedChords.length} unplaced {unplacedChords.length === 1 ? "chord" : "chords"} in this section.</p>
+        )}
+        {!acceptedLyrics && unplacedLyrics > 0 && (
+          <p className="hint">Unplaced lyrics: {unplacedLyrics}. Accepting saves these lines without an onset.</p>
+        )}
+        {error && <p role="alert">Not saved: {error}</p>}
+      </div>
+    </div>
+  );
   return (
     <div onCopy={copyShortcut} onPaste={pasteShortcut} onKeyDown={historyShortcut}>
+      {saveTarget ? createPortal(saveActions, saveTarget) : saveActions}
       <p className="hint">
-        {data.meter} · {data.bpm} BPM · {data.pulses} click beats per bar. Grid
-        follows the saved reference alignment. Dashed markers show the starting
-        positions. Listen and confirm uncertain chords before accepting.
+        {data.meter} · {data.bpm} BPM · {data.pulses} click beats per bar
       </p>
       <audio
         ref={audio}
@@ -1360,33 +1401,9 @@ function Workbench({
         </details>
       )}
       <p className="hint">
-        Red shading marks unsupported reference timing. Undo edit restores a draft step. Use saved-song Undo after accepting a review.
+        The grid follows the saved reference alignment. Dashed markers show starting positions, and red shading marks unsupported timing.
+        Listen to uncertain chords before saving. Undo edit restores a draft step. Use saved-song Undo after accepting a review.
       </p>
-      <div className="tw-accept">
-        <p role="status">{busy ? "Saving to the song…" :
-          acceptedChords && acceptedLyrics ? "Both lanes accepted and saved." :
-          `${acceptedChords ? "Chords accepted and saved." : "Chord lane awaiting acceptance."} ${acceptedLyrics ? "Lyrics accepted and saved." : "Lyric lane awaiting acceptance."}${changed ? " Unsaved edits." : ""}`}</p>
-        {unplacedChords.length > 0 && (
-          <p className="hint">Any save here discards {unplacedChords.length} unplaced {unplacedChords.length === 1 ? "chord" : "chords"} in this section.</p>
-        )}
-        {!acceptedLyrics && unplacedLyrics > 0 && (
-          <p className="hint">Unplaced lyrics: {unplacedLyrics}. Accepting saves these lines without an onset.</p>
-        )}
-        <div className="tw-tools">
-          {pendingChords && !acceptedLyrics && (
-            <button className="primary" disabled={locked} onClick={() => apply("both")}>Accept and save both lanes</button>
-          )}
-          {pendingChords && (
-            <button className={acceptedLyrics ? "primary" : undefined} disabled={locked}
-              onClick={() => apply("chords")}>Accept and save chords</button>
-          )}
-          {!acceptedLyrics && (
-            <button className={!pendingChords ? "primary" : undefined} disabled={locked}
-              onClick={() => apply("lyrics")}>Accept and save lyrics</button>
-          )}
-        </div>
-        {error && <p role="alert">Not saved: {error}</p>}
-      </div>
     </div>
   );
 }

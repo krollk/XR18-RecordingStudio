@@ -36,12 +36,16 @@ export function Modal({
   title,
   children,
   onClose,
+  className,
+  headerActions,
   restoreFocusFallback,
   restoreFocusOnClose,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  className?: string;
+  headerActions?: ReactNode;
   restoreFocusFallback?: () => HTMLElement | null;
   restoreFocusOnClose?: () => boolean;
 }) {
@@ -118,7 +122,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      className="studio-modal"
+      className={className ? `studio-modal ${className}` : "studio-modal"}
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
@@ -128,6 +132,7 @@ export function Modal({
     >
       <header>
         <h2 id={titleId}>{title}</h2>
+        {headerActions}
         <button
           type="button"
           aria-label="Close dialog"

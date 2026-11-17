@@ -43,7 +43,6 @@ export function TimingRepair({
     sectionScope?.sectionId || song.arrangement?.sections[0]?.id || "",
   );
   const [attempt, setAttempt] = useState(0);
-  const [saveNotice, setSaveNotice] = useState("");
   const ownSave = useRef<string | null>(null);
   const sectionId = song.arrangement?.sections.some((s) => s.id === chosen)
     ? chosen
@@ -151,8 +150,12 @@ export function TimingRepair({
       )
     : entries;
   return (
-    <section className="timing-repair" aria-label="Section timeline">
-      {saveNotice && <p role="status">{saveNotice}</p>}
+    <div className="timing-repair" role="region" aria-label="Section timeline">
+      {choices.length === 1 && (
+        <p className="hint timeline-bar-range">{choices[0].start == null || choices[0].end == null
+          ? "Bar range unknown"
+          : `Bars ${choices[0].start}–${choices[0].end}`}</p>
+      )}
       {choices.length > 1 && (
         <label>
           Timeline section
@@ -207,7 +210,6 @@ export function TimingRepair({
             disabled={locked}
             onSaved={(value) => {
               ownSave.current = `${song.id}:${sectionId}:${value.revision}:${attempt}`;
-              setSaveNotice("Review saved to the song. Closing this editor keeps your changes.");
               onSaved(value);
             }}
             initialLane={initialLane}
@@ -269,6 +271,6 @@ export function TimingRepair({
           </button>
         )}
       </details>
-    </section>
+    </div>
   );
 }

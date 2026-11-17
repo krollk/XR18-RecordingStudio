@@ -1,11 +1,49 @@
-.timing-workbench {
-  margin: 1rem 0;
-  padding: 1rem;
-  border: 1px solid #55716d;
-  border-radius: 12px;
-  background: #141e24;
-  color: #e5edf1;
+dialog.timeline-dialog {
+  inset: 0;
+  margin: 0;
+  width: 100vw;
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-radius: 0;
+}
+dialog.timeline-dialog > header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) auto;
+  align-items: start;
+  gap: .35rem .75rem;
+  padding: .5rem .75rem;
+}
+.timeline-dialog > header h2 {
+  padding-block-start: .5rem;
+}
+.timeline-header-actions {
+  grid-column: 2;
   min-width: 0;
+  max-width: 48rem;
+}
+.timeline-header-actions:empty {
+  display: none;
+}
+.timeline-dialog > header > button {
+  grid-column: 3;
+  grid-row: 1;
+}
+dialog.timeline-dialog > .modal-body {
+  flex: 1;
+  padding: .5rem .75rem;
+}
+.timing-repair,
+.timing-workbench {
+  min-width: 0;
+}
+.timeline-bar-range {
+  margin: 0 0 .5rem;
+}
+.timing-workbench {
+  margin: .5rem 0;
+  color: #e5edf1;
 }
 .tw-heading,
 .tw-tools,
@@ -236,25 +274,64 @@
   color: #ffe3bc;
 }
 .tw-accept {
-  margin-top: .5rem; padding: .75rem; border-top: 1px solid #55716d;
+  display: grid;
+  gap: .3rem;
+  margin: .5rem 0;
 }
-.tw-accept p { margin: 0 0 .5rem; }
-.timing-workbench .tw-accept label {
+.tw-save-feedback {
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 0.6rem;
+  flex-wrap: wrap;
+  gap: .2rem .75rem;
+  font-size: .85rem;
+  overflow-wrap: anywhere;
 }
-.tw-accept button {
-  justify-self: start;
+.tw-save-feedback p {
+  margin: 0;
+}
+.tw-save-feedback .hint {
+  color: #e9b573;
+}
+.timeline-header-actions .tw-accept {
+  margin: 0;
+  text-align: right;
+}
+.timeline-header-actions .tw-save-buttons,
+.timeline-header-actions .tw-save-feedback {
+  justify-content: flex-end;
 }
 .tw-pan input {
   flex: 1;
   min-width: 90px;
 }
+@media (max-width: 920px) {
+  dialog.timeline-dialog > header {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-inline: .5rem;
+  }
+  .timeline-dialog > header > button {
+    grid-column: 2;
+  }
+  .timeline-header-actions {
+    grid-area: 2 / 1 / 3 / -1;
+    justify-self: end;
+  }
+}
 @media (max-width: 600px) {
-  .timing-workbench {
-    padding: 0.6rem;
+  dialog.timeline-dialog > .modal-body {
+    padding-inline: .5rem;
+  }
+  .timeline-header-actions {
+    justify-self: stretch;
+  }
+  .timeline-header-actions .tw-save-buttons {
+    gap: .25rem;
+    flex-wrap: nowrap;
+  }
+  .timeline-header-actions .tw-save-buttons button {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: .375rem;
   }
   .tw-tools {
     gap: 0.4rem;
