@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { NavLink, useBlocker, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDown,
@@ -190,8 +190,9 @@ export function Songs() {
   const [detailsSongId, setDetailsSongId] = useState<string>();
   const detailsButton = useRef<HTMLButtonElement>(null);
   const songDetailsOpen = view === "detail" && !!draft && draft.id === detailsSongId;
-  const [alignmentRequested,setAlignmentRequested]=useState(false);
-  const alignmentPanel = useRef<HTMLElement>(null);
+  const [alignmentSongId, setAlignmentSongId] = useState<string>();
+  const alignmentButton = useRef<HTMLButtonElement>(null);
+  const alignmentOpen = view === "detail" && !!draft && draft.id === alignmentSongId;
   const [timingToolsSong, setTimingToolsSong] = useState<string>();
   const [sectionReview, setSectionReview] = useState<{ songId: string; sectionId: string; kind: TimingKind }>();
   const [busy, setBusy] = useState("");
@@ -203,6 +204,7 @@ export function Songs() {
   const [options, setOptions] = useState(readOptions);
   const [verificationMode, setVerificationMode] = useState(false);
   const [referenceSelection, setReferenceSelection] = useState('0');
+  const openAlignment = useCallback((songId: string) => setAlignmentSongId(songId), []);
   const [session, setSession] = useState<SongSession | null>(null);
   const [boundaries, setBoundaries] = useState<number[]>([1]);
   const captureKey = useRef("");
@@ -323,8 +325,8 @@ export function Songs() {
   const canStart = connected && status?.state === "idle" && !busy && !referenceBusy &&
     !uncertainTransport && !uncertainSave && !!draft;
   const playLabel = dirty ? "Play draft" : "Play song";
-  const canPlay = canStart && (!options.reference ||
-    ["unverified", "missing"].includes(reference.info?.timing ?? ""));
+  const canPlayReference = canStart && ["unverified", "missing"].includes(reference.info?.timing ?? "");
+  const canPlay = options.reference ? canPlayReference : canStart;
   const stopLabel = status?.state === "finalising" ? "Saving recording…" :
     status?.state === "recording" ? "Stop & save recording" : "Stop";
   const playingVersion = playingSession?.draft === undefined
@@ -387,17 +389,6 @@ export function Songs() {
       window.scrollTo(x, y);
     }
   }, [view, openingSong]);
-  useLayoutEffect(() => {
-    if (!alignmentRequested || !alignmentPanel.current) return;
-    const bar = alignmentPanel.current;
-    const frame = requestAnimationFrame(() => {
-      bar.scrollIntoView({ block: "center" });
-      bar.focus({ preventScroll: true });
-      setAlignmentRequested(false);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [alignmentRequested, options.reference, view]);
-
   useEffect(() => {
     if (!connected) return;
     let live = true;
@@ -588,14 +579,10 @@ export function Songs() {
     openDetail(song);
     return true;
   }
-  function showReferenceControls() {
-    setOptions(previous => ({ ...previous, reference: true, bypass_section_bpm: false }));
-    setPrepared(null);
-    setAlignmentRequested(true);
-  }
-  function openDestination(destination?: "reference" | "lyrics") {
+  function openDestination(songId: string, destination?: "reference" | "lyrics") {
     setTab(destination === "lyrics" ? "lyrics" : "sections");
-    if (destination === "reference") showReferenceControls();
+    if (destination === "reference") openAlignment(songId);
+    else setAlignmentSongId(undefined);
   }
   async function fullLibrary() {
     if (library && !library.songs.some(song => song._catalog)) return library;
@@ -618,7 +605,7 @@ export function Songs() {
     if (editingLocked) return;
     if (draft?.id === song.id && (dirty || !song._catalog)) {
       if (!dirty) setDraft(structuredClone(song));
-      openDestination(destination);
+      openDestination(song.id, destination);
       openDetail(song);
       return;
     }
@@ -635,7 +622,7 @@ export function Songs() {
     }
     const saved = library?.songs.find((entry) => entry.id === song.id);
     if (!saved) {
-      if (openDraft(song)) openDestination(destination);
+      if (openDraft(song)) openDestination(song.id, destination);
       return;
     }
     if (!canReplaceDraft()) return;
@@ -647,7 +634,7 @@ export function Songs() {
     draftBase.current = saved;
     setDraft(structuredClone(saved));
     setDirty(false);
-    openDestination(destination);
+    openDestination(saved.id, destination);
     setError("");
     setMessage("");
     setPrepared(null);
@@ -903,13 +890,7 @@ export function Songs() {
     recording?: SongRecording,
   ) {
     if (!draft) return;
-    if(options.reference && !capture && !preview && !recording) {
-      const requestId = crypto.randomUUID();
-      await transportCommand({ operation: "start", reference_request_id: requestId }, () =>
-        send({ action: "reference-start", request_id: requestId, song: draft, options,
-          accept_unverified: true, use_bpm_grid: reference.info?.timing === "missing" }));
-      return;
-    }
+    if (options.reference && !capture && !preview && !recording) return playReference();
     const value = await send<{ token: string; warnings: string[] }>({
       action: "prepare",
       song: draft,
@@ -923,6 +904,15 @@ export function Songs() {
     });
     if (value.warnings.length && !capture) setPrepared({ ...value, recording });
     else await start(value.token, recording);
+  }
+  async function playReference() {
+    if (!draft) return;
+    const requestId = crypto.randomUUID();
+    setPrepared(null);
+    await transportCommand({ operation: "start", reference_request_id: requestId }, () =>
+      send({ action: "reference-start", request_id: requestId, song: draft,
+        options: { ...options, reference: true, bypass_section_bpm: false },
+        accept_unverified: true, use_bpm_grid: reference.info?.timing === "missing" }));
   }
   async function stop() {
     const recording = status?.state === "recording";
@@ -1049,6 +1039,36 @@ export function Songs() {
       </button>
     </div>
   );
+  const transportRecoveryNotice = uncertainTransport && (
+    <div className="notice" role="status">
+      <p>The Pi has not confirmed what is playing. Check the transport before starting again.</p>
+      <button disabled={!!busy || !connected}
+        onClick={() => void perform("Checking playback on the Pi", () => recoverTransport(uncertainTransport))}>
+        Check playback on the Pi
+      </button>
+    </div>
+  );
+  const seekAnchor = reference.info?.anchors[Number(referenceSelection)];
+  const referenceSeek = reference.position && (
+    <div className="reference-seek">
+      <label>Go to bar or beat
+        <select value={referenceSelection} onChange={(e) => setReferenceSelection(e.target.value)}>
+          {reference.info?.anchors.map((anchor, index) => (
+            <option key={index} value={index}>
+              {activeSong?.arrangement?.sections.find((s) => s.id === anchor.section_id)?.name}
+              {" · bar "}{anchor.bar}, beat {anchor.beat}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        disabled={blocked || referenceBusy || reference.position.pending || reference.position.count_in?.isolated || !seekAnchor}
+        onClick={() => { if (seekAnchor) void perform("Moving playback", () => reference.send("seek", seekAnchor)); }}
+      >
+        Go
+      </button>
+    </div>
+  );
 
   return (
     <div className="songs-page">
@@ -1069,7 +1089,7 @@ export function Songs() {
             referenceChecking={checkingTimingReference}
             onOpenReference={() => {
               setSectionReview(undefined);
-              showReferenceControls();
+              openAlignment(draft.id);
             }}
             onSaved={applyTimingLibrary}
             onDraftChange={onSectionTimelineDraft}
@@ -1129,15 +1149,7 @@ export function Songs() {
           {busy}…
         </p>
       )}
-      {uncertainTransport && (
-        <div className="notice" role="status">
-          <p>The Pi has not confirmed what is playing. Check the transport before starting again.</p>
-          <button disabled={!!busy || !connected}
-            onClick={() => void perform("Checking playback on the Pi", () => recoverTransport(uncertainTransport))}>
-            Check playback on the Pi
-          </button>
-        </div>
-      )}
+      {!alignmentOpen && transportRecoveryNotice}
       {!songDetailsOpen && saveRecoveryNotice}
       {running && status?.songs?.click_enabled === false && (
         <p className="notice" role="status">
@@ -1622,94 +1634,13 @@ export function Songs() {
                     </NavLink>
                   )}
                 </div>
-              {options.reference && (
-                <section
-                  className="song-reference-tools"
-                  aria-label="Reference controls"
-                  ref={alignmentPanel}
-                  tabIndex={-1}
-                >
-                  <p role="status">
-                    {reference.info?.timing === "unverified"
-                      ? "Reference + selected click and cues · alignment still unverified."
-                      : reference.info?.timing === "missing"
-                        ? "No matching timing map. Play with reference audio to prepare an estimated grid, then align it by ear and save."
-                        : reference.info?.message || "Checking reference audio…"}
-                  </p>
-                  {reference.position && <p>{reference.position.seconds.toFixed(1)} s</p>}
-                  {reference.error && (
-                    <p role="alert">{reference.error}</p>
-                  )}
-                  {activeSong && reference.info?.alignment && (
-                    <ReferenceAlignment
-                      key={activeSong.id}
-                      song={activeSong}
-                      info={reference.info}
-                      alignment={reference.info.alignment}
-                      position={reference.position}
-                      disabled={blocked || referenceBusy}
-                      onAlign={(value) => perform("Adjusting alignment", () => reference.send("align", value))}
-                      onSave={() => void perform("Saving alignment", () => reference.send("save-alignment"))}
-                      onRevert={() => void perform("Restoring saved alignment", () => reference.send("revert-alignment"))}
-                    />
-                  )}
-                  {reference.position && (
-                    <div className="song-play-actions">
-                      <label>
-                        Go to bar or beat{" "}
-                        <select
-                          value={referenceSelection}
-                          onChange={(e) =>
-                            setReferenceSelection(e.target.value)
-                          }
-                        >
-                          {reference.info?.anchors.map((a, i) => (
-                            <option key={i} value={i}>
-                              {
-                                activeSong?.arrangement?.sections.find(
-                                  (s) => s.id === a.section_id,
-                                )?.name
-                              }{" "}
-                              · bar {a.bar}, beat {a.beat}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <button
-                        disabled={
-                          blocked ||
-                          referenceBusy ||
-                          reference.position.pending ||
-                          reference.position.count_in?.isolated ||
-                          !reference.info?.anchors[
-                            Number(referenceSelection)
-                          ]
-                        }
-                        onClick={() =>
-                          void perform("Moving playback", () =>
-                            reference.send(
-                              "seek",
-                              reference.info!.anchors[
-                                Number(referenceSelection)
-                              ],
-                            ),
-                          )
-                        }
-                      >
-                        Go
-                      </button>
-                    </div>
-                  )}
-                  {position && (
-                    <p role="note">
-                      {
-                        reference.info?.review?.sections?.find(
-                          (s) => s.section_id === position.section_id,
-                        )?.note
-                      }
-                    </p>
-                  )}
+              {!alignmentOpen && referenceSeek && (
+                <section className="song-reference-navigation" aria-label="Reference playback position">
+                  {referenceSeek}
                 </section>
+              )}
+              {!alignmentOpen && options.reference && reference.error && (
+                <p className="notice song-reference-navigation" role="alert">{reference.error}</p>
               )}
               {prepared && (
                 <div className="notice">
@@ -2225,7 +2156,7 @@ export function Songs() {
                         referenceChecking={checkingTimingReference}
                         onOpenReference={() => {
                           closeSongDetails();
-                          showReferenceControls();
+                          openAlignment(draft.id);
                         }}
                         onSaved={applyTimingLibrary}
                         onDraftChange={onToolsTimelineDraft}
@@ -2507,6 +2438,8 @@ export function Songs() {
                       readOnly={viewingRun}
                       sectionPlayback={sectionNavigation ? { jumpTo, canJumpTo } : undefined}
                       editingLocked={editingLocked}
+                      alignmentButtonRef={alignmentButton}
+                      onEditAlignment={openAlignment}
                       timingWarnings={timingWarnings}
                       onTimingReview={openSectionTiming}
                       sectionExtra={
@@ -3043,6 +2976,65 @@ export function Songs() {
           </div>
         </Modal>
       )}
+      {alignmentOpen && (
+        <Modal
+          title="Edit alignment"
+          className="song-alignment-dialog"
+          onClose={() => setAlignmentSongId(undefined)}
+          restoreFocusFallback={() => tab === "sections" ? alignmentButton.current : detailsButton.current}
+        >
+          {transportRecoveryNotice}
+          {saveRecoveryNotice}
+          <section className="song-alignment-panel" aria-label="Reference controls">
+            <div className="song-alignment-transport" role="group" aria-label="Reference playback controls">
+              {reference.position ? (
+                <>
+                  <button disabled={blocked || referenceBusy || reference.position.pending}
+                    onClick={() => {
+                      const paused = reference.position?.paused;
+                      void perform(paused ? "Resuming song" : "Pausing song", () => reference.send(paused ? "resume" : "pause"));
+                    }}>
+                    {reference.position.paused ? "Resume" : "Pause"}
+                  </button>
+                  <button disabled={!canStop} onClick={() => void perform("Stopping song", stop)}>Stop</button>
+                  <span>{reference.position.seconds.toFixed(1)} s</span>
+                </>
+              ) : (
+                <button className="primary" disabled={!canPlayReference}
+                  onClick={() => void perform("Preparing reference playback", playReference)}>
+                  <Play size={16} /> Play reference
+                </button>
+              )}
+              {busy && <span role="status">{busy}…</span>}
+            </div>
+            <p role="status">
+              {reference.info?.timing === "unverified"
+                ? "Alignment is unverified. Check it by ear."
+                : reference.info?.timing === "missing"
+                  ? "Play the reference to prepare an estimated bar grid."
+                  : reference.info?.message || "Checking reference audio…"}
+            </p>
+            {(error || reference.error) && <p role="alert">{error || reference.error}</p>}
+            {activeSong && reference.info?.alignment && (
+              <ReferenceAlignment
+                key={activeSong.id}
+                song={activeSong}
+                info={reference.info}
+                alignment={reference.info.alignment}
+                position={reference.position}
+                disabled={blocked || referenceBusy}
+                onAlign={(value) => perform("Adjusting alignment", () => reference.send("align", value))}
+                onSave={() => void perform("Saving alignment", () => reference.send("save-alignment"))}
+                onRevert={() => void perform("Restoring saved alignment", () => reference.send("revert-alignment"))}
+              />
+            )}
+            {referenceSeek}
+            {position && reference.info?.review?.sections?.some((s) => s.section_id === position.section_id) && (
+              <p role="note">{reference.info.review.sections.find((s) => s.section_id === position.section_id)?.note}</p>
+            )}
+          </section>
+        </Modal>
+      )}
       {historySong && view === "detail" && draft?.id === historySong && (
         <SongVersionHistory songId={historySong} canRestore={!pendingSongEdits && !pendingReferenceEdits && !running && !editingLocked}
           onClose={() => setHistorySong(undefined)} onRestore={(value) => {
@@ -3108,6 +3100,8 @@ const SectionEditor = memo(function SectionEditor({
   editingLocked = false,
   sectionPlayback,
   sectionExtra,
+  alignmentButtonRef,
+  onEditAlignment,
   timingWarnings,
   onTimingReview,
 }: {
@@ -3119,6 +3113,8 @@ const SectionEditor = memo(function SectionEditor({
   editingLocked?: boolean;
   sectionPlayback?: { jumpTo: (sectionId: string) => void; canJumpTo: (sectionId: string) => boolean };
   sectionExtra?: (section: SongSection) => ReactNode;
+  alignmentButtonRef?: Ref<HTMLButtonElement>;
+  onEditAlignment?: (songId: string) => void;
   timingWarnings?: ReadonlyMap<string, TimingWarnings>;
   onTimingReview?: (sectionId: string, kind: TimingKind) => void;
 }) {
@@ -3163,19 +3159,26 @@ const SectionEditor = memo(function SectionEditor({
               : "Tempo and meter overrides apply to one section."}
           </p>
         </div>
-        <button
-          disabled={readOnly || editingLocked}
-          onClick={() => {
-            const section = newSection();
-            change({
-              sections: [...(arrangement?.sections || []), section],
-              cues: arrangement?.cues || [],
-            });
-            if (!hasSections) setFirstSection(section.id);
-          }}
-        >
-          <Plus size={16} /> {hasSections ? "Add section" : "Add first section"}
-        </button>
+        <div className="song-structure-actions">
+          {onEditAlignment && (
+            <button ref={alignmentButtonRef} aria-haspopup="dialog" onClick={() => onEditAlignment(song.id)}>
+              Edit alignment
+            </button>
+          )}
+          <button
+            disabled={readOnly || editingLocked}
+            onClick={() => {
+              const section = newSection();
+              change({
+                sections: [...(arrangement?.sections || []), section],
+                cues: arrangement?.cues || [],
+              });
+              if (!hasSections) setFirstSection(section.id);
+            }}
+          >
+            <Plus size={16} /> {hasSections ? "Add section" : "Add first section"}
+          </button>
+        </div>
       </div>
       {arrangement ? (
         <>

@@ -106,7 +106,7 @@ export function Modal({
               ?.focus({ preventScroll: true });
           return;
         }
-        if (target?.isConnected && (!parent || parent.contains(target)))
+        if (target?.isConnected && target.getClientRects().length && (!parent || parent.contains(target)))
           target.focus({ preventScroll: true });
         else if (!parent)
           (fallback.current?.() ?? document.getElementById("main-content"))
