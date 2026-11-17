@@ -369,12 +369,23 @@ try {
     await work.getByLabel("Selected marker").locator("option").count(),
     5,
   );
+  await work.getByText("Any save here discards 2 unplaced chords in this section.", { exact: true }).waitFor();
+  await select.selectOption("chord-2");
+  await chordSymbol.fill("C7");
+  await work.getByRole("button", { name: "Accept and save lyrics", exact: true }).click();
+  await work.getByText(/Chord lane awaiting acceptance. Lyrics accepted and saved/).waitFor();
+  await work.getByText("2 unplaced chords", { exact: true }).waitFor({ state: "hidden" });
+  assert.equal(await select.inputValue(), "chord-1");
+  assert.equal(await chordSymbol.inputValue(), "C7");
+  const lyricsOnly = await api({ action: "read" });
+  assert.deepEqual(lyricsOnly.songs[0].arrangement.sections[0].chords.map(c => c.chord), ["G", "C"]);
+  await page.reload();
+  await page.getByLabel("Timeline section").selectOption("intro");
+  await work.getByText(/Chord lane awaiting acceptance. Lyrics accepted and saved/).waitFor();
+  assert.deepEqual(await labels(), ["G", "C7"]);
   await work.getByText("Copy chords from another section", { exact: true }).click();
   await work.getByLabel("Source section", { exact: true }).selectOption("verse");
   await work.getByRole('button',{name:'Apply ghost chords',exact:true}).click();
-  await work.getByRole("button", { name: "Accept and save lyrics", exact: true }).click();
-  await work.getByText(/Chord lane awaiting acceptance. Lyrics accepted and saved/).waitFor();
-  await work.getByText("Unplaced chords: 2. Accepting keeps untouched chords at their saved timing.").waitFor();
   assert.equal(await work.getByRole("button", { name: "Accept and save both lanes", exact: true }).count(), 0);
   const saveChords = work.getByRole("button", { name: "Accept and save chords", exact: true });
   assert.ok(await saveChords.evaluate(button => button.classList.contains("primary")));
@@ -382,13 +393,13 @@ try {
   await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
   const copied = await api({action:'read'});
   const introChords = copied.songs[0].arrangement.sections[0].chords;
-  assert.deepEqual(introChords.slice(1), before.songs[0].arrangement.sections[0].chords.slice(2));
-  assert.deepEqual(introChords.slice(0, 1).map(c=>[c.chord,c.bar,c.beat,c.duration_beats]),[['A',1,1,8]]);
+  assert.deepEqual(introChords.map(c=>[c.chord,c.bar,c.beat,c.duration_beats]),[['A',1,1,8]]);
   assert.deepEqual(copied.songs[0].arrangement.sections[1],before.songs[0].arrangement.sections[1]);
   await page.reload();
   await page.getByLabel("Timeline section").selectOption("intro");
   await work.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
-  await work.getByText("2 unplaced chords", { exact: true }).waitFor();
+  assert.deepEqual(await labels(), ["A"]);
+  await work.getByText("2 unplaced chords", { exact: true }).waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Open timeline" }).click();
   const saveBoth = work.getByRole("button", { name: "Accept and save both lanes", exact: true });

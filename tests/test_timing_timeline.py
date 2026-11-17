@@ -6,7 +6,7 @@ import pytest
 
 from studio.edits import EditConflict
 from studio.storage import StudioError, atomic_json
-from studio.timing_timeline import model, apply, section_grid, at_time, at_position, interval, peaks, lane_accepted, chord_pattern
+from studio.timing_timeline import model, apply, section_grid, at_time, at_position, interval, peaks, lane_accepted, chord_pattern, acceptance_snapshot
 from test_timing_repair import manager
 
 
@@ -178,18 +178,47 @@ async def test_open_clean_section_without_research_and_reuse_session(tmp_path):
     assert (await repair.command({**payload, 'section_id': 'verse'}))['id'] == job['id']
 
 
-async def test_untouched_unmapped_chords_survive_accepting_valid_corrections(tmp_path):
+@pytest.mark.parametrize('lanes', [('chords',), ('lyrics',), ('chords', 'lyrics')])
+async def test_acceptance_discards_unplaced_chords_in_this_section(tmp_path, lanes):
     repair, job, document = ready(tmp_path)
     original = {'chord': 'F', 'bar': None, 'beat': None, 'timing_basis': 'estimated', 'start_seconds': None}
-    job['song']['arrangement']['sections'][1]['chords'].append(original)
+    sections = job['song']['arrangement']['sections']
+    sections[1]['chords'].append(original)
+    sections[0].setdefault('chords', []).append(copy.deepcopy(original))
     updated = document.change(document.read()['revision'], {'version': 1, 'songs': [job['song']]})
     job['revision'] = updated['revision']; atomic_json(repair.path(job['id'])/'job.json', job)
     data = model(job, 'verse')
     assert data['chords'][-1]['preserved']
     data['chords'][1]['chord'] = 'D7'
-    await repair.command({'action': 'timing-repair-timeline-apply', 'id': job['id'], 'revision': job['revision'], 'section_id': 'verse', 'chords': data['chords']})
-    chart = document.read()['value']['songs'][0]['arrangement']['sections'][1]['chords']
-    assert chart[-1] == original and chart[1]['chord'] == 'D7'
+    result = await repair.command({'action': 'timing-repair-timeline-apply', 'id': job['id'], 'revision': job['revision'],
+        'section_id': 'verse', 'include_timeline': True, **{lane: data[lane] for lane in lanes}})
+    saved = document.read()['value']['songs'][0]
+    assert saved['arrangement']['sections'][0] == sections[0]
+    verse = saved['arrangement']['sections'][1]
+    assert [c['chord'] for c in verse['chords']] == (['A', 'D7', 'A'] if 'chords' in lanes else ['A'])
+    assert [line['text'] for line in verse['lyrics']] == [line['text'] for line in sections[1]['lyrics']]
+    assert result['timeline']['accepted'] == {lane: lane in lanes for lane in ('chords', 'lyrics')}
+    assert all(not chord['preserved'] for chord in model(repair.read(job['id']), 'verse')['chords'])
+    document.change(result['library']['revision'], action='undo')
+    assert document.read()['value']['songs'][0] == job['song']
+
+
+def test_lyrics_acceptance_keeps_a_previously_approved_chord_with_an_inferred_ending(tmp_path):
+    _, job, _ = ready(tmp_path)
+    job['sections'] = []
+    song = job['song']
+    section = song['arrangement']['sections'][1]
+    section['chords'] = [
+        {'chord': 'A', 'bar': 1, 'beat': 1, 'timing_basis': 'estimated'},
+        {'chord': 'F', 'bar': 1, 'beat': 3, 'duration_beats': 12, 'timing_basis': 'estimated'},
+    ]
+    section['timing_acceptance'] = {'chords': {'snapshot': acceptance_snapshot(song, section, 'chords')}}
+    data = model(job, 'verse')
+    assert data['chords'][0]['end'] == 5 and data['chords'][1]['preserved']
+    apply(job, song, {'section_id': 'verse', 'lyrics': data['lyrics']})
+    assert lane_accepted(song, section, 'chords')
+    assert [chord['chord'] for chord in section['chords']] == ['A']
+    assert model(job, 'verse')['chords'][0]['end'] == 5
 
 
 def test_preservation_cannot_bypass_validation_for_modified_unmapped_chord(tmp_path):

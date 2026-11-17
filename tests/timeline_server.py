@@ -22,8 +22,8 @@ async def make_app(root):
     repair, job, document = ready(root)
     job['song']['arrangement']['sections'][0]['chords'] = [
         {'chord': 'G', 'bar': 1, 'beat': 1, 'duration_beats': 4, 'timing_basis': 'transcription'},
-        {'chord': 'C', 'bar': 2, 'beat': 1, 'duration_beats': 4, 'timing_basis': 'transcription'},
         {'chord': 'F', 'bar': None, 'beat': None, 'duration_beats': 1, 'timing_basis': 'estimated'},
+        {'chord': 'C', 'bar': 2, 'beat': 1, 'duration_beats': 4, 'timing_basis': 'transcription'},
         {'chord': 'E5', 'bar': 6, 'beat': 1, 'duration_beats': 1, 'timing_basis': 'estimated'}]
     updated = document.change(document.read()['revision'], {'version': 1, 'songs': [job['song']]})
     job['revision'] = updated['revision']

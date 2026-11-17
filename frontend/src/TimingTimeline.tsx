@@ -28,6 +28,31 @@ import "./timing-timeline.css";
 type SavedTimeline = Omit<TimelineData, "audio" | "start_seconds" | "end_seconds" | "peaks">;
 export type TimelineDraftChange = (dirty: boolean, discard?: () => void) => void;
 
+function chordKey(chord: TimelineChord) {
+  return JSON.stringify([chord.chord, chord.start?.toFixed(7), chord.end?.toFixed(7), chord.note]);
+}
+
+function carryChordDraft(draft: TimelineChord[], baseline: TimelineChord[], saved: TimelineChord[]) {
+  if (JSON.stringify(draft) === JSON.stringify(baseline)) return saved;
+  const matches = new Map<string, TimelineChord[]>();
+  const savedIds = new Set(saved.map(chord => chord.id));
+  for (const chord of saved) {
+    const key = chordKey(chord);
+    const group = matches.get(key);
+    if (group) group.push(chord);
+    else matches.set(key, [chord]);
+  }
+  const originals = new Map(baseline.map(chord => [chord.id, chord]));
+  const updated = new Map(baseline.map(chord => [chord.id, matches.get(chordKey(chord))?.shift()]));
+  return draft.map(chord => {
+    const original = originals.get(chord.id);
+    const canonical = updated.get(chord.id);
+    if (canonical && original && chordKey(chord) === chordKey(original)) return canonical;
+    const id = canonical?.id ?? (savedIds.has(chord.id) ? `draft-${crypto.randomUUID()}` : chord.id);
+    return id === chord.id ? chord : { ...chord, id };
+  });
+}
+
 export function TimingTimeline({
   jobId,
   sectionId,
@@ -256,6 +281,7 @@ function Workbench({
   }, [changed, cacheKey, onDraftChange]);
   const acceptedChords = !!data.accepted?.chords && JSON.stringify(draft.chords) === JSON.stringify(initial.chords);
   const acceptedLyrics = !!data.accepted?.lyrics && JSON.stringify(draft.lyrics) === JSON.stringify(initial.lyrics);
+  const pendingChords = !acceptedChords || unplacedChords.length > 0;
   useEffect(() => {
     try {
       localStorage.setItem(cacheKey, JSON.stringify(draft));
@@ -611,8 +637,9 @@ function Workbench({
   }
   async function apply(lanes: "both" | "chords" | "lyrics") {
     const saveChords = lanes !== "lyrics", saveLyrics = lanes !== "chords";
+    const placedChords = draft.chords.filter(chord => !unplacedChordIds.has(chord.id));
     const issue = placementIssue(initial, {
-      chords: saveChords ? draft.chords : initial.chords,
+      chords: saveChords ? placedChords : initial.chords,
       lyrics: saveLyrics ? draft.lyrics : initial.lyrics,
     }, data);
     if (issue) {
@@ -629,17 +656,19 @@ function Workbench({
         section_id: data.section_id,
         revision,
         include_timeline: true,
-        ...(saveChords ? { chords: draft.chords } : {}),
+        ...(saveChords ? { chords: placedChords } : {}),
         ...(saveLyrics ? { lyrics: draft.lyrics } : {}),
       });
-      // Keep any unaccepted lane available after the saved revision changes.
+      const placedBaseline = initial.chords.filter(chord => chordSpan(chord, data));
+      const nextChords = saveChords ? timeline.chords : carryChordDraft(placedChords, placedBaseline, timeline.chords);
+      // Keep any unaccepted edits under the canonical revision.
       if (
         saveChords !== saveLyrics
       ) {
         try {
           localStorage.setItem(
             `xr18-timeline-v2:${jobId}:${data.section_id}:${saved.revision}`,
-            JSON.stringify({ chords: saveChords ? null : draft.chords, lyrics: saveLyrics ? null : draft.lyrics }),
+            JSON.stringify({ chords: saveChords ? null : nextChords, lyrics: saveLyrics ? null : draft.lyrics }),
           );
         } catch {
           /* No durable browser storage. */
@@ -650,13 +679,14 @@ function Workbench({
       } catch {
         /* No durable browser storage. */
       }
-      setDraft({chords: saveChords ? timeline.chords : draft.chords,
+      setDraft({chords: nextChords,
         lyrics: saveLyrics ? timeline.lyrics : draft.lyrics});
-      if (saveChords && activeChord) {
-        const canonical = timeline.chords.find(chord => chord.chord === activeChord.chord &&
+      if (activeChord) {
+        const canonical = nextChords.find(chord => chord.chord === activeChord.chord &&
           chord.start === activeChord.start && chord.end === activeChord.end);
-        if (canonical) setSelected(canonical.id);
+        setSelected(canonical?.id ?? "");
       }
+      setRangeStart(undefined);
       setPast([]); setFuture([]);
       onSaved(saved, timeline);
     } catch (e) {
@@ -1279,22 +1309,22 @@ function Workbench({
         <p role="status">{busy ? "Saving to the song…" :
           acceptedChords && acceptedLyrics ? "Both lanes accepted and saved." :
           `${acceptedChords ? "Chords accepted and saved." : "Chord lane awaiting acceptance."} ${acceptedLyrics ? "Lyrics accepted and saved." : "Lyric lane awaiting acceptance."}${changed ? " Unsaved edits." : ""}`}</p>
-        {!acceptedChords && unplacedChords.length > 0 && (
-          <p className="hint">Unplaced chords: {unplacedChords.length}. Accepting keeps untouched chords at their saved timing.</p>
+        {unplacedChords.length > 0 && (
+          <p className="hint">Any save here discards {unplacedChords.length} unplaced {unplacedChords.length === 1 ? "chord" : "chords"} in this section.</p>
         )}
         {!acceptedLyrics && unplacedLyrics > 0 && (
           <p className="hint">Unplaced lyrics: {unplacedLyrics}. Accepting saves these lines without an onset.</p>
         )}
         <div className="tw-tools">
-          {!acceptedChords && !acceptedLyrics && (
+          {pendingChords && !acceptedLyrics && (
             <button className="primary" disabled={locked} onClick={() => apply("both")}>Accept and save both lanes</button>
           )}
-          {!acceptedChords && (
+          {pendingChords && (
             <button className={acceptedLyrics ? "primary" : undefined} disabled={locked}
               onClick={() => apply("chords")}>Accept and save chords</button>
           )}
           {!acceptedLyrics && (
-            <button className={acceptedChords ? "primary" : undefined} disabled={locked}
+            <button className={!pendingChords ? "primary" : undefined} disabled={locked}
               onClick={() => apply("lyrics")}>Accept and save lyrics</button>
           )}
         </div>
