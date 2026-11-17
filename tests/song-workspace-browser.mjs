@@ -101,6 +101,17 @@ const reference = {
     needs_review: false,
   },
 };
+const gridAnchors = [
+  ...Array.from({ length: intro.bars * 4 }, (_, i) => ({
+    seconds: .25 + i * .53, section_id: intro.id, bar: 1 + Math.floor(i / 4), beat: 1 + i % 4,
+  })),
+  ...Array.from({ length: verse.bars * 3 }, (_, i) => ({
+    seconds: 21.75 + i * .45, section_id: verse.id, bar: 1 + Math.floor(i / 3), beat: 1 + i % 3,
+  })),
+];
+const initialAlignment = { offset_seconds: .35, bpm: song.bpm };
+let savedAlignment = initialAlignment, workingAlignment = savedAlignment, referencePosition;
+let rejectWaveform = true;
 const sockets = new Set();
 let prepared,
   session,
@@ -272,13 +283,61 @@ try {
             return json({ songs: body.document.songs, issues: {} });
           case "reference-status":
             if (pendingReferenceRefresh && body.song.id === timingSong.id) await pendingReferenceRefresh;
+            if (body.song.id === song.id) return json({
+              ...reference,
+              audio_sha256: "fixture-waveform",
+              anchors: gridAnchors.map(a => ({ ...a, seconds: gridAnchors[0].seconds +
+                (a.seconds - gridAnchors[0].seconds) * song.bpm / workingAlignment.bpm + workingAlignment.offset_seconds })),
+              alignment: workingAlignment, saved_alignment: savedAlignment,
+              alignment_dirty: workingAlignment !== savedAlignment,
+              position: referencePosition,
+            });
             return json(reference);
           case "reference-summary":
             return json(reference);
           case "reference-summaries":
             return json({summaries:Object.fromEntries(body.song_ids.map(id=>[id,reference]))});
           case "reference-position":
-            return json({ position: null });
+            return json({ position: referencePosition ?? null });
+          case "reference-waveform":
+            assert.equal(body.song.id, song.id);
+            if (rejectWaveform) {
+              rejectWaveform = false;
+              return route.fulfill({ status: 404, json: { error: "Fixture waveform missing" } });
+            }
+            return json({ duration: 34, step: .01, peaks: Array.from({ length: 3400 }, (_, i) =>
+              .1 + Math.abs(Math.sin(i / 41)) * Math.abs(Math.cos(i / 151)) * .85) });
+          case "reference-start": {
+            const run_id = `reference-${++nextRun}`;
+            workingAlignment = savedAlignment;
+            session = { song: body.song, run_id, reference: true, preview: true, capture: false, warnings: [] };
+            referencePosition = { song_id: body.song.id, run_id, seconds: -1, anchor: null, paused: false, pending: false,
+              count_in: { bar: 1, bars: 1, beat: 1, beats: 4, bpm: song.bpm } };
+            status.state = "songs";
+            status.songs = { run_id, song_id: body.song.id, title: body.song.title, reference: true, warnings: [] };
+            broadcast();
+            return json({ run_id });
+          }
+          case "reference-align":
+            assert.equal(body.run_id, referencePosition?.run_id);
+            workingAlignment = { ...workingAlignment,
+              offset_seconds: body.offset_seconds ?? workingAlignment.offset_seconds,
+              bpm: body.bpm ?? workingAlignment.bpm };
+            return json({ position: referencePosition });
+          case "reference-save-alignment":
+            savedAlignment = workingAlignment;
+            return json({ position: referencePosition });
+          case "reference-revert-alignment":
+            workingAlignment = savedAlignment;
+            return json({ position: referencePosition });
+          case "reference-stop":
+            assert.equal(body.run_id, referencePosition?.run_id);
+            referencePosition = undefined;
+            workingAlignment = savedAlignment;
+            status.state = "idle";
+            delete status.songs;
+            broadcast();
+            return json({ ok: true });
           case "timing-repair-inspect":
             return json({ affected_ids: [], sections: [], latest:
               timingJob && body.song.id === timingSong.id && (!body.section_id || timingJob.section_ids.includes(body.section_id))
@@ -975,9 +1034,97 @@ try {
   await page
     .getByText("Align clicks and cues to the recording", { exact: true })
     .waitFor();
+  await referenceTool.getByRole("alert").filter({ hasText: "Fixture waveform missing" }).waitFor();
+  await byButton(referenceTool, "Retry waveform").click();
+  const alignmentWave = referenceTool.getByRole("img", { name: "Reference waveform with bar and beat grid" });
+  const offsetField = referenceTool.getByRole("spinbutton", { name: "Alignment offset in seconds" });
+  const alignZoom = referenceTool.getByRole("combobox", { name: "Alignment zoom" });
+  const alignPan = referenceTool.getByRole("slider", { name: "Scroll alignment timeline" });
+  const saveAlignment = byButton(referenceTool, "Save alignment");
+  await alignmentWave.waitFor();
+  assert.equal(await offsetField.isDisabled(), true, "Idle reference is view only");
+  assert.ok((await alignmentWave.textContent()).includes("Percussion intro"));
+  assert.ok((await alignmentWave.textContent()).includes(`Bar ${savedBars() + 1}`), "Bar numbers continue across the meter change");
+  await button("Play song").click();
+  await referenceTool.getByText("Wait for the count-in to finish before adjusting alignment.").waitFor();
+  assert.equal(await offsetField.isDisabled(), true);
+  referencePosition = { ...referencePosition, seconds: 2, anchor: gridAnchors[3], count_in: null };
+  await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "true");
+  const gridBeforeZoom = await alignmentWave.locator(".reference-wave-section line").first().getAttribute("x1");
+  await alignZoom.selectOption("8");
+  await alignPan.waitFor();
+  await page.waitForFunction((prior) => document.querySelector(".reference-wave-section line")?.getAttribute("x1") !== prior, gridBeforeZoom);
+  assert.ok(await alignmentWave.locator(".reference-wave-beat").count(), "Zoom shows beat lines");
+  await alignPan.press("End");
+  assert.equal(await alignmentWave.locator(".reference-wave-playhead").evaluate(el => Number(el.getAttribute("x1")) < 0), true);
+  await byButton(referenceTool, "Show playhead").click();
+  assert.equal(await alignmentWave.locator(".reference-wave-playhead").evaluate(el => Number(el.getAttribute("x1")) > 0), true);
+
+  const waveTicks = alignmentWave.locator(".reference-wave-grid line");
+  const gridBeforeDrag = await waveTicks.evaluateAll(lines => lines.map(line => Number(line.getAttribute("x1"))));
+  const waveAudio = alignmentWave.locator(".reference-wave-audio");
+  const pendingBefore = commands.filter(c => c.action === "reference-align").length;
+  await alignmentWave.scrollIntoViewIfNeeded();
+  const box = await alignmentWave.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .55, box.y + box.height / 2, { steps: 5 });
+  assert.match(await waveAudio.getAttribute("transform"), /^translate\([1-9]/);
+  assert.deepEqual(await waveTicks.evaluateAll(lines => lines.map(line => Number(line.getAttribute("x1")))), gridBeforeDrag);
+  assert.equal(commands.filter(c => c.action === "reference-align").length, pendingBefore, "No engine traffic while dragging");
+  await page.mouse.up();
+  await referenceTool.getByText("Unsaved alignment", { exact: true }).waitFor();
+  const afterDrag = commands.filter(c => c.action === "reference-align");
+  assert.equal(afterDrag.length, pendingBefore + 1);
+  assert.ok(Math.abs(afterDrag.at(-1).offset_seconds - .13) <= .01, "Dragging right makes the click grid earlier");
+  assert.ok((await waveTicks.evaluateAll(lines => lines.map(line => Number(line.getAttribute("x1")))))
+    .every((x, i) => Math.abs(x - gridBeforeDrag[i]) < 1e-6), "Grid stays fixed after the preview is applied");
+  await byButton(referenceTool, "Revert").click();
+  await referenceTool.getByText("Saved alignment", { exact: true }).waitFor();
+  assert.equal(await offsetField.inputValue(), "0.350");
+  await offsetField.fill(".42");
+  await offsetField.press("Enter");
+  await referenceTool.getByText("Unsaved alignment", { exact: true }).waitFor();
+  const bpmField = referenceTool.getByRole("spinbutton", { name: "Alignment BPM" });
+  await bpmField.fill("120.2");
+  await bpmField.press("Enter");
+  await saveAlignment.click();
+  await referenceTool.getByText("Saved alignment", { exact: true }).waitFor();
+  assert.deepEqual(savedAlignment, {offset_seconds: .42, bpm: 120.2});
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noOverflow(page);
+  await alignmentWave.scrollIntoViewIfNeeded();
+  const mobileWave = await alignmentWave.boundingBox();
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  const x = Math.round(mobileWave.x + mobileWave.width / 2);
+  const y = Math.round(mobileWave.y + mobileWave.height / 2);
+  const touchDrag = async (end) => {
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - 23, y }] });
+    assert.match(await waveAudio.getAttribute("transform"), /^translate\(-[1-9]/);
+    await touch.send("Input.dispatchTouchEvent", { type: end, touchPoints: [] });
+  };
+  const touchBefore = commands.filter(c => c.action === "reference-align").length;
+  await touchDrag("touchCancel");
+  assert.equal(commands.filter(c => c.action === "reference-align").length, touchBefore, "Cancelled touch does not apply an offset");
+  assert.equal(await waveAudio.getAttribute("transform"), "translate(0 0)");
+  await touchDrag("touchEnd");
+  await referenceTool.getByText("Unsaved alignment", { exact: true }).waitFor();
+  const afterTouch = commands.filter(c => c.action === "reference-align");
+  assert.equal(afterTouch.length, touchBefore + 1);
+  assert.ok(afterTouch.at(-1).offset_seconds > .42, "Dragging left makes the click grid later");
+  await byButton(referenceTool, "Revert").click();
+  await referenceTool.getByText("Saved alignment", { exact: true }).waitFor();
+  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await touch.detach();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stopButton(page).click();
+  await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "false");
+  assert.equal(await offsetField.inputValue(), "0.420");
   await referenceToggle.uncheck();
   await referenceTool.waitFor({ state: "detached" });
-  await button("Back to songs").click();
+  await backToList(page);
   await libraryRow.getByRole("button", { name: /Open lyrics/ }).click();
   await page
     .locator(".song-lyrics-with-offset")

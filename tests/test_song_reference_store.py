@@ -159,8 +159,22 @@ async def test_reference_transport_excludes_recording_and_controls_frozen_map(co
     assert studio.songs.reference.position()['paused']
     await studio.command('songs',{'action':'reference-seek','run_id':run['run_id'],**mapping['anchors'][1]})
     assert ('seek',{'seconds':.81}) in fake_engine.calls
+    payload = {'action':'reference-align','run_id':run['run_id'],'offset_seconds':-.125,'bpm':140}
+    await studio.command('songs',payload)
+    await studio.command('songs',payload)
+    live = await studio.command('songs',{'action':'reference-status','song':value})
+    assert live['alignment'] == {'offset_seconds':-.125,'bpm':140}
+    assert live['alignment_dirty']
+    assert live['anchors'][0]['seconds'] == pytest.approx(.075)
+    assert live['position']['seconds'] == pytest.approx(.2)
+    with pytest.raises(StudioError, match='one way'):
+        await studio.command('songs', {**payload, 'delta_seconds':.1})
+    await studio.command('songs',{'action':'reference-save-alignment','run_id':run['run_id']})
     await studio.command('songs',{'action':'reference-stop','run_id':run['run_id']})
     assert studio.state=='idle' and studio.songs.reference.position() is None
+    idle = await studio.command('songs',{'action':'reference-status','song':value})
+    assert idle['alignment'] == live['alignment']
+    assert idle['anchors'] == live['anchors']
 
 
 async def test_reference_section_jump_keeps_the_run_and_uses_a_two_bar_lead(

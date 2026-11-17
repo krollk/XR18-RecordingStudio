@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import type { Song, SongOptions, SongPosition } from './song-types';
 export type Anchor = {seconds:number;section_id:string;bar:number;beat:number};
-export type ReferenceInfo = {status_revision?:string; unchanged?:boolean;asset:string;timing:string;message:string;warnings?:string[];anchors:Anchor[];
+export type ReferenceInfo = {status_revision?:string; unchanged?:boolean;asset:string;audio_sha256?:string;timing:string;message:string;warnings?:string[];anchors:Anchor[];
   verification?:{basis:string;sections:string[];needs_review:boolean;available:boolean};
   alignment?:{offset_seconds:number;bpm:number};saved_alignment?:{offset_seconds:number;bpm:number};
   alignment_dirty?:boolean;base_bpm?:number;live_options?:Partial<SongOptions>;

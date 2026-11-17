@@ -42,6 +42,7 @@ import { TimelineDialog } from './TimelineDialog';
 import { sectionTimingWarnings, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
 import { SongIndicators, useSongReferenceStatus } from './SongIndicators';
 import { listenerStatus } from './listener-status';
+import { ReferenceAlignment } from './ReferenceAlignment';
 import { ReferencePlayback } from './ReferencePlayback';
 import { useReferencePlayback, referenceSongPosition } from './useReferencePlayback';
 import {
@@ -1639,131 +1640,18 @@ export function Songs() {
                   {reference.error && (
                     <p role="alert">{reference.error}</p>
                   )}
-                  {reference.info?.alignment && (
-                    <fieldset className="reference-alignment-editor">
-                      <legend>
-                        Align clicks and cues to the recording
-                      </legend>
-                      <p>
-                        Offset{" "}
-                        {reference.info.alignment.offset_seconds.toFixed(3)}{" "}
-                        s ·{" "}
-                        {reference.info.alignment_dirty
-                          ? "Unsaved — save before stopping"
-                          : "Saved alignment"}
-                      </p>
-                      <div className="song-play-actions">
-                        {[-1, -0.01, 0.01, 1].map((step) => (
-                          <button
-                            key={step}
-                            disabled={
-                              !reference.position ||
-                              blocked ||
-                              referenceBusy ||
-                              !!reference.position.count_in
-                            }
-                            onClick={() =>
-                              void perform("Nudging alignment", () =>
-                                reference.send("align", {
-                                  delta_seconds:
-                                    Math.abs(step) === 1
-                                      ? (step * 60) /
-                                        reference.info!.alignment!.bpm
-                                      : step,
-                                }),
-                              )
-                            }
-                          >
-                            {step < 0 ? "Earlier" : "Later"}{" "}
-                            {Math.abs(step) === 1 ? "1 beat" : "10 ms"}
-                          </button>
-                        ))}
-                        <label>
-                          Grid BPM{" "}
-                          <input
-                            key={reference.info.alignment.bpm}
-                            aria-label="Alignment BPM"
-                            type="number"
-                            step="0.1"
-                            min={(reference.info.base_bpm || 1) / 2}
-                            max={(reference.info.base_bpm || 1) * 2}
-                            defaultValue={reference.info.alignment.bpm}
-                            disabled={
-                              !reference.position ||
-                              blocked ||
-                              referenceBusy ||
-                              !!reference.position.count_in
-                            }
-                            onBlur={(e) => {
-                              const bpm = Number(e.target.value);
-                              if (bpm !== reference.info?.alignment?.bpm)
-                                void perform(
-                                  "Adjusting alignment tempo",
-                                  () => reference.send("align", { bpm }),
-                                );
-                            }}
-                          />
-                        </label>
-                        {[-0.1, 0.1].map((delta) => (
-                          <button
-                            key={delta}
-                            disabled={
-                              !reference.position ||
-                              blocked ||
-                              referenceBusy ||
-                              !!reference.position.count_in
-                            }
-                            onClick={() =>
-                              void perform(
-                                "Adjusting alignment tempo",
-                                () =>
-                                  reference.send("align", {
-                                    bpm: Number(
-                                      (
-                                        reference.info!.alignment!.bpm +
-                                        delta
-                                      ).toFixed(3),
-                                    ),
-                                  }),
-                              )
-                            }
-                          >
-                            {delta > 0 ? "+" : "−"}0.1 BPM
-                          </button>
-                        ))}
-                        <button
-                          className="primary"
-                          disabled={
-                            !reference.position ||
-                            blocked ||
-                            referenceBusy ||
-                            !reference.info.alignment_dirty
-                          }
-                          onClick={() =>
-                            void perform("Saving alignment", () =>
-                              reference.send("save-alignment"),
-                            )
-                          }
-                        >
-                          Save alignment
-                        </button>
-                        <button
-                          disabled={
-                            !reference.position ||
-                            blocked ||
-                            referenceBusy ||
-                            !!reference.position.count_in
-                          }
-                          onClick={() =>
-                            void perform("Restoring saved alignment", () =>
-                              reference.send("revert-alignment"),
-                            )
-                          }
-                        >
-                          Revert
-                        </button>
-                      </div>
-                    </fieldset>
+                  {activeSong && reference.info?.alignment && (
+                    <ReferenceAlignment
+                      key={activeSong.id}
+                      song={activeSong}
+                      info={reference.info}
+                      alignment={reference.info.alignment}
+                      position={reference.position}
+                      disabled={blocked || referenceBusy}
+                      onAlign={(value) => perform("Adjusting alignment", () => reference.send("align", value))}
+                      onSave={() => void perform("Saving alignment", () => reference.send("save-alignment"))}
+                      onRevert={() => void perform("Restoring saved alignment", () => reference.send("revert-alignment"))}
+                    />
                   )}
                   {reference.position && (
                     <div className="song-play-actions">

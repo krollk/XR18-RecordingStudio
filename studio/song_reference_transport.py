@@ -9,6 +9,7 @@ from .storage import StudioError
 from .song_reference_store import ReferenceStore
 from . import reference_alignment as alignment
 from . import reference_verification as verification
+from . import reference_waveform
 
 
 class ReferenceTransport:
@@ -19,6 +20,7 @@ class ReferenceTransport:
         self.run=None
         self._status_cache = {}
         self._status_lock = asyncio.Lock()
+        self._waveform_lock = asyncio.Lock()
 
     def _saved_status(self, payload):
         from .songs import check_record
@@ -47,6 +49,8 @@ class ReferenceTransport:
                 saved, _ = alignment.load(self.store, song, result)
                 result.update(alignment=saved, saved_alignment=saved, base_bpm=song['bpm'], alignment_dirty=False)
             result['verification'] = verification.status(self.store, song, result)
+            if result.get('alignment'):
+                result['anchors'] = alignment.adjusted(result, saved, song['bpm'])['anchors']
             result['status_revision'] = key
             # Bounded by count and bytes; never accumulate historical maps.
             if len(json.dumps(result)) < 1024*1024:
@@ -99,6 +103,15 @@ class ReferenceTransport:
         if action in ('start', 'mix') and (payload.get('options') or {}).get('bypass_section_bpm'):
             raise StudioError("Turn off section BPM bypass before reference playback.", 400)
         if action=='position': return {'position':self.position()}
+        if action == 'waveform':
+            song = check_record(copy.deepcopy(payload.get('song')))
+            async with self._waveform_lock:
+                position = self.position()
+                if position and position['song_id'] == song['id']:
+                    song = self.run['song']
+                elif self.studio.state != 'idle':
+                    raise StudioError('Stop the current transport before loading this reference waveform.', 409)
+                return await asyncio.to_thread(reference_waveform.load, self.store, song)
         if action in ('status', 'summary'):
             async with self._status_lock:
                 result = await asyncio.to_thread(self._saved_status, payload)
@@ -114,6 +127,7 @@ class ReferenceTransport:
                 return summary | {'anchors': [], 'position': position if position and position['song_id'] == song['id'] else None}
             if position and position['song_id']==song['id']:
                 result['anchors']=alignment.adjusted(self.run['map'],self.run['alignment'],self.run['song']['bpm'])['anchors'] if 'alignment' in self.run else self.run['map']['anchors']
+                result['audio_sha256']=self.run['map']['audio_sha256']
                 result['review']=self.run['map'].get('review',{})
                 result['message']='Playing the frozen, unverified timing map. Arrangement edits apply to the next run.'
                 if 'alignment' in self.run:result.update(alignment=self.run['alignment'],saved_alignment=self.run['saved_alignment'],
@@ -239,10 +253,16 @@ class ReferenceTransport:
                     # Muting every track is useful while comparing the three sources.
                     next_options=mix_options({**next_options,**supplied},allow_silent=True)
                 elif action=='align':
-                    if self.position().get('count_in'):raise StudioError('Wait until the count-in finishes before nudging alignment.',409)
-                    delta=payload.get('delta_seconds',0)
-                    if type(delta) not in (int,float):raise StudioError('Invalid alignment nudge.',400)
-                    next_alignment=alignment.validate({'offset_seconds':next_alignment['offset_seconds']+delta,
+                    if self.position().get('count_in'):raise StudioError('Wait until the count-in finishes before adjusting alignment.',409)
+                    offset=next_alignment['offset_seconds']
+                    if 'offset_seconds' in payload:
+                        if 'delta_seconds' in payload:raise StudioError('Choose one way to adjust the alignment offset.',400)
+                        offset=payload['offset_seconds']
+                    else:
+                        delta=payload.get('delta_seconds',0)
+                        if type(delta) not in (int,float):raise StudioError('Invalid alignment nudge.',400)
+                        offset+=delta
+                    next_alignment=alignment.validate({'offset_seconds':offset,
                         'bpm':payload.get('bpm',next_alignment['bpm'])},run['song']['bpm'])
                 elif action=='save-alignment':
                     saved,revision=alignment.save(self.store,run['song'],run['map'],next_alignment,run['revision'])

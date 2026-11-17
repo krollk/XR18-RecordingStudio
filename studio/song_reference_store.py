@@ -183,7 +183,7 @@ class ReferenceStore:
             raise StudioError('The recording or arrangement is too short for a BPM grid.',422)
         value = {'audio_sha256':manifest['audio_sha256'],'structure_sha256':structure(song),
             'anchors':anchors,'review':{
-                'summary':'Estimated BPM grid, not measured from the audio. Starts at recording time zero; use Nudge and Grid BPM to align by ear, then Save alignment.',
+                'summary':'Estimated BPM grid, not measured from the audio. Use the reference waveform and Grid BPM to align by ear, then Save alignment.',
                 'sections':[{'section_id':s['id'],'note':'Estimated from saved BPM and bar counts. This section boundary has not been verified against the recording.'} for s in song['arrangement']['sections']],
                 'limitations':['Generated only for listening alignment. Tempo drift and section boundaries are unverified. Existing maps for other arrangements are preserved.'],
                 'unmapped_ranges':([{'start':seconds,'end':duration,'reason':'Beyond the saved arrangement; audio only.'}] if seconds < duration else [])}}
