@@ -316,6 +316,31 @@ class TimingRepair:
             atomic_json(path/'job.json', job)
             self.tasks.pop(job['id'], None)
 
+    async def timeline_data(self, job, song, section_id):
+        from .timing_timeline import model, peaks, review_peaks
+        data = model(job, section_id)
+        store = self.songs.reference.store
+        metadata = store.asset(song)[1]
+        beginning = max(0, data['segments'][0]['start'] - .5)
+        ending = min(metadata['decoded_duration_seconds'], data['segments'][-1]['end'] + .5)
+        if not 0 < ending-beginning <= 150:
+            raise StudioError('The review timeline must fit within 150 seconds of retained audio.', 422)
+        clip_id = digest({'timeline': data['section_id'], 'mapping': job['mapping'], 'start': beginning, 'end': ending})
+        clip = self.path(job['id']) / ('review-' + clip_id + '.wav')
+        values = None
+        if not clip.exists():
+            reference = await asyncio.to_thread(store.retain, song)
+            pending = clip.with_suffix('.pending.wav')
+            try:
+                await excerpt(reference/'reference.webm', pending, beginning, ending)
+                values = await asyncio.to_thread(peaks, pending)
+                pending.replace(clip)
+            finally:
+                pending.unlink(missing_ok=True)
+        return {**data, 'audio': f"/api/timing-review-audio/{job['id']}/{clip_id}",
+                'start_seconds': beginning, 'end_seconds': ending,
+                'peaks': await asyncio.to_thread(review_peaks, clip, values)}
+
     async def command(self, payload):
         action = payload['action']
         if action == 'timing-repair-inspect':
@@ -381,14 +406,22 @@ class TimingRepair:
                     except (OSError, ValueError, StudioError, KeyError, TypeError, AttributeError):
                         continue
                     if matches:
-                        return previous
-                job = {'id': uuid4().hex, 'version': 2, 'status': 'ready', 'manual_timeline': True,
-                       'song': copy.deepcopy(song), 'mapping': mapping, 'revision': current['revision'],
-                       'section_ids': [sid], 'sections': [], 'message': 'Edit the saved section against its recording.'}
-                from .timing_timeline import section_grid
-                section_grid(job, sid)
-                path = self.path(job['id']); path.mkdir(parents=True)
-                atomic_json(path/'job.json', job)
+                        job = previous
+                        break
+                else:
+                    job = {'id': uuid4().hex, 'version': 2, 'status': 'ready', 'manual_timeline': True,
+                           'song': copy.deepcopy(song), 'mapping': mapping, 'revision': current['revision'],
+                           'section_ids': [sid], 'sections': [], 'message': 'Edit the saved section against its recording.'}
+                    from .timing_timeline import section_grid
+                    section_grid(job, sid)
+                    path = self.path(job['id'])
+                    path.mkdir(parents=True)
+                    atomic_json(path/'job.json', job)
+                if payload.get('include_timeline') is True:
+                    return {
+                        'id': job['id'], 'status': job['status'], 'section_ids': job['section_ids'],
+                        'timeline': await self.timeline_data(job, song, sid),
+                    }
                 return job
             if action == 'timing-repair-start':
                 if self.tasks: raise StudioError('Timing research is already running.', 409)
@@ -414,29 +447,7 @@ class TimingRepair:
             song = next((s for s in current['value']['songs'] if s['id'] == job['song']['id']), None)
             if song != job['song'] or digest(self.context(song)) != digest(job['mapping']): raise EditConflict()
             if action == 'timing-repair-timeline':
-                from .timing_timeline import model, peaks, review_peaks
-                data = model(job, payload.get('section_id'))
-                store = self.songs.reference.store
-                metadata = store.asset(song)[1]
-                beginning = max(0, data['segments'][0]['start'] - .5)
-                ending = min(metadata['decoded_duration_seconds'], data['segments'][-1]['end'] + .5)
-                if not 0 < ending-beginning <= 150:
-                    raise StudioError('The review timeline must fit within 150 seconds of retained audio.', 422)
-                clip_id = digest({'timeline': data['section_id'], 'mapping': job['mapping'], 'start': beginning, 'end': ending})
-                clip = self.path(job['id']) / ('review-' + clip_id + '.wav')
-                values = None
-                if not clip.exists():
-                    reference = await asyncio.to_thread(store.retain, song)
-                    pending = clip.with_suffix('.pending.wav')
-                    try:
-                        await excerpt(reference/'reference.webm', pending, beginning, ending)
-                        values = await asyncio.to_thread(peaks, pending)
-                        pending.replace(clip)
-                    finally:
-                        pending.unlink(missing_ok=True)
-                return {**data, 'audio': f"/api/timing-review-audio/{job['id']}/{clip_id}",
-                        'start_seconds': beginning, 'end_seconds': ending,
-                        'peaks': await asyncio.to_thread(review_peaks, clip, values)}
+                return await self.timeline_data(job, song, payload.get('section_id'))
             if action == 'timing-repair-timeline-apply':
                 from .timing_timeline import apply, model
                 from .timing_review import items

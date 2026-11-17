@@ -37,6 +37,13 @@ try {
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(fixtureUrl).origin });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (dialog) => dialog.accept());
+  const opens = [];
+  page.on("request", request => {
+    if (!request.url().endsWith("/api/songs") || request.method() !== "POST") return;
+    const payload = request.postDataJSON();
+    if (["timing-repair-timeline-open", "timing-repair-timeline"].includes(payload.action))
+      opens.push([payload.action, payload.section_id, payload.include_timeline]);
+  });
   const api = async (payload) => {
     const response = await context.request.post(
       "http://127.0.0.1:5200/api/songs",
@@ -50,6 +57,7 @@ try {
   const work = page.getByRole("region", { name: "Waveform listening review" });
   const save = page.getByRole("group", { name: "Save timeline" });
   await work.locator(".tw-wave").waitFor();
+  assert.deepEqual(opens, [["timing-repair-timeline-open", "verse", true]]);
   assert.equal(
     await page.getByRole("button", { name: "Accept", exact: true }).count(),
     0,
@@ -159,8 +167,10 @@ try {
 
   // The Intro has a one-beat gap at the end of its first bar.
   const section = page.getByLabel("Timeline section");
+  opens.length = 0;
   await section.selectOption("intro");
   await work.getByText("Listening workbench · Intro", { exact: true }).waitFor();
+  assert.deepEqual(opens, [["timing-repair-timeline-open", "intro", true]]);
   await chordLabel("chord-0").click();
   await chordLabel("chord-2").click({ modifiers: ["Shift"] });
   await page.keyboard.press("Control+c");

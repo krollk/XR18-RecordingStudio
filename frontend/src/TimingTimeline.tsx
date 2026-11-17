@@ -67,6 +67,7 @@ export function TimingTimeline({
   sectionId,
   revision,
   disabled,
+  initialData,
   onSaved,
   onClose,
   onDraftChange,
@@ -76,6 +77,7 @@ export function TimingTimeline({
   sectionId: string;
   revision: string;
   disabled: boolean;
+  initialData?: TimelineData;
   onSaved: (library: SongLibrary) => void;
   onClose?: () => void;
   onDraftChange?: TimelineDraftChange;
@@ -86,11 +88,12 @@ export function TimingTimeline({
   const ownSave = useRef<string | null>(null);
   // Never mount a new-revision draft using the previous request's proposals.
   // Effects run after render; clearing data only in the effect is too late.
-  const data = loaded?.identity === identity ? loaded.data : null;
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const initial = attempt === 0 ? initialData : undefined;
+  const data = loaded?.identity === identity ? loaded.data : initial ?? null;
   useEffect(() => {
-    if (ownSave.current === `${identity}:${attempt}`) return;
+    if (initial || ownSave.current === `${identity}:${attempt}`) return;
     let stopped = false;
     setLoaded(null);
     setError("");
@@ -109,7 +112,7 @@ export function TimingTimeline({
     return () => {
       stopped = true;
     };
-  }, [jobId, sectionId, revision, attempt]);
+  }, [jobId, sectionId, revision, attempt, initial]);
   return (
     <div
       className="timing-workbench"

@@ -166,3 +166,16 @@ Windows Chrome measured click to waveform directly against the installed HTTPS a
 For a matched comparison, Chrome used the same installed frontend with separate copies of the song and 88 timing jobs. The two temporary backends loaded code from the rollback and active Pi releases. Once the index was built, first open went from 2.30 to 1.15 seconds in Intro 1 and from 2.05 to 0.95 seconds in Verse 1. Median reopens went from 0.37 to 0.26 seconds and from 0.33 to 0.22 seconds. The index took about one second to build, and the editor data and peaks matched across releases.
 
 The live library, undo journal, and existing timing jobs matched their pre-deployment hashes. The direct browser opens created two manual jobs, which were kept with their cached excerpts. The Pi later switched to `studio-20261117-showtime-chord-alignment`. Its three workbench files matched the tested release byte for byte. On that release, three reopens per section reused the same excerpts. Median times were 0.38 seconds for Intro 1 and 0.36 seconds for Verse 1. The temporary comparison fixtures and deployment staging were removed.
+
+## One-request workbench opening
+
+Opening or switching sections sends one request. The response contains the session ID, status, selectable sections, and the data used by the editor. The server keeps the saved job snapshot and validates the song revision and timing map before reusing it. Research review and older clients can still load a timeline by session ID.
+
+Windows Chrome measured click to waveform with the old and new bundles and isolated backends on the same Pi. Both variants used Lonely Boy with 99 copied jobs and an already-built index, and started each first open with a fresh excerpt. The first-open medians use two samples per section and the reopen medians use six. The editor data matched across both variants. The table shows approximate times in milliseconds and uncompressed JSON in decimal kilobytes.
+
+| Section | First open | Reopen | Opening responses |
+| --- | ---: | ---: | ---: |
+| Intro 1 | 1,079 → 1,032 ms | 198 → 124 ms | 187.3 → 29.2 kB |
+| Verse 1 | 943 → 848 ms | 207 → 114 ms | 185.1 → 27.1 kB |
+
+All 54 focused Python tests, the production build, the Chromium timeline integration, and the production Songs browser regression passed. The browser confirmed one request for a normal open and for a section switch, and confirmed save without remounting the waveform. The isolated Pi trials verified the live library and undo journal against their starting bytes. No storage migration is required. Production deployment is pending. [XRSM-32](https://kelvinkroll.atlassian.net/browse/XRSM-32)

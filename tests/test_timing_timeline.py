@@ -163,6 +163,20 @@ async def test_waveform_uses_the_listening_audio_and_cached_clip(tmp_path, monke
     assert 0 < len(a['peaks']) <= 1800 and set(a['peaks']) == {.5}
     assert a['audio'].startswith('/api/timing-review-audio/')
 
+    context = repair.context
+    checked = []
+    def check_context(song):
+        checked.append(song['id'])
+        return context(song)
+    monkeypatch.setattr(repair, 'context', check_context)
+    opened = await repair.command({
+        'action': 'timing-repair-timeline-open', 'include_timeline': True,
+        'song_id': job['song']['id'], 'section_id': 'verse', 'revision': payload['revision'],
+    })
+    assert opened == {'id': job['id'], 'status': 'ready', 'section_ids': ['verse'], 'timeline': a}
+    assert checked == [job['song']['id']]
+    assert len(peak_reads) == 1 and len(calls) == 1
+
     clip = next(repair.path(job['id']).glob('review-*.wav'))
     clip.with_suffix('.peaks-v1.json').write_text('{bad cache', encoding='utf-8')
     assert await repair.command(payload) == a

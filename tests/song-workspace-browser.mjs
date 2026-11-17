@@ -115,6 +115,14 @@ let rejectMajor = false;
 let finishRecording;
 let prepareGate;
 let timingJob;
+function timelineData(sectionId) {
+  const section = timingJob.song.arrangement.sections.find(s => s.id === sectionId);
+  return { section_id: section.id, name: section.name, bars: section.bars, pulses: 4, bpm: 120, meter: '4/4',
+    segments: Array.from({ length: section.bars*4 }, (_, i) => ({ start: i*.5, end: (i+1)*.5, from: i/4, to: (i+1)/4 })),
+    start_seconds: 0, end_seconds: section.bars*2, peaks: Array(100).fill(.3), audio: '', suggestions: [],
+    chords: (section.chords || []).map((c,i) => ({ id: 'chord-'+i, chord: c.chord, start: i*2, end: (i+1)*2, note: 'Fixture chord' })),
+    lyrics: section.lyrics.map((l,i) => ({ id: 'lyric-'+i, index: i, text: l.text, start: i*2, note: 'Fixture lyric' })) };
+}
 let pendingReferenceRefresh;
 const commands = [];
 const unexpected = [];
@@ -277,16 +285,14 @@ try {
             if (!timingJob || timingJob.song.id !== owner.id || !timingJob.section_ids.includes(body.section_id)) {
               timingJob = { id: 'timeline-session', status: 'ready', message: 'Saved section', song: owner, section_ids: [body.section_id], sections: [] };
             }
+            if (body.include_timeline) return json({
+              id: timingJob.id, status: timingJob.status, section_ids: timingJob.section_ids,
+              timeline: timelineData(body.section_id),
+            });
             return json(timingJob);
           }
-          case 'timing-repair-timeline': {
-            const section = timingJob.song.arrangement.sections.find(s => s.id === body.section_id);
-            return json({ section_id: section.id, name: section.name, bars: section.bars, pulses: 4, bpm: 120, meter: '4/4',
-              segments: Array.from({ length: section.bars*4 }, (_, i) => ({ start: i*.5, end: (i+1)*.5, from: i/4, to: (i+1)/4 })),
-              start_seconds: 0, end_seconds: section.bars*2, peaks: Array(100).fill(.3), audio: '', suggestions: [],
-              chords: (section.chords || []).map((c,i) => ({ id: 'chord-'+i, chord: c.chord, start: i*2, end: (i+1)*2, note: 'Fixture chord' })),
-              lyrics: section.lyrics.map((l,i) => ({ id: 'lyric-'+i, index: i, text: l.text, start: i*2, note: 'Fixture lyric' })) });
-          }
+          case 'timing-repair-timeline':
+            return json(timelineData(body.section_id));
           case 'timing-repair-timeline-apply': {
             assert.equal(body.revision, library.revision);
             const result = structuredClone(timingJob.song);

@@ -3,13 +3,15 @@ import { api } from "./api";
 import { TimingTimeline, type TimelineDraftChange } from "./TimingTimeline";
 import { equalSongValue } from "./song-draft";
 import { ranges, type Song, type SongLibrary } from "./song-types";
+import type { TimelineData } from "./timing-timeline";
 
 type Job = {
   id: string;
   status: string;
-  message: string;
+  message?: string;
   section_ids: string[];
   stale?: boolean;
+  timeline?: TimelineData;
 };
 type SectionScope = { sectionId: string; combinedIds: string[] };
 
@@ -36,7 +38,7 @@ export function TimingRepair({
   onOpenReference?: () => void;
   initialLane?: "chords" | "lyrics";
 }) {
-  const [job, setJob] = useState<Job | null>(null),
+  const [job, setJob] = useState<(Job & { openedFor?: string }) | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [chosen, setChosen] = useState(
@@ -51,7 +53,8 @@ export function TimingRepair({
     dirty = !equalSongValue(saved, song);
   // Saving updates the parent song, which briefly rechecks its reference.
   // Keep our just-saved workbench mounted until the check resolves.
-  const ownRevision = ownSave.current === `${song.id}:${sectionId}:${library?.revision}:${attempt}`;
+  const openKey = `${song.id}:${sectionId}:${library?.revision}:${attempt}`;
+  const ownRevision = ownSave.current === openKey;
   const locked = disabled || dirty || busy || referenceChecking;
   useEffect(() => {
     if (!library || !sectionId || dirty || disabled || referenceIssue || referenceChecking || ownRevision) return;
@@ -64,9 +67,10 @@ export function TimingRepair({
       song_id: song.id,
       section_id: sectionId,
       revision: library.revision,
+      include_timeline: true,
     })
       .then((value) => {
-        if (!stopped) setJob(value);
+        if (!stopped) setJob({ ...value, openedFor: openKey });
       })
       .catch((e) => {
         if (!stopped) setError(e instanceof Error ? e.message : String(e));
@@ -86,7 +90,7 @@ export function TimingRepair({
     referenceIssue,
     referenceChecking,
     ownRevision,
-    attempt,
+    openKey,
   ]);
   useEffect(() => {
     if (job?.status !== "running") return;
@@ -199,6 +203,8 @@ export function TimingRepair({
       )}
       {job?.status === "ready" &&
         !job.stale &&
+        job.section_ids.includes(sectionId) &&
+        (!job.openedFor || job.openedFor === openKey || ownRevision) &&
         library &&
         !dirty &&
         (!referenceChecking || ownRevision) &&
@@ -208,6 +214,7 @@ export function TimingRepair({
             sectionId={sectionId}
             revision={library.revision}
             disabled={locked}
+            initialData={job.openedFor === openKey ? job.timeline : undefined}
             onSaved={(value) => {
               ownSave.current = `${song.id}:${sectionId}:${value.revision}:${attempt}`;
               onSaved(value);
