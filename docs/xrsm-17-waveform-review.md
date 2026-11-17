@@ -221,4 +221,12 @@ Windows Chrome opened Intro 1 of Lonely Boy on the installed app. It checked the
 
 The start and end arrows sit beside **Selected marker**. They dim for placed markers. Lyrics have a start only. A chord with no start gets a default ending when placed, which can then be adjusted by dragging. The plus and minus beside **Chord symbol** add a chord at the playhead and remove the selected chord. At an occupied start, the plus becomes a pencil that opens the existing chord symbol for editing. [XRSM-36](https://kelvinkroll.atlassian.net/browse/XRSM-36)
 
-The production build, 13 timeline unit tests, and the Windows Chrome timeline and Songs regressions passed. The browser checked the icon rows at desktop and phone widths, placing an unplaced lyric, repairing a chord ending, adding and removing chords, and the disabled states for placed markers. Pi deployment is pending.
+The production build, 13 timeline unit tests, and the Windows Chrome timeline and Songs regressions passed. The browser checked the icon rows at desktop and phone widths, placing an unplaced lyric, repairing a chord ending, adding and removing chords, and the disabled states for placed markers.
+
+### Marker icons installed on the Pi
+
+Installed `studio-20261117-timeline-marker-icons` from [03f3718](https://github.com/krollk/XR18-RecordingStudio/commit/03f371893c2bbfa4500969983b745c94530d7eee) through the guarded updater. All seven served UI files matched their release hashes. The backend and engine matched `studio-20261117-reference-waveform`, which passed its manifest check and is available for rollback.
+
+Windows Chrome opened Intro 1 and Verse 1 of Lonely Boy in the installed app. At 1,440 and 390 pixels, the icons aligned with their fields and the timeline fit without horizontal overflow. Both timing arrows were disabled for a placed chord. The test added and removed a draft chord and placed an unplaced lyric at the playhead. All draft edits were undone. Repairing an incomplete chord ending was covered in the local browser regression.
+
+The saved song library, undo history and existing timing jobs matched their pre-deployment hashes. The test opened two manual timeline sessions, which were retained. The recorder was idle, the services were active, and temporary staging was removed.
