@@ -233,6 +233,11 @@ dialog.timeline-dialog > .modal-body {
   gap: .75rem;
   margin-top: 1rem;
 }
+.tw-panel-stack {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+}
 .tw-panel {
   min-width: 0;
   padding: 0.75rem;

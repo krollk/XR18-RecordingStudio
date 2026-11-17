@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { TimingTimeline, type TimelineDraftChange } from "./TimingTimeline";
 import { equalSongValue } from "./song-draft";
@@ -41,6 +41,10 @@ export function TimingRepair({
   const [job, setJob] = useState<(Job & { openedFor?: string }) | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const [researchJob, setResearchJob] = useState<(Job & { revision: string }) | null>(null);
+  const [researchAction, setResearchAction] = useState<"start" | "cancel" | "review" | null>(null);
+  const [researchError, setResearchError] = useState("");
+  const researchHeading = useId();
   const [chosen, setChosen] = useState(
     sectionScope?.sectionId || song.arrangement?.sections[0]?.id || "",
   );
@@ -54,6 +58,11 @@ export function TimingRepair({
   // Saving updates the parent song, which briefly rechecks its reference.
   // Keep our just-saved workbench mounted until the check resolves.
   const openKey = `${song.id}:${sectionId}:${library?.revision}:${attempt}`;
+  const currentOpen = useRef<string | null>(openKey);
+  useLayoutEffect(() => {
+    currentOpen.current = openKey;
+    return () => { currentOpen.current = null; };
+  }, [openKey]);
   const ownRevision = ownSave.current === openKey;
   const locked = disabled || dirty || busy || referenceChecking;
   useEffect(() => {
@@ -92,19 +101,25 @@ export function TimingRepair({
     ownRevision,
     openKey,
   ]);
+  const runningResearchId = researchJob?.status === "running" && researchAction !== "cancel"
+    ? researchJob.id : null;
   useEffect(() => {
-    if (job?.status !== "running") return;
+    if (!runningResearchId) return;
     let stopped = false,
       pending = false;
     const timer = setInterval(() => {
       if (pending) return;
       pending = true;
-      api<Job>("songs", { action: "timing-repair-status", id: job.id })
+      api<Job>("songs", { action: "timing-repair-status", id: runningResearchId })
         .then((value) => {
-          if (!stopped) setJob(value);
+          if (!stopped) {
+            setResearchJob(current => current?.id === runningResearchId
+              ? { ...value, revision: current.revision } : current);
+            setResearchError("");
+          }
         })
         .catch((e) => {
-          if (!stopped) setError(String(e));
+          if (!stopped) setResearchError(e instanceof Error ? e.message : String(e));
         })
         .finally(() => {
           pending = false;
@@ -114,34 +129,61 @@ export function TimingRepair({
       stopped = true;
       clearInterval(timer);
     };
-  }, [job?.id, job?.status]);
+  }, [runningResearchId]);
   async function research(ids: string[]) {
-    setBusy(true);
-    setError("");
+    if (!library) return;
+    const { revision } = library;
+    setResearchAction("start");
+    setResearchError("");
     try {
-      setJob(
-        await api<Job>("songs", {
-          action: "timing-repair-start",
-          song_id: song.id,
-          section_ids: ids,
-          revision: library?.revision,
-        }),
-      );
+      const started = await api<Job>("songs", {
+        action: "timing-repair-start",
+        song_id: song.id,
+        section_ids: ids,
+        revision,
+      });
+      setResearchJob({
+        ...started, revision,
+        message: started.status === "running" ? "Research in progress…" : started.message,
+      });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setResearchError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      setResearchAction(null);
     }
   }
   async function cancel() {
-    setBusy(true);
+    if (!researchJob) return;
+    setResearchAction("cancel");
+    setResearchError("");
     try {
-      await api("songs", { action: "timing-repair-cancel", id: job?.id });
-      setAttempt((n) => n + 1);
+      const cancelled = await api<Job>("songs", { action: "timing-repair-cancel", id: researchJob.id });
+      setResearchJob({ ...cancelled, revision: researchJob.revision });
     } catch (e) {
-      setError(String(e));
+      setResearchError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      setResearchAction(null);
+    }
+  }
+  async function reviewSuggestions() {
+    if (!researchJob || !library) return;
+    setResearchAction("review");
+    setResearchError("");
+    try {
+      const timeline = await api<TimelineData>("songs", {
+        action: "timing-repair-timeline",
+        id: researchJob.id,
+        section_id: sectionId,
+        revision: library.revision,
+      });
+      if (currentOpen.current === openKey) {
+        setJob({ ...researchJob, timeline, openedFor: openKey });
+        setResearchJob(null);
+      }
+    } catch (e) {
+      setResearchError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setResearchAction(null);
     }
   }
   const entries = ranges(song),
@@ -153,6 +195,48 @@ export function TimingRepair({
           job?.section_ids.includes(e.section.id),
       )
     : entries;
+  function renderResearch(draftChanged: boolean, editingLocked: boolean) {
+    const running = researchJob?.status === "running";
+    const ready = researchJob?.status === "ready" && researchJob.id !== job?.id;
+    const stale = researchJob?.stale || researchJob?.revision !== library?.revision;
+    const covered = researchJob?.section_ids.includes(sectionId);
+    const startDisabled = editingLocked || !!researchAction || running;
+    const message = researchAction === "start" ? "Starting research…"
+      : researchAction === "cancel" ? "Cancelling research…"
+      : researchAction === "review" ? "Preparing suggestions for review…"
+      : ready && stale ? "The saved song changed. Run research again for the current version."
+      : ready && !covered ? "Research is ready for another section. Choose that section to review it."
+      : ready && draftChanged ? "Undo your timeline edits to review these suggestions, or save your edits and run research again."
+      : ready ? "Suggestions are ready to review."
+      : researchJob?.status !== "ready" ? researchJob?.message : undefined;
+    return (
+      <section className="tw-panel" aria-labelledby={researchHeading}>
+        <h3 id={researchHeading}>Research new suggestions</h3>
+        <p className="hint">Lyric excerpts go to ElevenLabs. Chord analysis runs locally.</p>
+        <div className="tw-tools">
+          <button type="button" disabled={startDisabled} onClick={() => void research([sectionId])}>
+            Research this section
+          </button>
+          {combined.length > 1 && (
+            <button type="button" disabled={startDisabled} onClick={() => void research(combined)}>
+              Research these sections together
+            </button>
+          )}
+        </div>
+        {message && <p role={researchJob?.status === "failed" || researchJob?.status === "interrupted" ? "alert" : "status"}>{message}</p>}
+        {researchError && <p role="alert">{researchError}</p>}
+        {running && (
+          <button type="button" disabled={!!researchAction} onClick={() => void cancel()}>Cancel research</button>
+        )}
+        {ready && !stale && covered && (
+          <button type="button" disabled={editingLocked || !!researchAction || draftChanged}
+            onClick={() => void reviewSuggestions()}>
+            Review suggestions
+          </button>
+        )}
+      </section>
+    );
+  }
   return (
     <div className="timing-repair" role="region" aria-label="Section timeline">
       {choices.length === 1 && (
@@ -165,7 +249,7 @@ export function TimingRepair({
           Timeline section
           <select
             value={sectionId}
-            disabled={locked || job?.status === "running"}
+            disabled={locked || !!researchAction || !!runningResearchId}
             onChange={(e) => setChosen(e.target.value)}
           >
             {choices.map(({ section, start, end }) => (
@@ -204,7 +288,7 @@ export function TimingRepair({
       {job?.status === "ready" &&
         !job.stale &&
         job.section_ids.includes(sectionId) &&
-        (!job.openedFor || job.openedFor === openKey || ownRevision) &&
+        (job.openedFor === openKey || ownRevision) &&
         library &&
         !dirty &&
         (!referenceChecking || ownRevision) &&
@@ -213,7 +297,7 @@ export function TimingRepair({
             jobId={job.id}
             sectionId={sectionId}
             revision={library.revision}
-            disabled={locked}
+            disabled={locked || researchAction === "review"}
             initialData={job.openedFor === openKey ? job.timeline : undefined}
             onSaved={(value) => {
               ownSave.current = `${song.id}:${sectionId}:${value.revision}:${attempt}`;
@@ -221,24 +305,9 @@ export function TimingRepair({
             }}
             initialLane={initialLane}
             onDraftChange={onDraftChange}
+            renderResearch={renderResearch}
           />
         )}
-      {job?.status === "running" && (
-        <p role="status">
-          {job.message}{" "}
-          <button disabled={busy} onClick={cancel}>
-            Cancel research
-          </button>
-        </p>
-      )}
-      {job && ["failed", "interrupted"].includes(job.status) && (
-        <p role="alert">
-          {job.message}{" "}
-          <button onClick={() => setAttempt((n) => n + 1)}>
-            Return to saved timeline
-          </button>
-        </p>
-      )}
       {error && (
         <p role="alert">
           {error}{" "}
@@ -250,34 +319,6 @@ export function TimingRepair({
           )}
         </p>
       )}
-      <details className="timeline-research-options">
-        <summary>Research new suggestions</summary>
-        <p className="hint">
-          Optional: lyric excerpts go to ElevenLabs; chord analysis runs
-          locally. Results open in this timeline for review.
-        </p>
-        <button
-          disabled={
-            locked || !library || !!referenceIssue || job?.status === "running"
-          }
-          onClick={() => research([sectionId])}
-        >
-          Research this section
-        </button>
-        {combined.length > 1 && (
-          <button
-            disabled={
-              locked ||
-              !library ||
-              !!referenceIssue ||
-              job?.status === "running"
-            }
-            onClick={() => research(combined)}
-          >
-            Research these sections together
-          </button>
-        )}
-      </details>
     </div>
   );
 }

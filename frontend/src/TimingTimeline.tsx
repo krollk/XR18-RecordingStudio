@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api";
 import type { SongLibrary } from "./song-types";
@@ -71,6 +71,7 @@ export function TimingTimeline({
   onSaved,
   onClose,
   onDraftChange,
+  renderResearch,
   initialLane = "chords",
 }: {
   jobId: string;
@@ -81,6 +82,7 @@ export function TimingTimeline({
   onSaved: (library: SongLibrary) => void;
   onClose?: () => void;
   onDraftChange?: TimelineDraftChange;
+  renderResearch?: (draftChanged: boolean, locked: boolean) => ReactNode;
   initialLane?: "chords" | "lyrics";
 }) {
   const identity = `${jobId}:${sectionId}:${revision}`;
@@ -147,6 +149,7 @@ export function TimingTimeline({
           }}
           initialLane={initialLane}
           onDraftChange={onDraftChange}
+          renderResearch={renderResearch}
         />
       )}
     </div>
@@ -161,6 +164,7 @@ function Workbench({
   onSaved,
   initialLane,
   onDraftChange,
+  renderResearch,
 }: {
   data: TimelineData;
   jobId: string;
@@ -168,6 +172,7 @@ function Workbench({
   disabled: boolean;
   onSaved: (v: SongLibrary, timeline: SavedTimeline) => void;
   onDraftChange?: TimelineDraftChange;
+  renderResearch?: (draftChanged: boolean, locked: boolean) => ReactNode;
   initialLane: "chords" | "lyrics";
 }) {
   const saveTarget = useContext(TimelineSaveTarget);
@@ -1334,59 +1339,62 @@ function Workbench({
             </div>
           )}
         </section>
-        <section className="tw-panel" aria-labelledby={`${panelId}-progressions`}>
-          <h3 id={`${panelId}-progressions`}>Progressions</h3>
-          <p className="hint">Shift-click chords to select a range. Use Ctrl+C / Ctrl+V or ⌘C / ⌘V to copy and paste.</p>
-          <div className="tw-tools tw-progression">
-            <button disabled={locked || (!rangeStart && activeChord?.start == null)}
-              onClick={() => setRangeStart(rangeStart ? undefined : activeChord?.id)}>
-              {rangeStart ? "Clear range" : "Set range start"}
-            </button>
-            <button disabled={locked || !selectedChords.length} onClick={copyProgression} aria-keyshortcuts="Control+C Meta+C">
-              Copy {selectedChords.length > 1 ? `${selectedChords.length} chords` : "chord"}
-            </button>
-            <button disabled={locked} onClick={pasteFromClipboard} aria-keyshortcuts="Control+V Meta+V">Paste at playhead</button>
-          </div>
-          {rangeStart && selectedChords.length === 1 && (
-            <p className="hint">Choose the last chord in Selected marker, or Shift-click it on the waveform.</p>
-          )}
-          {markerNotice && <p role="status">{markerNotice}</p>}
-          {paste && (
-            <div className="tw-paste">
-              <p role="status">{copyPreview?.error ?? `Replace chords from ${musicalLabel(copyPreview?.start ?? null, data)} to ${musicalLabel(copyPreview?.end ?? null, data)}?`}</p>
-              <div className="tw-tools">
-                <button disabled={locked || !!copyPreview?.error} onClick={applyPreview}>Apply paste</button>
-                <button onClick={() => setPaste(undefined)}>Cancel paste</button>
+        <div className="tw-panel-stack">
+          <section className="tw-panel" aria-labelledby={`${panelId}-progressions`}>
+            <h3 id={`${panelId}-progressions`}>Progressions</h3>
+            <p className="hint">Shift-click chords to select a range. Use Ctrl+C / Ctrl+V or ⌘C / ⌘V to copy and paste.</p>
+            <div className="tw-tools tw-progression">
+              <button disabled={locked || (!rangeStart && activeChord?.start == null)}
+                onClick={() => setRangeStart(rangeStart ? undefined : activeChord?.id)}>
+                {rangeStart ? "Clear range" : "Set range start"}
+              </button>
+              <button disabled={locked || !selectedChords.length} onClick={copyProgression} aria-keyshortcuts="Control+C Meta+C">
+                Copy {selectedChords.length > 1 ? `${selectedChords.length} chords` : "chord"}
+              </button>
+              <button disabled={locked} onClick={pasteFromClipboard} aria-keyshortcuts="Control+V Meta+V">Paste at playhead</button>
+            </div>
+            {rangeStart && selectedChords.length === 1 && (
+              <p className="hint">Choose the last chord in Selected marker, or Shift-click it on the waveform.</p>
+            )}
+            {markerNotice && <p role="status">{markerNotice}</p>}
+            {paste && (
+              <div className="tw-paste">
+                <p role="status">{copyPreview?.error ?? `Replace chords from ${musicalLabel(copyPreview?.start ?? null, data)} to ${musicalLabel(copyPreview?.end ?? null, data)}?`}</p>
+                <div className="tw-tools">
+                  <button disabled={locked || !!copyPreview?.error} onClick={applyPreview}>Apply paste</button>
+                  <button onClick={() => setPaste(undefined)}>Cancel paste</button>
+                </div>
               </div>
-            </div>
-          )}
-          <details className="tw-copy">
-            <summary>Copy chords from another section</summary>
-            <label>Source section
-              <select aria-label="Source section" value={copySourceId} disabled={locked} onChange={e => {
-                clipboardRequest.current++;
-                setCopySourceId(e.target.value);
-                setPaste(undefined);
-              }}>
-                <option value="">Choose a section</option>
-                {(data.copy_sources || []).map(s => <option key={s.id} value={s.id}>
-                  {s.name} · {s.bars} bars · {s.chords.length} placed chords
-                </option>)}
-              </select>
-            </label>
-            <label>Start preview at
-              <select aria-label="Start preview at" value={copyBar} disabled={locked} onChange={e => setCopyBar(+e.target.value)}>
-                {Array.from({ length: data.bars }, (_, i) => <option key={i} value={i + 1}>Bar {i + 1}</option>)}
-              </select>
-            </label>
-            {copySource && <p className="hint">{copySource.skipped > 0 && `${copySource.skipped} unplaced source chords cannot be copied. `}
-              {copyPreview?.error || `Purple ghosts preview bars ${copyBar}–${copyBar + copySource.bars - 1}. Apply replaces that range in your draft, then accept and save to keep it.`}</p>}
-            <div className="tw-tools">
-              <button disabled={locked || !copySource || !copyPreview || !!copyPreview.error} onClick={applyPreview}>Apply ghost chords</button>
-              {copySource && <button onClick={() => setCopySourceId("")}>Clear preview</button>}
-            </div>
-          </details>
-        </section>
+            )}
+            <details className="tw-copy">
+              <summary>Copy chords from another section</summary>
+              <label>Source section
+                <select aria-label="Source section" value={copySourceId} disabled={locked} onChange={e => {
+                  clipboardRequest.current++;
+                  setCopySourceId(e.target.value);
+                  setPaste(undefined);
+                }}>
+                  <option value="">Choose a section</option>
+                  {(data.copy_sources || []).map(s => <option key={s.id} value={s.id}>
+                    {s.name} · {s.bars} bars · {s.chords.length} placed chords
+                  </option>)}
+                </select>
+              </label>
+              <label>Start preview at
+                <select aria-label="Start preview at" value={copyBar} disabled={locked} onChange={e => setCopyBar(+e.target.value)}>
+                  {Array.from({ length: data.bars }, (_, i) => <option key={i} value={i + 1}>Bar {i + 1}</option>)}
+                </select>
+              </label>
+              {copySource && <p className="hint">{copySource.skipped > 0 && `${copySource.skipped} unplaced source chords cannot be copied. `}
+                {copyPreview?.error || `Purple ghosts preview bars ${copyBar}–${copyBar + copySource.bars - 1}. Apply replaces that range in your draft, then accept and save to keep it.`}</p>}
+              <div className="tw-tools">
+                <button disabled={locked || !copySource || !copyPreview || !!copyPreview.error} onClick={applyPreview}>Apply ghost chords</button>
+                {copySource && <button onClick={() => setCopySourceId("")}>Clear preview</button>}
+              </div>
+            </details>
+          </section>
+          {renderResearch?.(changed, locked)}
+        </div>
       </div>
       {data.suggestions.length > 0 && (
         <details>

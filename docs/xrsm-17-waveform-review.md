@@ -192,3 +192,9 @@ Windows Chrome measured click to waveform directly on the installed HTTPS app af
 | Verse 1 | 932 ms | 186 ms | 26,754 bytes |
 
 All eight opens used one workbench request, with the compact response. The live song library, undo journal, and existing jobs matched their pre-deployment hashes. The two manual timing jobs and their cache files were kept, as was a separate timing job that appeared during the deployment window. Temporary staging was removed, the services were active, and the recorder was idle at the final check.
+
+## Research inside the timeline
+
+**Research new suggestions** is a separate card directly below **Progressions**. Research runs against the saved song while the waveform and draft stay available. Progress, cancellation, and errors appear in the card. Choose **Review suggestions** to load completed results into the editor. If the draft has edits, undo them before opening the results, or save and research the new revision. Accept and save to apply a reviewed result.
+
+The production build, Chrome timing integration against the local API, and Chrome Songs browser regression passed on Windows. The Songs fixture checked the card at 1,440 and 390 pixels and verified that starting, cancelling, failing, and completing research preserved the active waveform and draft. It also verified that explicitly opening results leaves the saved library intact. The browser fixture simulated research responses. Pi deployment is pending. [XRSM-33](https://kelvinkroll.atlassian.net/browse/XRSM-33)

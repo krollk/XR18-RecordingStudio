@@ -115,12 +115,16 @@ let rejectMajor = false;
 let finishRecording;
 let prepareGate;
 let timingJob;
-function timelineData(sectionId) {
-  const section = timingJob.song.arrangement.sections.find(s => s.id === sectionId);
+let researchJob;
+let researchStatus = "running";
+let researchCount = 0;
+function timelineData(sectionId, job = timingJob) {
+  const section = job.song.arrangement.sections.find(s => s.id === sectionId);
+  const suggestedChords = job.sections?.find(s => s.section_id === sectionId)?.chords?.events;
   return { section_id: section.id, name: section.name, bars: section.bars, pulses: 4, bpm: 120, meter: '4/4',
     segments: Array.from({ length: section.bars*4 }, (_, i) => ({ start: i*.5, end: (i+1)*.5, from: i/4, to: (i+1)/4 })),
     start_seconds: 0, end_seconds: section.bars*2, peaks: Array(100).fill(.3), audio: '', suggestions: [],
-    chords: (section.chords || []).map((c,i) => ({ id: 'chord-'+i, chord: c.chord, start: i*2, end: (i+1)*2, note: 'Fixture chord' })),
+    chords: (suggestedChords || section.chords || []).map((c,i) => ({ id: 'chord-'+i, chord: c.chord, start: i*2, end: (i+1)*2, note: 'Fixture chord' })),
     lyrics: section.lyrics.map((l,i) => ({ id: 'lyric-'+i, index: i, text: l.text, start: i*2, note: 'Fixture lyric' })) };
 }
 let pendingReferenceRefresh;
@@ -282,7 +286,10 @@ try {
           case 'timing-repair-timeline-open': {
             assert.equal(body.revision, library.revision);
             const owner = library.songs.find(s => s.id === body.song_id);
-            if (!timingJob || timingJob.song.id !== owner.id || !timingJob.section_ids.includes(body.section_id)) {
+            if (researchJob?.status === 'ready' && researchJob.song.id === owner.id &&
+                researchJob.revision === body.revision && researchJob.section_ids.includes(body.section_id)) {
+              timingJob = researchJob;
+            } else if (!timingJob || timingJob.song.id !== owner.id || !timingJob.section_ids.includes(body.section_id)) {
               timingJob = { id: 'timeline-session', status: 'ready', message: 'Saved section', song: owner, section_ids: [body.section_id], sections: [] };
             }
             if (body.include_timeline) return json({
@@ -292,7 +299,10 @@ try {
             return json(timingJob);
           }
           case 'timing-repair-timeline':
-            return json(timelineData(body.section_id));
+            assert.equal(body.revision, library.revision);
+            assert.equal(body.id, researchJob.id);
+            assert.equal(researchJob.status, 'ready');
+            return json(timelineData(body.section_id, researchJob));
           case 'timing-repair-timeline-apply': {
             assert.equal(body.revision, library.revision);
             const result = structuredClone(timingJob.song);
@@ -307,18 +317,27 @@ try {
           case "timing-repair-start":
             assert.equal(body.song_id, timingSong.id);
             assert.equal(body.revision, library.revision);
-            timingJob = {
-              id: "timing-job", status: "ready", message: "Review the proposed corrections",
+            researchJob = {
+              id: `timing-job-${++researchCount}`, status: "running", revision: body.revision,
               song: library.songs.find(item => item.id === timingSong.id),
               section_ids: body.section_ids, choices: {},
               sections: body.section_ids.map((id) => ({
                 section_id: id, name: timingSong.arrangement.sections.find(section => section.id === id).name,
                 rows: [],
                 ...(id === "edited" ? { chords: { basis: "Fixture analysis", unresolved: [],
-                  events: [{ chord: "D", bar: 1, beat: 1, start_seconds: 6 }] } } : {}),
+                  events: [{ chord: "Dm", bar: 1, beat: 1, start_seconds: 6 }] } } : {}),
               })),
             };
-            return json(timingJob);
+            return json(researchJob);
+          case "timing-repair-status":
+            assert.equal(body.id, researchJob.id);
+            researchJob = { ...researchJob, status: researchStatus,
+              message: researchStatus === "failed" ? "Fixture research failed." : "Listening to the fixture recording." };
+            return json(researchJob);
+          case "timing-repair-cancel":
+            assert.equal(body.id, researchJob.id);
+            researchJob = { ...researchJob, status: "cancelled", message: "Research cancelled." };
+            return json(researchJob);
           case "timing-repair-review":
             assert.equal(body.id, timingJob.id);
             assert.equal(body.item, "edited:chord:0");
@@ -481,6 +500,16 @@ try {
       scrollWidth: document.documentElement.scrollWidth,
     }));
     assert.ok(scrollWidth <= width + 1, `Page overflows: ${scrollWidth}px at ${width}px`);
+  };
+  const checkResearchCard = async (timeline) => {
+    const progressions = timeline.getByRole("region", { name: "Progressions", exact: true });
+    const research = timeline.getByRole("region", { name: "Research new suggestions", exact: true });
+    const [above, below] = await Promise.all([progressions.boundingBox(), research.boundingBox()]);
+    assert.equal(below.x, above.x);
+    assert.equal(below.width, above.width);
+    assert.ok(below.y >= above.y + above.height);
+    assert.equal(await timeline.locator(".modal-body").evaluate(body => body.scrollWidth > body.clientWidth), false);
+    return research;
   };
   const visibleBetweenControls = (locator) => locator.evaluate((el) => {
     const rect = el.getBoundingClientRect();
@@ -1227,24 +1256,58 @@ try {
   await lyricWarning.press("Enter");
   const review = reviewPage.getByRole("dialog", { name: "Timeline · section 2, Edited verse" });
   await review.getByText(/current arrangement needs a matching timing map/).waitFor();
-  await review.locator('summary').filter({ hasText: 'Research new suggestions' }).click();
-  assert.equal(await review.getByRole("button", { name: "Research this section", exact: true }).isDisabled(), true);
+  assert.equal(await review.getByRole("button", { name: "Research this section", exact: true }).count(), 0);
   await review.getByRole("button", { name: "Open reference controls" }).click();
   assert.ok(await waitForFocus(reviewPage.getByRole("region", { name: "Reference controls" })));
   assert.equal(commands.filter(command => command.action === "timing-repair-start").length, 0);
   reference.timing = "unverified";
   await chordWarning.press("Enter");
-  await review.locator('.tw-wave').waitFor();
+  const wave = review.locator(".tw-wave");
+  await wave.waitFor();
   assert.equal(await review.getByRole('button', { name: 'Accept', exact: true }).count(), 0);
   assert.equal(await review.getByRole('button', { name: 'Defer', exact: true }).count(), 0);
   assert.equal(await review.getByRole('button', { name: 'Listen', exact: true }).count(), 0);
   assert.equal(await review.getByLabel('Selected marker').inputValue(), 'chord-0');
   assert.equal(commands.filter(command => command.action === 'timing-repair-start').length, 0);
-  await review.locator('summary').filter({ hasText: 'Research new suggestions' }).click();
-  await review.getByRole('button', { name: 'Research this section', exact: true }).click();
-  await review.locator('.tw-wave').waitFor();
-  await review.getByRole('button', { name: 'Research these sections together', exact: true }).click();
-  await review.locator('.tw-wave').waitFor();
+  const research = await checkResearchCard(review);
+  const waveformBeforeResearch = await wave.elementHandle();
+  const symbol = review.getByLabel("Chord symbol");
+  const singleResearch = byButton(research, "Research this section");
+  const combinedResearch = byButton(research, "Research these sections together");
+  const reviewSuggestions = byButton(research, "Review suggestions");
+  const beforeResearch = structuredClone(library);
+  await singleResearch.press("Enter");
+  await research.getByRole("status").filter({ hasText: "Listening to the fixture recording." }).waitFor();
+  assert.ok(await singleResearch.isDisabled());
+  assert.ok(await waveformBeforeResearch.evaluate(node => node.isConnected));
+  await symbol.fill("F#");
+  await byButton(research, "Cancel research").click();
+  await research.getByRole("status").filter({ hasText: "Research cancelled." }).waitFor();
+  assert.equal(await symbol.inputValue(), "F#");
+
+  researchStatus = "failed";
+  await singleResearch.click();
+  await research.getByRole("alert").filter({ hasText: "Fixture research failed." }).waitFor();
+  assert.equal(await symbol.inputValue(), "F#");
+  assert.ok(await waveformBeforeResearch.evaluate(node => node.isConnected));
+
+  researchStatus = "ready";
+  await combinedResearch.click();
+  await research.getByText("Undo your timeline edits", { exact: false }).waitFor();
+  assert.ok(await reviewSuggestions.isDisabled());
+  assert.equal(await symbol.inputValue(), "F#");
+  assert.ok(await waveformBeforeResearch.evaluate(node => node.isConnected));
+  assert.equal(await review.locator(".modal-body").evaluate(body => body.scrollWidth > body.clientWidth), false);
+  assert.equal(commands.filter(command => command.action === "timing-repair-timeline").length, 0);
+  assert.deepEqual(library, beforeResearch);
+  await byButton(review, "Undo edit").click();
+  assert.equal(await symbol.inputValue(), "D");
+  await reviewSuggestions.click();
+  await reviewPage.waitForFunction(() => document.querySelector(".timeline-dialog .tw-editor input")?.value === "Dm");
+  assert.ok(await review.isVisible());
+  assert.equal(await symbol.inputValue(), "Dm");
+  assert.equal(await waveformBeforeResearch.evaluate(node => node.isConnected), false);
+  assert.deepEqual(library, beforeResearch);
   await reviewPage.keyboard.press('Escape');
   assert.ok(await waitForFocus(chordWarning));
   await byButton(reviewPage, 'Review chord timing for section 3, Chorus').click();
@@ -1265,14 +1328,15 @@ try {
   pendingReferenceRefresh = undefined;
   await byButton(reviewPage, 'Edit chord timing for section 2, Edited verse').waitFor({ state: 'attached' });
   await reviewPage.keyboard.press('Escape');
-  assert.deepEqual(commands.filter(command => command.action === 'timing-repair-start').map(command => command.section_ids), [['edited'], ['previous', 'edited', 'next']]);
+  assert.deepEqual(commands.filter(command => command.action === 'timing-repair-start').map(command => command.section_ids),
+    [['edited'], ['edited'], ['previous', 'edited', 'next']]);
   const corrected = library.songs.find(item => item.id === timingSong.id);
   assert.deepEqual(corrected.arrangement.sections.map(section => [section.id, section.bars, section.lyrics]), timingSong.arrangement.sections.map(section => [section.id, section.bars, section.lyrics]));
   await byButton(reviewPage, 'Edit chord timing for section 4, Outro').click();
   const clean = reviewPage.getByRole('dialog', { name: 'Timeline · section 4, Outro' });
   await clean.locator('.tw-wave').waitFor();
   assert.equal(await clean.getByLabel('Chord symbol').inputValue(), 'G');
-  assert.equal(commands.filter(command => command.action === 'timing-repair-start').length, 2);
+  assert.equal(commands.filter(command => command.action === 'timing-repair-start').length, 3);
   await reviewPage.keyboard.press('Escape');
   await byButton(reviewPage, 'Back to songs').click();
   const closeReview = closePrompt(reviewPage);
@@ -1300,7 +1364,9 @@ try {
   await reviewPhone.goto(url);
   await byButton(reviewPhone, 'Edited after minor').tap();
   await byButton(reviewPhone, 'Edit chord timing for section 4, Outro').tap();
-  await reviewPhone.getByRole('dialog', { name: 'Timeline · section 4, Outro' }).locator('.tw-wave').waitFor();
+  const phoneTimeline = reviewPhone.getByRole('dialog', { name: 'Timeline · section 4, Outro' });
+  await phoneTimeline.locator('.tw-wave').waitFor();
+  await checkResearchCard(phoneTimeline);
   await noOverflow(reviewPhone);
   await reviewPhone.screenshot({ path: fileURLToPath(new URL('default-timeline-phone.png', output)) });
   await reviewPhone.keyboard.press('Escape');
