@@ -4,7 +4,7 @@ Planned work: [rehearsal enhancements and Jira stories, 13 November 2026](songs-
 
 Open **Songs** in the studio navigation. The library stores title, artist, recording version, BPM, key, meter, lyrics and an optional arrangement. The interface uses the existing Inter font and studio colours. **Showtime** fills the browser window. Use the top-right fullscreen button to hide the browser controls or return to the browser window. Escape from native fullscreen keeps Showtime open. **Exit Showtime** returns to the song workspace without stopping playback. See [Showtime delivery and validation](xrsm-6-showtime.md).
 
-Showtime places chord changes above the lyric lines they overlap and highlights the sounding chord. Sections without lyrics show the chord progression, bar and beat markers, and progress through that section. Chords without a lyric match appear under **Section chords**. Untimed chords remain visible with an **Untimed** label. [XRSM-30](https://kelvinkroll.atlassian.net/browse/XRSM-30)
+Showtime left-aligns the lyrics and spaces chord badges above each timed line using the chord’s approximate position within the line. The sounding chord is highlighted. Instrumental sections keep a separate chord progression, with bar and beat markers, a section progress bar, and an **Untimed** label where needed. [XRSM-30](https://kelvinkroll.atlassian.net/browse/XRSM-30)
 
 Each saved song has a browser link at `#/songs/<song-id>`. Refresh or open that link to return to the song. If it is playing, the workspace reconnects to the existing run. Renaming the song keeps the same link. A new draft gets its link when you save it. [XRSM-15](https://kelvinkroll.atlassian.net/browse/XRSM-15)
 

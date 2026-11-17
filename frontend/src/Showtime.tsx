@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -29,7 +30,9 @@ import type { SongPosition } from "./song-types";
 
 function revealCurrentCue(viewport: HTMLElement) {
   const row =
-    viewport.querySelector('.showtime-lyric-row[aria-current="true"]') ??
+    viewport
+      .querySelector('.showtime-lyric-row[aria-current="true"]')
+      ?.closest(".showtime-lyric-entry") ??
     viewport.querySelector('.showtime-chord-chip[aria-current="true"]');
   if (!row) return;
   const bounds = viewport.getBoundingClientRect();
@@ -42,7 +45,10 @@ function revealCurrentCue(viewport: HTMLElement) {
 }
 
 type ShowtimeChord = { entry: ChordEntry; position: string };
-type ShowtimeLyricRow = { line: LyricEntry; chords: ChordEntry[] };
+type ShowtimeLyricRow = {
+  line: LyricEntry;
+  chords: { entry: ChordEntry; fraction: number }[];
+};
 
 function ShowtimeChordChip({
   entry,
@@ -152,13 +158,24 @@ function ShowtimeSectionChart({
                 role="group"
                 aria-label="Chords for this line"
               >
-                {chords.map((entry) => (
-                  <ShowtimeChordChip
-                    key={entry.id}
-                    entry={entry}
-                    current={entry.id === activeChord}
-                  />
+                {chords.map(({ entry, fraction }, index) => (
+                  <Fragment key={entry.id}>
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        flexGrow: fraction - (chords[index - 1]?.fraction ?? 0),
+                      }}
+                    />
+                    <ShowtimeChordChip
+                      entry={entry}
+                      current={entry.id === activeChord}
+                    />
+                  </Fragment>
                 ))}
+                <span
+                  aria-hidden="true"
+                  style={{ flexGrow: 1 - (chords.at(-1)?.fraction ?? 0) }}
+                />
               </div>
             )}
             <p
@@ -173,13 +190,9 @@ function ShowtimeSectionChart({
             </p>
           </div>
         ))}
-        {sectionChords.length > 0 && (
-          <section
-            className={
-              instrumental ? "showtime-instrumental" : "showtime-section-chords"
-            }
-          >
-            <h2>{instrumental ? "Instrumental chords" : "Section chords"}</h2>
+        {instrumental && sectionChords.length > 0 && (
+          <section className="showtime-instrumental">
+            <h2>Instrumental chords</h2>
             {sectionProgress !== null && position && (
               <progress
                 aria-label="Instrumental section progress"
@@ -349,21 +362,30 @@ export function Showtime({
   );
   const { rows, sectionChords } = useMemo(() => {
     const inlineIds = new Set<string>();
-    const rows = sectionLines.map((line) => {
+    const rows = sectionLines.map((line): ShowtimeLyricRow => {
+      const { start, end } = line;
+      if (start === null || end === null || end <= start)
+        return { line, chords: [] };
       // Show a sustained chord once. Later lines need a badge only for a change.
-      const chords = chordsForLine(timeline, line).filter(
-        (chord) => !inlineIds.has(chord.id),
-      );
-      for (const chord of chords) inlineIds.add(chord.id);
+      const chords = [];
+      for (const entry of chordsForLine(timeline, line)) {
+        if (entry.start === null || inlineIds.has(entry.id)) continue;
+        inlineIds.add(entry.id);
+        // Allocate the space between badges by the fraction of the lyric's time elapsed.
+        const fraction = Math.max(
+          0,
+          Math.min(1, (entry.start - start) / (end - start)),
+        );
+        chords.push({ entry, fraction });
+      }
       return { line, chords };
     });
+    if (rows.length) return { rows, sectionChords: [] };
     const span = timeline.sections.find(
       (item) => item.section.id === sectionId,
     );
     const sectionChords = timeline.chords
-      .filter(
-        (chord) => chord.sectionId === sectionId && !inlineIds.has(chord.id),
-      )
+      .filter((chord) => chord.sectionId === sectionId)
       .sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity))
       .map((entry) => {
         if (!span || entry.start === null)

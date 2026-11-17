@@ -69,3 +69,7 @@ The production build, 32 timing tests and browser checks at four viewport sizes 
 On 17 November 2026 the Pi was updated to `studio-20261117-showtime-chords` from [0be1b3b](https://github.com/krollk/XR18-RecordingStudio/commit/0be1b3be3fa109f7188ff8ed31657249dacd0031). The guarded update, rollback to `studio-20261117-timeline-header` and reinstall passed. The served browser files matched their release hashes. The backend, engine, saved song library and pending timing reviews matched the pre-update baseline. The Pi finished idle with the engine online.
 
 Installed Chromium opened Lonely Boy, loaded the chord display styles, and verified Showtime fullscreen and exit. The owner's playback test of the chords and instrumental progress is pending.
+
+The layout refinement left-aligns lyrics and spaces chord badges along the line in proportion to the time before each change. The spacing is approximate because saved lyric timing describes the line as a whole. Sections with lyrics omit the separate chord list. Instrumental sections retain their progression and playback progress.
+
+The production build, 32 timing tests and Chromium checks at four viewport sizes passed. The browser check verified the shared left edge, later chord placement without overlap, fullscreen and the instrumental list. This refinement is pending Pi deployment.

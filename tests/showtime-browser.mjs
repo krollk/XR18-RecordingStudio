@@ -128,6 +128,33 @@ try {
     "Am",
     "C",
   ]);
+  const left = await rows.evaluateAll((elements) =>
+    elements.map((element) => element.getBoundingClientRect().left),
+  );
+  assert.ok(
+    left.every((x) => x === left[0]),
+    "Lyric lines share a left edge",
+  );
+  const [first, later] = await firstLineChords
+    .locator(".showtime-chord-chip")
+    .evaluateAll((elements) =>
+      elements.map((element) => element.getBoundingClientRect().toJSON()),
+    );
+  const lyricWidth = await rows
+    .first()
+    .evaluate((element) => element.getBoundingClientRect().width);
+  assert.ok(
+    Math.abs(first.left - left[0]) < 1,
+    "The sounding chord at line start is left-aligned",
+  );
+  assert.ok(
+    later.left - first.right > lyricWidth * 0.15,
+    "A later chord is spaced along the lyric",
+  );
+  assert.ok(
+    later.right <= left[0] + lyricWidth + 1,
+    "Chord badges stay within the row",
+  );
   assert.equal(await currentChord.textContent(), "Am");
   await page.evaluate(() => window.advance(1, 2, 0.5));
   await page.waitForFunction(
@@ -275,10 +302,8 @@ try {
     .waitFor();
   assert.deepEqual(await readLyrics(), expectedLyrics);
   assert.equal(await currentLine.count(), 0);
-  assert.equal(
-    await reading.getByRole("heading", { name: "Section chords" }).count(),
-    1,
-  );
+  assert.equal(await reading.getByRole("heading").count(), 0);
+  assert.equal(await reading.locator(".showtime-chord-chip").count(), 0);
   assert.equal(
     await reading.getByRole("group", { name: "Chords for this line" }).count(),
     0,
@@ -291,7 +316,11 @@ try {
   assert.equal(await rows.count(), expectedLyrics.length);
   await page.evaluate(() => window.advance(6));
   await page.waitForFunction(
-    () => document.querySelector(".showtime-reading")?.scrollTop > 0,
+    () =>
+      document.querySelector(
+        '.showtime-lyric-row[aria-current="true"] span:last-child',
+      )?.textContent === "The final row" &&
+      document.querySelector(".showtime-reading")?.scrollTop > 0,
   );
   assert.equal(await currentLine.textContent(), "The final row");
   assert.equal(
