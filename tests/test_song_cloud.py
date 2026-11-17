@@ -40,6 +40,17 @@ def test_job_status_has_no_credentials_and_recognises_restart(tmp_path):
         with pytest.raises(StudioError): jobs.status(bad)
 
 
+def test_release_runner_is_selected_for_research_only(tmp_path, monkeypatch):
+    from studio import song_cloud
+    bundled = tmp_path / 'runner.py'
+    monkeypatch.setattr(song_cloud, 'RELEASE_RUNNER', bundled)
+    assert song_cloud.runner_path('research') == song_cloud.RUNNER
+    bundled.write_text('# staged worker\n')
+    assert song_cloud.runner_path('research') == bundled
+    assert song_cloud.runner_path('cloud-timing') == song_cloud.RUNNER
+    assert song_cloud.runner_path('preflight') == song_cloud.RUNNER
+
+
 def runner(tmp_path):
     atomic_json(tmp_path/'job.json', {'id': str(uuid.uuid4()), 'status': 'running', 'results': []})
     return worker.Runner('sk-not-real-test-secret', tmp_path)

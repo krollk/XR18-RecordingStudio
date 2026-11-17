@@ -43,7 +43,7 @@ The production browser build, 97 targeted Python tests in Ubuntu WSL and 41 Java
 
 ## Deployment and musical review
 
-The Studio service and built browser assets must be released together with the separately installed cloud-analysis worker. Back up both before activation and retain the prior worker and Studio release for rollback. The installer must use the existing deployed mappings for `runner.py`, `native_research.py`, `playability_trial.py` and `cloud_playability.py`. The installed metadata reconciliation module lives under Studio's `studio/` package. Deployment and rollback exercises are pending.
+Stage Studio with `deploy/manage-releases.py stage --research-worker`. This packages the mapped cloud scripts and metadata reconciler inside the Studio release and adds them to its checksum manifest. Research loads the worker from that release, so the guarded updater switches Studio and its worker together. The existing agent instructions keep the same digest across the switch. The external worker remains available for legacy cloud modes and the previous release.
 
 Validate a fresh run of the exact recording after installation using a musician's section and downbeat annotations, lyric onsets including the repeated outro, and chord intervals including the instrumental breaks. Check resume after interrupting a poll and after a review provider failure. Confirm stable evidence, an untouched saved library, no duplicate paid POSTs, bounded chord endings and unresolved text visible for review. Capture disagreements and coverage by passage. Compare an edit or live version separately to verify that its audio and catalogue evidence do not share timings.
 

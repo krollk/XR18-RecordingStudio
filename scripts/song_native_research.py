@@ -40,7 +40,7 @@ async def provider_candidates(runner,song):
         except Exception:return None
     return [value for value in await asyncio.gather(*(details(e) for e in candidates)) if value]
 
-BASE = Path('/opt/xr18-studio/cloud-analysis')
+BASE = Path(__file__).resolve().parent
 sys.path.insert(0, '/opt/xr18-studio/current')
 sys.path.insert(0, str(BASE))
 from studio.song_research_budget import WEB_MODEL,web_reservation

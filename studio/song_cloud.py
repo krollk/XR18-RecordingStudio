@@ -13,6 +13,13 @@ from .song_map import research_input
 from .song_research_quality import RESEARCH_TIMEOUT_SECONDS
 
 RUNNER = Path('/opt/xr18-studio/cloud-analysis/runner.py')
+RELEASE_RUNNER = Path(__file__).resolve().parent / 'cloud-analysis' / 'runner.py'
+
+
+def runner_path(mode):
+    if mode == 'research' and RELEASE_RUNNER.is_file():
+        return RELEASE_RUNNER
+    return RUNNER
 
 
 class CloudAudioJobs:
@@ -75,8 +82,9 @@ class CloudAudioJobs:
             raise StudioError('Resume requires the original research inputs. Start a new job for a different recording.', 409)
         if existing and (payload.get('resume') is not True or existing['status'] in ('complete','running','ready')):
             return existing  # Idempotent browser retry; resumption must be explicit.
-        if not RUNNER.is_file(): raise StudioError('Cloud analysis worker is not installed.', 503)
-        stat = RUNNER.stat()
+        worker = runner_path(mode)
+        if not worker.is_file(): raise StudioError('Cloud analysis worker is not installed.', 503)
+        stat = worker.stat()
         if os.name == 'posix' and (stat.st_uid != 0 or stat.st_mode & 0o022):
             raise StudioError('Cloud analysis worker permissions need repair.', 503)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -103,14 +111,14 @@ class CloudAudioJobs:
         folder = self.folder(identifier)
         proc = None
         try:
-            # The worker is maintained separately so fixes do not restart Studio.
-            proc = await asyncio.create_subprocess_exec(sys.executable, '-B', str(RUNNER), str(folder),
+            mode = json.loads((folder/'job.json').read_text())['mode']
+            proc = await asyncio.create_subprocess_exec(sys.executable, '-B', str(runner_path(mode)), str(folder),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
             proc.stdin.write(json.dumps({'key': key}).encode() + b'\n')
             await proc.stdin.drain()
             proc.stdin.close()
             key = None
-            timeout = RESEARCH_TIMEOUT_SECONDS + 30 if json.loads((folder/'job.json').read_text())['mode']=='research' else 7200
+            timeout = RESEARCH_TIMEOUT_SECONDS + 30 if mode == 'research' else 7200
             await asyncio.wait_for(proc.wait(), timeout=timeout)
             report = json.loads((folder / 'job.json').read_text(encoding='utf8'))
             if report['status'] == 'running':

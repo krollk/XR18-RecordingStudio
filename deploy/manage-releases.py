@@ -18,7 +18,42 @@ control = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(control)
 
 
-def stage(source, name, label, package=None):
+RESEARCH_SCRIPTS = {
+    'runner.py': 'song_cloud_runner.py',
+    'workflow.py': 'song_cloud_workflow.py',
+    'native_audio.py': 'song_native_audio.py',
+    'native_research.py': 'song_native_research.py',
+    'playability_trial.py': 'song_playability_trial.py',
+    'cloud_playability.py': 'song_cloud_playability.py',
+    'song_form_recovery.py': 'song_form_recovery.py',
+    'song_lyric_repair.py': 'song_lyric_repair.py',
+    'song_chord_fallback.py': 'song_chord_fallback.py',
+    'song_cloud_chroma.py': 'song_cloud_chroma.py',
+}
+INSTALLED_WORKER = control.BASE / 'cloud-analysis'
+
+
+def stage_research_worker(source, studio):
+    worker = studio / 'cloud-analysis'
+    worker.mkdir(exist_ok=True)
+    for name, script in RESEARCH_SCRIPTS.items():
+        shutil.copy2(source / 'scripts' / script, worker / name)
+    agent = source / 'agents' / 'song-verification'
+    # Keep the installed agent instructions and their digest across an update.
+    # Changing this file would make resumed jobs reconfigure the hosted agent.
+    instructions = INSTALLED_WORKER / 'instructions.md'
+    if instructions.exists():
+        stat = instructions.stat()
+        if instructions.is_symlink() or stat.st_uid != 0 or stat.st_mode & 0o022:
+            raise ValueError('Installed research agent instructions must be owned by the administrator')
+    else:
+        instructions = agent / 'instructions.md'
+    shutil.copy2(instructions, worker / 'instructions.md')
+    shutil.copy2(agent / 'cloud-workflow.json', worker / 'workflow.json')
+    shutil.copy2(source / 'scripts' / 'song_reconcile_metadata.py', studio / 'song_reconcile_metadata.py')
+
+
+def stage(source, name, label, package=None, *, research_worker=False):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
         raise ValueError("Invalid release identifier")
     source = source.resolve()
@@ -33,6 +68,8 @@ def stage(source, name, label, package=None):
     dest = control.RELEASES / name
     dest.mkdir(mode=0o755)  # Never overwrite an existing release.
     shutil.copytree(package, dest / "studio", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    if research_worker:
+        stage_research_worker(source, dest / 'studio')
     shutil.copy2(binary, dest / "xr18-engine")
     for path in (dest / "studio").rglob("*.py"):
         ast.parse(path.read_text())
@@ -103,13 +140,14 @@ def main():
     create.add_argument("--source", type=Path, required=True)
     create.add_argument("--id", required=True)
     create.add_argument("--label", required=True)
+    create.add_argument("--research-worker", action="store_true")
     activate = sub.add_parser("activate")
     activate.add_argument("id")
     args = parser.parse_args()
     if args.op == "install":
         install()
     elif args.op == "stage":
-        stage(args.source, args.id, args.label)
+        stage(args.source, args.id, args.label, research_worker=args.research_worker)
     else:
         # Initial migration is administrator-only. Later updates use the app's idle guard.
         config = control.tomllib.loads(Path("/etc/xr18-studio.toml").read_text())["studio"]

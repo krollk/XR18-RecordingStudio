@@ -1,7 +1,7 @@
 """Native OpenAI workflow entrypoint. Custom model execution is retired."""
 import importlib.util
 from pathlib import Path
-BASE = Path('/opt/xr18-studio/cloud-analysis')
+BASE = Path(__file__).resolve().parent
 
 def trusted(path):
     stat = path.stat()
