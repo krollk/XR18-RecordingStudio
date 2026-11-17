@@ -5,12 +5,12 @@ import { Modal } from './Modal';
 import { integration } from './openai-client';
 import { useResearchConnection } from './useResearchConnection';
 import type { Song } from './song-types';
-type Job = { id:string; status:string; message:string; song?:Song; started_at?:string; created_at?:string;
+type Job = { id:string; status:string; message:string; song?:Song; started_at?:string; created_at?:string; timeout_seconds?:number;
   activity?:{time:string;elapsed_seconds:number;message:string}[];
   query?:{ title:string; artist:string; recording:string; audio_reference_url?:string };
   results:{ usage_priced_usd?:number }[];
   shared_budget?:{limit_usd:number;remaining_guard_usd:number};
-  quality?:{ issues:string[]; all_timings_verified:boolean; research?:{missing:string[];text_rows:number;timed_lyric_rows:number;sections:number;total_bars?:number|null;chord_events:number;bpm:number|null;key:string|null} } };
+  quality?:{ issues:string[]; all_timings_verified:boolean; research?:{missing:string[];text_rows:number;timed_lyric_rows:number;unplaced_lyric_rows?:number;sections:number;total_bars?:number|null;chord_events:number;bpm:number|null;key:string|null} } };
 const storage = 'xr18-song-research-job';
 const referenceKey=(value:string)=>{
   try { const u=new URL(value.trim());return u.hostname==='youtu.be'?u.pathname.slice(1):u.searchParams.get('v')||value.trim(); }
@@ -89,13 +89,17 @@ export function ResearchSong({ initial, onClose, onResult }:{ initial:Song|null;
   const sameQuery=job?.query?.title.toLowerCase()===title.trim().toLowerCase() && job.query.artist.toLowerCase()===artist.trim().toLowerCase()
     && referenceKey(job.query.audio_reference_url||'')===referenceKey(audioReferenceUrl)
     && job.query.recording===(recording.trim() || (audioReferenceUrl.trim()?'Supplied audio reference':'Original album release'));
+  const canResume = Boolean(job && sameQuery && ['incomplete','interrupted','failed'].includes(job.status));
   async function start(event:FormEvent) {
     event.preventDefault();
     if (running || !connection.available) return;
     const previousJob=job;
     setSubmitting(true); setError(''); setJob(null); setJobId('');
     try {
-      const result = await integration<Job>('research-start', { job_id:crypto.randomUUID(), title, artist, recording, audio_reference_url:audioReferenceUrl });
+      const input = { title, artist, recording, audio_reference_url:audioReferenceUrl };
+      const result = await integration<Job>('research-start', canResume && previousJob?.query
+        ? { ...previousJob.query, job_id:previousJob.id, resume:true }
+        : { ...input, job_id:crypto.randomUUID() });
       localStorage.setItem(storage, result.id); setJobId(result.id); setJob(result);
     } catch (failure) {
       setJob(previousJob); setJobId(previousJob?.id || '');
@@ -113,18 +117,19 @@ export function ResearchSong({ initial, onClose, onResult }:{ initial:Song|null;
       <label>Audio reference URL (optional)<input type="url" maxLength={2048} value={audioReferenceUrl} disabled={running} placeholder="https://music.youtube.com/watch?v=…" onChange={e=>{queryEdited.current=true;setAudioReferenceUrl(e.target.value);}} />
         <span className="hint">Use a public YouTube or YouTube Music link. Its full recording takes priority, including video edits or live versions. If unavailable, research stops without substituting another recording.</span></label>
       {!connection.available && <p role="status">{connection.message}{' '}<NavLink to="/setup?section=openai" onClick={onClose}>Open Song lookup settings</NavLink></p>}
+      {Boolean(connection.unavailable_providers?.length) && <p role="status">{connection.message}</p>}
       {job && <section className="research-progress" aria-label="Research progress">
         {job.query && <p><strong>{job.query.title}</strong> · {job.query.artist}</p>}
         {job.query?.audio_reference_url && <p className="hint">Selected audio: <a href={job.query.audio_reference_url} target="_blank" rel="noreferrer">Your supplied reference</a></p>}
         <p role="status"><strong>{job.status === 'incomplete' ? 'Partial result · ' : ''}</strong>{job.message}</p>
-        {(running || elapsed>0) && <p className="hint">Elapsed {clock(Number.isFinite(elapsed)?elapsed:0)} · Maximum 3 minutes</p>}
+        {(running || elapsed>0) && <p className="hint">Elapsed {clock(Number.isFinite(elapsed)?elapsed:0)}{job.timeout_seconds ? ` · Up to ${clock(job.timeout_seconds)} per attempt` : ''}</p>}
         {running && <p className="hint">You can close this window. Research continues on the Pi using cloud services.</p>}
         {completeness && <dl className="research-summary">
           <div><dt>Tempo</dt><dd>{completeness.bpm ? `${completeness.bpm} BPM` : 'Missing'}</dd></div>
           <div><dt>Key</dt><dd>{completeness.key || 'Missing'}</dd></div>
           <div><dt>Structure</dt><dd>{completeness.sections ? `${completeness.sections} sections` : 'Missing'}</dd></div>
           <div><dt>Bars</dt><dd>{completeness.total_bars ?? 'Missing'}</dd></div>
-          <div><dt>Lyrics</dt><dd>{completeness.text_rows} lines</dd></div>
+          <div><dt>Lyrics</dt><dd>{completeness.text_rows} lines{completeness.unplaced_lyric_rows ? ` · ${completeness.unplaced_lyric_rows} unplaced` : ''}</dd></div>
           <div><dt>Chords</dt><dd>{completeness.chord_events || 'Missing'}</dd></div>
         </dl>}
         <details open className="research-activity"><summary>Activity log</summary>
@@ -141,10 +146,10 @@ export function ResearchSong({ initial, onClose, onResult }:{ initial:Song|null;
         {job.shared_budget && <p className="hint">Shared trial allowance remaining: ${job.shared_budget.remaining_guard_usd.toFixed(2)} of ${job.shared_budget.limit_usd.toFixed(2)}, after conservative reservations. Cached analysis is reused.</p>}
       </section>}
       {error && <p role="alert">{error}</p>}
-      <p className="hint">Uses OpenAI and Replicate API credit and ElevenLabs included alignment credits under the existing shared $5 trial limit. Research stops after three minutes and preserves partial results. Cached measurements are reused; estimates are not a guarantee of timing accuracy.</p>
+      <p className="hint">Research saves partial results. Resume to reuse finished work and continue missing checks under the shared $5 trial limit.</p>
       <div className="dialog-actions"><button type="button" onClick={onClose}>Close</button>
         {job?.song && sameQuery && !running && <button type="button" onClick={()=>onResult(job.song!)}>{job.status==='incomplete'?'Review partial draft':'Review researched song'}</button>}
-        <button className="primary" disabled={running || !connection.available}><Search size={16}/>{running ? 'Researching…' : job && sameQuery ? 'Run new research' : 'Research song'}</button>
+        <button className="primary" disabled={running || !connection.available}><Search size={16}/>{running ? 'Researching…' : canResume ? 'Resume research' : job && sameQuery ? 'Run new research' : 'Research song'}</button>
       </div>
     </form>
   </Modal>;

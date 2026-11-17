@@ -115,13 +115,18 @@ def source_clock(rows,words,tokens,owners):
             'median_inlier_residual_seconds':statistics.median(inliers),'independently_calibrated':False}
 
 
+def lyric_rows(song):
+    return [row for section in song['arrangement']['sections'] for row in section.get('lyrics',[])] + song.get('unplaced_lyrics',[])
+
+
 def align_rows(song, output, duration):
     """Accept each phrase from one provider; never splice word streams."""
     if 'line_alignments' in output:
         observations={r['line_number']:r for r in output['line_alignments']}
         report=[]
-        for section in song['arrangement']['sections']:
-            for row in section.get('lyrics',[]):
+        batches = [section.get('lyrics', []) for section in song['arrangement']['sections']]
+        for rows in [*batches, song.get('unplaced_lyrics', [])]:
+            for row in rows:
                 source=row.get('start_seconds');evidence=observations.get(row.get('line_number'),{})
                 start=evidence.get('start_seconds');end=evidence.get('end_seconds')
                 accepted=(evidence.get('accepted') is True and evidence.get('text')==row['text'] and
@@ -129,7 +134,8 @@ def align_rows(song, output, duration):
                 if accepted:row.update(start_seconds=start,end_seconds=end,start_bar=None,start_beat=None)
                 report.append({'line_number':row.get('line_number'),'source_start_seconds':source,
                     'start_seconds':row.get('start_seconds'),'end_seconds':row.get('end_seconds'),
-                    'status':'audio_estimate' if accepted else 'source_estimate','timing_provider':output.get('provider'),
+                    'status':'audio_estimate' if accepted else 'source_estimate' if finite(source) else 'unresolved',
+                    'timing_provider':output.get('provider'),
                     'scope':evidence.get('scope'),'word_timings_verified':False,'alignment_evidence':evidence,
                     'source_delta_seconds':round(start-source,3) if accepted and finite(source) else None})
         return report
@@ -345,17 +351,21 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan):
             bpm=round((end-start)*240/(grid[end]-grid[start]),6),chords=[])
         section['bar_count_basis']='cloud downbeat grid with labelled estimated opening/ending bars; estimated section boundaries'
         section['boundary_notes']=entry.get('reason','')
+        placed = []
         for row in section['lyrics']:
             pos=bar_position(grid,row.get('start_seconds'))
             if pos is None or not 0<=pos<end:
-                raise ValueError('A lyric onset falls outside the playable section: '+section['name'])
+                song.setdefault('unplaced_lyrics', []).append(row)
+                continue
             row.update(start_bar=math.floor(pos)+1,start_beat=1+(pos%1)*4,cue_bar=None)
-    previous=-1
+            placed.append(row)
+        section['lyrics'] = placed
+    previous=0
     for event in chords.get('chord_segments',[]):
         begin,finish=event.get('start_time'),event.get('end_time')
         if not finite(begin) or not finite(finish) or not 0<=begin<finish<=duration+.1 or begin<previous:
             raise ValueError('Cloud chord timestamps are invalid or unordered.')
-        previous=begin
+        previous=finish
         if event.get('supported') is False:continue
         symbol=chord_symbol(event['chord'])
         if symbol is None:continue
@@ -369,14 +379,14 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan):
             p=bar_position(grid,a);q=bar_position(grid,b)
             local=p-start
             s['chords'].append({'chord':symbol,'bar':math.floor(local)+1,'beat':1+(local%1)*4,
-                'start_seconds':a,'duration_beats':(q-p)*4,'timing_basis':'estimated',
+                'start_seconds':a,'end_seconds':b,'duration_beats':(q-p)*4,'timing_basis':'estimated',
                 'source_url':'https://replicate.com/triadmusic/chord-detection-cnn-lstm'})
     song.update(duration_seconds=duration,bpm=grid_report['bpm'],first_downbeat_seconds=grid[0])
     notes=[f"Cloud bar grid: {grid_report['measured_bar_intervals']} measured bar intervals; "
            f"{grid_report['estimated_tail_bars']} navigation bars extrapolated over the ending after {grid_report['estimated_tail_start_seconds']:.2f}s.",
            'Section tempo overrides follow measured boundaries. Within each section playback uses the mean tempo; it is not an exact variable-tempo audio clock.',
            'Cloud chord labels and timings are estimates. Published chord evidence is retained in the audit; inversions have not been independently verified.',
-           f"{sum(r['status']=='audio_estimate' for r in lyric_report)}/{len(lyric_report)} sourced lyric lines have accepted cloud phrase timestamps. Other lines retain their published timestamps."]
+           f"{sum(r['status']=='audio_estimate' for r in lyric_report)}/{len(lyric_report)} lyric lines have accepted audio onset estimates."]
     if grid_report['estimated_head_bars']:
         notes.insert(1,f"Opening: {grid_report['estimated_head_bars']} navigation bars reconstructed before the first measured downbeat at {grid_report['estimated_head_end_seconds']:.2f}s. Opening bar counts and pickup timing are estimates.")
     source_clock_fit=next((r['source_clock'] for r in lyric_report if r.get('source_clock')),None)
@@ -395,10 +405,9 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan):
 
 def form_from_cloud(song,structure,lyrics,manifest):
     """Fallback form from hosted segmentation; never claim published labels."""
-    from bisect import bisect_right
-    from uuid import uuid4
+    from uuid import NAMESPACE_URL, uuid5
     align_rows(song,lyrics,manifest['decoded_duration_seconds'])
-    rows=[r for s in song['arrangement']['sections'] for r in s.get('lyrics',[])]
+    rows=[r for s in song['arrangement']['sections'] for r in s.get('lyrics',[])]+song.get('unplaced_lyrics',[])
     grid,_=grid_from(structure,manifest['decoded_duration_seconds'],song['meter'])
     starts=[]
     for segment in structure['segments']:
@@ -414,15 +423,33 @@ def form_from_cloud(song,structure,lyrics,manifest):
         counts[label]=counts.get(label,0)+1
         name=label.replace('_',' ').capitalize()+' '+str(counts[label])
         section=copy.deepcopy(template)
-        section.update(id=uuid4().hex,name=name,spoken_label=name,lyrics=[],chords=[],bars=None,
+        section_id=uuid5(NAMESPACE_URL, f'{song["id"]}:{index}:{label}').hex
+        section.update(id=section_id,name=name,spoken_label=name,lyrics=[],chords=[],bars=None,
             start_seconds=grid[index],end_seconds=None,start_bar=None,end_bar=None,bar_count=None)
         sections.append(section)
         entries.append({'id':section['id'],'start_index':index,'reason':'Hosted audio segmentation mapped to the nearest measured downbeat; label is a model estimate.'})
-    seconds=[grid[index] for index,label in starts]
-    for row in rows:
-        t=row.get('start_seconds')
-        if not finite(t):raise ValueError('A lyric cue has no finite provisional onset.')
-        sections[max(0,bisect_right(seconds,t)-1)]['lyrics'].append(row)
     song['arrangement']['sections']=sections
     song['arrangement']['cues']=[]
+    song['unplaced_lyrics']=rows
+    place_researched_lyrics(song, [grid[index] for index,label in starts], manifest['decoded_duration_seconds'])
     return {'sections':entries,'limitations':['Published section form was incomplete. These section labels and boundaries are hosted audio-model estimates, not an independently verified score.']}
+
+
+def place_researched_lyrics(song, starts, duration):
+    sections = song['arrangement']['sections']
+    rows = [row for section in sections for row in section.get('lyrics', [])] + song.pop('unplaced_lyrics', [])
+    for section in sections:
+        section['lyrics'] = []
+    unplaced = []
+    valid = (len(sections) == len(starts) and bool(starts) and
+             all(finite(t) and 0 <= t < duration for t in starts) and
+             all(a < b for a, b in zip(starts, starts[1:])))
+    for row in rows:
+        onset = row.get('start_seconds')
+        index = bisect.bisect_right(starts, onset)-1 if valid and finite(onset) and onset < duration else -1
+        if index < 0:
+            unplaced.append(row)
+        else:
+            sections[index]['lyrics'].append(row)
+    if unplaced:
+        song['unplaced_lyrics'] = unplaced

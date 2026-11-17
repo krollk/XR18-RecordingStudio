@@ -53,6 +53,10 @@ def pair_decision(row,first,second,first_bounds,second_bounds,variant=False):
         'limitations':(['Analysis used a simplified source-text hypothesis; displayed text was not changed.'] if variant else [])+
             (['Ending is unmeasured; playback holds this cue until the next cue or section end.'] if accepted and not end_ok else [])}
 
+class AlignmentLimit(ValueError):
+    pass
+
+
 class CueClient:
     def __init__(self,runner,reference,manifest,transport,budget):
         self.runner=runner;self.reference=Path(reference);self.manifest=manifest;self.t=transport;self.budget=budget
@@ -67,8 +71,8 @@ class CueClient:
         self.account=(await check_key('elevenlabs',self.key))['allowance']
         s=self.account
         if s.get('tier')!='free' or s.get('allowed_to_extend_character_limit') or s.get('max_credit_limit_extension')!=0 or float((s.get('current_overage') or {}).get('amount',0))!=0:
-            raise ValueError('Current trial permits included ElevenLabs credits only, with overages disabled.')
-        if s['character_limit']-s['character_count']<1000:raise ValueError('Fewer than 1,000 included alignment credits remain; no request submitted.')
+            raise AlignmentLimit('Current trial permits included ElevenLabs credits only, with overages disabled.')
+        if s['character_limit']-s['character_count']<1000:raise AlignmentLimit('Fewer than 1,000 included alignment credits remain; no request submitted.')
     async def align(self,rows,start,end,analysis_text=None):
         identity={'version':VERSION,'audio_sha256':self.manifest['audio_sha256'],'start':round(start,4),'end':round(end,4),
             'text':analysis_text or '\n'.join(r['text'] for r in rows),'line_numbers':[r['line_number'] for r in rows]}
@@ -79,9 +83,9 @@ class CueClient:
             if entry['status']!='succeeded' or not path.exists():raise ValueError('A previous alignment request is unresolved; duplicate submission blocked.')
             result=json.loads(path.read_text());cached=True
         else:
-            if self.calls>=48 or self.runner.remaining()<6:raise ValueError('Alignment request/time limit reached; remaining cues retain source timings.')
+            if self.calls>=48 or self.runner.remaining()<6:raise AlignmentLimit('Alignment request or time limit reached. Remaining cues need review.')
             await self.allowance()
-            if self.t.committed(self.budget)+.05>self.budget['limit_usd']:raise ValueError('Shared budget blocks the alignment reserve; no request submitted.')
+            if self.t.committed(self.budget)+.05>self.budget['limit_usd']:raise AlignmentLimit('Shared budget blocks the alignment reserve; no request submitted.')
             audio=folder/'audio.wav'
             proc=await asyncio.create_subprocess_exec('ffmpeg','-nostdin','-v','error','-y','-ss',str(start),'-i',str(self.reference),
                 '-t',str(end-start),'-ac','1','-ar','16000','-c:a','pcm_s16le',str(audio),stderr=asyncio.subprocess.PIPE)
@@ -99,7 +103,9 @@ class CueClient:
                     entry['http_status']=response.status
                     result=json.loads((await read_limited(response.content)).replace(self.key.encode(),b'[REDACTED]'))
                     self.t.save(path,result)
-                    if response.status!=200:raise ValueError('ElevenLabs alignment returned HTTP '+str(response.status)+'. Response retained in the full log.')
+                    if response.status!=200:
+                        error=AlignmentLimit if response.status in (401,403,429) else ValueError
+                        raise error('ElevenLabs alignment returned HTTP '+str(response.status)+'. Response retained in the full log.')
                 entry.update(status='succeeded',cost_guard_usd=0,usage_estimate_usd=0,cost_basis='Included free credits; overages disabled. Per-request credit count is unavailable.')
             except Exception as error:
                 entry.update(status='failed_or_uncertain',failure=str(error));raise
@@ -113,7 +119,8 @@ class CueClient:
         return quality,result
 
 async def align_song(runner,reference,manifest,song,transport,budget):
-    rows=[copy.deepcopy(r) for s in song['arrangement']['sections'] for r in s.get('lyrics',[]) if r.get('text')]
+    from .song_playability import lyric_rows
+    rows=[copy.deepcopy(r) for r in lyric_rows(song) if r.get('text')]
     if not rows:raise ValueError('No sourced lyric text available for alignment.')
     for i,r in enumerate(rows):r['line_number']=r.get('line_number') or i+1
     duration=manifest['decoded_duration_seconds'];decisions={};evidence=[]
@@ -136,7 +143,9 @@ async def align_song(runner,reference,manifest,song,transport,budget):
             end=min(duration,next_start-.15 if finite(next_start) else group[-1]['start_seconds']+8)
             if end<=start:continue
             try:window,response=await cue.align(group,start,end)
-            except ValueError as error:runner.save(str(error));break
+            except AlignmentLimit as error:runner.save(str(error));break
+            except (ValueError, TimeoutError, aiohttp.ClientError) as error:
+                runner.save('Lyric window needs review: '+str(error));continue
             evidence.append({'kind':'window','start':start,'end':end,'quality':window,'response':response})
             for row,b in zip(group,window['lines']):
                 a=full_by[row['line_number']]
@@ -167,7 +176,9 @@ async def align_song(runner,reference,manifest,song,transport,budget):
                     if candidate['accepted']:d=candidate;break
                 evidence.append({'kind':'phrase','line_number':row['line_number'],'responses':[s[1] for s in samples],'decision':d})
                 decisions[row['line_number']]=d
-            except ValueError as error:runner.save(str(error));break
+            except AlignmentLimit as error:runner.save(str(error));break
+            except (ValueError, TimeoutError, aiohttp.ClientError) as error:
+                runner.save('Lyric phrase needs review: '+str(error));continue
         result=[]
         for row in rows:
             d=decisions.get(row['line_number'],{'line_number':row['line_number'],'text':row['text'],'accepted':False,

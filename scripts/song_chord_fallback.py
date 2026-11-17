@@ -1,15 +1,16 @@
 """Budgeted, cached OpenAI cloud-DSP fallback for unavailable chord workers."""
-import asyncio,hashlib,json,math
+import asyncio,hashlib,json,math,os
 from pathlib import Path
 
 VERSION='cloud-chroma-v3'
+LOCAL_PYTHON=Path('/opt/xr18-studio/song-audio-venv/bin/python')
 
 def validate(result,manifest,audio_sha):
     if (result.get('version')!=VERSION or result.get('reference_sha256')!=manifest['audio_sha256'] or
         result.get('audio_sha256')!=audio_sha or abs(result.get('duration_seconds',0)-manifest['decoded_duration_seconds'])>.05):
         raise ValueError('Cloud chord result does not match the supplied audio.')
     events=result.get('chord_segments',[]);last=0
-    if len(events)<2:raise ValueError('Cloud chord fallback returned insufficient harmonic changes.')
+    if not events:raise ValueError('Chord fallback returned no harmonic analysis.')
     for e in events:
         a,b=e.get('start_time'),e.get('end_time')
         if not all(type(t) in (int,float) and math.isfinite(t) for t in (a,b)) or not 0<=a<b<=manifest['decoded_duration_seconds']+.05 or abs(a-last)>.02:
@@ -19,6 +20,53 @@ def validate(result,manifest,audio_sha):
     if any(type(e.get('supported')) is not bool for e in events):
         raise ValueError('Cloud chords lack per-passage support checks.')
     return result
+
+
+async def run_worker(args, timeout, env=None):
+    proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.DEVNULL,
+                                                stderr=asyncio.subprocess.PIPE, env=env)
+    try:
+        _, error = await asyncio.wait_for(proc.communicate(), timeout)
+    except BaseException:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        raise
+    if proc.returncode:
+        raise ValueError('Audio worker failed: '+error.decode(errors='replace')[-450:].strip())
+
+
+async def analyse_local(runner, transport, reference, manifest, grid):
+    """Measure harmonies on the Pi with bounded CPU and no provider request."""
+    folder = transport.ROOT / manifest['audio_sha256'] / 'local-harmony'
+    folder.mkdir(parents=True, exist_ok=True)
+    options = {'reference_sha256': manifest['audio_sha256'], 'grid': grid}
+    identity = hashlib.sha256(json.dumps([VERSION, options], sort_keys=True).encode()).hexdigest()[:16]
+    path = folder / (identity+'.json')
+    if path.exists():
+        cached = json.loads(path.read_text())
+        return {'id':identity, 'status':'succeeded', 'output':validate(cached['result'], manifest, cached['pcm_sha256'])}
+    if not LOCAL_PYTHON.is_file():
+        raise ValueError('The Pi audio analysis environment is unavailable.')
+    if runner.remaining() < 45:
+        raise ValueError('Insufficient time for Pi harmonic analysis. Resume to continue.')
+    wav = folder / 'local-input.wav'
+    config, output = folder / 'local-options.json', folder / 'local-output.json'
+    await run_worker(('ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', str(reference), '-ar', '22050',
+                      '-ac', '1', '-c:a', 'pcm_s16le', str(wav)), 20)
+    transport.save(config, options)
+    cache = folder / 'numba'
+    cache.mkdir(exist_ok=True)
+    env = {**os.environ, 'OPENBLAS_NUM_THREADS':'1', 'OMP_NUM_THREADS':'1', 'NUMBA_NUM_THREADS':'1',
+           'NUMBA_CACHE_DIR':str(cache.resolve())}
+    await run_worker((str(LOCAL_PYTHON), '-B', str(Path(__file__).with_name('song_cloud_chroma.py')),
+                      str(wav), str(output), str(config)), min(180, max(1, runner.remaining()-25)), env)
+    pcm_sha256 = hashlib.sha256(wav.read_bytes()).hexdigest()
+    result = validate(json.loads(output.read_text()), manifest, pcm_sha256)
+    result['provider'] = 'Pi harmonic analysis using CQT and STFT'
+    transport.save(path, {'pcm_sha256':pcm_sha256, 'result':result})
+    return {'id':identity, 'status':'succeeded', 'output':result}
+
 
 async def analyse(runner,transport,reference,manifest,grid):
     folder=transport.ROOT/manifest['audio_sha256'][:24]/VERSION;folder.mkdir(parents=True,exist_ok=True)

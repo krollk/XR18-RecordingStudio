@@ -54,7 +54,7 @@ def json_answer(response):
 
 
 async def discover(runner, audio):
-    from studio.song_lookup import lookup_song
+    from studio.song_lookup import LookupFailure, lookup_song
     cached=runner.playability.cached_source(runner.job['query'])
     if cached:
         runner.save('Reusing sourced song research; cached audio measurements are checked against the recording fingerprint.')
@@ -62,16 +62,28 @@ async def discover(runner, audio):
     if runner.job.get('use_saved_research'):
         runner.save('Reusing the sourced album research; checking its audio through native cloud services.')
         return {'song': json.loads((audio.SOURCE/'song.json').read_text())}
+    stage='discover-song'
     async def request(key, method, path, payload=None, **kwargs):
         if method != 'POST' or path != '/responses': raise ValueError('Unsupported research request.')
         payload.update(model=WEB_MODEL, max_tool_calls=3, max_output_tokens=16000,
             reasoning={'effort':'low'}, service_tier='default', prompt_cache_options={'mode':'explicit'})
         from studio.song_lookup import trace_entry
         trace_entry(kwargs.get('trace'),key,'request_configured',payload)
-        return await audio.native_request(runner, 'discover-song',WEB_MODEL,web_reservation(16000,3),path,payload)
+        return await audio.native_request(runner,stage,WEB_MODEL,web_reservation(16000,3),path,payload)
     runner.save('Researching the supplied recording, structure, key, tempo, lyrics and chords.' if runner.job['query'].get('audio_reference_url') else 'Finding the original album, structure, key, tempo, lyrics and chords.')
-    result=await lookup_song(runner.key, {**runner.job['query'],'model':'gpt-6.1-sol','effort':'low','debug':True}, request=request,
-        **({'reference':runner.reference_manifest} if getattr(runner,'reference_manifest',None) else {}))
+    query={**runner.job['query'],'model':'gpt-6.1-sol','effort':'low','debug':True}
+    reference=getattr(runner,'reference_manifest',None)
+    try:
+        result=await lookup_song(runner.key,query,request=request,reference=reference)
+    except LookupFailure as error:
+        received=any(event['event']=='response' and event.get('status')==200 for event in error.trace)
+        retryable=str(error).startswith(('Invalid song-map response:','The song map did not finish.'))
+        if not received or not retryable or runner.remaining()<120:
+            raise
+        audio.save(runner.folder/'music-discovery-first-attempt.json',error.trace)
+        stage='discover-song-retry'
+        runner.save('Discovery returned an invalid or incomplete map. Making one bounded retry.')
+        result=await lookup_song(runner.key,query,request=request,reference=reference)
     audio.save(runner.folder/'discovery-trace.json',result.pop('debug',[]))
     result.update(model=WEB_MODEL,model_label='GPT-6 Luna · cloud discovery')
     audio.save(runner.folder/'discovery-result.json',result)
@@ -228,10 +240,10 @@ async def run(runner,audio):
     runner.audio=audio
     lock=module.acquire()
     module.install_budget_guard(runner,audio)
-    runner.job.update(status='running',execution='cloud-song-research-v5',local_models=False,model_weight_uploads=False)
+    runner.job.update(status='running',execution='cloud-song-research-v6',local_models=False,model_weight_uploads=False)
     quality={'all_timings_verified':False,'status':'partial','issues':[], 'methods':[], 'calibrated':False}
     runner.job['quality']=quality
-    song=None
+    song=runner.job.get('song')
     failure=None
     runner.stage='discovery'
     try:
@@ -246,9 +258,9 @@ async def run(runner,audio):
                 quality['source_manifest']=pinned[1]
             runner.stage='discovery'
             result=await discover(runner,audio)
-            song=result['song'];song['id']=uuid4().hex;runner.job['song']=song
+            identifier=song['id'] if song else uuid4().hex
+            song=result['song'];song['id']=identifier;runner.job['song']=song
             quality['source_assessment']=result.get('assessment')
-            quality['issues'].extend((result.get('assessment') or {}).get('issues',[]))
             quality['research']=assessment(song)
             runner.save('Song research received. '+str(quality['research']['text_rows'])+' lyric rows retained; checking the selected audio reference.')
             runner.stage='reference retrieval'
@@ -265,7 +277,7 @@ async def run(runner,audio):
             accepted=sum(r['status']=='audio_estimate' for r in quality['lyrics'])
             quality['issues'].append(f'{accepted}/{len(quality["lyrics"])} lyric rows matched cloud audio timestamps. These are estimates, not independently calibrated accuracy measurements.')
     except Exception as error:
-        message='The three-minute research limit was reached; available evidence is preserved.' if isinstance(error,TimeoutError) else str(error)
+        message='The research deadline was reached. Resume to continue from saved evidence.' if isinstance(error,TimeoutError) else str(error)
         failure=runner.safe({'stage':runner.stage,'exception_type':type(error).__name__,'message':message,
             'traceback':traceback.format_exc(limit=8),'request_failure':runner.job.get('request_failure')})
         runner.job['failure']=failure

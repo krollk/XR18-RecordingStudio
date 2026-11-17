@@ -73,9 +73,13 @@ class AISettings:
             checks = await asyncio.gather(agent_request(session.key, 'GET', '/agents/' + AGENT),
                 openai_request(session.key, 'GET', '/models/gpt-6.1-sol'),
                 music_reachable(), alignment_ready(), return_exceptions=True)
-            failure = next((item for item in checks if isinstance(item, Exception)), None)
+            failure = next((item for item in checks[:2] if isinstance(item, Exception)), None)
             if failure: raise failure
-            result = {'available': True, 'message': 'OpenAI research, Replicate music analysis and ElevenLabs alignment are reachable.'}
+            unavailable = [label for label, check in zip(('Replicate music analysis','ElevenLabs alignment'),checks[2:])
+                           if isinstance(check, Exception)]
+            message = ('Research can start. '+ ' and '.join(unavailable)+' unavailable. Fallbacks will be attempted.'
+                       if unavailable else 'OpenAI research, Replicate music analysis and ElevenLabs alignment are reachable.')
+            result = {'available': True, 'message': message, 'unavailable_providers': unavailable}
         except Exception as error:
             result = {'available': False, 'message': str(error) if isinstance(error, StudioError) else 'Agent connection is unavailable.'}
         self.research_connections = {fingerprint: {'expires':time.monotonic()+60, 'result':result}}

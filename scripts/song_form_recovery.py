@@ -50,6 +50,7 @@ def clock_coordinates(song):
             if p is not None:
                 local=p-(s['start_bar']-1)
                 event.update(bar=math.floor(local)+1,beat=1+4*(local%1))
-                end=s['chords'][i+1]['start_seconds'] if i+1<len(s['chords']) else s['end_seconds']
+                next_start=s['chords'][i+1]['start_seconds'] if i+1<len(s['chords']) else s['end_seconds']
+                end=min(next_start,event.get('end_seconds',next_start))
                 event['duration_beats']=max(0,(end-event['start_seconds'])*s['bars']*4/(s['end_seconds']-s['start_seconds']))
     return song

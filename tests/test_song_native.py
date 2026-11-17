@@ -68,7 +68,9 @@ async def test_research_requires_reachable_agent_and_audio_models(config, monkey
     assert agent.await_count == 1
 
 async def test_single_workflow_keeps_partial_research_when_cloud_lyrics_fail(tmp_path, monkeypatch):
+    import sys
     from types import SimpleNamespace
+    from test_cloud_reference_recovery import module as installed_playability
     from test_songs import source_map
     from studio.song_map import to_song
     job = runner(tmp_path)
@@ -77,19 +79,11 @@ async def test_single_workflow_keeps_partial_research_when_cloud_lyrics_fail(tmp
     song = to_song(source_map())
     # The controller now owns a shared ledger. Keep this failure-path fixture
     # isolated from the production ledger and all source-provider calls.
-    original_factory=research.importlib.util.module_from_spec
-    def isolated(spec):
-        value=original_factory(spec)
-        if spec.name=='xr18_cloud_playability':
-            original_load=spec.loader.exec_module
-            def execute(module):
-                original_load(module)
-                module.transport.ROOT=tmp_path/'shared'
-                module.transport.save(module.transport.ROOT/'budget.json',{'limit_usd':5,'prior_guard_usd':0,'results':[]})
-            monkeypatch.setattr(spec.loader,'exec_module',execute)
-        return value
-    monkeypatch.setattr(research.importlib.util,'module_from_spec',isolated)
-    monkeypatch.setattr('studio.song_reconcile_metadata.run',AsyncMock())
+    worker=installed_playability(tmp_path)
+    worker.transport.save(worker.transport.ROOT/'budget.json',{'limit_usd':5,'prior_guard_usd':0,'results':[]})
+    monkeypatch.setattr(worker,'acquire',lambda:SimpleNamespace(close=lambda:None))
+    monkeypatch.setattr(research,'load_playability',lambda:worker)
+    monkeypatch.setitem(sys.modules,'studio.song_reconcile_metadata',SimpleNamespace(run=AsyncMock()))
     monkeypatch.setattr(research,'discover',AsyncMock(return_value={'song':song}))
     monkeypatch.setattr(research,'find_audio',AsyncMock(return_value=(tmp_path/'reference.webm',{'decoded_duration_seconds':120})))
     monkeypatch.setattr(research,'cloud_lyrics',AsyncMock(side_effect=ValueError('Cloud lyric service unavailable.')))

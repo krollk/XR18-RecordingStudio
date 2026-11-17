@@ -12,7 +12,7 @@ def inferred_meter(structure):
 
 def review_bars(structure, independent):
     beats=independent.get('beats',[])
-    if not beats or any(type(t) not in (int,float) or not math.isfinite(t) for t in beats):
+    if len(structure.get('downbeats', [])) < 2 or not beats or any(type(t) not in (int,float) or not math.isfinite(t) for t in beats):
         return {'status':'unavailable','verified':False,'disputed_intervals':[]}
     intervals=[]
     for a,b in zip(structure['downbeats'],structure['downbeats'][1:]):

@@ -17,6 +17,9 @@ from datetime import datetime, timezone
 
 import aiohttp
 
+sys.path.insert(0, '/opt/xr18-studio/current')
+from studio.song_research_quality import RESEARCH_TIMEOUT_SECONDS
+
 MODELS = ('gpt-6.1-sol', 'gpt-6-astra')
 REFERENCE = Path('/var/lib/xr18-studio/song-local-jobs/96c74017-4aa2-4c80-bcd4-168a830a2143/reference.webm')
 REFERENCE_SHA = '4749555b1f7d052f70402b19eb72ed12af30f706c940893043542b4d69aec0ea'
@@ -60,7 +63,7 @@ class Runner:
         self.job = json.loads((folder / 'job.json').read_text(encoding='utf8'))
         self.serial = max((int(path.stem.split('-')[-1]) for path in folder.glob('api-*.json')), default=0)
         self.started=time.monotonic()
-        self.deadline=self.started+180 if self.job.get('mode')=='research' else None
+        self.deadline=self.started+RESEARCH_TIMEOUT_SECONDS if self.job.get('mode')=='research' else None
 
     def save(self, message=None):
         if message:
@@ -98,7 +101,7 @@ class Runner:
         if file: record['file'] = {'name': file.name, 'bytes': file.stat().st_size}
         write(self.folder / (name + '.json'), record)
         try:
-            if self.remaining()<2:raise CloudFailure('The three-minute research limit was reached.')
+            if self.remaining()<2:raise CloudFailure('The research deadline was reached.')
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=min(100,self.remaining()), connect=15), trust_env=False) as session:
                 form = None
                 if file:

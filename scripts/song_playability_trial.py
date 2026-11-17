@@ -58,7 +58,24 @@ def ledger():
 
 def committed(budget):return budget['prior_guard_usd']+sum(r['cost_guard_usd'] for r in budget['results'])
 
+class ProviderHTTPError(ValueError):
+    def __init__(self, status):
+        self.status = status
+        super().__init__('Replicate HTTP '+str(status))
+
+
 async def request(session,method,path,payload=None,form=None,deadline=None):
+    attempts = 3 if method == 'GET' else 1
+    for attempt in range(attempts):
+        try:
+            return await request_once(session, method, path, payload, form, deadline)
+        except (aiohttp.ClientError, TimeoutError, ProviderHTTPError) as error:
+            if attempt+1 == attempts or isinstance(error, ProviderHTTPError) and error.status not in (408, 429, 500, 502, 503, 504):
+                raise
+            await asyncio.sleep(2**attempt)
+
+
+async def request_once(session,method,path,payload=None,form=None,deadline=None):
     if not re.fullmatch(r'/(account|files|models/[a-z0-9_-]+/[a-z0-9_-]+|predictions(?:/[a-z0-9]+(?:/cancel)?)?|models/elevenlabs/scribe-v2/predictions)',path):
         raise ValueError('Unsupported cloud endpoint.')
     async with session.request(method,'https://api.replicate.com/v1'+path,json=payload,data=form,
@@ -67,7 +84,7 @@ async def request(session,method,path,payload=None,form=None,deadline=None):
         async for chunk in response.content.iter_chunked(65536):
             raw.extend(chunk)
             if len(raw)>8*1024*1024:raise ValueError('Cloud response exceeds limit.')
-        if response.status>=300:raise ValueError('Replicate HTTP '+str(response.status))
+        if response.status>=300:raise ProviderHTTPError(response.status)
         return json.loads(raw)
 
 async def preflight(session):
@@ -83,7 +100,9 @@ async def preflight(session):
 async def upload(session,path,folder):
     if not path.is_file() or not 0<path.stat().st_size<=25*1024*1024:raise ValueError('Missing or oversized audio.')
     cached=folder/'upload.json'
-    if cached.exists():return json.loads(cached.read_text())
+    # Give the URL enough lifetime to cover a full prediction and retry.
+    if cached.exists() and time.time()-cached.stat().st_mtime < 45*60:
+        return json.loads(cached.read_text())
     form=aiohttp.FormData();form.add_field('content',path.read_bytes(),filename=path.name,content_type='application/octet-stream')
     result=await request(session,'POST','/files',form=form);save(cached,result);return result
 
@@ -127,6 +146,18 @@ def aborted_before_start(result):
     return result.get('status')=='aborted' and not result.get('started_at') and not (result.get('metrics') or {}).get('predict_time')
 
 
+def same_recording_request(previous, current, folder):
+    """A refreshed upload URL can address the same fingerprinted input."""
+    if not (folder/'measurement-identity.json').is_file():
+        return False
+    before, after = dict(previous['input']), dict(current['input'])
+    media_key = next((key for key in ('audio','music_input') if key in before and key in after),None)
+    if media_key is None:
+        return False
+    before.pop(media_key);after.pop(media_key)
+    return {**previous,'input':before} == {**current,'input':after}
+
+
 async def predict(session,budget,song,kind,inputs,duration,deadline,*,attempt=0):
     if attempt not in (0,1):raise ValueError('Only one bounded retry is allowed.')
     suffix='-retry1' if attempt else ''
@@ -135,19 +166,30 @@ async def predict(session,budget,song,kind,inputs,duration,deadline,*,attempt=0)
     payload={'input':inputs} if kind.startswith('lyrics') else {'version':version,'input':inputs}
     fingerprint=hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
     row=next((r for r in budget['results'] if r['stage']==stage),None)
+    request_path=folder/(kind+suffix+'-request.json')
     if row:
-        if row['request_sha256']!=fingerprint:raise ValueError('Saved stage input changed.')
+        if row['request_sha256']!=fingerprint:
+            old=json.loads(request_path.read_text()) if request_path.exists() else None
+            if (not old or hashlib.sha256(json.dumps(old,sort_keys=True).encode()).hexdigest()!=row['request_sha256']
+                    or not same_recording_request(old,payload,folder)):
+                raise ValueError('Saved stage input changed.')
         if row['status']=='succeeded' and path.exists():
             result=json.loads(path.read_text());await collect_output(result.get('output'),folder/kind);return result
+        if not row.get('prediction_id') and path.exists():
+            saved = json.loads(path.read_text())
+            if re.fullmatch(r'[a-z0-9]+', saved.get('id', '')):
+                row['prediction_id'] = saved['id']
+                save(ROOT/'budget.json',budget)
         if not row.get('prediction_id'):raise ValueError('Previous submission uncertain; no retry.')
         result=await request(session,'GET','/predictions/'+row['prediction_id'])
+        save(path, result)
     else:
         cost=math.ceil(duration/60)*.003667 if kind.startswith('lyrics') else RATES[kind]*deadline
         reserved=cost*1.2+.01
         if committed(budget)+reserved>budget['limit_usd']:raise ValueError('Remaining shared budget would be exceeded.')
         row={'stage':stage,'model':MODELS[kind],'version':version,'status':'submitting','request_sha256':fingerprint,
             'reserved_usd':reserved,'cost_guard_usd':reserved,'deadline_seconds':deadline,'started_unix':time.time()}
-        budget['results'].append(row);save(ROOT/'budget.json',budget);save(folder/(kind+suffix+'-request.json'),payload)
+        budget['results'].append(row);save(ROOT/'budget.json',budget);save(request_path,payload)
         result=await request(session,'POST','/models/elevenlabs/scribe-v2/predictions' if kind.startswith('lyrics') else '/predictions',payload,deadline=deadline)
         save(path,result);row['prediction_id']=result['id'];save(ROOT/'budget.json',budget)
     started=time.monotonic()

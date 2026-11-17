@@ -54,12 +54,19 @@ async def reconcile_explicit(runner,audio,song,manifest):
     source['song']['duration_seconds']=duration;song['duration_seconds']=duration
     label=manifest.get('video_title') or manifest['title']
     source['song']['recording']=song['recording']=label+' (user-selected reference)'
-    rows=[copy.deepcopy(r) for s in song['arrangement']['sections'] for r in s.get('lyrics',[]) if r.get('text')]
+    from studio.song_playability import lyric_rows
+    rows=[copy.deepcopy(r) for r in lyric_rows(song) if r.get('text')]
     candidate=None
     if not rows:
-        candidates=await search_lyrics(query)
+        try:
+            candidates=await search_lyrics(query)
+        except (OSError, TimeoutError, ValueError) as error:
+            candidates=[]
+            runner.save('Lyric source lookup unavailable: '+str(error))
         eligible=[c for c in candidates if same_artist(c['artist'],query['artist']) and normalized(c['title'])==normalized(query['title']) and c.get('rows')]
-        eligible.sort(key=lambda c:(abs(c['duration_seconds']-duration),-len(c['rows'])))
+        album=normalized(manifest.get('album') or '')
+        eligible.sort(key=lambda c:(bool(album) and normalized(c.get('album') or '')!=album,
+                                    abs(c['duration_seconds']-duration),-len(c['rows'])))
         if eligible:
             candidate=eligible[0];rows=copy.deepcopy(candidate['rows'])
             cited={'description':'Published lyric text candidate; source timings discarded for the user-selected audio.','url':candidate['url']}
@@ -69,10 +76,9 @@ async def reconcile_explicit(runner,audio,song,manifest):
     for i,r in enumerate(rows,1):
         r.update(line_number=i,start_seconds=None,end_seconds=None,start_bar=None,start_beat=None,cue_bar=None)
     if rows:
-        for sections in (song['arrangement']['sections'],source['sections']):
-            for section in sections:section['lyrics']=[]
-            if not sections:raise ValueError('No song sections available for the lyric candidate.')
-            sections[0]['lyrics']=copy.deepcopy(rows)
+        for section in song['arrangement']['sections']:
+            section['lyrics']=[]
+        song['unplaced_lyrics']=rows
         song['lyric_candidate_requires_audio_match']=True
     song['cloud_form_required']=True
     note='The supplied video is the timing reference. Album/source lyric timings were discarded; cloud alignment and structure measurement are required.'

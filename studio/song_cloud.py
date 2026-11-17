@@ -10,6 +10,7 @@ import uuid
 
 from .storage import StudioError, atomic_json, utcnow
 from .song_map import research_input
+from .song_research_quality import RESEARCH_TIMEOUT_SECONDS
 
 RUNNER = Path('/opt/xr18-studio/cloud-analysis/runner.py')
 
@@ -67,6 +68,11 @@ class CloudAudioJobs:
                 pilot = True
         folder = self.folder(identifier)
         existing = self.status(identifier) if folder.exists() else None
+        if existing is None and payload.get('resume') is True:
+            raise StudioError('The previous research job is unavailable.', 404)
+        if existing and not pilot and payload.get('resume') is True and (existing.get('mode') != mode or
+                mode == 'research' and existing.get('query') != query):
+            raise StudioError('Resume requires the original research inputs. Start a new job for a different recording.', 409)
         if existing and (payload.get('resume') is not True or existing['status'] in ('complete','running','ready')):
             return existing  # Idempotent browser retry; resumption must be explicit.
         if not RUNNER.is_file(): raise StudioError('Cloud analysis worker is not installed.', 503)
@@ -86,8 +92,9 @@ class CloudAudioJobs:
         report.update(status='running', message='Resuming saved cloud work.' if existing else
                       'Starting song research.' if mode == 'research' else 'Starting cloud timing analysis.')
         if mode=='research':
-            report['activity']=[{'time':utcnow(),'elapsed_seconds':0,'message':report['message']}]
+            report.setdefault('activity',[]).append({'time':utcnow(),'elapsed_seconds':0,'message':report['message']})
             report['started_at']=utcnow()
+            report['timeout_seconds']=RESEARCH_TIMEOUT_SECONDS
         atomic_json(folder / 'job.json', report)
         self.tasks[identifier] = asyncio.create_task(self._run(key, identifier))
         return self.status(identifier)
@@ -103,7 +110,8 @@ class CloudAudioJobs:
             await proc.stdin.drain()
             proc.stdin.close()
             key = None
-            await asyncio.wait_for(proc.wait(), timeout=200 if json.loads((folder/'job.json').read_text())['mode']=='research' else 7200)
+            timeout = RESEARCH_TIMEOUT_SECONDS + 30 if json.loads((folder/'job.json').read_text())['mode']=='research' else 7200
+            await asyncio.wait_for(proc.wait(), timeout=timeout)
             report = json.loads((folder / 'job.json').read_text(encoding='utf8'))
             if report['status'] == 'running':
                 report.update(status='failed', message='Cloud worker stopped. Inspect saved diagnostics before retrying.')

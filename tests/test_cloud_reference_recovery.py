@@ -1,10 +1,9 @@
-import copy,importlib.util,json,os,shutil
+import copy,importlib.util,json,os,shutil,sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock,patch
 import pytest
 
-pytestmark=pytest.mark.skipif(os.name!='posix',reason='Pi worker uses Unix file locks')
 ROOT=Path(__file__).parents[1]
 
 def module(tmp_path):
@@ -13,7 +12,11 @@ def module(tmp_path):
     shutil.copy2(ROOT/'scripts/song_lyric_repair.py',tmp_path/'song_lyric_repair.py')
     shutil.copy2(ROOT/'scripts/song_form_recovery.py',tmp_path/'song_form_recovery.py')
     spec=importlib.util.spec_from_file_location('cloud_reference_recovery',tmp_path/'cloud_playability.py')
-    value=importlib.util.module_from_spec(spec);spec.loader.exec_module(value)
+    value=importlib.util.module_from_spec(spec)
+    fake_lock = {'fcntl':SimpleNamespace()} if os.name != 'posix' else {}
+    with patch.dict(sys.modules,fake_lock):
+        spec.loader.exec_module(value)
+    shutil.copy2(ROOT/'scripts/song_chord_fallback.py',tmp_path/'song_chord_fallback.py')
     value.transport.ROOT=tmp_path/'data';value.transport.ROOT.mkdir()
     return value
 
@@ -33,6 +36,20 @@ async def test_aborted_public_prediction_is_uncharged_and_each_attempt_is_idempo
         await t.predict(None,budget,'song','chords',{},285,100,attempt=2)
 
 
+async def test_refreshed_upload_reuses_prediction_id_for_the_same_fingerprinted_audio(tmp_path,monkeypatch):
+    worker=module(tmp_path);t=worker.transport
+    t.save(t.ROOT/'chords-model.json',{'latest_version':{'id':'version'}})
+    t.save(t.ROOT/'song'/'measurement-identity.json',{'audio_sha256':'same-recording'})
+    budget={'limit_usd':5,'prior_guard_usd':0,'results':[]}
+    request=AsyncMock(return_value={'id':'fixture','status':'aborted'})
+    monkeypatch.setattr(t,'request',request)
+    await t.predict(None,budget,'song','chords',{'audio':'old','vocabulary':'triads'},285,100)
+    await t.predict(None,budget,'song','chords',{'audio':'refreshed','vocabulary':'triads'},285,100)
+    assert [call.args[1] for call in request.await_args_list]==['POST','GET']
+    with pytest.raises(ValueError,match='stage input changed'):
+        await t.predict(None,budget,'song','chords',{'audio':'refreshed','vocabulary':'different'},285,100)
+
+
 async def test_retries_only_known_prestart_expiry_and_with_enough_time(tmp_path,monkeypatch):
     worker=module(tmp_path);t=worker.transport
     aborted={'status':'aborted','started_at':None}
@@ -42,7 +59,7 @@ async def test_retries_only_known_prestart_expiry_and_with_enough_time(tmp_path,
     assert await worker.measure(runner,None,{},'song','structure',{},285)==success
     assert predict.await_count==2 and predict.await_args.kwargs=={'attempt':1}
     predict.reset_mock(side_effect=True);predict.return_value=aborted
-    runner.remaining=lambda:40
+    runner.remaining=lambda:60
     await worker.measure(runner,None,{},'song','chords',{},285)
     assert predict.await_count==1
     predict.reset_mock();predict.return_value={'status':'canceled','started_at':'already-running'}
@@ -110,12 +127,72 @@ async def test_chord_queue_failure_preserves_measured_structure_and_lyrics(tmp_p
     song['arrangement']['sections'][0]['chords']=[{'chord':'C','bar':None,'beat':None}]
     logs=[];runner=SimpleNamespace(job={'results':[],'quality':{}},folder=tmp_path/'job',save=logs.append,remaining=lambda:100)
     manifest={'audio_sha256':'a'*64,'url':'fixture','decoded_duration_seconds':20,'selection':'user_url'}
-    with pytest.raises(ValueError,match='expired in the provider queue'):
-        await worker.analyse(runner,Path('fixture'),manifest,song)
+    quality = await worker.analyse(runner,Path('fixture'),manifest,song)
     assert all(type(s['bars']) is int for s in song['arrangement']['sections']),logs
     assert sum(s['bars'] for s in song['arrangement']['sections'])==10
     assert [r['start_seconds'] for s in song['arrangement']['sections'] for r in s['lyrics']]==[5]
     assert runner.job['quality']['lyrics'][0]['status']=='audio_estimate'
-    assert runner.job['quality']['playback_valid'] is False
-    assert runner.job['quality']['source_chords']==[[{'chord':'C','bar':None,'beat':None}]]
+    assert quality['playback_valid'] is True
+    assert any('expired in the provider queue' in issue for issue in quality['issues'])
     assert (runner.folder/'music-cloud-measurements.json').exists()
+
+
+async def test_structure_service_outage_keeps_independent_lyrics_and_chords(tmp_path,monkeypatch):
+    from test_songs import source_map
+    from studio.song_map import to_song
+    worker=module(tmp_path);t=worker.transport
+    budget={'limit_usd':5,'prior_guard_usd':0,'results':[]}
+    monkeypatch.setattr(t,'ledger',lambda:budget)
+    class Unavailable:
+        async def __aenter__(self):raise TimeoutError('provider unavailable')
+        async def __aexit__(self,*args):pass
+    monkeypatch.setattr(worker,'client',lambda **kwargs:Unavailable())
+    source=source_map();source['song'].update(duration_seconds=20,bpm=120,time_signature='4/4',key='C major')
+    song=to_song(source)
+    first=song['arrangement']['sections'][0]
+    song['arrangement']['sections']=[{**first,'name':'Intro','bars':None,'start_seconds':0,'lyrics':[]},
+                                       {**first,'id':'verse','name':'Verse','bars':None,'start_seconds':4,'lyrics':[]}]
+    rows=[{'line_number':1,'text':'Accepted line'}, {'line_number':2,'text':'Unresolved line'}]
+    song.update(unplaced_lyrics=rows,cloud_form_required=True,lyric_candidate_requires_audio_match=True)
+    output={'id':'lyrics','line_alignments':[{**rows[0],'accepted':True,'start_seconds':5,'end_seconds':6},
+                                           {**rows[1],'accepted':False,'start_seconds':7,'end_seconds':None}]}
+    monkeypatch.setattr('studio.song_cue.align_song',AsyncMock(return_value=output))
+    chords={'id':'local','output':{'chord_segments':[{'start_time':0,'end_time':20,'chord':'C:maj','supported':True}]}}
+    fallback=AsyncMock(return_value=chords);canonical_helper=worker.helper
+    monkeypatch.setattr(worker,'helper',lambda name:SimpleNamespace(analyse_local=fallback)
+                        if name=='song_chord_fallback' else canonical_helper(name))
+    logs=[];runner=SimpleNamespace(job={'results':[],'quality':{}},folder=tmp_path/'job',save=logs.append,remaining=lambda:100)
+    manifest={'audio_sha256':'a'*64,'url':'fixture','decoded_duration_seconds':20,'selection':'user_url'}
+    quality=await worker.analyse(runner,Path('fixture'),manifest,song)
+    assert not song['arrangement']['sections'][0]['lyrics']
+    assert song['arrangement']['sections'][1]['lyrics'][0]['start_seconds']==5
+    assert song['unplaced_lyrics']==[rows[1]]
+    assert quality['lyric_candidate_accepted'] is False
+    assert quality['chord_analysis']['time_domain_events']==1
+    assert quality['playback_valid'] is False
+    assert fallback.await_args.args[-1]==[]
+    assert (runner.folder/'music-chord-evidence.json').is_file()
+
+
+async def test_retry_polls_only_transient_reads(tmp_path,monkeypatch):
+    worker=module(tmp_path);t=worker.transport
+    fetch=AsyncMock(side_effect=[TimeoutError(),t.ProviderHTTPError(503),{'status':'succeeded'}])
+    monkeypatch.setattr(t,'request_once',fetch)
+    monkeypatch.setattr(t.asyncio,'sleep',AsyncMock())
+    assert (await t.request(None,'GET','/predictions/fixture'))['status']=='succeeded'
+    assert fetch.await_count==3
+    fetch.reset_mock();fetch.side_effect=TimeoutError()
+    with pytest.raises(TimeoutError):await t.request(None,'POST','/predictions')
+    assert fetch.await_count==1
+
+
+def test_alternate_downbeats_cannot_hide_a_bad_section_boundary(tmp_path):
+    worker=module(tmp_path)
+    sections=[{'id':'intro','name':'Intro','start_seconds':0},{'id':'verse','name':'Verse','start_seconds':4.25}]
+    song={'arrangement':{'sections':sections},'meter':'4/4'}
+    structure, plan=worker.beat_based_form(song,{'downbeats':list(range(0,20,2))},20)
+    assert [entry['start_index'] for entry in plan['sections']]==[0,2]
+    assert structure['segments']==[]
+    sections[1]['start_seconds']=4.65
+    with pytest.raises(ValueError,match='differs from the alternate downbeats'):
+        worker.beat_based_form(song,{'downbeats':list(range(0,20,2))},20)

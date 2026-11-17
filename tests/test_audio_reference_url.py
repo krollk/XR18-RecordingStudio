@@ -142,10 +142,10 @@ async def test_video_uses_sourced_text_but_discards_album_timestamps(tmp_path,mo
     await module.run(runner,audio,value,manifest)
     assert value['duration_seconds']==285.021 and value['cloud_form_required']
     assert value['lyric_candidate_requires_audio_match']
-    lyrics=value['arrangement']['sections'][0]['lyrics']
+    lyrics=value['unplaced_lyrics']
     assert len(lyrics)==2 and all(r['start_seconds'] is None and r['cue_bar'] is None for r in lyrics)
     assert [r['start_seconds'] for r in rows]==[70,90]
-    assert value['source_map']['sections'][0]['lyrics']==lyrics
+    assert not value['arrangement']['sections'][0]['lyrics']
     assert 'user-selected reference' in value['recording']
     audio.native_request.assert_not_called()
 

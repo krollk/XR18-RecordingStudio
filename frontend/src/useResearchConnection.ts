@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { integration, type Connection } from './openai-client';
 export function useResearchConnection() {
-  const [state, setState] = useState({ available:false, message:'Checking agent connection…' });
+  const [state, setState] = useState<{ available:boolean; message:string; unavailable_providers?:string[] }>({ available:false, message:'Checking agent connection…' });
   useEffect(() => {
     let active = true, pending = false;
     async function check() {
@@ -10,7 +10,7 @@ export function useResearchConnection() {
       try {
         const connection = await integration<Connection>('status');
         const result = connection.unlocked
-          ? await integration<{ available:boolean; message:string }>('research-ready', {})
+          ? await integration<{ available:boolean; message:string; unavailable_providers?:string[] }>('research-ready', {})
           : { available:false, message:'Unlock Song lookup in Setup to connect the research agent.' };
         if (active) setState(result);
       } catch (error) {

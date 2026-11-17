@@ -1,5 +1,6 @@
 """Check disputed/repeated phrases against a short independent cloud transcript."""
 import copy,hashlib,json,math
+from collections import Counter
 from pathlib import Path
 
 def lexical(text):
@@ -39,7 +40,9 @@ async def repair_occurrences(runner,transport,reference,manifest,song,output):
             # Prefer the fullest sourced phrase when two rows claim one occurrence.
             chosen=max(group,key=lambda r:len(lexical(r['text'])))
             row={**chosen,'start_seconds':None,'end_seconds':None}
-            t=min(r['start_seconds'] for r in group if type(r.get('start_seconds')) in (int,float))
+            times=[r['start_seconds'] for r in group if type(r.get('start_seconds')) in (int,float)]
+            if not times:continue
+            t=min(times)
             nonlexical=all(w in {'hey','yeah','oh','ah','ooh','whoa'} for w in lexical(row['text']))
             after=next((r.get('start_seconds') for r in rows if r['line_number']>group[-1]['line_number'] and type(r.get('start_seconds')) in (int,float) and r['start_seconds']>t+1),duration)
             start=max(0,t-1.4);end=min(duration,after-.12,t+9)
@@ -89,14 +92,13 @@ async def repair_occurrences(runner,transport,reference,manifest,song,output):
 
 def conflicts(output):
     rows=output.get('line_alignments',[]);bad={r['line_number'] for r in rows if not r.get('accepted')}
-    for a,b in zip(rows,rows[1:]):
+    accepted=[r for r in rows if r.get('accepted')]
+    for a,b in zip(accepted,accepted[1:]):
         if all(type(r.get('start_seconds')) in (int,float) for r in (a,b)) and b['start_seconds']<=a['start_seconds']+.15:
             bad.update([a['line_number'],b['line_number']])
     return bad
 
-async def inspect(runner,transport,reference,manifest,song,output):
-    output=await repair_context(runner,transport,reference,manifest,output)
-    output=await repair_occurrences(runner,transport,reference,manifest,song,output)
+def reject_conflicts(output):
     bad=conflicts(output)
     if not bad:return output
     output=copy.deepcopy(output)
@@ -104,6 +106,21 @@ async def inspect(runner,transport,reference,manifest,song,output):
         if row['line_number'] in bad and row.get('accepted'):
             row.update(accepted=False,scope='source estimate',end_seconds=None,ending_measured=False)
             row.setdefault('reasons',[]).append('Consecutive lyric occurrences claim the same audio onset.')
+    return output
+
+
+async def inspect(runner,transport,reference,manifest,song,output):
+    try:
+        output=await repair_context(runner,transport,reference,manifest,output)
+    except Exception as error:
+        runner.save('Context lyric repair unavailable: '+str(error))
+    try:
+        output=await repair_occurrences(runner,transport,reference,manifest,song,output)
+    except Exception as error:
+        runner.save('Occurrence lyric repair unavailable: '+str(error))
+    bad=conflicts(output)
+    if not bad:return output
+    output=reject_conflicts(output)
     if not getattr(runner,'key',None) or runner.remaining()<25:return output
     rows=output['line_alignments'];regions=[]
     for row in rows:
@@ -188,10 +205,11 @@ def transcript_recovery(output,regions):
     from studio.song_cue import finite
     revised=copy.deepcopy(output)
     rows=revised['line_alignments']
+    occurrences=Counter(tuple(lexical(row['text'])) for row in rows)
     for row in rows:
         if row.get('accepted'):continue
         phrase=lexical(row['text']);hits=[]
-        if len(phrase)<3:continue
+        if len(phrase)<3 or occurrences[tuple(phrase)]>1:continue
         for region in regions:
             if region.get('status')!='completed':continue
             words=region.get('response',{}).get('words',[])

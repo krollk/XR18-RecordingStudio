@@ -97,16 +97,16 @@ async def test_deadline_preserves_metadata_and_logs_failure(tmp_path,monkeypatch
     await research.run(runner,audio)
     assert runner.job['status']=='incomplete'
     assert runner.job['song']['bpm']==120
-    assert 'three-minute' in runner.job['quality']['issues'][0]
+    assert 'research deadline' in runner.job['quality']['issues'][0]
     assert runner.job['quality']['source_assessment']=={'status':'source'}
     assert len(runner.job['activity'])>=2
 
-async def test_research_gate_checks_music_service(config,monkeypatch):
+async def test_research_can_start_with_an_optional_provider_outage(config,monkeypatch):
     from studio.ai_settings import AISettings,Session
     from studio.storage import StudioError
     monkeypatch.setattr('studio.ai_settings.agent_request',AsyncMock(return_value={}))
     models=AsyncMock(return_value={});monkeypatch.setattr('studio.ai_settings.openai_request',models)
     monkeypatch.setattr('studio.ai_settings.music_reachable',AsyncMock(side_effect=StudioError('Cloud service down',503)))
     result=await AISettings(config).research_ready(Session('test',999999999,'https://test'))
-    assert not result['available'] and result['message']=='Cloud service down'
+    assert result['available'] and 'Replicate music analysis' in result['unavailable_providers']
     assert models.await_args.args[2]=='/models/gpt-6.1-sol'
