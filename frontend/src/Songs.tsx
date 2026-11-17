@@ -227,15 +227,17 @@ export function Songs() {
   const running =
     status?.state === "songs" ||
     ((status?.state === "recording" || status?.state === "finalising") && !!status.active?.song_run_id);
-  const runId = status?.songs?.run_id;
+  const mixerPreview = status?.state === "songs" && !!status.songs?.timeline_preview;
+  const runId = mixerPreview ? undefined : status?.songs?.run_id;
   const playingSession = running && session?.run_id === runId ? session : null;
-  const playingSongId = running
+  const playingSongId = running && !mixerPreview
     ? status?.songs?.song_id || playingSession?.song.id
     : undefined;
   const viewingRun = !!draft && running && draft.id === playingSongId;
   const awaitingArrangement = viewingRun && !playingSession;
   const activeSong = viewingRun ? playingSession?.song ?? null : draft;
-  const reference = useReferencePlayback(view === "detail" ? activeSong : null, status?.state || "offline", setSavedInVisit);
+  const reference = useReferencePlayback(view === "detail" ? activeSong : null,
+    mixerPreview ? "idle" : status?.state || "offline", setSavedInVisit);
   const referenceBusy = reference.busy;
   const restoredReferenceRun = useRef("");
   useEffect(() => {
@@ -1084,7 +1086,9 @@ export function Songs() {
             library={library}
             sectionScope={{ sectionId: reviewEntry.section.id, combinedIds: reviewScope }}
             initialLane={sectionReview.kind}
-            disabled={blocked || running || dirty}
+            disabled={blocked || (running && !mixerPreview) || dirty}
+            mixerOptions={options}
+            mixerPreview={mixerPreview}
             referenceIssue={timingReferenceIssue}
             referenceChecking={checkingTimingReference}
             onOpenReference={() => {
@@ -2151,7 +2155,9 @@ export function Songs() {
                         key={activeSong.id}
                         song={activeSong}
                         library={library}
-                        disabled={blocked || running || dirty}
+                        disabled={blocked || (running && !mixerPreview) || dirty}
+                        mixerOptions={options}
+                        mixerPreview={mixerPreview}
                         referenceIssue={timingReferenceIssue}
                         referenceChecking={checkingTimingReference}
                         onOpenReference={() => {

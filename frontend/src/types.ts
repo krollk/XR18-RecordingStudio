@@ -87,6 +87,7 @@ export type Status = {
     title: string;
     capture: boolean;
     preview?: boolean;
+    timeline_preview?: boolean;
     stop_at_end?: boolean;
     record_tail_seconds?: number;
     warnings: string[];

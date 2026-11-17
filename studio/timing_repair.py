@@ -316,15 +316,28 @@ class TimingRepair:
             atomic_json(path/'job.json', job)
             self.tasks.pop(job['id'], None)
 
+    def timeline_bounds(self, song, segments):
+        metadata = self.songs.reference.store.asset(song)[1]
+        beginning = max(0, segments[0]['start'] - .5)
+        ending = min(metadata['decoded_duration_seconds'], segments[-1]['end'] + .5)
+        if not 0 < ending-beginning <= 150:
+            raise StudioError('The review timeline must fit within 150 seconds of retained audio.', 422)
+        return beginning, ending
+
+    def ready_job(self, payload, current):
+        job = self.read(payload.get('id'))
+        if payload.get('revision') != current['revision'] or job['status'] != 'ready' or job['revision'] != current['revision']:
+            raise EditConflict()
+        song = next((s for s in current['value']['songs'] if s['id'] == job['song']['id']), None)
+        if song != job['song'] or digest(self.context(song)) != digest(job['mapping']):
+            raise EditConflict()
+        return job, song
+
     async def timeline_data(self, job, song, section_id):
         from .timing_timeline import model, peaks, review_peaks
         data = model(job, section_id)
         store = self.songs.reference.store
-        metadata = store.asset(song)[1]
-        beginning = max(0, data['segments'][0]['start'] - .5)
-        ending = min(metadata['decoded_duration_seconds'], data['segments'][-1]['end'] + .5)
-        if not 0 < ending-beginning <= 150:
-            raise StudioError('The review timeline must fit within 150 seconds of retained audio.', 422)
+        beginning, ending = self.timeline_bounds(song, data['segments'])
         clip_id = digest({'timeline': data['section_id'], 'mapping': job['mapping'], 'start': beginning, 'end': ending})
         clip = self.path(job['id']) / ('review-' + clip_id + '.wav')
         values = None
@@ -442,10 +455,7 @@ class TimingRepair:
                 self.tasks[job['id']] = asyncio.create_task(self.run(job))
                 return job
             if action not in ('timing-repair-apply','timing-repair-review','timing-repair-listen','timing-repair-apply-selected', 'timing-repair-timeline', 'timing-repair-timeline-apply'): raise StudioError('Unknown timing research operation.', 400)
-            job = self.read(payload.get('id'))
-            if job['status'] != 'ready' or job['revision'] != current['revision']: raise EditConflict()
-            song = next((s for s in current['value']['songs'] if s['id'] == job['song']['id']), None)
-            if song != job['song'] or digest(self.context(song)) != digest(job['mapping']): raise EditConflict()
+            job, song = self.ready_job(payload, current)
             if action == 'timing-repair-timeline':
                 return await self.timeline_data(job, song, payload.get('section_id'))
             if action == 'timing-repair-timeline-apply':

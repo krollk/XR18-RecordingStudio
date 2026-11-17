@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { TimingTimeline, type TimelineDraftChange } from "./TimingTimeline";
 import { equalSongValue } from "./song-draft";
-import { ranges, type Song, type SongLibrary } from "./song-types";
+import { ranges, type Song, type SongLibrary, type SongOptions } from "./song-types";
 import type { TimelineData } from "./timing-timeline";
 
 type Job = {
@@ -26,6 +26,8 @@ export function TimingRepair({
   referenceChecking = false,
   onOpenReference,
   initialLane = "chords",
+  mixerOptions,
+  mixerPreview = false,
 }: {
   song: Song;
   library: SongLibrary | null;
@@ -37,6 +39,8 @@ export function TimingRepair({
   referenceChecking?: boolean;
   onOpenReference?: () => void;
   initialLane?: "chords" | "lyrics";
+  mixerOptions?: SongOptions;
+  mixerPreview?: boolean;
 }) {
   const [job, setJob] = useState<(Job & { openedFor?: string }) | null>(null),
     [error, setError] = useState(""),
@@ -200,7 +204,7 @@ export function TimingRepair({
     const ready = researchJob?.status === "ready" && researchJob.id !== job?.id;
     const stale = researchJob?.stale || researchJob?.revision !== library?.revision;
     const covered = researchJob?.section_ids.includes(sectionId);
-    const startDisabled = editingLocked || !!researchAction || running;
+    const startDisabled = editingLocked || mixerPreview || !!researchAction || running;
     const message = researchAction === "start" ? "Starting research…"
       : researchAction === "cancel" ? "Cancelling research…"
       : researchAction === "review" ? "Preparing suggestions for review…"
@@ -229,7 +233,7 @@ export function TimingRepair({
           <button type="button" disabled={!!researchAction} onClick={() => void cancel()}>Cancel research</button>
         )}
         {ready && !stale && covered && (
-          <button type="button" disabled={editingLocked || !!researchAction || draftChanged}
+          <button type="button" disabled={editingLocked || mixerPreview || !!researchAction || draftChanged}
             onClick={() => void reviewSuggestions()}>
             Review suggestions
           </button>
@@ -249,7 +253,7 @@ export function TimingRepair({
           Timeline section
           <select
             value={sectionId}
-            disabled={locked || !!researchAction || !!runningResearchId}
+            disabled={locked || mixerPreview || !!researchAction || !!runningResearchId}
             onChange={(e) => setChosen(e.target.value)}
           >
             {choices.map(({ section, start, end }) => (
@@ -306,6 +310,7 @@ export function TimingRepair({
             initialLane={initialLane}
             onDraftChange={onDraftChange}
             renderResearch={renderResearch}
+            mixerOptions={mixerOptions}
           />
         )}
       {error && (

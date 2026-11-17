@@ -362,6 +362,7 @@ class Songs:
         if not self.session: return None
         return {"run_id": self.session["run_id"], "song_id": self.session["song"]["id"],
                 "reference": self.session.get('reference', False), "bypass_section_bpm": self.session.get("bypass_section_bpm", False),
+                **({"timeline_preview": True} if self.session.get('timeline_preview') else {}),
                 "title": self.session["song"]["title"], "capture": self.session["capture"], "preview": self.session.get('preview', False), "warnings": self.session["warnings"],
                 "lyric_offset_ms": self.session.get('lyric_offset_ms', self.session['song'].get('lyric_offset_ms', 0)),
                 "click_enabled": self.session.get('click_enabled'), "voice_enabled": self.session.get('voice_enabled'),
@@ -373,7 +374,7 @@ class Songs:
             if saved is not None: self.session['lyric_offset_ms'] = saved.get('lyric_offset_ms', 0)
 
     def remember_reference_start(self, request_id):
-        """Claim or cancel a reference start while holding the studio lock."""
+        """Claim or cancel a reference start on the service event loop."""
         if not isinstance(request_id, str) or not re.fullmatch(r"[a-f0-9-]{36}", request_id):
             raise StudioError("Invalid reference start identifier.", 400)
         now = time.monotonic()

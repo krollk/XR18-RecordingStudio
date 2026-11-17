@@ -1433,7 +1433,9 @@ class Studio:
                     elif self.state in ("playing", "paused", "songs"):
                         if status.get("error"):
                             raise StudioError(status["error"])
-                        if status.get("mode") == "idle":
+                        if self.state == "songs" and self.songs.reference.timeline_expired():
+                            await self._stop()
+                        elif status.get("mode") == "idle":
                             self.state = "idle"
                             self.armed = None
                             await self._restore_returns()

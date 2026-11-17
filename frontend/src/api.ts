@@ -10,7 +10,7 @@ export class ApiError extends Error {
 export async function api<T>(path: string, payload?: unknown): Promise<T> {
   const controller = new AbortController();
   const referencePreparation = path === "songs" && !!payload && typeof payload === "object" && "action" in payload &&
-    (payload.action === "reference-start" || payload.action === "reference-prepare");
+    (payload.action === "reference-start" || payload.action === "reference-prepare" || payload.action === "reference-timeline-start");
   const timer = setTimeout(
     () => controller.abort(),
     referencePreparation || path === "recover-take" || path === "edit-take-audio" ? 600000 : path === "waveform" ? 120000 : path === "songs" ? 200000 : 30000,

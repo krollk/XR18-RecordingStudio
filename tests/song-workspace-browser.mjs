@@ -126,6 +126,7 @@ let rejectMajor = false;
 let finishRecording;
 let prepareGate;
 let timingJob;
+let timelinePlayback;
 let researchJob;
 let researchStatus = "running";
 let researchCount = 0;
@@ -300,6 +301,42 @@ try {
             return json({summaries:Object.fromEntries(body.song_ids.map(id=>[id,reference]))});
           case "reference-position":
             return json({ position: referencePosition ?? null });
+          case "reference-timeline-start":
+            assert.equal(status.state, "idle");
+            assert.equal(body.revision, library.revision);
+            assert.equal(body.id, timingJob.id);
+            assert.equal(body.options.reference, true);
+            assert.equal(body.options.click, false);
+            assert.equal(body.options.voice, true);
+            assert.equal(body.options.route, "right");
+            timelinePlayback = { requestId: body.request_id,
+              position: { seconds: body.seconds, paused: false, pending: false } };
+            status.state = "songs";
+            status.songs = { run_id: "timeline-run", song_id: timingSong.id, title: timingSong.title,
+              timeline_preview: true, reference: true, warnings: [] };
+            broadcast();
+            return json({ position: timelinePlayback.position, warnings: [] });
+          case "reference-timeline-position":
+            return json({ position: timelinePlayback?.requestId === body.request_id ? timelinePlayback.position : null });
+          case "reference-timeline-pause":
+          case "reference-timeline-resume":
+            assert.equal(body.request_id, timelinePlayback.requestId);
+            timelinePlayback.position.paused = body.action === "reference-timeline-pause";
+            return json({ position: timelinePlayback.position });
+          case "reference-timeline-seek":
+            assert.equal(body.request_id, timelinePlayback.requestId);
+            timelinePlayback.position.seconds = body.seconds;
+            return json({ position: timelinePlayback.position });
+          case "reference-timeline-stop": {
+            const position = timelinePlayback?.requestId === body.request_id ? timelinePlayback.position : null;
+            if (position) {
+              timelinePlayback = undefined;
+              status.state = "idle";
+              delete status.songs;
+              broadcast();
+            }
+            return json({ position });
+          }
           case "reference-waveform":
             assert.equal(body.song.id, song.id);
             if (rejectWaveform) {
@@ -1437,6 +1474,9 @@ try {
   }
 
   const reviewPage = await newClient();
+  await reviewPage.addInitScript(() => localStorage.setItem("xr18-song-options", JSON.stringify({
+    reference: false, click: false, voice: true, route: "right",
+  })));
   reference.timing = "missing";
   await reviewPage.goto(url);
   await byButton(reviewPage, timingSong.title).click();
@@ -1464,6 +1504,46 @@ try {
   assert.equal(await review.getByRole('button', { name: 'Listen', exact: true }).count(), 0);
   assert.equal(await review.getByLabel('Selected marker').inputValue(), 'chord-0');
   assert.equal(commands.filter(command => command.action === 'timing-repair-start').length, 0);
+  const playback = review.getByRole("region", { name: "Playback and navigation" });
+  const mixerWaveform = await wave.elementHandle();
+  assert.equal(await playback.getByLabel("Listening output").inputValue(), "mixer");
+  assert.equal(await review.locator("audio").count(), 0);
+  await byButton(playback, "Play").click();
+  await byButton(playback, "Pause").waitFor();
+  await byButton(playback, "Pause").click();
+  await byButton(playback, "Play").waitFor();
+  await wave.press("ArrowRight");
+  await playback.getByText("0.50s in recording", { exact: true }).waitFor();
+  await byButton(playback, "Play").click();
+  await byButton(playback, "Pause").waitFor();
+  const loopReady = reviewPage.waitForResponse(response => response.request().method() === "POST" &&
+    response.request().postDataJSON()?.action === "reference-timeline-start" && response.request().postDataJSON().loop);
+  await byButton(playback, "Loop this bar").click();
+  assert.equal((await loopReady).status(), 200);
+  await playback.getByText(/Loop Bar 1/).waitFor();
+  const loopRequest = commands.filter(command => command.action === "reference-timeline-start").at(-1);
+  assert.equal(loopRequest.loop, true);
+  assert.equal(loopRequest.start_seconds, 0);
+  assert.equal(loopRequest.end_seconds, 2);
+  assert.ok(await mixerWaveform.evaluate(node => node.isConnected));
+  const auditionReady = reviewPage.waitForResponse(response => response.request().method() === "POST" &&
+    response.request().postDataJSON()?.action === "reference-timeline-start" &&
+    !response.request().postDataJSON().loop);
+  await wave.locator('.tw-chord[data-marker="chord-0"] .tw-chord-label text').click({ button: "right" });
+  assert.equal((await auditionReady).status(), 200);
+  const auditionRequest = commands.filter(command => command.action === "reference-timeline-start").at(-1);
+  assert.equal(auditionRequest.seconds, 0);
+  assert.equal(auditionRequest.end_seconds, 2);
+  const closePlayback = reviewPage.waitForResponse(response => response.request().method() === "POST" &&
+    response.request().postDataJSON()?.action === "reference-timeline-stop");
+  await reviewPage.keyboard.press("Escape");
+  assert.equal((await closePlayback).status(), 200);
+  assert.equal(timelinePlayback, undefined);
+  await chordWarning.press("Enter");
+  await wave.waitFor();
+  await playback.getByLabel("Listening output").selectOption("browser");
+  assert.ok(await playback.getByLabel("Listening speed").isVisible());
+  await playback.getByLabel("Listening output").selectOption("mixer");
   const research = await checkResearchCard(review);
   const waveformBeforeResearch = await wave.elementHandle();
   const symbol = review.getByLabel("Chord symbol");
@@ -1511,6 +1591,9 @@ try {
   await resumed.getByLabel('Timeline section').selectOption('edited');
   await resumed.getByText('Listening workbench · Edited verse', { exact: true }).waitFor();
   const waveformBeforeSave = await resumed.locator('.tw-wave').elementHandle();
+  const resumedPlayback = resumed.getByRole("region", { name: "Playback and navigation" });
+  await byButton(resumedPlayback, "Play").click();
+  await byButton(resumedPlayback, "Pause").waitFor();
   let finishReferenceRefresh;
   pendingReferenceRefresh = new Promise(resolve => { finishReferenceRefresh = resolve; });
   const refresh = reviewPage.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/songs') &&
@@ -1518,6 +1601,7 @@ try {
     req.postDataJSON().song.arrangement.sections.find(s => s.id === 'edited').chords?.[0]?.timing_basis === 'transcription');
   await resumed.getByRole('button', { name: 'Accept and save chords', exact: true }).click();
   await refresh;
+  assert.equal(timelinePlayback, undefined);
   assert.ok(await waveformBeforeSave.evaluate(node => node.isConnected), 'Reference refresh must keep the waveform mounted');
   finishReferenceRefresh();
   pendingReferenceRefresh = undefined;

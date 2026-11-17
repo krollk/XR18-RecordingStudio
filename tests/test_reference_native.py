@@ -58,6 +58,37 @@ async def test_reference_pause_seek_acknowledgement_and_exact_frozen_position(tm
         process.terminate();process.wait(timeout=5)
 
 
+async def test_reference_range_finishes_at_exact_sample_and_loops_back(config, native_process, tmp_path):
+    track = tmp_path / "range.wav"
+    with wave.open(str(track), "wb") as wav:
+        wav.setparams((2, 2, 48000, 48000, "NONE", "not compressed"))
+        wav.writeframes(bytes(48000 * 4))
+    engine = Engine(config.socket)
+    arguments = dict(rate=48000, frames=48000, reference=True, seconds=.15, end_seconds=.22,
+                     tracks=[{"path": str(track), "outputs": [17, 18]}])
+    assert (await engine.call("play", **arguments))["reference_ranges"]
+    for _ in range(100):
+        status = await engine.call("status")
+        if status["mode"] == "idle":
+            break
+        await asyncio.sleep(.01)
+    else:
+        pytest.fail("Bounded playback did not stop")
+    assert status["frames"] == round(.22 * 48000)
+    assert not status["error"]
+
+    await engine.call("play", **arguments, loop={"enabled": True, "start": .11, "end": .22})
+    positions = []
+    for _ in range(50):
+        status = await engine.call("status")
+        assert status["mode"] == "playing" and not status["error"]
+        positions.append(status["reference_frame"])
+        await asyncio.sleep(.01)
+    assert all(round(.11 * 48000) <= frame <= round(.22 * 48000) for frame in positions)
+    assert any(b < a for a, b in zip(positions, positions[1:]))
+    await engine.call("stop")
+
+
 def test_render_preserves_length_places_variable_clicks_and_reuses_disk(config,fake_engine):
     if os.name!='posix':pytest.skip('FFmpeg render on Linux')
     studio=Studio(config,fake_engine);song,mapping,job=fixture(studio)

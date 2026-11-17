@@ -4,6 +4,8 @@ from bisect import bisect_right
 import copy
 import contextlib
 import json
+import math
+import time
 from uuid import uuid4
 from .storage import StudioError
 from .song_reference_store import ReferenceStore
@@ -18,6 +20,7 @@ class ReferenceTransport:
         self.studio=songs.studio
         self.store=ReferenceStore(self.studio.storage,self.studio.config.routing_backup.parent)
         self.run=None
+        self._preparing_timeline = None
         self._status_cache = {}
         self._status_lock = asyncio.Lock()
         self._waveform_lock = asyncio.Lock()
@@ -60,9 +63,52 @@ class ReferenceTransport:
             return copy.deepcopy(result)
         return copy.deepcopy(self._status_cache[key])
 
+    def _active(self):
+        return (self.run and self.studio.state == 'songs' and self.songs.session
+                and self.songs.session.get('run_id') == self.run['id'] and self.songs.session.get('reference'))
+
+    def _timeline(self, request_id):
+        if self._active() and self.run.get('timeline', {}).get('request_id') == request_id:
+            return self.run.get('timeline')
+        return None
+
+    def timeline_expired(self):
+        return bool(self._active() and 'timeline' in self.run
+                    and time.monotonic() - self.run['timeline']['last_seen'] > 15)
+
+    def _timeline_position(self, timeline):
+        status = self.studio.engine_status
+        return {'seconds': min(timeline['end'], status.get('reference_frame', 0) / self.run['rate']),
+                'paused': status.get('mode') == 'paused', 'pending': status.get('reference_pending', False)}
+
+    async def _timeline_command(self, action, payload):
+        request_id = payload.get('request_id')
+        timeline = self._timeline(request_id)
+        if action == 'timeline-stop':
+            if not timeline:
+                return {'position': None}
+            position = self._timeline_position(timeline)
+            await self.studio._stop()
+            self.run = None
+            return {'position': position}
+        if not timeline:
+            raise StudioError('Timeline playback has ended. Press Play to start again.', 409)
+        timeline['last_seen'] = time.monotonic()
+        if action == 'timeline-seek':
+            seconds = payload.get('seconds')
+            if (type(seconds) not in (float, int) or not math.isfinite(seconds)
+                    or not timeline['start'] <= seconds < timeline['end']):
+                raise StudioError('Seek inside the active listening range.', 422)
+            self.studio.engine_status = await self.studio.engine.call('seek', seconds=seconds)
+        elif action in ('timeline-pause', 'timeline-resume'):
+            self.studio.engine_status = await self.studio.engine.call(action.removeprefix('timeline-'))
+        else:
+            raise StudioError('Unsupported timeline playback command.', 400)
+        return {'position': self._timeline_position(timeline)}
+
     def position(self):
-        if (not self.run or self.studio.state!='songs' or not self.songs.session
-            or self.songs.session.get('run_id')!=self.run['id'] or not self.songs.session.get('reference')): return None
+        if not self._active() or 'timeline' in self.run:
+            return None
         status=self.studio.engine_status
         frame=status.get('reference_frame',0)-self.run.get('padding',0)
         seconds=frame/self.run['rate']
@@ -102,6 +148,18 @@ class ReferenceTransport:
             return {'summaries': result}
         if action in ('start', 'mix') and (payload.get('options') or {}).get('bypass_section_bpm'):
             raise StudioError("Turn off section BPM bypass before reference playback.", 400)
+        if action == 'timeline-position':
+            timeline = self._timeline(payload.get('request_id'))
+            if timeline:
+                timeline['last_seen'] = time.monotonic()
+            return {'position': self._timeline_position(timeline) if timeline else None}
+        if action == 'timeline-stop':
+            # Claim a queued start before waiting for a potentially slow audio prepare.
+            request_id = payload.get('request_id')
+            self.songs.remember_reference_start(request_id)
+            preparing = self._preparing_timeline
+            if preparing and preparing['request_id'] == request_id:
+                preparing['cancelled'] = True
         if action=='position': return {'position':self.position()}
         if action == 'waveform':
             song = check_record(copy.deepcopy(payload.get('song')))
@@ -144,6 +202,8 @@ class ReferenceTransport:
                         warnings.append(f'“{cue["text"]}” is omitted at this alignment: it cannot fit its bar or the reference audio.')
             return {**result,'position':position,'warnings':warnings}
         async with self.studio.lock:
+            if action in ('timeline-stop', 'timeline-seek', 'timeline-pause', 'timeline-resume'):
+                return await self._timeline_command(action, payload)
             if action=='verify-section':
                 song=check_record(copy.deepcopy(payload.get('song')))
                 mapping=self.store.status(song)
@@ -155,14 +215,35 @@ class ReferenceTransport:
                         raise StudioError('Save or revert the current alignment before checking by ear.',409)
                 verification.check(self.store,song,mapping,payload.get('section_id'),payload.get('checked'),payload.get('basis'))
                 return {'ok':True}
-            if action in ('retain','map','prepare','start'):
+            if action in ('retain','map','prepare','start','timeline-start'):
                 self.studio._require_idle()
                 if self.studio.armed or self.studio._live_candidate():
                     raise StudioError('Disarm and Return Live before preparing reference playback.')
                 request_id = payload.get('request_id')
-                if action == 'start' and request_id is not None and not self.songs.remember_reference_start(request_id):
+                timeline = None
+                playback = {}
+                if (action == 'timeline-start' or action == 'start' and request_id is not None) and not self.songs.remember_reference_start(request_id):
                     raise StudioError('This reference start was already handled. Choose Play again to start a new run.',409)
-                song=check_record(copy.deepcopy(payload.get('song')))
+                if action == 'timeline-start':
+                    if not self.studio.engine_status.get('reference_ranges'):
+                        raise StudioError('Update the audio engine to play the timeline through the mixer.', 503)
+                    from .timing_timeline import section_grid
+                    repair = self.songs.timing_repair
+                    job, song = repair.ready_job(payload, self.songs.document.read())
+                    _, _, segments = section_grid(job, payload.get('section_id'))
+                    lower, upper = repair.timeline_bounds(song, segments)
+                    start, end = payload.get('seconds'), payload.get('end_seconds')
+                    floor = payload.get('start_seconds', lower)
+                    loop = payload.get('loop', False)
+                    if (any(type(t) not in (float, int) or not math.isfinite(t) for t in (floor, start, end))
+                            or not lower <= floor <= start < end <= upper or type(loop) is not bool
+                            or loop and end - floor < .05):
+                        raise StudioError('Choose a playback range inside the timeline excerpt.', 422)
+                    timeline = {'request_id': request_id, 'start': floor, 'end': end}
+                    playback = {'seconds': start, 'end_seconds': end,
+                                'loop': {'enabled': loop, 'start': floor, 'end': end}}
+                else:
+                    song = check_record(copy.deepcopy(payload.get('song')))
                 if action=='retain':
                     await asyncio.to_thread(self.store.retain,song)
                     return self.store.status(song)
@@ -181,37 +262,53 @@ class ReferenceTransport:
                 if self.store.status(song)['timing']!='unverified':raise StudioError('A matching timing map is required for reference cues.',422)
                 arrangement=song.get('arrangement') or {'sections':[],'cues':[]}
                 phrases=[s.get('spoken_label') or s['name'] for s in arrangement['sections']]+[c['text'] for c in arrangement['cues']]
-                clips,warnings=await asyncio.to_thread(self.songs.speech.prepare,phrases,self.studio.config.sample_rate)
-                path,frames,mapping,plan=await asyncio.to_thread(self.store.prepare_live,song,self.studio.config.sample_rate,clips)
-                saved,revision=alignment.load(self.store,song,mapping)
-                warnings+=mapping.get('playback_warnings',[])
-                from .reference_count_in import prepare as prepare_count_in
-                count_bars=(payload.get('options') or {}).get('count_in','off')
-                source=(path,frames,plan)
-                path,frames,plan,padding,count_in=await asyncio.to_thread(prepare_count_in,path,frames,mapping,plan,song,saved,self.studio.config.sample_rate,count_bars,clips)
-                if count_in:warnings=[w for w in warnings if not w.startswith('The first section announcement')]
-                if action=='prepare':return {**self.store.status(song),'prepared':True,'frames':frames,'warnings':warnings,'sample_rate':self.studio.config.sample_rate}
-                playback_metadata = self.songs.playback_metadata(song)
-                identifier=uuid4().hex
+                self._preparing_timeline = timeline
                 try:
-                    await self.studio._click_operation(self.studio.click_return.prepare)
-                    result=await self.studio.engine.call('play',rate=self.studio.config.sample_rate,
-                        tracks=[{'path':str(path),'outputs':[17,18]}],frames=frames,reference=True,
-                        reference_plan=plan,reference_settings=alignment.settings(options,saved,song['bpm']))
-                    if result.get('reference_playback') is not True or result.get('reference_live') is not True:
-                        raise StudioError('Install the matching reference-capable audio engine before using this mode.',503)
-                except BaseException:
-                    with contextlib.suppress(Exception): await self.studio.engine.call('stop')
-                    await self.studio._restore_returns()
-                    raise
+                    clips,warnings=await asyncio.to_thread(self.songs.speech.prepare,phrases,self.studio.config.sample_rate)
+                    path,frames,mapping,plan=await asyncio.to_thread(self.store.prepare_live,song,self.studio.config.sample_rate,clips)
+                    saved,revision=alignment.load(self.store,song,mapping)
+                    warnings+=mapping.get('playback_warnings',[])
+                    from .reference_count_in import prepare as prepare_count_in
+                    count_bars='off' if timeline else (payload.get('options') or {}).get('count_in','off')
+                    source=(path,frames,plan)
+                    path,frames,plan,padding,count_in=await asyncio.to_thread(prepare_count_in,path,frames,mapping,plan,song,saved,self.studio.config.sample_rate,count_bars,clips)
+                    if timeline:
+                        limit = min(timeline['end'], frames / self.studio.config.sample_rate)
+                        timeline['end'] = playback['end_seconds'] = playback['loop']['end'] = limit
+                        if timeline.get('cancelled'):
+                            raise StudioError('Timeline playback was cancelled.', 409)
+                    if count_in:warnings=[w for w in warnings if not w.startswith('The first section announcement')]
+                    if action=='prepare':return {**self.store.status(song),'prepared':True,'frames':frames,'warnings':warnings,'sample_rate':self.studio.config.sample_rate}
+                    playback_metadata = self.songs.playback_metadata(song)
+                    identifier=uuid4().hex
+                    try:
+                        await self.studio._click_operation(self.studio.click_return.prepare)
+                        if timeline and timeline.get('cancelled'):
+                            raise StudioError('Timeline playback was cancelled.', 409)
+                        result=await self.studio.engine.call('play',rate=self.studio.config.sample_rate,
+                            tracks=[{'path':str(path),'outputs':[17,18]}],frames=frames,reference=True,
+                            reference_plan=plan,reference_settings=alignment.settings(options,saved,song['bpm']), **playback)
+                        if result.get('reference_playback') is not True or result.get('reference_live') is not True:
+                            raise StudioError('Install the matching reference-capable audio engine before using this mode.',503)
+                    except BaseException:
+                        with contextlib.suppress(Exception): await self.studio.engine.call('stop')
+                        await self.studio._restore_returns()
+                        raise
+                finally:
+                    self._preparing_timeline = None
                 self.run={'id':identifier,'song':song,'map':mapping,'rate':self.studio.config.sample_rate,'warnings':warnings,
                     'alignment':saved.copy(),'saved_alignment':saved.copy(),'revision':revision,'options':options,'plan':plan,'padding':padding,'count_in':count_in,
                     'source':source}
                 self.songs.session={'run_id':identifier,'song':song,'capture':False,'preview':True,
                                     'reference':True,**playback_metadata,'warnings':['Unverified reference timing map',*warnings]}
+                if timeline:
+                    timeline['last_seen'] = time.monotonic()
+                    self.run['timeline'] = timeline
+                    self.songs.session['timeline_preview'] = True
                 self.studio.engine_status=result
                 self.studio.state='songs'
-                return {'run_id':identifier}
+                return ({'position': self._timeline_position(timeline), 'warnings': warnings if options['voice'] else []}
+                        if timeline else {'run_id':identifier})
             if not self.position() or payload.get('run_id')!=self.run['id']:
                 raise StudioError('Reference playback ended or changed. Refresh its position.',409)
             if action=='stop':

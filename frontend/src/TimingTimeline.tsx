@@ -2,7 +2,8 @@ import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from "react-dom";
 import { ArrowLeftToLine, ArrowRightToLine, Minus, Pencil, Plus } from "lucide-react";
 import { api } from "./api";
-import type { SongLibrary } from "./song-types";
+import type { SongLibrary, SongOptions } from "./song-types";
+import { useTimelineMixer, type ListeningRange } from "./useTimelineMixer";
 import { TimelineSaveTarget } from "./TimelineDialog";
 import {
   addChord,
@@ -73,6 +74,7 @@ export function TimingTimeline({
   onClose,
   onDraftChange,
   renderResearch,
+  mixerOptions,
   initialLane = "chords",
 }: {
   jobId: string;
@@ -84,6 +86,7 @@ export function TimingTimeline({
   onClose?: () => void;
   onDraftChange?: TimelineDraftChange;
   renderResearch?: (draftChanged: boolean, locked: boolean) => ReactNode;
+  mixerOptions?: SongOptions;
   initialLane?: "chords" | "lyrics";
 }) {
   const identity = `${jobId}:${sectionId}:${revision}`;
@@ -151,6 +154,7 @@ export function TimingTimeline({
           initialLane={initialLane}
           onDraftChange={onDraftChange}
           renderResearch={renderResearch}
+          mixerOptions={mixerOptions}
         />
       )}
     </div>
@@ -166,6 +170,7 @@ function Workbench({
   initialLane,
   onDraftChange,
   renderResearch,
+  mixerOptions,
 }: {
   data: TimelineData;
   jobId: string;
@@ -174,6 +179,7 @@ function Workbench({
   onSaved: (v: SongLibrary, timeline: SavedTimeline) => void;
   onDraftChange?: TimelineDraftChange;
   renderResearch?: (draftChanged: boolean, locked: boolean) => ReactNode;
+  mixerOptions?: SongOptions;
   initialLane: "chords" | "lyrics";
 }) {
   const saveTarget = useContext(TimelineSaveTarget);
@@ -229,7 +235,12 @@ function Workbench({
     [zoom, setZoom] = useState(1),
     [offset, setOffset] = useState(0);
   const [position, setPosition] = useState(data.start_seconds),
-    [playing, setPlaying] = useState(false);
+    [browserPlaying, setPlaying] = useState(false);
+  const [browserOutput, setBrowserOutput] = useState(false);
+  const [mixerError, setMixerError] = useState("");
+  const mixer = useTimelineMixer(jobId, data.section_id, revision, mixerOptions, setPosition, setMixerError);
+  const mixerOutput = !!mixerOptions && !browserOutput;
+  const playing = mixerOutput ? mixer.playing : browserPlaying;
   const [loop, setLoop] = useState<{ start: number; end: number } | null>(null),
     [looping, setLooping] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -323,7 +334,7 @@ function Workbench({
     if (locked) audio.current?.pause();
   }, [locked]);
   useEffect(() => {
-    if (!playing) return;
+    if (!browserPlaying) return;
     let frame = 0,
       lastDraw = 0;
     const tick = (now: number) => {
@@ -347,7 +358,7 @@ function Workbench({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, looping, loop, data.start_seconds]);
+  }, [browserPlaying, looping, loop, data.start_seconds]);
   function commit(value: TimelineDraft, before = draft) {
     if (locked || JSON.stringify(value) === JSON.stringify(before)) return;
     setPast((p) => [...p.slice(-99), before]);
@@ -386,12 +397,21 @@ function Workbench({
     setPlacementNotice("");
     setMarkerNotice("");
   }
-  function seek(t: number) {
+  function listeningRange(repeat: { start: number; end: number } | null): ListeningRange {
+    return repeat ? { ...repeat, loop: true } : { start: data.start_seconds, end: data.end_seconds, loop: false };
+  }
+  function seek(t: number, repeat = looping ? loop : null) {
+    if (mixerOutput && mixer.busy) return;
     auditionEnd.current = null;
     setPlacementNotice("");
     const value = Math.max(data.start_seconds, Math.min(data.end_seconds, t));
     setPosition(value);
     if (audio.current) audio.current.currentTime = value - data.start_seconds;
+    if (mixerOutput) {
+      const insideLoop = repeat && value >= repeat.start && value < repeat.end;
+      if (repeat && !insideLoop) setLooping(false);
+      void mixer.move(value, listeningRange(insideLoop ? repeat : null));
+    }
   }
   function showTime(t: number) {
     setOffset(Math.max(0, Math.min(duration - span, t - data.start_seconds - span / 2)));
@@ -425,8 +445,15 @@ function Workbench({
     waveform.current?.focus();
   }
   async function play() {
+    if (locked || mixer.busy) return;
+    if (mixerOutput) {
+      const range = listeningRange(looping ? loop : null);
+      const at = position >= range.start && position < range.end - .001 ? position : range.start;
+      await mixer.toggle(at, range);
+      return;
+    }
     const player = audio.current;
-    if (!player || locked) return;
+    if (!player) return;
     if (!player.paused) {
       player.pause();
       return;
@@ -560,7 +587,7 @@ function Workbench({
     waveform.current?.focus({ preventScroll: true });
   }
   function audition(marker: TimelineChord | TimelineLyric) {
-    if (locked || !audio.current || marker.start === null) return;
+    if (locked || mixer.busy || (!mixerOutput && !audio.current) || marker.start === null) return;
     const onset = marker.start;
     const sectionEnd = recordingTime(data.bars, data.segments) ?? data.end_seconds;
     const finish = "chord" in marker ? marker.end :
@@ -572,10 +599,15 @@ function Workbench({
     setPlacementNotice("");
     setSelected(marker.id);
     setLooping(false);
-    seek(onset);
-    auditionEnd.current = Math.min(finish, data.end_seconds);
+    const ending = Math.min(finish, data.end_seconds);
     if (onset < start || onset > end) showTime(onset);
-    void audio.current.play().catch(() => setPlacementNotice("The recording could not play. Try again."));
+    if (mixerOutput) {
+      void mixer.listen(onset, { start: onset, end: ending, loop: false });
+      return;
+    }
+    seek(onset);
+    auditionEnd.current = ending;
+    void audio.current?.play().catch(() => setPlacementNotice("The recording could not play. Try again."));
   }
   function contextMenu(e: MouseEvent<SVGSVGElement>) {
     if (locked || e.button !== 2 || (e.target as Element).closest("input")) return;
@@ -664,7 +696,7 @@ function Workbench({
       if (b - a > 0.05) {
         setLoop({ start: a, end: b });
         setLooping(true);
-        seek(a);
+        seek(a, { start: a, end: b });
       }
     }
   }
@@ -687,7 +719,7 @@ function Workbench({
     }
     setLoop({ start: a, end: b });
     setLooping(true);
-    seek(a);
+    seek(a, { start: a, end: b });
   }
   function add(symbol?: string) {
     if (occupiedChord) {
@@ -715,6 +747,7 @@ function Workbench({
     setError("");
     audio.current?.pause();
     try {
+      await mixer.stop();
       const {library: saved, timeline} = await api<{library: SongLibrary; timeline: SavedTimeline}>("songs", {
         action: "timing-repair-timeline-apply",
         id: jobId,
@@ -809,16 +842,16 @@ function Workbench({
       {(pendingChords || !acceptedLyrics) && (
         <div className="tw-tools tw-save-buttons">
           {pendingChords && !acceptedLyrics && (
-            <button type="button" className="primary" disabled={locked} aria-label="Accept and save both lanes"
+            <button type="button" className="primary" disabled={locked || mixer.busy} aria-label="Accept and save both lanes"
               aria-describedby={describedBy} onClick={() => apply("both")}>Save both lanes</button>
           )}
           {pendingChords && (
-            <button type="button" className={acceptedLyrics ? "primary" : undefined} disabled={locked}
+            <button type="button" className={acceptedLyrics ? "primary" : undefined} disabled={locked || mixer.busy}
               aria-label="Accept and save chords" aria-describedby={describedBy}
               onClick={() => apply("chords")}>Save chords</button>
           )}
           {!acceptedLyrics && (
-            <button type="button" className={!pendingChords ? "primary" : undefined} disabled={locked}
+            <button type="button" className={!pendingChords ? "primary" : undefined} disabled={locked || mixer.busy}
               aria-label="Accept and save lyrics" aria-describedby={describedBy}
               onClick={() => apply("lyrics")}>Save lyrics</button>
           )}
@@ -846,10 +879,14 @@ function Workbench({
       <p className="hint">
         {data.meter} · {data.bpm} BPM · {data.pulses} click beats per bar
       </p>
-      <audio
+      {!mixerOutput && <audio
         ref={audio}
         src={data.audio}
         preload="auto"
+        onLoadedMetadata={(event) => {
+          event.currentTarget.currentTime = position - data.start_seconds;
+          event.currentTarget.playbackRate = speed;
+        }}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => {
@@ -865,7 +902,7 @@ function Workbench({
             "The recording excerpt could not load. Close and reopen the timeline to retry.",
           )
         }
-      />
+      />}
       <svg
         ref={waveform}
         className="tw-wave"
@@ -1090,22 +1127,53 @@ function Workbench({
         <section className="tw-panel" aria-labelledby={`${panelId}-playback`}>
           <h3 id={`${panelId}-playback`}>Playback and navigation</h3>
           <div className="tw-tools">
-            <button disabled={locked} onClick={play}>
+            <button disabled={locked || mixer.busy} onClick={play}>
               {playing ? "Pause" : "Play"}
             </button>
-            <button disabled={locked} onClick={loopBar}>
+            {mixerOutput && mixer.active && <button disabled={mixer.busy}
+              onClick={() => void mixer.stop().catch(error => setMixerError(String(error)))}>
+              Stop
+            </button>}
+            <button disabled={locked || mixer.busy} onClick={loopBar}>
               Loop this bar
             </button>
             <label>
               <input
                 type="checkbox"
                 checked={looping}
-                disabled={!loop || locked}
-                onChange={(e) => setLooping(e.target.checked)}
+                disabled={!loop || locked || mixer.busy}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  setLooping(enabled);
+                  if (mixerOutput && mixer.active) {
+                    const range = listeningRange(enabled ? loop : null);
+                    const at = position >= range.start && position < range.end ? position : range.start;
+                    seek(at, enabled ? loop : null);
+                  }
+                }}
               />
               Loop range
             </label>
-            <label>
+            {mixerOptions && <label>
+              Output
+              <select aria-label="Listening output" value={mixerOutput ? "mixer" : "browser"}
+                disabled={locked || mixer.busy}
+                onChange={async event => {
+                  const browser = event.currentTarget.value === "browser";
+                  try {
+                    await mixer.stop();
+                    audio.current?.pause();
+                    setMixerError("");
+                    setBrowserOutput(browser);
+                  } catch (error) {
+                    setMixerError(String(error));
+                  }
+                }}>
+                <option value="mixer">Mixer</option>
+                <option value="browser">Browser</option>
+              </select>
+            </label>}
+            {!mixerOutput && <label>
               Speed
               <select
                 aria-label="Listening speed"
@@ -1122,7 +1190,7 @@ function Workbench({
                   </option>
                 ))}
               </select>
-            </label>
+            </label>}
             <label>
               Zoom
               <select value={zoom} onChange={(e) => setZoom(+e.target.value)}>
@@ -1134,6 +1202,12 @@ function Workbench({
               </select>
             </label>
           </div>
+          {mixerOutput && mixer.busy && <p role="status">Updating mixer playback…</p>}
+          {mixerOutput && mixerError && <p role="alert">{mixerError}</p>}
+          {mixerOutput && mixer.warnings.length > 0 && <details>
+            <summary>Playback notices</summary>
+            <ul>{mixer.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul>
+          </details>}
           <div className="tw-clock" aria-live="off">
             {musicalLabel(position, data)}{" "}
             <span>

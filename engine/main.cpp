@@ -153,7 +153,7 @@ class Engine {
     std::atomic<uint64_t> frames{0}, xruns{0};
     std::atomic<size_t> capture_queue_high_water{0};
     std::atomic<double> capture_sync_max_ms{0};
-    uint64_t play_total = 0, loop_start = 0, loop_end = 0;
+    uint64_t play_end = 0, loop_start = 0, loop_end = 0;
     bool loop_enabled = false;
     std::array<std::atomic<float>, CHANNELS> peaks{};
     std::array<std::atomic<float>, CHANNELS> held_peaks{};
@@ -427,7 +427,7 @@ class Engine {
         finished();
     }
 
-    void playback(std::unique_ptr<Pcm> pcm, json tracks, uint64_t total) {
+    void playback(std::unique_ptr<Pcm> pcm, json tracks, uint64_t total, uint64_t finish) {
         auto ring = std::make_unique<Ring>();
         std::atomic<bool> reader_stop{false}, reader_done{false};
         std::thread reader;
@@ -455,11 +455,11 @@ class Engine {
                             position = first;
                             for (auto& file : files) require(sf_seek(file->file, position, SEEK_SET) == static_cast<sf_count_t>(position), "Loop seek failed");
                         }
-                        if (position >= total) break;
+                        if (position >= finish) break;
                         auto block = ring->write();
                         if (!block) { std::this_thread::sleep_for(1ms); continue; }
                         block->data.fill(0);
-                        block->frames = std::min<uint64_t>(PERIOD, (repeat ? end : total)-position);
+                        block->frames = std::min<uint64_t>(PERIOD, (repeat ? end : finish)-position);
                         block->position = position;
                         for (size_t t = 0; t < files.size(); ++t) {
                             auto& file = files[t];
@@ -537,7 +537,7 @@ class Engine {
                         last_write=std::chrono::steady_clock::now();
                         output_started=false;
                     }
-                    pending_seek = std::min<uint64_t>(seek, total);
+                    pending_seek = std::min<uint64_t>(seek, finish);
                     reader_stop = true;
                 }
                 if (pending_seek >= 0) {
@@ -575,6 +575,8 @@ class Engine {
                 if (!block) {
                     block = ring->read();
                     offset = 0;
+                    if (block && reference_playback && block->position < frames.load())
+                        reference_base = block->position;
                     if (block && audition) live_mix.process(block->data.data(), block->frames, rate);
                     if (block && reference_live) reference_timeline.process(block->data.data(),block->frames,block->position,rate);
                     if (block && transition_left) {
@@ -651,6 +653,7 @@ public:
         return {{"ok", true}, {"mode", mode}, {"error", error}, {"frames", shown_frames},
                 {"reference_frame",reference_frame.load()}, {"reference_epoch",reference_epoch.load()},
                 {"reference_playback",reference_playback.load()},{"reference_live",reference_live},
+                {"reference_ranges",true},
                 {"reference_pending",reference_pending.load() || reference_request_epoch.load()!=reference_epoch.load()},
                 {"seconds", double(shown_frames) / rate}, {"sample_rate", rate}, {"xruns", xruns.load()},
                 {"capture_queue_high_water_blocks", capture_queue_high_water.load()},
@@ -719,7 +722,7 @@ public:
             require(state["mode"] == "playing" || state["mode"] == "paused", "Nothing is playing");
             double a = cmd.value("start", 0.0), b = cmd.value("end", 0.0);
             bool enabled = cmd.value("enabled", false);
-            require(std::isfinite(a) && std::isfinite(b) && a >= 0 && b >= 0 && b <= double(play_total)/rate && (!enabled || b-a >= .05), "Invalid loop range");
+            require(std::isfinite(a) && std::isfinite(b) && a >= 0 && b >= 0 && b <= double(play_end)/rate && (!enabled || b-a >= .05), "Invalid loop range");
             // Publish the range and its jump together. A section switch must not
             // require a second seek command (and a second disk/ALSA refill).
             {
@@ -887,11 +890,15 @@ public:
                     require(used[channel.at("input").get<int>()-1], "Mix input is not recorded");
             }
             double start = cmd.value("seconds", 0.0);
+            double stop_at = cmd.value("end_seconds", double(total)/requested);
             auto loop = cmd.value("loop", json::object());
-            double a = loop.value("start", 0.0), b = loop.value("end", double(total)/requested);
+            double a = loop.value("start", 0.0), b = loop.value("end", stop_at);
             bool enabled = loop.value("enabled", false);
-            require(std::isfinite(start) && start >= 0 && start < double(total)/requested, "Invalid start position");
-            require(std::isfinite(a) && std::isfinite(b) && a >= 0 && b >= 0 && b <= double(total)/requested && (!enabled || b-a >= .05), "Invalid loop range");
+            require(std::isfinite(stop_at) && stop_at > 0 && stop_at <= double(total)/requested, "Invalid end position");
+            const auto finish = static_cast<uint64_t>(std::llround(stop_at*requested));
+            require(std::isfinite(start) && start >= 0 && start < stop_at &&
+                    (!cmd.contains("end_seconds") || static_cast<uint64_t>(std::llround(start*requested)) < finish), "Invalid start position");
+            require(std::isfinite(a) && std::isfinite(b) && a >= 0 && b >= 0 && b <= stop_at && (!enabled || b-a >= .05), "Invalid loop range");
             double fade = cmd.value("transition_ms", 0.0);
             require(std::isfinite(fade) && fade >= 0 && fade <= 20, "Invalid transition fade");
             reset("playing", requested);
@@ -943,9 +950,9 @@ public:
             audition = next_audition;
             if (audition) live_mix.reset(coefficients);
             transition_ms = fade;
-            play_total = total; loop_start = a*rate; loop_end = b*rate; loop_enabled = enabled;
+            play_end = finish; loop_start = a*rate; loop_end = b*rate; loop_enabled = enabled;
             frames = enabled && start >= b ? loop_start : first_frame;
-            worker = std::thread(&Engine::playback, this, std::move(pcm), tracks, total);
+            worker = std::thread(&Engine::playback, this, std::move(pcm), tracks, total, finish);
         } else {
             std::vector<int> channels;
             json filenames = json::object();
