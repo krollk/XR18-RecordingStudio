@@ -209,4 +209,10 @@ Windows Chrome opened the real Lonely Boy timeline on the installed app. At 1,44
 
 **Place** and **End** use the playhead to set the marker start or chord ending. Marker editing drops **Listen here**, **Play chord**, **Earlier**, and **Later**. Right-click auditions chords and lyrics on the waveform. **Play lyric** remains available for lyric markers.
 
-The production build and Windows Chrome timeline regression passed. The browser fixture checked placement on a half beat, moving a shared chord boundary with **End**, undo, and right-click audition. Pi deployment is pending. [XRSM-34](https://kelvinkroll.atlassian.net/browse/XRSM-34)
+The production build and Windows Chrome timeline regression passed. The browser fixture checked placement on a half beat, moving a shared chord boundary with **End**, undo, and right-click audition. [XRSM-34](https://kelvinkroll.atlassian.net/browse/XRSM-34)
+
+### Marker controls installed on the Pi
+
+Installed `studio-20261117-timeline-marker-controls` from [d9e3750](https://github.com/krollk/XR18-RecordingStudio/commit/d9e3750f08a4a59b3e34a185a23100b441b9f1d9) through the guarded updater. All seven served UI files matched the release manifest. The backend and engine hashes matched the verified rollback release, `studio-20261117-showtime-centered`.
+
+Windows Chrome opened Intro 1 of Lonely Boy on the installed app. It checked the updated buttons at 1,440 and 390 pixels, used **Place** and **End** to move a chord start and ending to the playhead, and played the chord by right-clicking it. Both edits were undone in the browser. The saved songs, undo history, and existing timing jobs matched their pre-update hashes. The timeline open created one manual editing session, which was retained. The recorder was idle, the services were active, and temporary staging was removed.
