@@ -18,7 +18,13 @@ Choose **Edit alignment** beside **+ Add section** to open the waveform dialog. 
 
 The library book opens **Lyrics**. It is green when all saved sections are free of chord and lyric timing warnings, amber when any section has a timing warning, and neutral for songs without sections. The library headphones shortcut and separate **Checked by ear** workflow were removed in [XRSM-39](https://kelvinkroll.atlassian.net/browse/XRSM-39).
 
-For XRSM-39, the production build, 40 JavaScript tests, 38 catalog and timing tests on Ubuntu WSL, and the Songs and timeline browser suites in Windows Chrome passed. The browser checked both book colors, the Lyrics shortcut at 390 pixels, alignment from Sections, and timeline edits and saves against fixtures. Pi deployment is pending.
+For XRSM-39, the production build, 40 JavaScript tests, 38 catalog and timing tests on Ubuntu WSL, and the Songs and timeline browser suites in Windows Chrome passed. The browser checked both book colors, the Lyrics shortcut at 390 pixels, alignment from Sections, and timeline edits and saves against fixtures.
+
+### Song book status on the Pi
+
+On 17 November 2026, the guarded updater installed `studio-20261117-song-book-status`. All seven served UI files and the updated `studio/songs.py` matched the staged package. The engine and other backend files matched `studio-20261117-timeline-mixer-r2`, which passed its manifest check and is available for rollback. The saved library, undo history, timing jobs and existing reference maps and alignments matched their pre-deployment hashes after the browser check. [Deployed source](https://github.com/krollk/XR18-RecordingStudio/commit/834870296a188f69c42e4ed0161db96d16fb37e2)
+
+In the installed HTTPS app, Windows Chrome showed a green book for Lonely Boy at 1,440 and 390 pixels. All eight sections had zero chord or lyric timing warnings. The book opened Lyrics, the headphones shortcut and listening checks were absent, and **Edit alignment** remained visible in Sections. The check was read-only. The recorder finished idle with the engine online and services active.
 
 Before deploying XRSM-35 on 17 November 2026, the production build, 86 JavaScript tests, 35 reference and status tests on Linux, and the Songs browser suite passed. The browser fixture used simulated playback and verified zoom, timeline scrolling, mouse and touch dragging, change on release, touch cancellation, and save/revert. The backend checks included FFmpeg decoding of a synthetic recording, cache reuse and invalidation, consistent saved/live offsets and a section jump with the simulated native engine.
 
