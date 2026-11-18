@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from .edits import Document, digest
 from .reference_alignment import adjusted, load
+from .practice_opus import FORMAT as OPUS_FORMAT, chunks as opus_chunks
 from .song_reference_store import digest as file_digest
 from .storage import StudioError
 
@@ -167,7 +168,7 @@ class Showtime:
             result['map_revision'], result['reference'] = self.reference_info(self.studio.songs.reference.run)
         return result
 
-    def build_pack(self, song, source_key):
+    def build_pack(self, song, source_key, audio_format):
         songs = self.studio.songs
         assets = {}
         storage = {}
@@ -203,15 +204,24 @@ class Showtime:
             stems = load_stems(store, song, verify=True)
             if stems:
                 root, stem_manifest = stems
+                chunks = stem_manifest['chunks']
+                if audio_format == OPUS_FORMAT:
+                    def idle():
+                        if self.studio.state != 'idle':
+                            raise StudioError('Practice downloads will update when Studio is idle.', 409)
+
+                    root, chunks = opus_chunks(store.storage, root, stem_manifest, idle)
+                timing_keys = ('start_frame', 'frames', 'trim_start', 'encoded_frames')
                 reference['pcm'] = {'generation': stem_manifest['generation'], 'sample_rate': stem_manifest['sample_rate'],
                     'frames': stem_manifest['frames'], 'gain': stem_manifest['pcm_gain'], 'channels': 12,
                     'chunks': [{'asset': include(root / chunk['name'], 'application/octet-stream'),
-                                'start_frame': chunk['start_frame'], 'frames': chunk['frames']}
-                               for chunk in stem_manifest['chunks']]}
+                                **{key: chunk[key] for key in timing_keys if key in chunk}} for chunk in chunks]}
+                if audio_format == OPUS_FORMAT:
+                    reference['pcm']['encoding'] = OPUS_FORMAT
         manifest = {'version': 1, 'song': chart(song), 'voice': voice, 'reference': reference,
                     'assets': assets, 'warnings': warnings}
         if reference and reference.get('pcm'):
-            manifest['version'] = 2
+            manifest['version'] = 3 if audio_format == OPUS_FORMAT else 2
             manifest['stem_generation'] = song['_reference_stems']
         manifest['revision'] = digest(manifest)
         return source_key, manifest, storage
@@ -227,18 +237,24 @@ class Showtime:
             stamps = []
         return digest([chart(song), song.get('_reference_stems'), (song.get('audio_quality') or {}).get('source_manifest'), stamps])
 
-    async def pack(self, song_id):
+    async def pack(self, song_id, audio_format=None):
+        cache_key = (song_id, audio_format)
         async with self.pack_lock:
             song = await asyncio.to_thread(self.studio.songs.saved_song, song_id)
             key = await asyncio.to_thread(self.pack_key, song)
-            cached = self.packs.get(song_id)
+            cached = self.packs.get(cache_key)
             if cached is None or cached[0] != key:
                 if self.studio.state != 'idle':
                     raise StudioError('Practice downloads will update when Studio is idle.', 409)
-                cached = await asyncio.to_thread(self.build_pack, song, key)
-                if len(self.packs) >= 64 and song_id not in self.packs:
+                build = asyncio.create_task(asyncio.to_thread(self.build_pack, song, key, audio_format))
+                try:
+                    cached = await asyncio.shield(build)
+                except asyncio.CancelledError:
+                    await asyncio.gather(build, return_exceptions=True)
+                    raise
+                if len(self.packs) >= 64 and cache_key not in self.packs:
                     self.packs.pop(next(iter(self.packs)))
-                self.packs[song_id] = cached
+                self.packs[cache_key] = cached
             return cached[1:]
 
     async def control(self, payload, token):

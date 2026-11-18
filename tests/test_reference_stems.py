@@ -4,11 +4,12 @@ import copy
 import json
 import math
 from pathlib import Path
+import struct
 import subprocess
 
 import pytest
 
-from studio import reference_stems as stems, reference_alignment as alignment
+from studio import practice_opus, reference_stems as stems, reference_alignment as alignment
 from studio.reference_mix import mix_options
 from studio.service import Studio
 from studio.showtime import Showtime
@@ -108,10 +109,58 @@ async def test_completed_stems_change_pack_revision_and_have_verified_assets(con
     pcm = new['reference']['pcm']
     assert pcm['channels'] == 12 and pcm['frames'] == 4800
     assert all(stems.digest(path) == sha for sha, path in paths.items())
+    compact, compact_paths = await packs.pack(song['id'], practice_opus.FORMAT)
+    assert compact['version'] == 3 and compact['revision'] != new['revision']
+    assert compact['stem_generation'] == new['stem_generation']
+    assert compact['reference']['anchors'] == new['reference']['anchors']
+    assert compact['reference']['asset'] == new['reference']['asset']
+    assert all(stems.digest(path) == sha for sha, path in compact_paths.items())
+    assert (await packs.pack(song['id']))[0] == new
     root, _ = stems.load(studio.songs.reference.store, studio.songs.saved_song(song['id']), verify=True)
     (root / 'guitar.wav').write_bytes(b'corrupt')
     with pytest.raises(StudioError, match='damaged'):
         stems.load(studio.songs.reference.store, studio.songs.saved_song(song['id']), verify=True)
+
+
+def test_practice_opus_preserves_channels_and_exact_frames_across_chunk_boundaries(config, fake_engine):
+    studio = Studio(config, fake_engine)
+    song, _, _ = fixture(studio)
+    root, manifest = generation(studio, song)
+    counts = (25241, 8933, 733)
+    manifest['chunks'] = []
+    start = 0
+    for index, frames in enumerate(counts):
+        samples = array('h', (round(5000 * math.sin(2 * math.pi * (193 + channel * 71) * frame / stems.RATE))
+                              for frame in range(start, start + frames) for channel in range(12)))
+        path = root / f'pcm-{index:04}.pcm'
+        path.write_bytes(samples.tobytes())
+        manifest['chunks'].append(stems.item(path, frames=frames, start_frame=start))
+        start += frames
+    manifest['frames'] = start
+    storage = studio.songs.reference.store.storage
+    cache, chunks = practice_opus.chunks(storage, root, manifest, lambda: None)
+    assert practice_opus.chunks(storage, root, manifest, lambda: pytest.fail('Expected cached Opus')) == (cache, chunks)
+    assert [chunk['frames'] for chunk in chunks] == list(counts)
+    assert [chunk['trim_start'] for chunk in chunks] == [0, 5760, 5760]
+    assert sum(chunk['bytes'] for chunk in chunks) < sum(chunk['bytes'] for chunk in manifest['chunks']) / 4
+    for chunk in chunks:
+        data = (cache / chunk['name']).read_bytes()
+        position = 24
+        for index, size in enumerate(struct.unpack_from('<6I', data)):
+            stream = data[position:position + size]
+            position += size
+            decoded = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'ogg', '-i', 'pipe:0', '-f', 's16le', 'pipe:1'],
+                                     input=stream, capture_output=True, check=True).stdout
+            assert len(decoded) == chunk['encoded_frames'] * 4
+            actual = array('h', decoded)[chunk['trim_start'] * 2:(chunk['trim_start'] + chunk['frames']) * 2]
+            for side in range(2):
+                expected = [math.sin(2 * math.pi * (193 + (index * 2 + side) * 71) * frame / stems.RATE)
+                            for frame in range(chunk['start_frame'], chunk['start_frame'] + chunk['frames'])]
+                values = actual[side::2]
+                similarity = sum(a * b for a, b in zip(values, expected)) / math.sqrt(
+                    sum(a * a for a in values) * sum(b * b for b in expected))
+                assert similarity > .94
+        assert position == len(data)
 
 
 async def test_uncertain_submission_is_not_repeated_after_restart(config, fake_engine, monkeypatch):

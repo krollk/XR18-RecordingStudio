@@ -123,7 +123,9 @@ async def showtime_request(request):
     if action == 'catalog':
         return web.json_response(await asyncio.to_thread(showtime.catalogue))
     if action in ('pack', 'asset'):
-        manifest, paths = await showtime.pack(request.match_info['song_id'])
+        from .practice_opus import FORMAT as OPUS_FORMAT
+        audio_format = OPUS_FORMAT if request.query.get('practice_audio') == OPUS_FORMAT else None
+        manifest, paths = await showtime.pack(request.match_info['song_id'], audio_format)
         if action == 'pack':
             return web.json_response(manifest)
         sha = request.match_info['sha']

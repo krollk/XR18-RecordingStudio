@@ -441,7 +441,7 @@ export function SharedShowtime() {
         {packs.map(pack => <article key={pack.key}>
           <div><strong>{pack.manifest.song.title}</strong>
             <small>{pack.manifest.reference?.pcm ? "Reference + five stems downloaded" : pack.manifest.reference ? "Reference audio downloaded" : "Reference audio unavailable"}</small>
-            <small>{(Object.values(pack.manifest.assets).reduce((n, asset) => n + asset.bytes, 0) / 1048576).toFixed(1)} MB downloaded</small>
+            <small>{(Object.values(pack.manifest.assets).reduce((n, asset) => n + asset.bytes, 0) / 1_000_000).toFixed(1)} MB downloaded</small>
             <small>Synced {new Date(pack.synced).toLocaleString()}</small></div>
           <button onClick={() => { setPractice(pack); setView("practice"); }}>Practise</button>
           <button disabled={!!downloading} onClick={() => void removePack(pack.key).then(() => {

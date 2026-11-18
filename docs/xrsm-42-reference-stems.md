@@ -36,20 +36,21 @@ provider may use random shifts. Historical generations are never overwritten.
 Restoring an older song version restores its original stem association, including
 the absence of stems on versions saved before separation.
 
-Practice-pack version 2 includes the generation, asset hashes and frame metadata.
+Stem practice packs include the generation, asset hashes and frame metadata.
 Ready stems are included automatically, including when they are added after a
-song was first downloaded. The existing connected refresh detects the new pack
-revision. The previous complete pack remains usable until every replacement
-asset has passed size/hash checks and the IndexedDB transaction commits. Version
-1 master-only packs remain playable.
+song was first downloaded. Connected refresh detects the new pack revision.
+The previous complete pack remains usable until the replacement passes size/hash
+checks and the IndexedDB transaction commits. Version 1 master-only packs and
+version 2 PCM packs remain playable.
 
 Reference practice uses eight-second, interleaved PCM chunks and one AudioWorklet
 cursor for all six stereo sources. It buffers the current and next chunk rather
 than decoding six whole songs. Missing PCM freezes the common cursor. One shared
 resampling phase handles a device sample rate different from the retained rate.
 Mix choices stay in that device's local storage. Practice needs no cloud or Pi
-connection after a successful download. Packs are larger than the compressed
-reference; the downloaded size and stem availability are shown in the pack list.
+connection after a successful download. The pack list shows the downloaded size
+and stem availability. [XRSM-43](https://kelvinkroll.atlassian.net/browse/XRSM-43)
+adds the [compressed version 3 pack](xrsm-43-practice-compression.md).
 
 ## Cloud and storage
 

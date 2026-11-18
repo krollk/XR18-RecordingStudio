@@ -1,8 +1,10 @@
 import type { PCMReference } from "./showtime-client";
+import { decodePracticeOpus, practiceOpus } from "./practice-opus";
 import { cleanStemMix, stemNames, type StemMix } from "./stem-mix";
 
 export class PracticePCM {
   private node: AudioWorkletNode;
+  private decoder?: OfflineAudioContext;
   private epoch = 0;
   private loaded = new Set<number>();
   private frame = 0;
@@ -44,8 +46,14 @@ export class PracticePCM {
     for (let i = index; i <= Math.min(index + 1, this.pcm.chunks.length - 1); i++) {
       if (this.loaded.has(i)) continue;
       const chunk = this.pcm.chunks[i], file = this.files[chunk.asset];
-      if (!file || file.size !== chunk.frames * 24) throw new Error("Practice PCM chunk is missing or invalid");
-      const bytes = await file.arrayBuffer();
+      const compressed = this.pcm.encoding === practiceOpus;
+      if (!file || (!compressed && file.size !== chunk.frames * 24)) throw new Error("Practice PCM chunk is missing or invalid");
+      let bytes = await file.arrayBuffer();
+      if (this.disposed || epoch !== this.epoch) return;
+      if (compressed) {
+        this.decoder ??= new OfflineAudioContext(2, 1, this.pcm.sample_rate);
+        bytes = await decodePracticeOpus(this.decoder, bytes, chunk);
+      }
       if (this.disposed || epoch !== this.epoch) return;
       this.node.port.postMessage({ command: "chunk", epoch, start: chunk.start_frame, frames: chunk.frames, bytes }, [bytes]);
       this.loaded.add(i);

@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "file": "assets/index-BV4vLa3z.js",
+    "file": "assets/index-FrYYxvEV.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -16,7 +16,7 @@
     ]
   },
   "src/Songs.tsx": {
-    "file": "assets/Songs-DIN1ppNF.js",
+    "file": "assets/Songs-BPEK6iHO.js",
     "name": "Songs",
     "src": "src/Songs.tsx",
     "isDynamicEntry": true,

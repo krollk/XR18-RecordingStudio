@@ -1,5 +1,6 @@
 import type { Song } from "./song-types";
 import type { Anchor, ReferenceInfo } from "./useReferencePlayback";
+import { decodePracticeOpus, practiceOpus, supportsPracticeOpus } from "./practice-opus";
 
 export type Binding = { token: string; studio_id: string };
 export type Cursor = NonNullable<ReferenceInfo["position"]>;
@@ -27,9 +28,10 @@ export type LiveState = {
 export type LiveChart = { revision: string; song: Song; map_revision?: string; reference?: ReferenceInfo };
 export type SongListing = Pick<Song, "id" | "title" | "artist" | "bpm" | "meter">;
 export type PCMReference = { generation: string; sample_rate: number; frames: number; channels: number; gain: number;
-  chunks: { asset: string; start_frame: number; frames: number }[] };
+  encoding?: "opus-v1";
+  chunks: { asset: string; start_frame: number; frames: number; trim_start?: number; encoded_frames?: number }[] };
 export type Manifest = {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   revision: string;
   song: Song;
   assets: Record<string, { sha256: string; bytes: number; type: string }>;
@@ -111,7 +113,9 @@ async function local<T>(mode: IDBTransactionMode, operation: (table: IDBObjectSt
 export function packKey(binding: Binding, id: string) { return binding.studio_id + "/" + id; }
 
 export async function downloadPack(binding: Binding, id: string, previous: Pack | undefined, signal: AbortSignal) {
-  const manifest = await request<Manifest>("pack/" + encodeURIComponent(id), binding, { signal });
+  const audio = supportsPracticeOpus() ? "?practice_audio=" + practiceOpus : "";
+  const songId = encodeURIComponent(id);
+  const manifest = await request<Manifest>("pack/" + songId + audio, binding, { signal });
   if (previous?.manifest.revision === manifest.revision) return previous;
   const files: Record<string, Blob> = {};
   for (const asset of Object.values(manifest.assets)) {
@@ -119,7 +123,7 @@ export async function downloadPack(binding: Binding, id: string, previous: Pack 
       files[asset.sha256] = previous.files[asset.sha256];
       continue;
     }
-    const response = await studioRequest("/api/showtime/v1/asset/" + encodeURIComponent(id) + "/" + asset.sha256,
+    const response = await studioRequest("/api/showtime/v1/asset/" + songId + "/" + asset.sha256 + audio,
       binding, { signal });
     const bytes = await response.arrayBuffer();
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
@@ -127,17 +131,50 @@ export async function downloadPack(binding: Binding, id: string, previous: Pack 
     if (bytes.byteLength !== asset.bytes || hash !== asset.sha256) throw new Error("Practice audio did not pass verification");
     files[asset.sha256] = new Blob([bytes], { type: asset.type });
   }
+  if (manifest.version === 3) {
+    const pcm = manifest.reference?.pcm;
+    const first = pcm?.chunks[0];
+    if (!pcm || pcm.encoding !== practiceOpus || !first || !files[first.asset]) {
+      throw new Error("Compressed practice audio is incomplete");
+    }
+    await decodePracticeOpus(new OfflineAudioContext(2, 1, pcm.sample_rate), await files[first.asset].arrayBuffer(), first);
+  }
   signal.throwIfAborted();
   const pack = { key: packKey(binding, id), manifest, files, synced: Date.now() };
-  await local("readwrite", table => table.put(pack));
+  await local("readwrite", table => {
+    const compactKey = practiceOpus + "/" + pack.key;
+    if (manifest.version === 3 && manifest.reference) {
+      // A rolled-back frontend can still open the downloaded master while offline.
+      const { asset, anchors, review } = manifest.reference;
+      const keys = [asset, ...Object.values(manifest.voice)];
+      table.put({ ...pack, manifest: { ...manifest, version: 1, revision: "master/" + manifest.revision,
+        reference: { asset, anchors, review }, assets: Object.fromEntries(keys.map(key => [key, manifest.assets[key]])) },
+        files: Object.fromEntries(keys.map(key => [key, files[key]])) });
+      return table.put({ ...pack, key: compactKey });
+    }
+    table.delete(compactKey);
+    return table.put(pack);
+  });
   return pack;
 }
 
 export async function localPacks(binding: Binding) {
   const packs = await local<Pack[]>("readonly", table => table.getAll());
-  return packs.filter(pack => pack.key.startsWith(binding.studio_id + "/"));
+  const prefix = binding.studio_id + "/", compact = practiceOpus + "/";
+  const selected = new Map(packs.filter(pack => pack.key.startsWith(prefix)).map(pack => [pack.key, pack]));
+  if (supportsPracticeOpus()) {
+    for (const pack of packs) {
+      if (pack.key.startsWith(compact + prefix)) {
+        const key = pack.key.slice(compact.length);
+        selected.set(key, { ...pack, key });
+      }
+    }
+  }
+  return [...selected.values()];
 }
-export function removePack(key: string) { return local("readwrite", table => table.delete(key)); }
+export function removePack(key: string) {
+  return local("readwrite", table => { table.delete(practiceOpus + "/" + key); return table.delete(key); });
+}
 
 export function anchorAt(anchors: Anchor[], seconds: number) {
   let start = 0, end = anchors.length;
