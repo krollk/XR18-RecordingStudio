@@ -45,6 +45,7 @@ export type SongCue = {
 };
 export type Arrangement = { sections: SongSection[]; cues: SongCue[] };
 export type Song = {
+  _reference_stems?: { audio_sha256: string; generation: string };
   _catalog?: boolean;
   id: string;
   title: string;
@@ -117,6 +118,8 @@ export type SongSession = {
   lyric_offset_ms?: number;
 };
 export type SongOptions = {
+  reference_source?: "master" | "stems";
+  stems?: import("./stem-mix").StemLevels;
   bypass_section_bpm: boolean;
   reference: boolean;
   reference_volume: number;

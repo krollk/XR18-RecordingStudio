@@ -4,6 +4,9 @@ import { lyricTimeline } from "./lyric-timeline";
 import { anchorAt, type Pack } from "./showtime-client";
 import type { DisplayPosition } from "./song-clock";
 import type { ReferenceInfo } from "./useReferencePlayback";
+import { StemControls } from "./StemControls";
+import { cleanStemMix, type StemMix } from "./stem-mix";
+import { PracticePCM } from "./practice-pcm";
 
 export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
   const { song, voice, reference, warnings } = pack.manifest;
@@ -18,6 +21,7 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
   }, [sections]);
   const end = spans.at(-1)?.last ?? 0;
   const [mode, setMode] = useState<"band" | "reference">(reference ? "reference" : "band");
+  const modeRef = useRef(mode); modeRef.current = mode;
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -28,9 +32,22 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
   const effects = useRef<AudioScheduledSourceNode[]>([]);
   const clips = useRef(new Map<string, AudioBuffer>());
   const active = useRef(true);
-  const seconds = () => audio.current && playing ? audio.current.currentTime - origin.current : elapsed.current;
+  const pcm = useRef<PracticePCM | null>(null);
+  const [buffering, setBuffering] = useState(false);
+  const [stemMix, setStemMix] = useState(() => {
+    try { return cleanStemMix(JSON.parse(localStorage.getItem("xr-practice-stems/" + pack.key) || "{}")); }
+    catch { return cleanStemMix(); }
+  });
+  const seconds = () => mode === "reference" && reference?.pcm ? elapsed.current :
+    audio.current && playing ? audio.current.currentTime - origin.current : elapsed.current;
+  function changeMix(value: Required<StemMix>) {
+    setStemMix(value);
+    localStorage.setItem("xr-practice-stems/" + pack.key, JSON.stringify(value));
+    pcm.current?.mix(value);
+  }
 
   function silence() {
+    pcm.current?.pause();
     for (const source of effects.current) {
       try { source.stop(); } catch { /* Already stopped. */ }
     }
@@ -47,6 +64,7 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     elapsed.current = mode === "reference"
       ? reference?.anchors.find(a => a.section_id === id && a.bar === 1 && a.beat === 1)?.seconds ?? 0
       : spans.find(section => section.section.id === id)?.first ?? 0;
+    if (mode === "reference") pcm.current?.seek(elapsed.current);
   }
   async function decoded(context: AudioContext, sha: string) {
     const old = clips.current.get(sha);
@@ -61,6 +79,18 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     try {
       const context = audio.current ??= new AudioContext();
       await context.resume();
+      if (mode === "reference" && reference?.pcm) {
+        if (!pcm.current) pcm.current = await PracticePCM.create(context, reference.pcm, pack.files,
+          (at, waiting, ended) => {
+            if (modeRef.current !== "reference") return;
+            elapsed.current = at; setBuffering(waiting);
+            if (ended) { setPlaying(false); elapsed.current = 0; }
+          }, message => { setError(message); setPlaying(false); });
+        if (!active.current) { pcm.current.dispose(); pcm.current = null; return; }
+        await pcm.current.play(elapsed.current, stemMix);
+        setPlaying(true);
+        return;
+      }
       const names = mode === "reference" && reference ? [reference.asset] : Object.values(voice);
       await Promise.all([...new Set(names)].map(sha => decoded(context, sha)));
       if (!active.current) return;
@@ -93,6 +123,7 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     return () => {
       active.current = false;
       silence();
+      pcm.current?.dispose(); pcm.current = null;
       void audio.current?.close();
       audio.current = null;
       clips.current.clear();
@@ -186,6 +217,8 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     controls={<>
       {error && <span role="alert">{error}</span>}
       {warnings[0] && <span>{warnings[0]}</span>}
+      {buffering && <span role="status">Buffering practice audio…</span>}
+      {mode === "reference" && reference?.pcm && <StemControls value={stemMix} onChange={changeMix} available disabled={busy} />}
       <select aria-label="Practice mode" value={mode} disabled={busy} onChange={event => {
         pause(); elapsed.current = 0; setMode(event.target.value as typeof mode);
       }}>

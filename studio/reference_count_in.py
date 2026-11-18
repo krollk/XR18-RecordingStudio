@@ -36,12 +36,16 @@ def prepare(path,frames,mapping,plan,song,saved,rate,bars,clips,section_id=None)
         if not output.exists():
             fd,name=tempfile.mkstemp(dir=path.parent,suffix='.wav');os.close(fd)
             try:
-                with wave.open(str(path),'rb') as src,wave.open(name,'wb') as dst:
-                    dst.setparams(src.getparams())
-                    remaining=padding
-                    while remaining:
-                        n=min(remaining,rate);dst.writeframes(bytes(n*4));remaining-=n
-                    while data:=src.readframes(rate):dst.writeframes(data)
+                if plan.get('stem_sources'):
+                    from .reference_stems import ffmpeg
+                    ffmpeg('-i', path, '-af', f'adelay={padding}S:all=1', '-c:a', 'pcm_f32le', name)
+                else:
+                    with wave.open(str(path),'rb') as src,wave.open(name,'wb') as dst:
+                        dst.setparams(src.getparams())
+                        remaining=padding
+                        while remaining:
+                            n=min(remaining,rate);dst.writeframes(bytes(n*4));remaining-=n
+                        while data:=src.readframes(rate):dst.writeframes(data)
                 Path(name).replace(output)
             finally:
                 if Path(name).exists():Path(name).unlink()

@@ -102,9 +102,20 @@ class ReferenceTransport:
             self.studio.engine_status = await self.studio.engine.call('seek', seconds=seconds)
         elif action in ('timeline-pause', 'timeline-resume'):
             self.studio.engine_status = await self.studio.engine.call(action.removeprefix('timeline-'))
+        elif action == 'timeline-mix':
+            from .reference_mix import mix_options
+            supplied = payload.get('options')
+            if not isinstance(supplied, dict):
+                raise StudioError('Invalid timeline stem controls.', 400)
+            options = mix_options({**self.run['options'], **supplied}, allow_silent=True)
+            if options['reference_source'] == 'stems' and not self.run['plan'].get('stem_sources'):
+                raise StudioError('No stems are loaded for this reference.', 409)
+            self.studio.engine_status = await self.studio.engine.call('reference-update',
+                settings=alignment.settings(options, self.run['alignment'], self.run['song']['bpm']))
+            self.run['options'] = options
         else:
             raise StudioError('Unsupported timeline playback command.', 400)
-        return {'position': self._timeline_position(timeline)}
+        return {'position': self._timeline_position(timeline), 'stems_available': bool(self.run['plan'].get('stem_sources'))}
 
     def position(self):
         if not self._active() or 'timeline' in self.run:
@@ -135,6 +146,17 @@ class ReferenceTransport:
     async def command(self,payload,*,showtime_guard=None):
         from .songs import check_record
         action=payload['action'].removeprefix('reference-')
+        if action == 'stems-status':
+            song = self.songs.saved_song(payload.get('song_id'))
+            from .reference_stems import load
+            try:
+                loaded = await asyncio.to_thread(load, self.store, song)
+                available = bool(loaded)
+                issue = ''
+            except StudioError as error:
+                available, issue = False, str(error)
+            return {'available': available, 'generation': song.get('_reference_stems'),
+                    'job': self.songs.stems.status(song['id']), 'error': issue}
         if action == 'summaries':
             identifiers = payload.get('song_ids')
             if not isinstance(identifiers, list) or len(identifiers) > 500 or any(not isinstance(i, str) for i in identifiers):
@@ -152,7 +174,8 @@ class ReferenceTransport:
             timeline = self._timeline(payload.get('request_id'))
             if timeline:
                 timeline['last_seen'] = time.monotonic()
-            return {'position': self._timeline_position(timeline) if timeline else None}
+            return {'position': self._timeline_position(timeline) if timeline else None,
+                    'stems_available': bool(timeline and self.run['plan'].get('stem_sources'))}
         if action == 'timeline-stop':
             # Claim a queued start before waiting for a potentially slow audio prepare.
             request_id = payload.get('request_id')
@@ -206,7 +229,7 @@ class ReferenceTransport:
                 showtime_guard()
             if action in ('start', 'stop', 'jump-section', 'mix', 'align', 'revert-alignment', 'pause', 'resume', 'seek'):
                 self.songs.transport_revision = getattr(self.songs, 'transport_revision', 0) + 1
-            if action in ('timeline-stop', 'timeline-seek', 'timeline-pause', 'timeline-resume'):
+            if action in ('timeline-stop', 'timeline-seek', 'timeline-pause', 'timeline-resume', 'timeline-mix'):
                 return await self._timeline_command(action, payload)
             if action=='verify-section':
                 song=check_record(copy.deepcopy(payload.get('song')))
@@ -251,6 +274,16 @@ class ReferenceTransport:
                 if action=='retain':
                     await asyncio.to_thread(self.store.retain,song)
                     return self.store.status(song)
+                # Editor drafts and earlier timing jobs may predate stem
+                # completion. Adopt only the current saved binding for the SAME
+                # source; the chart, timing map and alignment remain untouched.
+                try:
+                    latest = self.songs.saved_song(song['id'])
+                    if (latest.get('_reference_stems') and self.store.asset(latest)[1]['audio_sha256'] ==
+                            self.store.asset(song)[1]['audio_sha256']):
+                        song['_reference_stems'] = latest['_reference_stems']
+                except StudioError:
+                    pass
                 if action=='map':
                     return await asyncio.to_thread(self.store.import_map,song,payload.get('map'))
                 if payload.get('accept_unverified') is not True:
@@ -270,6 +303,15 @@ class ReferenceTransport:
                 try:
                     clips,warnings=await asyncio.to_thread(self.songs.speech.prepare,phrases,self.studio.config.sample_rate)
                     path,frames,mapping,plan=await asyncio.to_thread(self.store.prepare_live,song,self.studio.config.sample_rate,clips)
+                    from .reference_stems import playback as stem_playback
+                    stem_source = await asyncio.to_thread(stem_playback, self.store, song, self.studio.config.sample_rate)
+                    if stem_source:
+                        if not self.studio.engine_status.get('reference_stems'):
+                            raise StudioError('Update the audio engine before playing this stem generation.', 503)
+                        path, frames = stem_source
+                        plan['stem_sources'] = True
+                    elif options['reference_source'] == 'stems':
+                        raise StudioError('Split this saved reference before selecting Stems.', 422)
                     saved,revision=alignment.load(self.store,song,mapping)
                     warnings+=mapping.get('playback_warnings',[])
                     from .reference_count_in import prepare as prepare_count_in
@@ -290,7 +332,7 @@ class ReferenceTransport:
                         if timeline and timeline.get('cancelled'):
                             raise StudioError('Timeline playback was cancelled.', 409)
                         result=await self.studio.engine.call('play',rate=self.studio.config.sample_rate,
-                            tracks=[{'path':str(path),'outputs':[17,18]}],frames=frames,reference=True,
+                            tracks=[{'path':str(path),'outputs':list(range(1,13)) if plan.get('stem_sources') else [17,18]}],frames=frames,reference=True,
                             reference_plan=plan,reference_settings=alignment.settings(options,saved,song['bpm']), **playback)
                         if result.get('reference_playback') is not True or result.get('reference_live') is not True:
                             raise StudioError('Install the matching reference-capable audio engine before using this mode.',503)
@@ -311,7 +353,8 @@ class ReferenceTransport:
                     self.songs.session['timeline_preview'] = True
                 self.studio.engine_status=result
                 self.studio.state='songs'
-                return ({'position': self._timeline_position(timeline), 'warnings': warnings if options['voice'] else []}
+                return ({'position': self._timeline_position(timeline), 'warnings': warnings if options['voice'] else [],
+                         'stems_available': bool(plan.get('stem_sources'))}
                         if timeline else {'run_id':identifier})
             if not self.position() or payload.get('run_id')!=self.run['id']:
                 raise StudioError('Reference playback ended or changed. Refresh its position.',409)
@@ -333,7 +376,7 @@ class ReferenceTransport:
                 try:
                     await self.studio.engine.call('stop')
                     result=await self.studio.engine.call('play',rate=run['rate'],seconds=plan['count_in']['start'],
-                        tracks=[{'path':str(path),'outputs':[17,18]}],frames=frames,reference=True,
+                        tracks=[{'path':str(path),'outputs':list(range(1,13)) if plan.get('stem_sources') else [17,18]}],frames=frames,reference=True,
                         reference_plan=plan,reference_settings=alignment.settings(run['options'],run['alignment'],run['song']['bpm']))
                     if not result.get('reference_live'):
                         raise StudioError('The reference engine did not start.',503)
@@ -353,6 +396,8 @@ class ReferenceTransport:
                     if not isinstance(supplied,dict):raise StudioError('Invalid live levels.',400)
                     # Muting every track is useful while comparing the three sources.
                     next_options=mix_options({**next_options,**supplied},allow_silent=True)
+                    if next_options['reference_source'] == 'stems' and not run['plan'].get('stem_sources'):
+                        raise StudioError('Restart reference playback to load the completed stems.', 409)
                 elif action=='align':
                     if self.position().get('count_in'):raise StudioError('Wait until the count-in finishes before adjusting alignment.',409)
                     offset=next_alignment['offset_seconds']

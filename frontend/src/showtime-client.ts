@@ -4,6 +4,8 @@ import type { Anchor, ReferenceInfo } from "./useReferencePlayback";
 export type Binding = { token: string; studio_id: string };
 export type Cursor = NonNullable<ReferenceInfo["position"]>;
 export type LiveState = {
+  stem_mix?: import("./stem-mix").StemMix;
+  stems_available?: boolean;
   instance: string;
   revision: number;
   controller: boolean;
@@ -24,13 +26,15 @@ export type LiveState = {
 };
 export type LiveChart = { revision: string; song: Song; map_revision?: string; reference?: ReferenceInfo };
 export type SongListing = Pick<Song, "id" | "title" | "artist" | "bpm" | "meter">;
+export type PCMReference = { generation: string; sample_rate: number; frames: number; channels: number; gain: number;
+  chunks: { asset: string; start_frame: number; frames: number }[] };
 export type Manifest = {
-  version: 1;
+  version: 1 | 2;
   revision: string;
   song: Song;
   assets: Record<string, { sha256: string; bytes: number; type: string }>;
   voice: Record<string, string>;
-  reference: { asset: string; anchors: Anchor[]; review: ReferenceInfo["review"] } | null;
+  reference: { asset: string; anchors: Anchor[]; review: ReferenceInfo["review"]; pcm?: PCMReference } | null;
   warnings: string[];
 };
 export type Pack = { key: string; manifest: Manifest; files: Record<string, Blob>; synced: number };

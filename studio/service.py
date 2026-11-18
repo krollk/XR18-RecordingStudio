@@ -192,6 +192,7 @@ class Studio:
         except (OSError, ValueError, StudioError) as error:
             self.error = str(error)
         self.monitor_task = asyncio.create_task(self._monitor())
+        await self.songs.stems.recover()
         self.sharing_task = asyncio.create_task(self._poll_sharing())
         self.health_task = asyncio.create_task(self._poll_health())
         await self._refresh_display_storage()
@@ -201,6 +202,7 @@ class Studio:
             self.mixer_task = asyncio.create_task(self._poll_names())
 
     async def close(self):
+        await self.songs.stems.close()
         if self.storage_health_task:
             self.storage_health_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

@@ -287,6 +287,8 @@ try {
             return json(status);
           case "import":
             return json({ songs: body.document.songs, issues: {} });
+          case "reference-stems-status":
+            return json({ available: false, job: null });
           case "reference-status":
             if (pendingReferenceRefresh && body.song.id === timingSong.id) await pendingReferenceRefresh;
             if (body.song.id === song.id) return json({

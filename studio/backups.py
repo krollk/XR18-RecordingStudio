@@ -215,6 +215,20 @@ class Backups:
                 if path.is_file() and not path.is_symlink() and (path.name in ('reference.webm','manifest.json') or path.name.startswith('map-')):
                     files[path.relative_to(self.storage.root).as_posix()]=self.storage.safe(path)
         versions = self.storage.safe(self.storage.root / '.song-versions')
+        # Only committed generations belong in backups. Work-in-progress, cloud
+        # staging and playback-rate derivatives are deliberately excluded.
+        for manifest_path in references.glob('*/stems/*/manifest.json'):
+            if not re.fullmatch('[a-f0-9]{64}', manifest_path.parent.name):
+                continue
+            manifest = read_json(self.storage.safe(manifest_path))
+            for entry in [*manifest['files'].values(), *manifest['chunks'], {'name': 'manifest.json'}]:
+                name = entry['name']
+                if Path(name).name != name:
+                    raise StudioError('Invalid stem asset in backup.', 422)
+                path = self.storage.safe(manifest_path.parent / name)
+                if not path.is_file():
+                    raise StudioError('A retained stem generation is incomplete.', 422)
+                files[path.relative_to(self.storage.root).as_posix()] = path
         for pattern in ('entries/*/*.json', 'references/*.json', 'legacy-journals/*.json'):
             for path in sorted(versions.glob(pattern)):
                 if path.is_file() and not path.is_symlink():

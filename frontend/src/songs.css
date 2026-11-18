@@ -1637,3 +1637,9 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   height: 100dvh;
   max-height: 100dvh;
 }
+/* Shared reference stem controls also appear in mobile practice. */
+.stem-controls { min-width: 0; border: 1px solid var(--border, #45505b); border-radius: 8px; padding: 10px; }
+.stem-levels { display: grid; gap: 10px; }
+.stem-level { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(80px, 2fr) 3em; gap: 8px; align-items: center; }
+.stem-level input[type="range"] { width: 100%; min-width: 0; }
+.reference-stems small { display: block; max-width: 40em; }

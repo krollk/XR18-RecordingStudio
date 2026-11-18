@@ -41,6 +41,8 @@ import { TimelineDialog } from './TimelineDialog';
 import { sectionTimingWarnings, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
 import { ReferenceAlignment } from './ReferenceAlignment';
 import { ReferencePlayback } from './ReferencePlayback';
+import { ReferenceStems } from './ReferenceStems';
+import type { StemMix } from './stem-mix';
 import { useReferencePlayback, referenceSongPosition } from './useReferencePlayback';
 import {
   id,
@@ -941,6 +943,10 @@ export function Songs() {
     if(reference.position && ['reference','click','voice','reference_volume','click_volume','voice_volume','route'].includes(key))
       reference.mix({[key]:value});
   }
+  function stemMix(value: Required<StemMix>) {
+    setOptions(previous => ({ ...previous, ...value }));
+    if (reference.position) reference.mix(value);
+  }
 
   function jumpTo(sectionId?: string) {
     if (!sectionNavigation || !sectionId || !canJumpTo(sectionId)) return;
@@ -1726,6 +1732,9 @@ export function Songs() {
                 ))}
               </nav>
               <div className="song-workspace-tools">
+                <ReferenceStems songId={draft.id} value={options} onChange={stemMix}
+                  saved={!!library?.songs.some(song => song.id === draft.id)}
+                  disabled={referenceBusy || (running && !reference.position)} />
                 <details className="song-tool">
                   <summary>Playback settings</summary>
                   <div className="song-options">

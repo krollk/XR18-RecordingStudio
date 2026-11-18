@@ -4,6 +4,7 @@ import { ArrowLeftToLine, ArrowRightToLine, Minus, Pencil, Plus } from "lucide-r
 import { api } from "./api";
 import type { SongLibrary, SongOptions } from "./song-types";
 import { useTimelineMixer, type ListeningRange } from "./useTimelineMixer";
+import { StemControls } from "./StemControls";
 import { TimelineSaveTarget } from "./TimelineDialog";
 import {
   addChord,
@@ -1126,6 +1127,9 @@ function Workbench({
       <div className="tw-panels">
         <section className="tw-panel" aria-labelledby={`${panelId}-playback`}>
           <h3 id={`${panelId}-playback`}>Playback and navigation</h3>
+          {mixerOutput && mixer.stemsAvailable && <details><summary>Reference stems</summary>
+            <StemControls available value={mixer.stemMix} onChange={mixer.changeMix} disabled={locked || mixer.busy} />
+          </details>}
           <div className="tw-tools">
             <button disabled={locked || mixer.busy} onClick={play}>
               {playing ? "Pause" : "Play"}

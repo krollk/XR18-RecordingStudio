@@ -312,3 +312,5 @@ Sources for the underlying interfaces: [Behringer XR18](https://www.behringer.co
 ## Songs and rehearsal click
 
 The **Songs** screen provides a saved song library, structured research with GPT-6.1 Terra and Light reasoning, arrangement/lyric editing, rehearsal capture and Showtime. Click and prepared offline spoken cues share the native audio timeline and leave on XR18 USB 17/18. Console routing remains under your control. Read [Songs setup, timing and verification](docs/songs.md) before stage use.
+
+Reference stems add on-demand Replicate separation, synchronised Master/Stems controls and automatically updated offline practice packs. Stem generation preserves approved chord/lyric timing and the saved master alignment. See [reference stems, validation and deployment state](docs/xrsm-42-reference-stems.md).

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Showtime } from "./Showtime";
 import { Practice } from "./Practice";
+import { StemControls } from "./StemControls";
 import { SongClockFeed } from "./song-clock";
 import {
   anchorAt, downloadPack, localPacks, removePack, request, studioRequest, watch,
@@ -390,6 +391,10 @@ export function SharedShowtime() {
               onPointerUp={event => void control("gains", { gains: { [name]: Number(event.currentTarget.value) } })}
               onKeyUp={event => void control("gains", { gains: { [name]: Number(event.currentTarget.value) } })} />
           </label>)}
+          {referenceMode && state.stems_available && <details><summary>Reference stems</summary>
+            <StemControls available value={state.stem_mix ?? {}} disabled={busy || !canControl}
+              onChange={options => void control("stems", { options })} />
+          </details>}
         </>}
       </>} />;
   }
@@ -435,7 +440,8 @@ export function SharedShowtime() {
         {!offlineReady && <p>Open this screen while connected to Studio to prepare offline access.</p>}
         {packs.map(pack => <article key={pack.key}>
           <div><strong>{pack.manifest.song.title}</strong>
-            <small>{pack.manifest.reference ? "Reference audio downloaded" : "Reference audio unavailable"}</small>
+            <small>{pack.manifest.reference?.pcm ? "Reference + five stems downloaded" : pack.manifest.reference ? "Reference audio downloaded" : "Reference audio unavailable"}</small>
+            <small>{(Object.values(pack.manifest.assets).reduce((n, asset) => n + asset.bytes, 0) / 1048576).toFixed(1)} MB downloaded</small>
             <small>Synced {new Date(pack.synced).toLocaleString()}</small></div>
           <button onClick={() => { setPractice(pack); setView("practice"); }}>Practise</button>
           <button disabled={!!downloading} onClick={() => void removePack(pack.key).then(() => {

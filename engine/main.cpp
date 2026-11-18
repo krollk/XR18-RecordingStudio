@@ -118,7 +118,8 @@ struct Pcm {
     }
 };
 
-struct Block { std::array<int32_t, PERIOD * CHANNELS> data{}; size_t frames = 0; uint64_t position = 0; };
+struct Block { std::array<int32_t, PERIOD * CHANNELS> data{};
+    std::array<float, PERIOD * 12> reference{}; size_t frames = 0; uint64_t position = 0; };
 // One producer and one consumer; no file operations, allocation, or mutex on
 // the capture path. A full queue is an explicit failure, never a silent drop.
 struct Ring {
@@ -169,6 +170,12 @@ class Engine {
         ReferenceTimeline::Settings s;
         s.offset=value.at("offset_seconds");s.scale=value.at("tempo_scale");
         s.reference=value.at("reference_gain");s.click=value.at("click_gain");s.voice=value.at("voice_gain");s.route=value.at("route");
+        s.stem_mode=value.value("stem_mode",false);
+        if(value.contains("stem_gains")) {
+            require(value.at("stem_gains").is_array()&&value.at("stem_gains").size()==5,"Invalid stem gains");
+            for(size_t i=0;i<5;++i) {s.stems[i]=value.at("stem_gains")[i];
+                require(std::isfinite(s.stems[i])&&s.stems[i]>=0&&s.stems[i]<=1,"Invalid stem gain");}
+        }
         require(std::isfinite(s.offset)&&std::abs(s.offset)<=120&&std::isfinite(s.scale)&&s.scale>=.5&&s.scale<=2,"Invalid reference alignment");
         for(double g:{s.reference,s.click,s.voice})require(std::isfinite(g)&&g>=0&&g<=1,"Invalid reference level");
         require(s.route>=0&&s.route<=2,"Invalid reference output");return s;
@@ -478,6 +485,11 @@ class Engine {
                         block->position = position;
                         for (size_t t = 0; t < files.size(); ++t) {
                             auto& file = files[t];
+                            if(reference_live && reference_timeline.stem_sources) {
+                                require(files.size()==1&&file->info.channels==12,"Invalid reference stem channels");
+                                require(sf_readf_float(file->file,block->reference.data(),block->frames)==static_cast<sf_count_t>(block->frames),"Stem disk read failed");
+                                continue;
+                            }
                             require(sf_readf_int(file->file, data.data(), block->frames) == static_cast<sf_count_t>(block->frames), "Playback disk read failed");
                             for (size_t i = 0; i < block->frames; ++i)
                                 for (int c = 0; c < file->info.channels; ++c) {
@@ -593,7 +605,8 @@ class Engine {
                     if (block && reference_playback && block->position < frames.load())
                         reference_base = block->position;
                     if (block && audition) live_mix.process(block->data.data(), block->frames, rate);
-                    if (block && reference_live) reference_timeline.process(block->data.data(),block->frames,block->position,rate);
+                    if (block && reference_live) reference_timeline.process(block->data.data(),block->frames,block->position,rate,
+                        reference_timeline.stem_sources?block->reference.data():nullptr);
                     if (block && transition_left) {
                         for (size_t i = 0; i < block->frames && transition_left; ++i, --transition_left) {
                             double gain = 1.0 - double(transition_left) / transition_length;
@@ -673,7 +686,7 @@ public:
                 {"reference_frame",reference_frame.load()}, {"reference_epoch",reference_epoch.load()},
                 {"reference_position_age_ms", reference_playback && !paused ? std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-reference_position_at).count() : 0.},
                 {"reference_playback",reference_playback.load()},{"reference_live",reference_live},
-                {"reference_ranges",true},
+                {"reference_ranges",true}, {"reference_stems",true},
                 {"reference_pending",reference_pending.load() || reference_request_epoch.load()!=reference_epoch.load()},
                 {"seconds", double(shown_frames) / rate}, {"sample_rate", rate}, {"xruns", xruns.load()},
                 {"capture_queue_high_water_blocks", capture_queue_high_water.load()},
@@ -936,6 +949,9 @@ public:
             if(reference_live) {
                 require(cmd.value("reference",false)&&!next_audition,"Invalid live reference mode");
                 const auto& plan=cmd.at("reference_plan");
+                reference_timeline.stem_sources=plan.value("stem_sources",false);
+                if(reference_timeline.stem_sources)
+                    require(tracks.size()==1&&tracks[0].at("outputs")==json::array({1,2,3,4,5,6,7,8,9,10,11,12}),"Invalid stem source layout");
                 require(plan.at("anchors").is_array()&&plan.at("anchors").size()>=2&&plan.at("anchors").size()<=20000,"Invalid reference anchors");
                 reference_timeline.beats.clear();reference_timeline.downbeats.clear();reference_timeline.cues.clear();
                 reference_timeline.duration=double(total)/requested;

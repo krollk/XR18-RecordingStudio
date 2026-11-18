@@ -1,0 +1,71 @@
+import type { PCMReference } from "./showtime-client";
+import { cleanStemMix, stemNames, type StemMix } from "./stem-mix";
+
+export class PracticePCM {
+  private node: AudioWorkletNode;
+  private epoch = 0;
+  private loaded = new Set<number>();
+  private frame = 0;
+  private pumping: Promise<void> | null = null;
+  private playing = false;
+  private disposed = false;
+  private problem = false;
+  private constructor(private context: AudioContext, private pcm: PCMReference, private files: Record<string, Blob>,
+    private changed: (seconds: number, buffering: boolean, ended: boolean) => void,
+    private failed: (message: string) => void) {
+    this.node = new AudioWorkletNode(context, "stem-pcm", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    this.node.connect(context.destination);
+    this.node.port.onmessage = ({ data }) => {
+      if (data.epoch !== this.epoch || this.disposed) return;
+      this.frame = data.frame;
+      this.changed(this.frame / pcm.sample_rate, data.buffering, data.ended);
+      if (data.ended) this.playing = false;
+      if (this.playing && !this.pumping) {
+        this.pumping = this.fill().catch(error => {
+          if (this.disposed) return;
+          this.problem = true; this.pause(); this.failed(String(error));
+        }).finally(() => { this.pumping = null; });
+      }
+    };
+  }
+  static async create(context: AudioContext, pcm: PCMReference, files: Record<string, Blob>,
+    changed: (seconds: number, buffering: boolean, ended: boolean) => void, failed: (message: string) => void) {
+    await context.audioWorklet.addModule(new URL("./stem-pcm-worklet.js", import.meta.url));
+    return new PracticePCM(context, pcm, files, changed, failed);
+  }
+  private post(command: string, extra: object = {}) { this.node.port.postMessage({ command, epoch: this.epoch, ...extra }); }
+  private async fill() {
+    const epoch = this.epoch;
+    const index = this.pcm.chunks.findIndex(chunk => chunk.start_frame <= this.frame && this.frame < chunk.start_frame + chunk.frames);
+    if (index < 0) return;
+    for (let i = index; i <= Math.min(index + 1, this.pcm.chunks.length - 1); i++) {
+      if (this.loaded.has(i)) continue;
+      const chunk = this.pcm.chunks[i], file = this.files[chunk.asset];
+      if (!file || file.size !== chunk.frames * 24) throw new Error("Practice PCM chunk is missing or invalid");
+      const bytes = await file.arrayBuffer();
+      if (this.disposed || epoch !== this.epoch) return;
+      this.node.port.postMessage({ command: "chunk", epoch, start: chunk.start_frame, frames: chunk.frames, bytes }, [bytes]);
+      this.loaded.add(i);
+    }
+    for (const key of this.loaded) if (key < index) this.loaded.delete(key);
+  }
+  seek(seconds: number) {
+    this.pause(); this.epoch++;
+    this.frame = Math.min(this.pcm.frames - 1, Math.max(0, Math.round(seconds * this.pcm.sample_rate)));
+    this.loaded.clear();
+    this.post("reset", { frame: this.frame, total: this.pcm.frames, rate: this.pcm.sample_rate, scale: this.pcm.gain });
+  }
+  async play(seconds: number, mix: StemMix, level = 1) {
+    this.seek(seconds); this.problem = false;
+    await this.fill();
+    if (this.disposed || this.problem) return;
+    this.mix(mix, level); this.playing = true; this.post("play");
+  }
+  mix(value: StemMix, level = 1) {
+    const mix = cleanStemMix(value);
+    this.post("mix", { gains: [mix.reference_source === "master" ? 1 : 0,
+      ...stemNames.map(name => mix.reference_source === "stems" && mix.stems[name].enabled ? mix.stems[name].volume : 0)], level });
+  }
+  pause() { this.playing = false; this.post("pause"); }
+  dispose() { this.disposed = true; this.pause(); this.node.port.onmessage = null; this.node.disconnect(); this.node.port.close(); }
+}

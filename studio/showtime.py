@@ -107,6 +107,8 @@ class Showtime:
                 revision, _ = self.reference_info(run)
                 cursor = studio.songs.reference.position()
                 return {**common, 'mode': 'reference', 'map_revision': revision,
+                        'stem_mix': {k: run['options'].get(k) for k in ('reference_source', 'stems')},
+                        'stems_available': bool(run['plan'].get('stem_sources')),
                         'cursor': cursor, 'gains': {name: run['options'][name+'_volume'] if run['options'][name] else 0
                                                     for name in ('click', 'voice', 'reference')}}
         clock = studio.song_clock_frame()
@@ -197,8 +199,20 @@ class Showtime:
                 alignment, _ = load(store, song, info)
                 mapping = adjusted(info, alignment, song['bpm'])
                 reference.update(anchors=mapping['anchors'], review=mapping['review'])
+            from .reference_stems import load as load_stems
+            stems = load_stems(store, song, verify=True)
+            if stems:
+                root, stem_manifest = stems
+                reference['pcm'] = {'generation': stem_manifest['generation'], 'sample_rate': stem_manifest['sample_rate'],
+                    'frames': stem_manifest['frames'], 'gain': stem_manifest['pcm_gain'], 'channels': 12,
+                    'chunks': [{'asset': include(root / chunk['name'], 'application/octet-stream'),
+                                'start_frame': chunk['start_frame'], 'frames': chunk['frames']}
+                               for chunk in stem_manifest['chunks']]}
         manifest = {'version': 1, 'song': chart(song), 'voice': voice, 'reference': reference,
                     'assets': assets, 'warnings': warnings}
+        if reference and reference.get('pcm'):
+            manifest['version'] = 2
+            manifest['stem_generation'] = song['_reference_stems']
         manifest['revision'] = digest(manifest)
         return source_key, manifest, storage
 
@@ -211,7 +225,7 @@ class Showtime:
             stamps = [(path.stat().st_mtime_ns, path.stat().st_size) if path.is_file() else None for path in paths]
         except StudioError:
             stamps = []
-        return digest([chart(song), (song.get('audio_quality') or {}).get('source_manifest'), stamps])
+        return digest([chart(song), song.get('_reference_stems'), (song.get('audio_quality') or {}).get('source_manifest'), stamps])
 
     async def pack(self, song_id):
         async with self.pack_lock:
@@ -273,7 +287,7 @@ class Showtime:
             else:
                 reference = state.get('mode') == 'reference'
                 names = {'stop': 'stop', 'jump': 'jump-section'}
-                names.update({'pause': 'pause', 'resume': 'resume', 'gains': 'mix'} if reference
+                names.update({'pause': 'pause', 'resume': 'resume', 'gains': 'mix', 'stems': 'mix'} if reference
                              else {'nudge': 'nudge', 'gains': 'live-gains'})
                 if action not in names:
                     raise StudioError('This control is unavailable in the current playback mode.', 400)
@@ -283,6 +297,11 @@ class Showtime:
                     return_value['section_id'] = payload.get('section_id')
                 if action == 'nudge':
                     return_value['delta'] = payload.get('delta')
+                if action == 'stems':
+                    options = payload.get('options')
+                    if not isinstance(options, dict) or options.keys() - {'reference_source', 'stems'}:
+                        raise StudioError('Invalid stem mix controls.', 400)
+                    return_value['options'] = options
                 if action == 'gains':
                     gains = payload.get('gains')
                     allowed = {'click', 'voice', 'reference'} if reference else {'click', 'voice'}

@@ -215,6 +215,12 @@ class AISettings:
                     self.sessions.clear()
                 return self.grant(request, key)
         session = self.session(request)
+        if action in ('stems-start', 'stems-retry', 'stems-cancel'):
+            from .web import STUDIO
+            jobs = request.app[STUDIO].songs.stems
+            result = (await jobs.cancel(payload.get('song_id')) if action == 'stems-cancel' else
+                      await jobs.start(payload.get('song_id'), retry=action == 'stems-retry'))
+            return web.json_response(result)
         if action in ('connection-test','connection-save','connection-remove'):
             provider=payload.get('provider')
             if provider not in PROVIDERS:raise StudioError('Unknown cloud service.',400)
@@ -299,7 +305,7 @@ def register_ai(app, config):
     manager = AISettings(config)
     app[SETTINGS] = manager
     app.router.add_get("/api/openai/{action:status|options}", handle_ai)
-    app.router.add_post("/api/openai/{action:save|unlock|lock|remove|test|lookup|agent-start|agent-status|agent-resume|agent-cancel|local-options|local-start|local-status|local-resume|local-cancel|cloud-start|cloud-status|research-ready|research-start|research-log|connections|connection-test|connection-save|connection-remove}", handle_ai)
+    app.router.add_post("/api/openai/{action:save|unlock|lock|remove|test|lookup|agent-start|agent-status|agent-resume|agent-cancel|local-options|local-start|local-status|local-resume|local-cancel|cloud-start|cloud-status|research-ready|research-start|research-log|connections|connection-test|connection-save|connection-remove|stems-start|stems-retry|stems-cancel}", handle_ai)
 
     async def lifetime(app):
         async def sweep():
