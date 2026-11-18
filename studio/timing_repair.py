@@ -400,6 +400,9 @@ class TimingRepair:
                 if song is None: raise StudioError('Save the song before opening its timeline.', 404)
                 if not any(s['id'] == sid for s in (song.get('arrangement') or {}).get('sections', [])):
                     raise StudioError('Choose a section in this song.', 422)
+                store = self.songs.reference.store
+                if (song.get('audio_quality') or {}).get('section_plan'):
+                    await asyncio.to_thread(store.prepare_research_grid, song)
                 mapping = self.context(song)
                 # Reuse current evidence (and its browser draft) where available.
                 # Opening a clean section requires no research/provider request.

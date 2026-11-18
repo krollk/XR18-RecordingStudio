@@ -62,6 +62,65 @@ def test_explicit_bpm_grid_preserves_song_and_existing_maps(config,fake_engine):
     assert store.create_bpm_grid(value)['anchors']==mapping['anchors']
 
 
+def projected_research(studio):
+    from studio.song_playability import apply_plan
+    value, _, _ = fixture(studio)
+    value['arrangement']['sections'] = value['arrangement']['sections'][:2]
+    structure = {'downbeats':[.86,3,5,7,9,11,13,15,17,19,21,23,25,27,29]}
+    plan = {'sections':[{'id':'intro','start_index':0},{'id':'verse','start_index':4}]}
+    return apply_plan(value,structure,{'chord_segments':[]},{'line_alignments':[]},
+                      value['audio_quality']['source_manifest'],plan)[0]
+
+
+async def test_saving_research_prepares_section_timeline_without_playing(config,fake_engine,monkeypatch):
+    studio=Studio(config,fake_engine)
+    value=projected_research(studio)
+    request={'action':'save','songs':[value],'revision':studio.songs.read()['revision']}
+    library=await studio.songs.command(request)
+    saved=library['songs'][0]
+    store=studio.songs.reference.store
+    timing=store.status(saved)
+    assert timing['timing']=='unverified' and timing['asset']=='retained'
+    assert timing['anchors'][0]['seconds']==.86
+    verse=next(a for a in timing['anchors'] if a['section_id']=='verse')
+    assert verse['seconds']==9
+    async def clip(_source, output, _start, _end):
+        with wave.open(str(output),'wb') as pcm:
+            pcm.setparams((1,2,8000,0,'NONE','not compressed'))
+            pcm.writeframes(b'\0\0'*8000)
+    monkeypatch.setattr('studio.timing_repair.excerpt',clip)
+    opened=await studio.songs.command({'action':'timing-repair-timeline-open','song_id':saved['id'],
+                                      'section_id':'verse','revision':library['revision'],'include_timeline':True})
+    assert opened['status']=='ready' and opened['timeline']['audio'].startswith('/api/timing-review-audio/')
+    assert opened['timeline']['segments'] and opened['timeline']['peaks']
+    assert studio.songs.read()['revision']==library['revision']
+    assert studio.state=='idle' and not fake_engine.calls
+
+
+async def test_opening_existing_research_recovers_missing_map_and_preserves_alignment(config,fake_engine):
+    from studio import reference_alignment
+    studio=Studio(config,fake_engine)
+    value=projected_research(studio)
+    library=studio.songs.save({'songs':[value],'revision':studio.songs.read()['revision']})
+    store=studio.songs.reference.store
+    path=store.map_path(value)
+    path.unlink()  # Recreate a draft saved before the handoff prepared a map.
+    assert store.status(value)['can_prepare_review']
+    request={'action':'timing-repair-timeline-open','song_id':value['id'],'section_id':'intro','revision':library['revision']}
+    opened=await studio.songs.command(request)
+    assert opened['mapping']['anchors'][0]['seconds']==.86
+    previous=path.read_bytes()
+    reference_alignment.save(store,value,store.status(value),{'offset_seconds':.1,'bpm':value['bpm']},None)
+    adjustment=path.with_suffix('.alignment.json')
+    saved_adjustment=adjustment.read_bytes()
+    assert not store.prepare_research_grid(value) and path.read_bytes()==previous
+    assert adjustment.read_bytes()==saved_adjustment
+    value['arrangement']['sections'][0]['bars']+=1
+    assert not store.status(value).get('can_prepare_review') and not store.prepare_research_grid(value)
+    reopened=await studio.songs.command(request)
+    assert reopened['mapping']['anchors'][0]['seconds']==.96
+
+
 @pytest.mark.parametrize('change',[lambda a:a.reverse(),lambda a:a.append(a[0]),
     lambda a:a[0].update(seconds=float('nan')),lambda a:a[0].update(beat=99)])
 def test_invalid_anchors_cannot_start(config,fake_engine,change):

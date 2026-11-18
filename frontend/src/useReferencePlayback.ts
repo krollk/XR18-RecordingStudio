@@ -3,6 +3,7 @@ import { api } from './api';
 import type { Song, SongOptions, SongPosition } from './song-types';
 export type Anchor = {seconds:number;section_id:string;bar:number;beat:number};
 export type ReferenceInfo = {status_revision?:string; unchanged?:boolean;asset:string;audio_sha256?:string;timing:string;message:string;warnings?:string[];anchors:Anchor[];
+  can_prepare_review?:boolean;
   alignment?:{offset_seconds:number;bpm:number};saved_alignment?:{offset_seconds:number;bpm:number};
   alignment_dirty?:boolean;base_bpm?:number;live_options?:Partial<SongOptions>;
   review?:{summary?:string;sections?:{section_id:string;note:string}[];limitations?:string[];unmapped_ranges?:{start:number;end:number;reason:string}[]};

@@ -269,9 +269,9 @@ export function Songs() {
   const checkingTimingReference = !reference.info && !reference.error;
   const timingReferenceIssue = !reference.info
     ? reference.error || undefined
-    : reference.info.asset !== "retained"
+    : reference.info.asset !== "retained" && !reference.info.can_prepare_review
       ? "Prepare the retained reference recording before starting timing review."
-      : reference.info.timing !== "unverified"
+      : reference.info.timing !== "unverified" && !reference.info.can_prepare_review
         ? "The current arrangement needs a matching timing map. Play with reference audio to prepare an estimated grid, then align it by ear and save the alignment."
         : reference.info.alignment_dirty
           ? "Save or revert the reference alignment before reviewing timing."

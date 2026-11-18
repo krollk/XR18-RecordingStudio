@@ -1504,10 +1504,20 @@ try {
   assert.ok(await reviewAlignment.evaluate(el => el.contains(document.activeElement)));
   await byButton(reviewAlignment, "Close dialog").click();
   assert.equal(commands.filter(command => command.action === "timing-repair-start").length, 0);
-  reference.timing = "unverified";
-  await chordWarning.press("Enter");
+  const preparedReference = reviewPage.waitForResponse(async (response) =>
+    response.request().method() === 'POST' && response.request().postDataJSON()?.action === 'reference-status' &&
+    response.ok() && (await response.json()).can_prepare_review === true);
+  reference.can_prepare_review = true;
+  await preparedReference;
+  const referenceStarts = commands.filter(command => command.action === "reference-start").length;
+  await chordWarning.click();
   const wave = review.locator(".tw-wave");
-  await wave.waitFor();
+  await wave.waitFor({timeout: 8000}).catch(async (error) => {
+    throw new Error(`${error.message}\nTimeline: ${await review.allTextContents()}\nRecent commands: ${commands.slice(-12).map(item => item.action)}`);
+  });
+  assert.equal(commands.filter(command => command.action === "reference-start").length, referenceStarts);
+  delete reference.can_prepare_review;
+  reference.timing = "unverified";
   assert.equal(await review.getByRole('button', { name: 'Accept', exact: true }).count(), 0);
   assert.equal(await review.getByRole('button', { name: 'Defer', exact: true }).count(), 0);
   assert.equal(await review.getByRole('button', { name: 'Listen', exact: true }).count(), 0);

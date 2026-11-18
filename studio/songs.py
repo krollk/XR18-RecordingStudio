@@ -482,6 +482,10 @@ class Songs:
         from .reference_song_save import preserve
         for song in result['songs']:
             if song['id'] in previous:preserve(self.reference.store,previous[song['id']],song)
+            if self.studio.state == 'idle' and song != previous.get(song['id']):
+                # The arrangement has already committed. Timeline open can retry map preparation.
+                with contextlib.suppress(StudioError, OSError):
+                    self.reference.store.prepare_research_grid(song)
         if sync_session: self.sync_lyric_offset(result)
         return result
 

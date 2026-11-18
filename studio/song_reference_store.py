@@ -26,6 +26,40 @@ def structure(song):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def research_grid_sections(song, duration):
+    """Recover the section clock used to place cues in a projected research draft."""
+    from .song_playability import finite
+    quality = song.get('audio_quality') or {}
+    grid = quality.get('grid')
+    plan = quality.get('section_plan')
+    sections = (song.get('arrangement') or {}).get('sections', [])
+    if (not isinstance(grid, dict) or not isinstance(plan, dict) or not sections
+            or song.get('meter') != '4/4' or not finite(song.get('bpm')) or song['bpm'] != grid.get('bpm')):
+        return []
+    entries = plan.get('sections')
+    if not isinstance(entries, list) or len(entries) != len(sections):
+        return []
+    cursor = 0
+    previous = None
+    for section, entry in zip(sections, entries):
+        begin, end = section.get('start_seconds'), section.get('end_seconds')
+        bars, bpm = section.get('bars'), section.get('bpm')
+        if (not isinstance(entry, dict) or entry.get('id') != section['id'] or entry.get('start_index') != cursor
+                or section.get('meter') != '4/4' or type(bars) is not int or bars < 1
+                or section.get('bar_count') != bars or section.get('start_bar') != cursor+1
+                or section.get('end_bar') != cursor+bars
+                or not finite(begin) or not finite(end) or not 0 <= begin < end <= duration
+                or (previous is None and begin != song.get('first_downbeat_seconds'))
+                or (previous is not None and begin != previous)
+                or not finite(bpm) or not 30 <= bpm <= 300 or abs(end-begin-bars*240/bpm) > .001):
+            return []
+        cursor += bars
+        previous = end
+    if cursor*4 > 20000 or previous != duration:
+        return []
+    return sections
+
+
 class ReferenceStore:
     def __init__(self, storage, state):
         self.storage, self.state = storage, Path(state)
@@ -150,6 +184,9 @@ class ReferenceStore:
                 value = self.validate_map(song, json.loads(path.read_text()))
                 result.update(timing='unverified',anchors=value['anchors'],review=value['review'],
                     message='Unverified timing map: beat positions have not been acoustically confirmed. Gaps and the tail have no inferred clicks.')
+            elif research_grid_sections(song, manifest['decoded_duration_seconds']):
+                result['can_prepare_review'] = True
+                result['message'] = 'Research timing is available. Open a section timeline to prepare the review map.'
             return result
         except (StudioError, ValueError, KeyError, OSError) as error:
             return {'asset':'unavailable','timing':'unavailable','anchors':[],'message':str(error)}
@@ -161,6 +198,29 @@ class ReferenceStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_json(path, checked)
         return self.status(song)
+
+    def prepare_research_grid(self, song):
+        quality = song.get('audio_quality') or {}
+        if not isinstance(quality, dict) or not quality.get('grid') or not quality.get('section_plan') or not quality.get('source_manifest'):
+            return False
+        _, manifest = self.asset(song)
+        if self.map_path(song).exists():
+            return False
+        sections = research_grid_sections(song, manifest['decoded_duration_seconds'])
+        if not sections:
+            return False
+        anchors = []
+        for section in sections:
+            start, end = section['start_seconds'], section['end_seconds']
+            count = section['bars'] * 4
+            anchors.extend({'seconds': start+(end-start)*i/count, 'section_id': section['id'],
+                            'bar': i//4+1, 'beat': i%4+1} for i in range(count))
+        self.import_map(song, {'audio_sha256': manifest['audio_sha256'], 'structure_sha256': structure(song),
+            'anchors': anchors, 'review': {
+                'summary': 'Estimated review grid from the research section boundaries and bar counts.',
+                'limitations': ['Beats are evenly spaced within each section. Check downbeats, tempo drift and any extrapolated bars against the recording.'],
+            }})
+        return True
 
     def create_bpm_grid(self, song):
         """Explicit listening aid, never an acoustic analysis or a replacement map."""
