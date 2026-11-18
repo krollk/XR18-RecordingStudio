@@ -224,17 +224,23 @@ export function Showtime({
   offsetMs,
   bypassSectionBpm,
   reference,
+  referenceAtFrame,
+  timingStatus,
+  staleTimingStatus,
   connectionError,
   completed,
   controls,
   onExit,
 }: {
   song: Song;
-  feed: SongClockFeed;
+  feed: Pick<SongClockFeed, "read" | "readDelayed">;
   runId?: string;
   offsetMs: number;
   bypassSectionBpm: boolean;
   reference?: ReferenceInfo | null;
+  referenceAtFrame?: () => ReferenceInfo | null;
+  timingStatus?: string;
+  staleTimingStatus?: string;
   connectionError: boolean;
   completed: boolean;
   controls: ReactNode;
@@ -254,8 +260,8 @@ export function Showtime({
     stale: boolean;
   }>({ position: null, lyricCue: null, chord: null, stale: false });
   const root = useRef<HTMLDivElement>(null);
-  const latest = useRef({ reference, connectionError });
-  latest.current = { reference, connectionError };
+  const latest = useRef({ reference, referenceAtFrame, connectionError });
+  latest.current = { reference, referenceAtFrame, connectionError };
   useEffect(() => {
     const syncFullscreen = () => {
       setFullscreen(document.fullscreenElement === root.current);
@@ -297,7 +303,7 @@ export function Showtime({
     setBrowse(false);
     setSample({ position: null, lyricCue: null, chord: null, stale: false });
     const tick = () => {
-      const ref = latest.current.reference;
+      const ref = latest.current.referenceAtFrame ? latest.current.referenceAtFrame() : latest.current.reference;
       const audible = !runId
         ? null
         : reference !== undefined
@@ -313,7 +319,8 @@ export function Showtime({
         reference !== undefined
           ? referenceLyricPosition(song, ref ?? null)
           : audible;
-      const stale = !!runId && (latest.current.connectionError || !audible);
+      const mappedClockRequired = !latest.current.referenceAtFrame || !ref?.position || ref.position.pending;
+      const stale = !!runId && (latest.current.connectionError || (!audible && mappedClockRequired));
       setSample((old) => {
         const next = !runId
           ? { position: null, lyricCue: null, chord: null, stale: false }
@@ -493,6 +500,7 @@ export function Showtime({
           {p?.beat || "—"} / {p?.beats || "—"}
         </span>
         <span>Next: {p?.upcoming || "—"}</span>
+        {p?.bpm ? <span>{Number(p.bpm.toFixed(1))} BPM · {p.meter}</span> : null}
         <progress
           aria-label="Song progress"
           max={p?.total_bars || 1}
@@ -510,12 +518,12 @@ export function Showtime({
       </div>
       <div className="showtime-notice" role="status">
         {sample.stale
-          ? "Timing updates lost — holding last position"
+          ? staleTimingStatus || "Timing updates lost — holding last position"
           : connectionError
             ? "Connection unavailable"
             : fullscreenError
               ? "Could not change fullscreen mode"
-              : p?.cue || " "}
+              : p?.cue || timingStatus || " "}
       </div>
       {browse ? (
         <div className="showtime-browse">

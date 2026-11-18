@@ -21,19 +21,24 @@ from .service import Studio
 from .storage import StudioError, track_filename
 from .edits import EditConflict
 from .ai_settings import register_ai
+from .showtime import Showtime, now_ms
 
 STATIC = Path(__file__).parent / "static"
 LOG = logging.getLogger(__name__)
 STUDIO = web.AppKey("studio", Studio)
 SOCKETS = web.AppKey("sockets", set)
 READ_LIMIT = web.AppKey("read_limit", asyncio.Semaphore)
+SHOWTIME = web.AppKey("showtime", Showtime)
+SHOWTIME_API = "/api/showtime/v1/"
 
 
 @web.middleware
 async def boundaries(request, handler):
     try:
-        if request.headers.get("Authorization") and request.path != "/api/personal-mix/v1/member":
-            raise StudioError("Member credentials are restricted to personal mixes", 403)
+        if request.headers.get("Authorization") and request.path != "/api/personal-mix/v1/member" and not (
+            request.path.startswith(SHOWTIME_API) and request.path != SHOWTIME_API + "presets"
+        ):
+            raise StudioError("Member credentials are restricted to personal mixes and Showtime", 403)
         # Browser writes require same-origin JSON and a custom header, including
         # requests with a missing Origin (e.g. direct CLI calls). No CORS enabled.
         origin = request.headers.get("Origin")
@@ -51,7 +56,7 @@ async def boundaries(request, handler):
         response = web.json_response({"error": str(error)}, status=503)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "same-origin"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"
     if request.path.startswith("/api/") or request.path in ("/", "/static/ui/index.html"):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -93,6 +98,49 @@ async def personal_mix(request):
     else:
         raise StudioError("Unknown personal mix endpoint", 404)
     return web.json_response(result)
+
+
+async def showtime_request(request):
+    received = now_ms()
+    showtime = request.app[SHOWTIME]
+    action = request.match_info['action']
+    if action == 'presets':
+        if request.method == 'POST':
+            payload = await request.json()
+            return web.json_response(showtime.save_settings(payload.get('mode'), payload.get('options')))
+        return web.json_response({mode: showtime.settings(mode) for mode in ('band', 'reference')})
+    auth = request.headers.get('Authorization', '')
+    token = auth[7:] if auth.startswith('Bearer ') else ''
+    pairing = showtime.studio.personal_mixes.pairing(token, check_profile=True)
+    if action == 'events':
+        return await showtime.events(request, token)
+    if action == 'state':
+        return web.json_response({**showtime.snapshot(), 'controller': pairing.get('showtime_control') is True})
+    if action == 'clock':
+        return web.json_response({'instance': showtime.instance, 'received_ms': received, 'sent_ms': now_ms()})
+    if action == 'chart':
+        return web.json_response(showtime.running_chart(request.match_info['run_id']))
+    if action == 'catalog':
+        return web.json_response(await asyncio.to_thread(showtime.catalogue))
+    if action in ('pack', 'asset'):
+        manifest, paths = await showtime.pack(request.match_info['song_id'])
+        if action == 'pack':
+            return web.json_response(manifest)
+        sha = request.match_info['sha']
+        if sha not in paths:
+            raise StudioError('This practice asset has changed. Refresh the song pack.', 409)
+        return web.FileResponse(paths[sha], headers={'Content-Type': manifest['assets'][sha]['type']})
+    if action == 'command':
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise StudioError('Send a Showtime command object.', 400)
+        worker = asyncio.create_task(showtime.control(payload, token))
+        try:
+            return web.json_response(await asyncio.shield(worker))
+        except asyncio.CancelledError:
+            await worker
+            raise
+    raise StudioError('Unknown Showtime resource.', 404)
 
 
 async def sessions(request):
@@ -327,17 +375,25 @@ async def archive(request):
 def create_app(config, engine=None):
     app = web.Application(middlewares=[boundaries], client_max_size=1024*1024)
     studio = Studio(config, engine or Engine(config.socket))
+    showtime = Showtime(studio)
+    app[SHOWTIME] = showtime
     app[STUDIO] = studio
     app[SOCKETS] = set()
     app[READ_LIMIT] = asyncio.Semaphore(2)
     register_ai(app, config)
     async def close_browsers(app):
+        showtime.closing = True
         await asyncio.gather(*(ws.close(code=1001, message=b"Studio restarting") for ws in tuple(app[SOCKETS])))
     app.on_shutdown.append(close_browsers)
     app.router.add_get("/api/status", status)
     app.router.add_get('/api/timing-review-audio/{identifier}/{clip}', timing_review_audio)
     app.router.add_get("/api/personal-mix/v1/{action:capabilities}", personal_mix)
     app.router.add_post("/api/personal-mix/v1/{action:manage|pair|member}", personal_mix)
+    app.router.add_get(SHOWTIME_API + "{action:state|clock|events|catalog|presets}", showtime_request)
+    app.router.add_get(SHOWTIME_API + "{action:chart}/{run_id}", showtime_request)
+    app.router.add_get(SHOWTIME_API + "{action:pack}/{song_id}", showtime_request)
+    app.router.add_get(SHOWTIME_API + "{action:asset}/{song_id}/{sha}", showtime_request)
+    app.router.add_post(SHOWTIME_API + "{action:command|presets}", showtime_request)
     app.router.add_get("/api/sessions", sessions)
     app.router.add_get("/api/sessions/{session}/takes", takes)
     app.router.add_get("/api/takes/{session}/{take}", take)
@@ -349,6 +405,10 @@ def create_app(config, engine=None):
     async def index(request):
         return web.FileResponse(STATIC / "ui" / "index.html" if (STATIC / "ui" / "index.html").exists() else STATIC / "index.html")
     app.router.add_get("/", index)
+    app.router.add_get("/showtime", index)
+    async def practice_worker(request):
+        return web.FileResponse(STATIC / "ui" / "practice-worker.js", headers={"Cache-Control": "no-cache"})
+    app.router.add_get("/practice-worker.js", practice_worker)
     app.router.add_static("/static", STATIC)
     async def lifetime(app):
         lock = None
@@ -360,10 +420,16 @@ def create_app(config, engine=None):
             except OSError:
                 lock.close()
                 raise RuntimeError("Another web service owns the audio engine") from None
+        publisher = None
         try:
             await studio.startup()
+            publisher = asyncio.create_task(showtime.publish())
             yield
         finally:
+            if publisher:
+                publisher.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await publisher
             await studio.close()
             if lock:
                 lock.close()

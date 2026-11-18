@@ -7,8 +7,8 @@ export type ReferenceInfo = {status_revision?:string; unchanged?:boolean;asset:s
   alignment?:{offset_seconds:number;bpm:number};saved_alignment?:{offset_seconds:number;bpm:number};
   alignment_dirty?:boolean;base_bpm?:number;live_options?:Partial<SongOptions>;
   review?:{summary?:string;sections?:{section_id:string;note:string}[];limitations?:string[];unmapped_ranges?:{start:number;end:number;reason:string}[]};
-  position?:{run_id:string;song_id:string;seconds:number;paused:boolean;pending:boolean;anchor:Anchor|null;
-    count_in?:{bar:number;bars:number;beat:number;beats:number;bpm:number;section_id?:string;isolated?:boolean}|null}|null};
+  position?:{run_id:string;song_id:string;seconds:number;paused:boolean;pending:boolean;anchor:Anchor|null;epoch?:number;
+    count_in?:{bar:number;bars:number;beat:number;beats:number;bpm:number;section_id?:string;isolated?:boolean;start?:number;end?:number;interval?:number}|null}|null};
 export function useReferencePlayback(song:Song|null,state:string,onSaved?:(songId:string)=>void) {
   const [info,setInfo]=useState<ReferenceInfo|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [mixError,setMixError]=useState('');

@@ -1116,6 +1116,7 @@ export function Songs() {
           <p>A shared library. One clock on your Pi.</p>
         </div>
         <div className="actions">
+          <a className="button" href="/showtime">Shared Showtime</a>
           {localStorage.getItem('xr18-song-research-job') && <button onClick={()=>{setResearchLog(true);setResearch(true);}}>
             Research activity
           </button>}

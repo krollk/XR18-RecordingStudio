@@ -150,6 +150,7 @@ class Engine {
     std::atomic<int64_t> seek_frame{-1};
     std::atomic<bool> reference_playback{false}, reference_pending{false};
     std::atomic<uint64_t> reference_frame{0}, reference_epoch{0}, reference_request_epoch{0};
+    std::chrono::steady_clock::time_point reference_position_at;
     std::atomic<uint64_t> frames{0}, xruns{0};
     std::atomic<size_t> capture_queue_high_water{0};
     std::atomic<double> capture_sync_max_ms{0};
@@ -173,10 +174,12 @@ class Engine {
         require(s.route>=0&&s.route<=2,"Invalid reference output");return s;
     }
     json song_position = nullptr;
+    json song_planned = json::array();
     std::chrono::steady_clock::time_point song_position_at;
     bool song_clock_ready = false;
     std::string song_run;
     std::atomic<int> song_delta{0};
+    std::atomic<double> song_click_gain{0}, song_voice_gain{0};
     std::atomic<int> song_jump{-1};
     std::atomic<bool> song_jump_pending{false};
     int song_section_count = 0;
@@ -315,7 +318,7 @@ class Engine {
         else finished();
     }
     void song_playback(std::unique_ptr<Pcm> pcm, SongTimeline clock, SpeechClips clips,
-                       std::string route, double click_volume, double voice_volume, int missing, bool stop_at_end, int tail_seconds) {
+                       std::string route, int missing, bool stop_at_end, int tail_seconds) {
         try {
             std::array<int32_t, PERIOD * CHANNELS> data{};
             uint64_t generated = 0, submitted = 0, click_start = 0;
@@ -326,6 +329,8 @@ class Engine {
             bool preview_done = false;
             uint64_t end_frame = UINT64_MAX;
             uint64_t jump_frame = UINT64_MAX;
+            uint64_t forecast_frame = UINT64_MAX;
+            int forecast_delta = 0;
             bool auto_done = false;
             auto beat = [&] {
                 const auto& event = clock.current;
@@ -356,6 +361,7 @@ class Engine {
                     beat();
                 }
                 data.fill(0);
+                const double click_volume = song_click_gain.load(), voice_volume = song_voice_gain.load();
                 for (size_t i=0; i<PERIOD; ++i, ++generated) {
                     if (generated == clock.next_frame()) {
                         clock.advance(clock.next_is_bar() ? song_delta.exchange(0) : 0); beat();
@@ -391,8 +397,17 @@ class Engine {
                     frames = audible;
                     auto position = clock.position(audible);
                     position["omitted_cues"] = omitted;
+                    const uint64_t audible_beat = position["beat_frame"];
+                    const int pending_delta = song_delta.load();
+                    json forecast;
+                    if (audible_beat != forecast_frame || pending_delta != forecast_delta || jump_frame != UINT64_MAX) {
+                        forecast_frame = audible_beat;
+                        forecast_delta = pending_delta;
+                        forecast = clock.next_beats(audible, pending_delta, 4);
+                    }
                     { std::lock_guard<std::mutex> guard(mutex);
                       song_position = std::move(position);
+                      if (!forecast.is_null()) song_planned = std::move(forecast);
                       song_position_at = std::chrono::steady_clock::now();
                       song_clock_ready = true;
                       if (audible >= jump_frame) {
@@ -607,7 +622,11 @@ class Engine {
                         snd_pcm_sframes_t delay=0;
                         if (pcm->handle) alsa_ok(snd_pcm_delay(pcm->handle,&delay));
                         auto submitted=frames.load();
-                        reference_frame=std::max(reference_base,submitted-std::min<uint64_t>(submitted,std::max<snd_pcm_sframes_t>(0,delay)));
+                        {
+                            std::lock_guard<std::mutex> guard(mutex);
+                            reference_frame=std::max(reference_base,submitted-std::min<uint64_t>(submitted,std::max<snd_pcm_sframes_t>(0,delay)));
+                            reference_position_at=std::chrono::steady_clock::now();
+                        }
                         if (reference_timeline.isolated_count_in &&
                             reference_frame.load() >= static_cast<uint64_t>(std::llround(reference_timeline.count_in_end*rate))) {
                             reference_timeline.count_in_finished=true;
@@ -652,6 +671,7 @@ public:
         const auto tail_end=capture_stop_frame.load(), captured=captured_frames.load();
         return {{"ok", true}, {"mode", mode}, {"error", error}, {"frames", shown_frames},
                 {"reference_frame",reference_frame.load()}, {"reference_epoch",reference_epoch.load()},
+                {"reference_position_age_ms", reference_playback && !paused ? std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-reference_position_at).count() : 0.},
                 {"reference_playback",reference_playback.load()},{"reference_live",reference_live},
                 {"reference_ranges",true},
                 {"reference_pending",reference_pending.load() || reference_request_epoch.load()!=reference_epoch.load()},
@@ -665,7 +685,7 @@ public:
                 {"meters", meters}, {"mix_meters", mix_peaks}, {"audition", audition},
                 {"gain_reduction_db", audition ? live_mix.reduction.load() : 0},
                 {"peak_hold", holds}, {"clipped_samples", clips}, {"transition_ms", transition_ms.load()}, {"simulated", simulate},
-                {"song_position", song_position}, {"song_run_id", song_run}, {"song_pending_delta", song_delta.load()},
+                {"song_position", song_position}, {"song_planned", song_planned}, {"song_run_id", song_run}, {"song_pending_delta", song_delta.load()},
                 {"song_jump_pending", song_jump_pending.load()},
                 {"song_clock_ready", song_clock_ready},
                 {"song_position_age_ms", song_clock_ready ? std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-song_position_at).count() : 0.}};
@@ -693,6 +713,15 @@ public:
                 song_jump = destination;
             }
             return status();
+        }
+        if (action == "song-gains") {
+            std::lock_guard<std::mutex> guard(mutex);
+            require(mode=="songs" && cmd.at("run_id")==song_run && !song_preview && !song_ending,"No standalone song playback is active");
+            double click=cmd.value("click",song_click_gain.load()), voice=cmd.value("voice",song_voice_gain.load());
+            require(std::isfinite(click) && std::isfinite(voice) && click>=0 && click<=1 && voice>=0 && voice<=1,"Invalid song volumes");
+            song_click_gain=click;
+            song_voice_gain=voice;
+            return {{"ok",true}};
         }
         if (action == "reference-update") {
             auto state=status();
@@ -838,9 +867,10 @@ public:
             auto pcm=std::make_unique<Pcm>(device,false,requested,simulate);
             auto input=recording ? std::make_unique<Pcm>(device,true,requested,simulate) : nullptr;
             reset(recording ? "recording" : "songs",requested); audition=false; song_delta=0;
+            song_click_gain=click; song_voice_gain=voice;
             song_preview=clock.preview;
             song_section_count = int(clock.sections.size());
-            { std::lock_guard<std::mutex> guard(mutex); song_run=run; song_position=clock.position(0); song_clock_ready=false; }
+            { std::lock_guard<std::mutex> guard(mutex); song_run=run; song_position=clock.position(0); song_planned=json::array(); song_clock_ready=false; }
             try {
                 if (recording) {
                     song_recording=true;
@@ -854,7 +884,7 @@ public:
                     const std::string problem=state["error"];
                     require(capture_ready && !stopping && problem.empty(), problem.empty() ? "Recording did not become ready; song was not started" : problem);
                 }
-                worker=std::thread(&Engine::song_playback,this,std::move(pcm),std::move(clock),std::move(clips),route,click,voice,missing,stop_at_end,tail_seconds);
+                worker=std::thread(&Engine::song_playback,this,std::move(pcm),std::move(clock),std::move(clips),route,missing,stop_at_end,tail_seconds);
             } catch (...) { stop(); throw; }
             return status();
         }

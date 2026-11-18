@@ -1,0 +1,33 @@
+{
+  "index.html": {
+    "file": "assets/index-BsRlI5gS.js",
+    "name": "index",
+    "src": "index.html",
+    "isEntry": true,
+    "dynamicImports": [
+      "src/Songs.tsx"
+    ],
+    "css": [
+      "assets/index-B7MG3KWC.css"
+    ],
+    "assets": [
+      "assets/InterVariable-DiVDrmQJ.woff2"
+    ]
+  },
+  "src/Songs.tsx": {
+    "file": "assets/Songs-Dc7Gft0T.js",
+    "name": "Songs",
+    "src": "src/Songs.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ],
+    "css": [
+      "assets/Songs-BVLq7aex.css"
+    ]
+  },
+  "src/assets/InterVariable.woff2": {
+    "file": "assets/InterVariable-DiVDrmQJ.woff2",
+    "src": "src/assets/InterVariable.woff2"
+  }
+}

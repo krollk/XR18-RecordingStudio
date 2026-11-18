@@ -132,7 +132,7 @@ class ReferenceTransport:
                 'anchor':anchor,'epoch':status.get('reference_epoch',0),
                 'pending':status.get('reference_pending',False),'song_id':self.run['song']['id']}
 
-    async def command(self,payload):
+    async def command(self,payload,*,showtime_guard=None):
         from .songs import check_record
         action=payload['action'].removeprefix('reference-')
         if action == 'summaries':
@@ -202,6 +202,10 @@ class ReferenceTransport:
                         warnings.append(f'“{cue["text"]}” is omitted at this alignment: it cannot fit its bar or the reference audio.')
             return {**result,'position':position,'warnings':warnings}
         async with self.studio.lock:
+            if showtime_guard:
+                showtime_guard()
+            if action in ('start', 'stop', 'jump-section', 'mix', 'align', 'revert-alignment', 'pause', 'resume', 'seek'):
+                self.songs.transport_revision = getattr(self.songs, 'transport_revision', 0) + 1
             if action in ('timeline-stop', 'timeline-seek', 'timeline-pause', 'timeline-resume'):
                 return await self._timeline_command(action, payload)
             if action=='verify-section':

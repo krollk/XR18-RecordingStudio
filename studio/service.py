@@ -1416,7 +1416,8 @@ class Studio:
                     requested_ms = time.monotonic()*1000
                     status = await self.engine.call("status")
                     received_ms = time.monotonic()*1000
-                    self.engine_sample_at_ms = (requested_ms+received_ms)/2-status.get("song_position_age_ms", 0.)
+                    age_key = "reference_position_age_ms" if status.get("reference_playback") else "song_position_age_ms"
+                    self.engine_sample_at_ms = (requested_ms+received_ms)/2-status.get(age_key, 0.)
                     self.song_clock_sequence += 1
                     self.engine_status, self.engine_online = status, True
                     if self.state == "recording":

@@ -1,0 +1,29 @@
+.shared-showtime {
+  margin: 0 auto;
+  max-width: 56rem;
+  padding: clamp(1rem, 4vw, 3rem);
+  min-height: 100dvh;
+}
+.shared-showtime header, .shared-showtime article {
+  display: flex;
+  gap: .8rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.shared-showtime section, .shared-showtime form {
+  display: grid;
+  gap: 1rem;
+  margin: 1rem 0;
+}
+.shared-showtime label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: center;
+}
+.shared-showtime input, .shared-showtime select { min-width: 0; max-width: 100%; }
+.shared-showtime article { border-top: 1px solid #606873; padding: .6rem 0; }
+.shared-showtime article > :first-child { flex: 1; }
+.shared-showtime small { display: block; }
+.shared-showtime-gain { display: inline-flex; align-items: center; gap: .35rem; }
+.shared-showtime-gain input { width: 5rem; }

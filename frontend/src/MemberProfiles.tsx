@@ -16,6 +16,7 @@ import { Modal } from "./Modal";
 import { dbText } from "./DeskControls";
 import { balanceText, type SavedPersonalMix } from "./personal-mix";
 import { SavedPersonalMixDetails } from "./SavedPersonalMix";
+import { ShowtimePresets } from "./ShowtimePresets";
 
 type Profile = {
   id: string;
@@ -23,7 +24,7 @@ type Profile = {
   revision: string;
   mixes: SavedPersonalMix[];
 };
-type Pairing = { id: string; profile: string; device: string; at: string };
+type Pairing = { id: string; profile: string; device: string; at: string; showtime_control?: boolean };
 type Listing = { profiles: Profile[]; pairings: Pairing[] };
 const phoneCount = (count: number) =>
   `${count} ${count === 1 ? "phone" : "phones"}`;
@@ -491,6 +492,11 @@ export function MemberProfiles({
                                   : new Date(p.at).toLocaleDateString()}
                               </td>
                               <td>
+                                <label>
+                                  <input type="checkbox" checked={p.showtime_control === true} disabled={busy}
+                                    onChange={(event) => void run({action: "showtime-access", pairing: p.id, allowed: event.target.checked})} />
+                                  Can control Showtime
+                                </label>
                                 <button
                                   disabled={busy}
                                   onClick={() => {
@@ -510,6 +516,7 @@ export function MemberProfiles({
                           ))}
                         </tbody>
                       </table>
+                      <ShowtimePresets />
                     </div>
                   ) : (
                     <div className="member-empty">

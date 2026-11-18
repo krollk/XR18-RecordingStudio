@@ -10,9 +10,10 @@ import "./ux.css";
 import "./room-scenes.css";
 import "./record-inputs.css";
 import "./input-controls.css";
+import { SharedShowtime } from "./SharedShowtime";
 const router = createHashRouter([{ path: "*", element: (
   <Provider><InputHardwareProvider><App /></InputHardwareProvider></Provider>
 ) }]);
 createRoot(document.getElementById("root")!).render(
-  <StrictMode><RouterProvider router={router} /></StrictMode>,
+  <StrictMode>{location.pathname === "/showtime" ? <SharedShowtime /> : <RouterProvider router={router} />}</StrictMode>,
 );

@@ -119,7 +119,7 @@ class PersonalMixes:
         self.credentials_path.chmod(0o600)
 
     def capabilities(self):
-        return {"version": 1, "studio_id": self.credentials()["studio_id"], "model": "XR18", "destinations": [str(i) for i in range(1, 7)]}
+        return {"version": 1, "studio_id": self.credentials()["studio_id"], "model": "XR18", "destinations": [str(i) for i in range(1, 7)], "showtime": 1}
 
     def document(self, key):
         if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key): raise StudioError("Invalid member profile", 400)
@@ -133,11 +133,15 @@ class PersonalMixes:
         return {"id": key, "revision": result["revision"], **result["value"]}
 
     def authenticate(self, token):
+        return self.pairing(token, check_profile=True)["profile"]
+
+    def pairing(self, token, *, check_profile=False):
         if not isinstance(token, str) or not 32 <= len(token) <= 128: raise StudioError("Pair this phone with Studio", 401)
         entry = self.credentials()["tokens"].get(hashlib.sha256(token.encode()).hexdigest())
         if not entry: raise StudioError("Studio pairing expired or was revoked", 401)
-        self.view(entry["profile"])
-        return entry["profile"]
+        if check_profile:
+            self.view(entry["profile"])
+        return entry
 
     async def pair(self, payload, remote):
         async with self.lock:
@@ -187,6 +191,18 @@ class PersonalMixes:
                 self.codes = {c: e for c, e in self.codes.items() if e[0] != key}
                 self.previews.clear()
                 return current
+            if action == "showtime-access":
+                allowed = payload.get("allowed")
+                if type(allowed) is not bool:
+                    raise StudioError("Choose whether this phone can control Showtime", 400)
+                value = self.credentials()
+                pairing = next((item for item in value["tokens"].values()
+                                if item["profile"] == key and item["id"] == payload.get("pairing")), None)
+                if pairing is None:
+                    raise StudioError("This phone is no longer paired", 404)
+                pairing["showtime_control"] = allowed
+                self.write_credentials(value)
+                return {"pairing": pairing}
             if action in ("rename-profile", "delete-profile"):
                 if self.studio.state == "backing-up": raise StudioError("Wait for the backup operation before editing profiles")
                 value = {"name": text(payload.get("name")), "mixes": current["mixes"]} if action == "rename-profile" else {"name": current["name"], "mixes": [], "deleted": True}
