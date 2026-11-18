@@ -2,7 +2,7 @@
 
 [XRSM-41](https://kelvinkroll.atlassian.net/browse/XRSM-41)
 
-Open **Songs → Shared Showtime** or go to `/showtime` on the Pi's HTTPS address. In the Android dev app, use **Settings → Open Showtime** with an enabled Studio pairing and its HTTPS address. Pair browsers on the shared screen using a code from **Room Control → Member profiles → Paired phones**.
+Open **Songs → Shared Showtime** or go to `/showtime` on the Pi's HTTPS address. In the Android dev app, **Showtime** sits beside **Mix**, **MORE ME** and **Mixes**. A paired device opens the stage directly. An unpaired device opens **Connect Showtime**; enter the Studio HTTPS address and a code from **Room Control → Member profiles → Paired phones**. Successful pairing opens the stage automatically. **Settings → Open Showtime** remains available. Pair browsers on the shared screen using the same kind of code.
 
 The Pi owns song playback. A viewer joins the active song at its current position or waits for a song to start. **Exit Showtime** closes the viewer and leaves the song playing. Reopening follows the current run. If updates become stale or the chart changes, the display holds its last confirmed position while it resynchronises.
 
@@ -12,7 +12,7 @@ In **Paired phones**, enable **Can control Showtime** for each device that opera
 
 Open **Practice packs** while connected and download the songs you want on that device. Packs store the chart, timing, prepared cue audio and retained reference audio where available. The browser or Android WebView stores verified assets with their song revision and refreshes the download while Studio is reachable. The last complete copy remains usable if an update fails.
 
-Live band practice generates clicks and plays prepared cues against the chart. Reference practice follows the cached recording and available beat anchors. Browser storage can be cleared by the operating system, so check downloaded songs before going offline.
+Live band practice generates clicks and plays prepared cues against the chart. Reference practice follows the cached recording and available beat anchors. A pack with retained reference audio shows **Reference audio downloaded** and opens practice in Reference mode by default. Packs without a retained recording show **Reference audio unavailable** and default to Live band. Browser storage can be cleared by the operating system, so check downloaded songs before going offline.
 
 ## API and timing
 
@@ -29,3 +29,19 @@ On 18 November 2026, installed `studio-20261118-shared-showtime-r2` as a test ca
 The installed r2 Chromium check passed late join, Exit Showtime while the Pi kept playing, reentry and mid-song reconnection. It reloaded a downloaded pack with network access disabled and started both Live band and Reference practice. Paired control of both playback modes passed on the installed Pi, with ten simultaneous authenticated streams and zero reported native audio overruns. These used one test host. The under-10 ms requirement needs physical screen and audio measurements across the performance devices.
 
 The production web build, four-viewport browser regression, 32 JavaScript timing tests, focused Linux Python regression and Android dev build and unit-test tasks passed. Some Linux tests were skipped by their fixture requirements. The dev APK installed on the connected Samsung tablet. Its locked display prevented in-app playback verification. iPad Safari has no fresh device result.
+
+## Samsung pairing and playback follow-up
+
+Later on 18 November 2026, the connected SM-X526B was tested on Dexie's unlocked Android profile. The dev app now bundles the verified public Pi CA, scoped to `xr18-soundengineer.local`, `192.168.1.63` and `192.168.0.163`. Native HTTPS and WebView retain hostname validation. This avoids Dexie's blocked system certificate installation. The EE WLAN uses `https://192.168.1.63:8443`; the recording WLAN uses `https://192.168.0.163:8443`. This provisioned CA covers this Pi; other installations need their own trusted certificate provisioning. No private key is bundled.
+
+The stage applies Android system-bar and display-cutout insets so its buttons stay above the tablet taskbar. A native ready handshake supplies the saved pairing after the web screen installs its listeners, including on reload. Clock probes record receipt before JSON body parsing. A fresh clock sample can follow the Pi even when its network round trip exceeds the previous 20 ms cutoff; the stage reports **network timing unverified** in that case. Missing or stale timing still holds the last confirmed position and resynchronises. A small round trip alone does not qualify physical display timing.
+
+The Pi now runs `studio-20261118-shared-showtime-r5`. Its guarded update, rollback to r4 and reinstall passed. Served assets, the saved library and the bundled research worker matched the deployment checks. The original production release remains available for rollback. The web changes were applied to that installed source baseline, preserving its research worker.
+
+Fresh Samsung checks passed the main-menu shortcut, unpaired wizard, code pairing with automatic stage launch, and replacement of the old tablet binding. Live band beat changes, 150→180 BPM, 4/4→3/4, section changes, exit without stopping and rejoining the same run passed. Stage buttons were within the WebView and hit-testable above the Android taskbar. Native audio reported zero overruns and the Pi finished idle with the saved song library unchanged.
+
+The retained **Whiskey In The Jar** reference advanced through beats at 133 BPM on the tablet. With WebView network access disabled, its downloaded pack survived reload and defaulted to Reference mode. The decoded recording had nonzero samples and a running Web Audio context after Play, with advancing practice timing. This verifies the playback path, not independent musical accuracy or listening acceptance. Live Showtime audio stays on the Pi; offline practice audio plays on the device.
+
+The final production web build, seven song-clock tests, four-viewport Showtime browser regression, Android dev assembly, Android unit-test task and shared engine JVM tests passed. Android lint passed with zero errors and 23 warnings after making each trust domain explicitly exclude subdomains. The installed APK matched SHA-256 `2a5c87d56ff36f22b4b55a1f2dc601df1a09280235bc5dd6f5063d1c3723cae5`. The under-10 ms physical screen/audio gate, intended-WLAN device qualification, 300 ms transport scheduling, native frame integration and iPad Safari test remain open under XRSM-41.
+
+[Android implementation and device record](https://github.com/krollk/XR-18-Personal-Mixer/commit/4b7cff07e386b8334e8f014100bc8359f0dd00fc). Local device reports and screenshots are retained under ignored `artifacts/xrsm-41/`; pairing credentials and recordings are excluded from Git.

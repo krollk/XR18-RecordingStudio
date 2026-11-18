@@ -17,7 +17,7 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     });
   }, [sections]);
   const end = spans.at(-1)?.last ?? 0;
-  const [mode, setMode] = useState<"band" | "reference">("band");
+  const [mode, setMode] = useState<"band" | "reference">(reference ? "reference" : "band");
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

@@ -37,6 +37,7 @@ function useLive(binding: Binding | null, open: boolean) {
   const [reconnecting, setReconnecting] = useState(true);
   const [issue, setIssue] = useState("");
   const [expired, setExpired] = useState(false);
+  const [timingUncertain, setTimingUncertain] = useState(true);
   const feed = useMemo(() => new SongClockFeed(), []);
   const latest = useRef<LiveState | null>(null);
   const received = useRef(0);
@@ -70,10 +71,11 @@ function useLive(binding: Binding | null, open: boolean) {
       syncing = true;
       try {
         const started = performance.now();
-        const reply = await request<{instance: string; received_ms: number; sent_ms: number}>(
-          "clock", binding!, { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(1500)]) },
-        );
+        const response = await studioRequest("/api/showtime/v1/clock", binding!, {
+          signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(1500)]),
+        });
         const ended = performance.now();
+        const reply: {instance: string; received_ms: number; sent_ms: number} = await response.json();
         if (lifetime.signal.aborted || (latest.current && latest.current.instance !== reply.instance)) return;
         const rtt = ended - started - (reply.sent_ms - reply.received_ms);
         const offset = (ended + started - reply.sent_ms - reply.received_ms) / 2;
@@ -155,7 +157,8 @@ function useLive(binding: Binding | null, open: boolean) {
       const now = performance.now();
       const live = latest.current;
       const fresh = now - received.current <= (live?.run_id ? 250 : 2000);
-      const ready = !!clock.current && clock.current.rtt < 20 && now - clock.current.measured < 10000;
+      const ready = !!clock.current && now - clock.current.measured < 10000;
+      setTimingUncertain(!ready || clock.current!.rtt >= 20);
       setReconnecting(!live || !fresh || !ready);
       if (now - Math.max(received.current, connectingSince) > 3000) connection?.abort();
     }, 40);
@@ -200,7 +203,7 @@ function useLive(binding: Binding | null, open: boolean) {
     return { ...map, position: { ...cursor, seconds, count_in: null, anchor: gap ? null : anchorAt(map.anchors, seconds) } };
   }
   const matching = chart?.revision === state?.chart_revision && chart?.map_revision === state?.map_revision;
-  return { state, chart, matching, reconnecting, feed, referenceAtFrame, issue, expired };
+  return { state, chart, matching, reconnecting, timingUncertain, feed, referenceAtFrame, issue, expired };
 }
 
 export function SharedShowtime() {
@@ -235,6 +238,8 @@ export function SharedShowtime() {
     };
     window.addEventListener("message", nativeBinding);
     document.addEventListener("message", nativeBinding as EventListener);
+    const bridge = (window as Window & { XRPersonalMix?: { ready?: () => void } }).XRPersonalMix;
+    bridge?.ready?.();
     return () => {
       window.removeEventListener("message", nativeBinding);
       document.removeEventListener("message", nativeBinding as EventListener);
@@ -358,7 +363,8 @@ export function SharedShowtime() {
       bypassSectionBpm={state.bypass_section_bpm === true} feed={live.feed}
       reference={referenceMode ? shown.reference ?? null : undefined}
       referenceAtFrame={referenceMode ? live.referenceAtFrame : undefined}
-      timingStatus="Following the Pi" staleTimingStatus="Resyncing · holding last confirmed position"
+      timingStatus={live.timingUncertain ? "Following the Pi · network timing unverified" : "Following the Pi"}
+      staleTimingStatus="Resyncing · holding last confirmed position"
       connectionError={!!frozen} completed={false} onExit={exit}
       controls={<>
         {error && <span role="alert">{error}</span>}
@@ -428,7 +434,9 @@ export function SharedShowtime() {
         <p role="status">{downloading ? "Updating practice pack…" : checked ? "Up to date" : "Showing last completed downloads"}</p>
         {!offlineReady && <p>Open this screen while connected to Studio to prepare offline access.</p>}
         {packs.map(pack => <article key={pack.key}>
-          <div><strong>{pack.manifest.song.title}</strong><small>Synced {new Date(pack.synced).toLocaleString()}</small></div>
+          <div><strong>{pack.manifest.song.title}</strong>
+            <small>{pack.manifest.reference ? "Reference audio downloaded" : "Reference audio unavailable"}</small>
+            <small>Synced {new Date(pack.synced).toLocaleString()}</small></div>
           <button onClick={() => { setPractice(pack); setView("practice"); }}>Practise</button>
           <button disabled={!!downloading} onClick={() => void removePack(pack.key).then(() => {
             packsRef.current = packsRef.current.filter(item => item.key !== pack.key); setPacks(packsRef.current);
