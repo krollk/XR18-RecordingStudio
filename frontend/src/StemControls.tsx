@@ -1,4 +1,4 @@
-import { cleanStemMix, stemNames, type StemMix } from "./stem-mix";
+import { cleanStemMix, stemLabel, stemNames, type StemMix } from "./stem-mix";
 
 export function StemControls({ value, onChange, available, disabled = false }: {
   value: StemMix; onChange: (mix: Required<StemMix>) => void; available: boolean; disabled?: boolean;
@@ -17,7 +17,7 @@ export function StemControls({ value, onChange, available, disabled = false }: {
           disabled={enabled === 1 && mix.stems[name].enabled}
           onChange={event => onChange({ ...mix, stems: { ...mix.stems,
             [name]: { ...mix.stems[name], enabled: event.target.checked } } })} />
-          {name === "guitar" ? "Guitars" : name[0].toUpperCase() + name.slice(1)}</label>
+          {stemLabel(name)}</label>
         <input type="range" min={0} max={1} step={.01} aria-label={`${name} stem volume`}
           value={mix.stems[name].volume} disabled={!mix.stems[name].enabled}
           onChange={event => onChange({ ...mix, stems: { ...mix.stems,

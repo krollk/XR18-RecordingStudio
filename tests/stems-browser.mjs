@@ -11,7 +11,7 @@ assert.ok(manifest['index.html'].assets.includes(workletAsset), 'The offline wor
 assert.ok(readFileSync(new URL(manifest['index.html'].file, production), 'utf8').includes('/static/ui/' + workletAsset));
 const fixture = new URL('../frontend/stems.fixture.tsx', import.meta.url);
 const html = new URL('../frontend/stems.fixture.html', import.meta.url);
-writeFileSync(fixture, `import React from 'react';import{createRoot}from'react-dom/client';import{Practice}from'./src/Practice';import './src/tokens.css';import './src/style.css';import './src/songs.css';
+writeFileSync(fixture, `import React from 'react';import{createRoot}from'react-dom/client';import{Practice}from'./src/Practice';import './src/tokens.css';import './src/style.css';import './src/ux.css';import './src/songs.css';
 window.framesSeen=[];const Native=window.AudioWorkletNode;window.AudioWorkletNode=class extends Native{constructor(...args){super(...args);this.port.addEventListener('message',e=>{window.framesSeen.push(e.data);if(window.framesSeen.length>1000)window.framesSeen.shift()});this.port.start()}};
 const rate=48000,frames=rate*16,files={},chunks=[];for(let start=0;start<frames;start+=rate*8){const pcm=new Int16Array(rate*8*12);for(let i=0;i<rate*8;i++){let master=0;for(let s=1;s<6;s++){const n=Math.round(Math.sin((start+i)*Math.PI*2*(110+s*55)/rate)*1500);master+=n;pcm[i*12+s*2]=pcm[i*12+s*2+1]=n;}pcm[i*12]=pcm[i*12+1]=master;}const asset='chunk'+start;files[asset]=new Blob([pcm.buffer]);chunks.push({asset,start_frame:start,frames:rate*8});}
 const section={id:'verse',name:'Verse',bars:4,bpm:120,meter:'4/4',lyrics:[{text:'Approved lyric remains timed',repair_position:{start:.1,end:7}}],chords:[{chord:'D',bar:1,beat:1,timing_basis:'transcription'}]};const song={id:'stem-fixture',title:'Synced stems',artist:'Fixture',recording:'',bpm:120,meter:'4/4',pulse:'written',arrangement:{sections:[section,{...section,id:'chorus',name:'Chorus'}],cues:[]}};const anchors=Array.from({length:32},(_,i)=>({seconds:i*.5,section_id:i<16?'verse':'chorus',bar:Math.floor(i%16/4)+1,beat:i%4+1}));const pack={key:'stem-test',manifest:{version:2,revision:'2',song,assets:{},voice:{},warnings:[],reference:{asset:'unused',anchors,review:{},pcm:{sample_rate:rate,frames,channels:12,gain:1,generation:'fixture',chunks}}},files};createRoot(document.getElementById('root')).render(<Practice pack={pack} onExit={()=>{}}/>);`);
@@ -23,37 +23,92 @@ try {
     server: { host: '127.0.0.1', port: 5206 } });
   await server.listen();
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--autoplay-policy=no-user-gesture-required'] });
-  const page = await browser.newPage(); const errors = []; page.on('pageerror', e => errors.push(String(e)));
+  const page = await browser.newPage({ viewport: { width: 800, height: 1100 } });
+  const errors = []; page.on('pageerror', e => errors.push(String(e)));
+  const button = name => page.getByRole('button', { name, exact: true });
+  const mix = page.getByRole('dialog', { name: 'Mix', exact: true });
+  const more = page.getByRole('dialog', { name: 'More', exact: true });
+  const position = () => page.evaluate(() => window.framesSeen.at(-1));
   await page.goto('http://127.0.0.1:5206/stems.fixture.html');
-  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  assert.ok(await button('Previous section').isDisabled());
+  await button('Play').click();
   await page.waitForFunction(() => window.framesSeen.some(x => x.frame > 5000));
-  const before = await page.evaluate(() => window.framesSeen.at(-1));
-  await page.getByRole('combobox', { name: 'Reference source' }).selectOption('stems');
-  for (const name of ['Vocals', 'Guitars', 'Bass', 'Drums']) await page.getByLabel(name, { exact: true }).uncheck();
-  assert.ok(await page.getByLabel('Other', { exact: true }).isDisabled());
-  await page.getByLabel('other stem volume', { exact: true }).fill('0.4');
+  const before = await position();
+  for (const name of ['Vocals', 'Guitars', 'Bass', 'Drums']) await button(name).click();
+  assert.ok(await button('Other').isDisabled());
+  assert.equal(await button('Guitars').getAttribute('aria-pressed'), 'false');
+  await button('Mix').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await mix.getByLabel('Reference source').inputValue(), 'stems');
+  assert.ok(await mix.getByLabel('guitar stem volume').isDisabled());
+  await mix.getByLabel('other stem volume').fill('0.4');
   await page.waitForFunction(frame => window.framesSeen.at(-1).frame > frame + 3000, before.frame);
-  const after = await page.evaluate(() => window.framesSeen.at(-1));
-  assert.equal(after.epoch, before.epoch);
-  await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  await page.waitForFunction(() => window.framesSeen.at(-1).paused);
-  const paused = await page.evaluate(() => window.framesSeen.at(-1).frame);
-  await page.waitForTimeout(150);
-  assert.equal(await page.evaluate(() => window.framesSeen.at(-1).frame), paused);
-  await page.getByRole('combobox', { name: 'Practice section' }).selectOption('chorus');
-  await page.waitForTimeout(100); // A queued paused cursor must not undo the jump.
-  await page.getByRole('button', { name: 'Play', exact: true }).click();
-  await page.waitForFunction(() => window.framesSeen.at(-1).frame > 48000*8, undefined, { timeout: 2000 });
-  assert.ok(await page.evaluate(() => window.framesSeen.at(-1).frame < 48000*10));
-  await page.getByRole('combobox', { name: 'Reference source' }).selectOption('master');
-  for (const width of [1440, 768, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    assert.ok(await page.getByRole('combobox', { name: 'Reference source' }).isVisible());
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  for (const [width, height, sidebar] of [[800, 1100, true], [1100, 800, false], [390, 844, false], [844, 390, false], [320, 640, false]]) {
+    await page.setViewportSize({ width, height });
+    assert.ok(await mix.isVisible());
+    assert.equal((await position()).epoch, before.epoch);
+    await page.keyboard.press('Escape');
+    await mix.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Mix');
+    assert.ok(await button('Pause').isVisible());
+    const layout = await page.evaluate(() => {
+      const chart = document.querySelector('.showtime-reading');
+      const lyric = chart?.querySelector('.showtime-lyric-entry');
+      const panel = document.querySelector('.stage-controls');
+      const box = panel.getBoundingClientRect(), reading = chart.getBoundingClientRect();
+      return { right: box.left >= reading.right, below: box.top >= reading.bottom,
+        fits: box.right <= innerWidth && box.bottom <= innerHeight,
+        aligned: getComputedStyle(chart).textAlign === 'left' && Math.abs(lyric.getBoundingClientRect().left - reading.left) <= 2,
+        touch: [...panel.querySelectorAll('button')].every(el => {
+          const bounds = el.getBoundingClientRect();
+          return bounds.width >= 44 && bounds.height >= 44;
+        }) };
+    });
+    assert.deepEqual(layout, { right: sidebar, below: !sidebar, fits: true, aligned: true, touch: true });
+    await button('Mix').click();
   }
+  await mix.getByLabel('Reference source').selectOption('master');
+  await mix.getByRole('button', { name: 'Close dialog' }).click();
+  assert.equal((await position()).epoch, before.epoch);
+  await button('Pause').click();
+  await page.waitForFunction(() => window.framesSeen.at(-1).paused);
+  const paused = (await position()).frame;
+  await page.waitForTimeout(150);
+  assert.equal((await position()).frame, paused);
+  await button('Next section').click();
+  await page.waitForFunction(() => window.framesSeen.at(-1).frame === 48000 * 8 && window.framesSeen.at(-1).paused);
+  assert.ok(await button('Next section').isDisabled());
+  await page.waitForTimeout(100); // A queued paused cursor must not undo the jump.
+  await button('Play').click();
+  await page.waitForFunction(() => window.framesSeen.at(-1).frame > 48000*8, undefined, { timeout: 2000 });
+  assert.ok((await position()).frame < 48000*10);
+  const beforeJump = (await position()).epoch;
+  await button('Previous section').click();
+  await page.waitForFunction(epoch => {
+    const latest = window.framesSeen.at(-1);
+    return latest.epoch > epoch && !latest.paused && latest.frame > 0 && latest.frame < 48000;
+  }, beforeJump);
+  await button('Stop').click();
+  await page.waitForFunction(() => window.framesSeen.at(-1).frame === 0 && window.framesSeen.at(-1).paused);
+  await button('More').click();
+  assert.equal(await more.getByLabel('Practice section').inputValue(), 'verse');
+  await more.getByLabel('Practice mode').selectOption('band');
+  await more.getByRole('button', { name: 'Browse lyrics' }).click();
+  await more.waitFor({ state: 'hidden' });
+  assert.ok(await page.getByLabel('Scrolling lyrics').isVisible());
+  await button('More').click();
+  await more.getByRole('button', { name: 'Resume following' }).click();
+  await button('Play').click();
+  await button('Pause').waitFor();
+  await button('Next section').click();
+  await button('Pause').waitFor();
+  await page.locator('.showtime-timing').getByText('Chorus', { exact: true }).waitFor();
+  await button('Stop').click();
+  await page.locator('.showtime-timing').getByText('Verse', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   mkdirSync(new URL('../artifacts/xrsm-42/', import.meta.url), { recursive: true });
   writeFileSync(new URL('../artifacts/xrsm-42/browser-report.json', import.meta.url), JSON.stringify({ live_switch_kept_epoch: true, last_stem_protected: true,
-    pause_and_section_seek: true, desktop_tablet_phone: true, errors }, null, 2));
-  console.log('Stem browser playback, live switching, pause, seek and three viewports passed.');
+    pause_and_section_seek: true, rotation_kept_epoch: true, live_and_paused_navigation: true, focus_restored: true,
+    rewind: true, portrait_landscape_and_phone: true, errors }, null, 2));
+  console.log('Practice browser checks passed: responsive controls, rotation, focus, mixing, section jumps and Stop.');
 } finally { await browser?.close(); await server?.close(); unlinkSync(fixture); unlinkSync(html); }

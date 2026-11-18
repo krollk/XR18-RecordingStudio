@@ -230,6 +230,9 @@ export function Showtime({
   connectionError,
   completed,
   controls,
+  tabletControls,
+  tabletSidebar = true,
+  transportPaused,
   onExit,
 }: {
   song: Song;
@@ -243,7 +246,10 @@ export function Showtime({
   staleTimingStatus?: string;
   connectionError: boolean;
   completed: boolean;
-  controls: ReactNode;
+  controls?: ReactNode;
+  tabletControls?: (sectionId: string | undefined, browseAction: { label: string; toggle: () => void }) => ReactNode;
+  tabletSidebar?: boolean;
+  transportPaused?: boolean;
   onExit: () => void;
 }) {
   const timeline = useMemo(
@@ -425,13 +431,14 @@ export function Showtime({
     ? "Completed"
     : !runId
       ? "Ready"
-      : reference?.position?.paused
+      : (transportPaused ?? reference?.position?.paused)
         ? "Paused"
         : p?.phase === "count-in"
           ? "Count-in"
           : p?.phase === "completed"
             ? "Completed"
             : "Playing";
+  const browseAction = { label: browse ? "Resume following" : "Browse lyrics", toggle: () => setBrowse(!browse) };
   return createPortal(
     <div
       ref={root}
@@ -439,8 +446,9 @@ export function Showtime({
       role="dialog"
       aria-modal="true"
       aria-label="Showtime"
-      className="showtime-stage"
+      className={`showtime-stage${tabletControls ? " showtime-stage-tablet" : ""}${tabletControls && tabletSidebar ? " showtime-stage-sidebar" : ""}`}
       onKeyDown={(e) => {
+        if (e.defaultPrevented || (e.target instanceof Element && e.target.closest("dialog"))) return;
         if (e.key === "Escape") {
           e.preventDefault();
           if (document.fullscreenElement === root.current)
@@ -449,7 +457,7 @@ export function Showtime({
         }
         if (e.key === "Tab") {
           const nodes = root.current?.querySelectorAll<HTMLElement>(
-            'button:not(:disabled), [tabindex="0"]',
+            'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]',
           );
           if (!nodes?.length) return;
           const first = nodes[0],
@@ -582,11 +590,11 @@ export function Showtime({
         </small>
       </div>
       <footer className="showtime-controls">
-        {controls}
-        <button onClick={() => setBrowse(!browse)}>
-          {browse ? "Resume following" : "Browse lyrics"}
-        </button>
-        <button onClick={onExit}>Exit Showtime</button>
+        {tabletControls ? tabletControls(p?.section_id, browseAction) : <>
+          {controls}
+          <button type="button" onClick={browseAction.toggle}>{browseAction.label}</button>
+          <button onClick={onExit}>Exit Showtime</button>
+        </>}
         {!browse && lyricNote && (
           <small className="showtime-lyric-note">{lyricNote}</small>
         )}

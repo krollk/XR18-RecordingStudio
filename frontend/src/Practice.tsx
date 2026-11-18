@@ -4,7 +4,7 @@ import { lyricTimeline } from "./lyric-timeline";
 import { anchorAt, type Pack } from "./showtime-client";
 import type { DisplayPosition } from "./song-clock";
 import type { ReferenceInfo } from "./useReferencePlayback";
-import { StemControls } from "./StemControls";
+import { StageControls } from "./StageControls";
 import { cleanStemMix, type StemMix } from "./stem-mix";
 import { PracticePCM } from "./practice-pcm";
 
@@ -23,9 +23,9 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
   const [mode, setMode] = useState<"band" | "reference">(reference ? "reference" : "band");
   const modeRef = useRef(mode); modeRef.current = mode;
   const [playing, setPlaying] = useState(false);
+  const [bandStart, setBandStart] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [target, setTarget] = useState(spans[0]?.section.id ?? "");
   const audio = useRef<AudioContext | null>(null);
   const origin = useRef(0);
   const elapsed = useRef(0);
@@ -39,11 +39,12 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     catch { return cleanStemMix(); }
   });
   const seconds = () => mode === "reference" && reference?.pcm ? elapsed.current :
-    audio.current && playing ? audio.current.currentTime - origin.current : elapsed.current;
+    audio.current && playing ? Math.max(elapsed.current, audio.current.currentTime - origin.current) : elapsed.current;
   function changeMix(value: Required<StemMix>) {
     setStemMix(value);
-    localStorage.setItem("xr-practice-stems/" + pack.key, JSON.stringify(value));
     pcm.current?.mix(value);
+    try { localStorage.setItem("xr-practice-stems/" + pack.key, JSON.stringify(value)); }
+    catch { /* The current mix remains usable if device storage is unavailable. */ }
   }
 
   function silence() {
@@ -58,13 +59,13 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     silence();
     setPlaying(false);
   }
-  function jump(id: string) {
-    pause();
-    setTarget(id);
-    elapsed.current = mode === "reference"
-      ? reference?.anchors.find(a => a.section_id === id && a.bar === 1 && a.beat === 1)?.seconds ?? 0
-      : spans.find(section => section.section.id === id)?.first ?? 0;
-    if (mode === "reference") pcm.current?.seek(elapsed.current);
+  function reposition(at: number, resume = false) {
+    silence();
+    setPlaying(false);
+    setBuffering(false);
+    elapsed.current = at;
+    if (resume) void play(at);
+    else pcm.current?.seek(at);
   }
   async function decoded(context: AudioContext, sha: string) {
     const old = clips.current.get(sha);
@@ -73,7 +74,7 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     clips.current.set(sha, decoded);
     return decoded;
   }
-  async function play() {
+  async function play(at = elapsed.current) {
     setBusy(true);
     setError("");
     try {
@@ -87,8 +88,8 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
             if (ended) { setPlaying(false); elapsed.current = 0; }
           }, message => { setError(message); setPlaying(false); });
         if (!active.current) { pcm.current.dispose(); pcm.current = null; return; }
-        await pcm.current.play(elapsed.current, stemMix);
-        setPlaying(true);
+        await pcm.current.play(at, stemMix);
+        if (active.current) setPlaying(true);
         return;
       }
       const names = mode === "reference" && reference ? [reference.asset] : Object.values(voice);
@@ -96,7 +97,7 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
       if (!active.current) return;
       if (mode === "reference" && reference) {
         const buffer = clips.current.get(reference.asset)!;
-        if (elapsed.current >= buffer.duration) elapsed.current = 0;
+        elapsed.current = at < buffer.duration ? at : 0;
         const node = context.createBufferSource();
         node.buffer = buffer;
         node.connect(context.destination);
@@ -110,8 +111,9 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
         node.start(context.currentTime + .05, elapsed.current);
         effects.current.push(node);
       } else {
-        if (elapsed.current >= end) elapsed.current = 0;
+        elapsed.current = at < end ? at : 0;
         origin.current = context.currentTime + .05 - elapsed.current;
+        setBandStart(value => value + 1);
       }
       setPlaying(true);
     } catch (problem) {
@@ -181,7 +183,7 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     schedule();
     const timer = window.setInterval(schedule, 25);
     return () => window.clearInterval(timer);
-  }, [end, mode, playing, song, spans, voice]);
+  }, [bandStart, end, mode, playing, song, spans, voice]);
 
   function bandPosition(offset = 0): DisplayPosition | null {
     const at = Math.max(0, seconds() - offset / 1000);
@@ -211,25 +213,54 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     return { ...referenceInfo, position: { run_id: "practice", song_id: song.id, seconds: at,
       paused: !playing, pending: false, anchor: gap ? null : anchorAt(referenceInfo.anchors, at) } };
   }
+  const targets = useMemo(() => {
+    const duration = reference?.pcm ? reference.pcm.frames / reference.pcm.sample_rate : Infinity;
+    return spans.flatMap(({ section, first }, index) => {
+      const downbeat = mode === "band" ? first : reference?.anchors.find(anchor =>
+        anchor.section_id === section.id && anchor.bar === 1 && anchor.beat === 1)?.seconds;
+      if (downbeat == null) return [];
+      // Some retained recordings begin just after the first section's downbeat.
+      const at = index === 0 ? Math.max(0, downbeat) : downbeat;
+      return at >= 0 && (mode === "band" || at < duration) ? [{ section, at, index }] : [];
+    });
+  }, [mode, reference, spans]);
   return <Showtime song={song} runId="practice" feed={feed} bypassSectionBpm={false}
     offsetMs={song.lyric_offset_ms ?? 0} reference={referenceInfo} referenceAtFrame={referenceInfo ? atFrame : undefined}
     connectionError={false} completed={false} onExit={onExit} timingStatus="Offline practice" staleTimingStatus="Offline practice"
-    controls={<>
-      {error && <span role="alert">{error}</span>}
-      {warnings[0] && <span>{warnings[0]}</span>}
-      {buffering && <span role="status">Buffering practice audio…</span>}
-      {mode === "reference" && reference?.pcm && <StemControls value={stemMix} onChange={changeMix} available disabled={busy} />}
-      <select aria-label="Practice mode" value={mode} disabled={busy} onChange={event => {
-        pause(); elapsed.current = 0; setMode(event.target.value as typeof mode);
-      }}>
-        <option value="band">Live band chart</option>
-        {reference && <option value="reference">Reference practice</option>}
-      </select>
-      <select aria-label="Practice section" value={target} disabled={busy} onChange={event => jump(event.target.value)}>
-        {spans.map(({ section }) => <option key={section.id} value={section.id}>{section.name}</option>)}
-      </select>
-      <button disabled={busy || (mode === "band" && !end)} onClick={() => playing ? pause() : void play()}>
-        {busy ? "Preparing…" : playing ? "Pause" : "Play"}
-      </button>
-    </>} />;
+    transportPaused={!playing}
+    tabletControls={(sectionId, browseAction) => {
+      const sectionIndex = spans.findIndex(({ section }) => section.id === sectionId);
+      const at = seconds();
+      const index = sectionIndex >= 0 ? sectionIndex : targets.filter(target => target.at <= at).at(-1)?.index ?? 0;
+      const previous = targets.filter(target => target.index < index).at(-1);
+      const current = targets.find(target => target.index === index);
+      const next = targets.find(target => target.index > index);
+      return <StageControls disabled={busy} browse={browseAction}
+        transport={{ playing, playPause: mode === "reference" || end > 0
+          ? () => playing ? pause() : void play() : undefined,
+        stop: () => reposition(0),
+        previous: previous ? () => reposition(previous.at, playing) : undefined,
+        next: next ? () => reposition(next.at, playing) : undefined }}
+        mix={mode === "reference" && reference?.pcm ? { value: stemMix, change: changeMix } : undefined}
+        message={error ? <span role="alert">{error}</span> : (busy || buffering) ?
+          <span role="status">{busy ? "Preparing practice audio…" : "Buffering practice audio…"}</span> : undefined}
+        more={<>
+          <label>Practice mode <select aria-label="Practice mode" value={mode} disabled={busy} onChange={event => {
+            reposition(0); setMode(event.target.value as typeof mode);
+          }}>
+            <option value="band">Live band chart</option>
+            {reference && <option value="reference">Reference practice</option>}
+          </select></label>
+          {targets.length > 0 && <label>Practice section <select aria-label="Practice section"
+            value={current?.section.id ?? ""} disabled={busy} onChange={event => {
+              const target = targets.find(({ section }) => section.id === event.target.value);
+              if (target) reposition(target.at, playing);
+            }}>
+            {!current && <option value="">Choose a section</option>}
+            {targets.map(({ section }) => <option key={section.id} value={section.id}>{section.name}</option>)}
+          </select></label>}
+          <button type="button" onClick={onExit}>Exit Practice</button>
+          {warnings[0] && <small>{warnings[0]}</small>}
+        </>} />;
+    }} />;
 }

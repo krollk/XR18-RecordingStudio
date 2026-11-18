@@ -14,6 +14,41 @@ Open **Practice packs** while connected and download the songs you want on that 
 
 Live band practice generates clicks and plays prepared cues against the chart. Reference practice follows the cached recording and available beat anchors. A pack with retained reference audio shows **Reference audio downloaded** and opens practice in Reference mode by default. Packs without a retained recording show **Reference audio unavailable** and default to Live band. Browser storage can be cleared by the operating system, so check downloaded songs before going offline.
 
+## Tablet playback controls
+
+Practice and paired live Showtime use a right-hand sidebar in tablet portrait
+and a bottom bar in landscape or narrow portrait. Lyrics are left aligned.
+Previous and Next select adjacent playable sections. Practice keeps the playing
+or paused state on a jump and Stop returns to the first audio frame. An opening
+downbeat before the recording starts uses the first available frame in Practice.
+Live Reference section jumps keep the Pi's two-bar lead-in. Live Band has Stop
+and section navigation. Its BPM nudges and other secondary actions are in **More**.
+
+Use the stem switches during playback. A switch selects Stems and keeps at least
+one group enabled. **Mix** holds Master / Stems and per-stem levels, plus the
+applicable live click, voice and reference levels. Follow-only devices have the
+full lyrics width and can browse, open Practice packs, or exit.
+
+[XRSM-44](https://kelvinkroll.atlassian.net/browse/XRSM-44) installed the UI-only
+Pi release `studio-20261118-tablet-controls`. The guarded update, rollback to
+`studio-20261118-practice-opus`, and reinstallation passed. The matching
+Android dev app update keeps the Showtime WebView alive during rotation.
+[Android WebView state guidance](https://developer.android.com/develop/adaptive-apps/cookbook/webview-state)
+
+On the Samsung SM-X526B, *Hypersonic Missiles* passed physical portrait and
+landscape layout, offline reload, Master-to-Stems switching and rotation on one
+AudioWorklet, paused and running section jumps, and Stop. Live Reference passed
+rotation on the same run and epoch, mix controls, pause/resume, two-bar lead-in,
+reconnection, and Stop. A temporary follow-only pairing saw the lyrics and
+received HTTP 403 for a control request. Live Band passed adjacent jumps and
+Stop. The full saved song library, 516 anchors, and master alignment matched
+before and after. Physical phone and iPad Safari checks were outside this
+qualification.
+
+The TypeScript production build, responsive Practice and standard Showtime
+Chromium checks, three worklet tests, 21 focused Python/native tests, and Android
+dev build, unit test and lint tasks passed.
+
 ## API and timing
 
 The existing personal mix capabilities response advertises `showtime: 1`. Paired clients use `/api/showtime/v1/` to read the catalog, current run and frozen chart, clock samples, event stream and practice assets. Commands carry the run ID, service instance, transport revision and a request ID. Audio asset responses are limited to hashes listed by a saved song pack. The engineer interface manages device access and mobile presets.

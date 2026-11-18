@@ -1637,6 +1637,119 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   height: 100dvh;
   max-height: 100dvh;
 }
+
+.showtime-stage-tablet {
+  padding-bottom: max(clamp(8px, 2vw, 24px), env(safe-area-inset-bottom));
+}
+.showtime-stage-tablet :is(.showtime-reading, .showtime-browse) {
+  min-width: 0;
+  text-align: left;
+  scrollbar-gutter: stable;
+}
+.showtime-stage-tablet .showtime-lyric-entry { justify-self: start; }
+.showtime-stage-tablet .showtime-controls {
+  display: grid;
+  justify-content: stretch;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+}
+.showtime-stage-tablet .showtime-lyric-note { text-align: left; }
+.showtime-stage-tablet .showtime-controls > [role="alert"] { overflow-wrap: anywhere; }
+.stage-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.stage-transport, .stage-stems, .stage-actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.stage-actions { margin-inline-start: auto; }
+.stage-stems { flex: 1; justify-content: center; }
+.showtime-stage-tablet .stage-controls button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 8px;
+}
+.stage-transport button, .stage-stems button, .stage-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.stage-controls svg { width: 20px; height: 20px; flex: none; }
+.stage-stems button { font-size: .88rem; }
+.stage-stems button[aria-pressed="true"] {
+  background: var(--accent-surface);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.stage-dialog .stage-settings {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.stage-settings :is(button, select, input[type="range"]) { min-height: 44px; }
+.stage-settings select { max-width: 100%; }
+.stage-settings .stage-level, .stage-settings .stage-source {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  grid-template-columns: minmax(5rem, 1fr) minmax(0, 3fr) 3em;
+}
+.stage-settings .stage-source { grid-template-columns: minmax(5rem, 1fr) minmax(0, 4fr); }
+.stage-level input { min-width: 0; width: 100%; }
+.stage-tempo { display: flex; gap: 8px; }
+.stage-tempo button { flex: 1; }
+
+@media (max-width: 820px) {
+  .stage-actions button > span { display: none; }
+}
+@media (max-width: 700px) {
+  .stage-controls.has-stems { flex-wrap: wrap; }
+  .stage-stems {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(44px, 1fr));
+    flex-basis: 100%;
+    order: 1;
+  }
+  .showtime-stage-tablet .stage-stems button { padding-inline: 2px; font-size: .78rem; }
+  .stage-controls { gap: 4px; padding-top: 4px; }
+}
+@media (orientation: portrait) and (min-width: 600px) {
+  .showtime-stage-sidebar { grid-template-columns: minmax(0, 1fr) clamp(8rem, 19vw, 12rem); }
+  .showtime-stage-sidebar .showtime-heading { grid-column: 1 / -1; }
+  .showtime-stage-sidebar > :is(.showtime-timing, .showtime-notice, .showtime-reading, .showtime-browse, .showtime-chords) {
+    grid-column: 1;
+  }
+  .showtime-stage-sidebar .showtime-controls {
+    grid-column: 2;
+    grid-row: 2 / -1;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-left: 1px solid var(--line);
+    padding-left: 8px;
+  }
+  .showtime-stage-sidebar { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+  .showtime-stage-sidebar :is(.stage-controls, .stage-transport, .stage-stems, .stage-actions) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .showtime-stage-sidebar .stage-controls { border-top: 0; padding-top: 0; gap: 12px; }
+  .showtime-stage-sidebar .stage-stems { order: unset; }
+  .showtime-stage-sidebar .stage-actions { margin: 0; }
+  .showtime-stage-sidebar .stage-actions button > span { display: inline; }
+}
 /* Shared reference stem controls also appear in mobile practice. */
 .stem-controls { min-width: 0; border: 1px solid var(--border, #45505b); border-radius: 8px; padding: 10px; }
 .stem-levels { display: grid; gap: 10px; }

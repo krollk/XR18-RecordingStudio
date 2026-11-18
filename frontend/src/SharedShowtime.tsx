@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Showtime } from "./Showtime";
 import { Practice } from "./Practice";
-import { StemControls } from "./StemControls";
+import { StageControls } from "./StageControls";
+import { cleanStemMix } from "./stem-mix";
 import { SongClockFeed } from "./song-clock";
 import {
   anchorAt, downloadPack, localPacks, removePack, request, studioRequest, watch,
@@ -220,6 +221,8 @@ export function SharedShowtime() {
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [acknowledged, setAcknowledged] = useState<Pick<LiveState, "instance" | "revision">>();
+  const commandPending = useRef(false);
   const [downloading, setDownloading] = useState("");
   const [offlineReady, setOfflineReady] = useState(false);
   const [checked, setChecked] = useState(false);
@@ -228,7 +231,11 @@ export function SharedShowtime() {
   const live = useLive(binding, view === "live");
   const state = live.state;
   const controller = state?.controller === true;
+  const commandBusy = busy || Boolean(acknowledged && state && acknowledged.instance === state.instance &&
+    state.revision < acknowledged.revision);
   const shown = live.chart;
+  const downbeats = useMemo(() => new Set(shown?.reference?.anchors.filter(anchor =>
+    anchor.bar === 1 && anchor.beat === 1 && anchor.seconds >= 0).map(anchor => anchor.section_id)), [shown]);
   useEffect(() => {
     const nativeBinding = (message: MessageEvent) => {
       try {
@@ -320,15 +327,17 @@ export function SharedShowtime() {
     finally { setBusy(false); }
   }
   async function control(action: string, extra: Record<string, unknown> = {}) {
-    if (!binding || !state || busy || !controller) return;
+    if (!binding || !state || commandBusy || commandPending.current || !controller) return;
+    commandPending.current = true;
     setError(""); setBusy(true);
     try {
-      await request("command", binding, { method: "POST", body: JSON.stringify({
+      const result = await request<{state: LiveState}>("command", binding, { method: "POST", body: JSON.stringify({
         id: crypto.randomUUID(), instance: state.instance, revision: state.revision, run_id: state.run_id, action, ...extra,
       }), signal: AbortSignal.timeout(90000) });
+      setAcknowledged(result.state);
     } catch (problem) {
       setError(problem instanceof ShowtimeHttpError ? problem.message : "Pi reply interrupted. Check the current playback before trying again.");
-    } finally { setBusy(false); }
+    } finally { commandPending.current = false; setBusy(false); }
   }
   async function addPack(id: string) {
     if (!binding || update.current) return;
@@ -356,10 +365,11 @@ export function SharedShowtime() {
   if (binding && view === "live" && state?.run_id && shown) {
     const frozen = live.reconnecting || !live.matching || state.jump_pending || state.cursor?.pending || live.expired;
     const referenceMode = state.mode === "reference";
-    const canControl = controller && state.controllable && !frozen;
-    const section = state.cursor?.anchor?.section_id || live.feed.read(state.run_id)?.section_id || "";
+    const controlsAvailable = controller && state.controllable === true;
+    const disabled = commandBusy || !!frozen;
     const sections = shown.song.arrangement?.sections ?? [];
-    const index = sections.findIndex(item => item.id === section);
+    const playable = (section: { id: string }) => !referenceMode || downbeats.has(section.id);
+    const jump = (id: string) => void control("jump", { section_id: id });
     return <Showtime song={shown.song} runId={state.run_id} offsetMs={state.offset_ms ?? 0}
       bypassSectionBpm={state.bypass_section_bpm === true} feed={live.feed}
       reference={referenceMode ? shown.reference ?? null : undefined}
@@ -367,36 +377,52 @@ export function SharedShowtime() {
       timingStatus={live.timingUncertain ? "Following the Pi · network timing unverified" : "Following the Pi"}
       staleTimingStatus="Resyncing · holding last confirmed position"
       connectionError={!!frozen} completed={false} onExit={exit}
-      controls={<>
-        {error && <span role="alert">{error}</span>}
-        <button onClick={() => setView("home")}>Practice packs</button>
-        {live.expired && <button onClick={() => setView("home")}>Pair again</button>}
-        {controller && state.controllable && <>
-          <button disabled={busy || !canControl} onClick={() => void control("stop")}>Stop song</button>
-          {referenceMode ? <button disabled={busy || !canControl} onClick={() => void control(state.cursor?.paused ? "resume" : "pause")}>
-            {state.cursor?.paused ? "Resume" : "Pause"}
-          </button> : [-1, 1].map(delta => <button key={delta} disabled={busy || !canControl} onClick={() => void control("nudge", { delta })}>
-            {delta < 0 ? "−1 BPM" : "+1 BPM"}
-          </button>)}
-          {index >= 0 && <button disabled={busy || !canControl} onClick={() => void control("jump", { section_id: section })}>Restart section</button>}
-          {sections.length > 1 && <select aria-label="Jump to section" value="" disabled={busy || !canControl}
-            onChange={event => { if (event.target.value) void control("jump", { section_id: event.target.value }); }}>
-            <option value="">Jump to section…</option>
-            {sections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>}
-          {Object.entries(state.gains ?? {}).map(([name, gain]) => <label className="shared-showtime-gain" key={name}>
-            {name}
-            <input aria-label={name + " level"} type="range" min={0} max={1} step={.05}
-              key={String(gain)} defaultValue={gain} disabled={busy || !canControl}
-              onPointerUp={event => void control("gains", { gains: { [name]: Number(event.currentTarget.value) } })}
-              onKeyUp={event => void control("gains", { gains: { [name]: Number(event.currentTarget.value) } })} />
-          </label>)}
-          {referenceMode && state.stems_available && <details><summary>Reference stems</summary>
-            <StemControls available value={state.stem_mix ?? {}} disabled={busy || !canControl}
-              onChange={options => void control("stems", { options })} />
-          </details>}
-        </>}
-      </>} />;
+      transportPaused={referenceMode ? state.cursor?.paused : undefined}
+      tabletSidebar={controlsAvailable}
+      tabletControls={(sectionId, browseAction) => {
+        const section = state.cursor?.count_in?.section_id || state.cursor?.anchor?.section_id || sectionId;
+        const index = sections.findIndex(item => item.id === section);
+        const previous = index > 0 ? sections.slice(0, index).reverse().find(playable) : undefined;
+        const next = index >= 0 ? sections.slice(index + 1).find(playable) : undefined;
+        return <StageControls disabled={disabled} browse={browseAction}
+          transport={controlsAvailable ? {
+            previous: previous ? () => jump(previous.id) : undefined,
+            next: next ? () => jump(next.id) : undefined,
+            playPause: referenceMode && state.cursor ? () => void control(state.cursor?.paused ? "resume" : "pause") : undefined,
+            playing: state.cursor?.paused === false,
+            stop: () => void control("stop"),
+          } : undefined}
+          mix={controlsAvailable && referenceMode && state.stems_available ? {
+            value: cleanStemMix(state.stem_mix), remote: true,
+            change: options => void control("stems", { options }),
+          } : undefined}
+          levels={controlsAvailable && state.gains ? {
+            values: state.gains,
+            change: (name, value) => void control("gains", { gains: { [name]: value } }),
+          } : undefined}
+          message={error && <span role="alert">{error}</span>}
+          more={<>
+            {controlsAvailable && <>
+              {sections.length > 1 && <label>Jump to section
+                <select aria-label="Jump to section" value="" disabled={disabled}
+                  onChange={event => { if (event.target.value) jump(event.target.value); }}>
+                  <option value="">Choose a section</option>
+                  {sections.filter(playable).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>}
+              {index >= 0 && playable(sections[index]) &&
+                <button disabled={disabled} onClick={() => jump(sections[index].id)}>Restart section</button>}
+              {!referenceMode && <div className="stage-tempo" role="group" aria-label="Tempo adjustment">
+                {[-1, 1].map(delta => <button key={delta} disabled={disabled} onClick={() => void control("nudge", { delta })}>
+                  {delta < 0 ? "−1 BPM" : "+1 BPM"}
+                </button>)}
+              </div>}
+            </>}
+            <button onClick={() => setView("home")}>Practice packs</button>
+            {live.expired && <button onClick={() => setView("home")}>Pair again</button>}
+            <button onClick={exit}>Exit Showtime</button>
+          </>} />;
+      }} />;
   }
   const available = catalog.filter(song => (song.title + " " + song.artist).toLowerCase().includes(search.trim().toLowerCase()));
   const missing = available.filter(song => !packs.some(pack => pack.manifest.song.id === song.id));
@@ -425,7 +451,7 @@ export function SharedShowtime() {
           <option value="band">Live band</option><option value="reference">Reference</option>
         </select></label>
         {mode === "reference" && <label><input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} /> Use the retained reference timing map</label>}
-        <button disabled={busy || !songId || !state?.available || live.reconnecting || (mode === "reference" && !accepted)}
+        <button disabled={commandBusy || !songId || !state?.available || live.reconnecting || (mode === "reference" && !accepted)}
           onClick={() => void control("play", { mode, song_id: songId, accept_unverified: accepted })}>
           {busy ? "Preparing…" : "Play on Pi"}
         </button>
