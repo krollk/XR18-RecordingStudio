@@ -30,7 +30,10 @@ export class PracticePCM {
   }
   static async create(context: AudioContext, pcm: PCMReference, files: Record<string, Blob>,
     changed: (seconds: number, buffering: boolean, ended: boolean) => void, failed: (message: string) => void) {
-    await context.audioWorklet.addModule(new URL("./stem-pcm-worklet.js", import.meta.url));
+    // Keep the module on the Studio origin so its CSP permits loading it and
+    // the practice service worker can cache the emitted asset for offline use.
+    const workletUrl = new URL("./stem-pcm-worklet.js?no-inline", import.meta.url);
+    await context.audioWorklet.addModule(workletUrl);
     return new PracticePCM(context, pcm, files, changed, failed);
   }
   private post(command: string, extra: object = {}) { this.node.port.postMessage({ command, epoch: this.epoch, ...extra }); }

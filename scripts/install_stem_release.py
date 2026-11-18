@@ -100,8 +100,9 @@ def main():
     # any decrypted credential or adding an administrative HTTP endpoint.
     environment = {**os.environ, 'CREDENTIALS_DIRECTORY': '/run/credentials/xr18-web.service',
                    'STATE_DIRECTORY': '/var/lib/xr18-studio', 'PYTHONDONTWRITEBYTECODE': '1'}
-    subprocess.run(['runuser', '-u', 'xr18-studio', '--', '/opt/xr18-studio/.venv/bin/python',
-                    str(root / 'qualify_reference_stems.py')], env=environment, check=True)
+    qualification = (root / 'qualify_reference_stems.py').read_bytes()
+    subprocess.run(['runuser', '-u', 'xr18-studio', '--', '/opt/xr18-studio/.venv/bin/python', '-'],
+                   input=qualification, env=environment, check=True)
 
 
 if __name__ == '__main__':

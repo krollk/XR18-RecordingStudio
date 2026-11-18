@@ -114,24 +114,49 @@ the actual staged runtime candidate. They cover approved chord/lyric preservatio
 and alignment bytes, song-version restore, backup inventory, cache reuse, damaged
 assets, job recovery, native cursor preservation, and both engine sample rates.
 
-The reviewed candidate is built from the installed runtime baseline, with only
-the stem changes applied. Its ARM engine compiled on the Pi and staged hashes
-were checked. The previous installed research worker is preserved. The connected
-Samsung SM-X526B is available through ADB and its existing paired HTTPS Showtime
-page is visible.
+The ARM candidate compiled on the Pi and all 127 staged files were verified.
+The Pi activated `studio-20261118-reference-stems`, rolled back to
+`studio-20261118-shared-showtime-r5`, and activated the new release again.
+The installer verified the served assets and compared the song library,
+timing and alignment files, and research worker with their pre-installation
+state. It passed every comparison.
 
-**Deployment and the paid Hypersonic Missiles qualification are pending Pi
-administrator authentication.** The Pi still runs
-`studio-20261118-shared-showtime-r5`. No paid separation has been claimed or
-performed in this delivery record. Real stem output, tablet/offline playback,
-audible separation acceptance and iPad Safari qualification remain unverified.
+The qualification script initially could not open its file under the
+administrator's home directory as the Studio service user. It ran successfully
+through standard input as that user. The installer now uses that invocation.
 
-The staged installer performs idle checks, activation, rollback/reinstallation,
-asset checks and byte-preservation checks before the single authorised
-**Hypersonic Missiles — Sam Fender** cloud trial. That trial checks the exact
-retained fingerprint and compares the entire chart, approved timing, master beat
-map and saved alignment before and after publication. It reports measured
-reconstruction and estimated compute cost separately from listening acceptance.
+Replicate ran one prediction for the retained **Hypersonic Missiles** by
+Sam Fender. All playback sources shared 11,423,360 frames at 48 kHz. The
+zero-lag reconstruction correlation was approximately 0.9977. Replicate
+reported approximately 27.4 seconds of compute, giving an estimated US$0.0062
+at the documented T4 rate. Actual billing was not checked. The trial verified
+the retained source hash and compared the complete saved chart, approved
+chord and lyric timings, the master beat-map file and saved alignment before
+and after publication. Independent API snapshots also matched the pre-install
+library chart, all 516 anchors and saved alignment.
 
-Record the actual deployment and tablet outcomes here after authentication;
-leave XRSM-42 In Progress until the requested end-to-end work is complete.
+The first Samsung offline start exposed a packaging bug. Vite had embedded the
+worklet as a data URL, which the installed app's script policy rejected. The
+worklet now ships as a separate file from the Studio origin and appears in the
+practice cache manifest. The production build and browser regression passed with
+the new asset. The Pi activated `studio-20261118-reference-stems-r2` with only
+UI assets changed. Package comparison confirmed identical backend and engine
+files. The installer verified the served assets, saved library and protected
+timing files. `studio-20261118-reference-stems` remains the immediate rollback
+target and `studio-20261118-shared-showtime-r5` remains available.
+
+On the connected Samsung SM-X526B, Showtime followed live reference playback
+while Studio switched Master to solo guitar and back. The Pi's run and playback
+clock stayed the same, and the API rejected disabling the last selected stem.
+The tablet automatically upgraded the existing version 1 practice pack to
+version 2 using the same pack key. It verified all 30 PCM chunks before replacing
+the original download. The installed pack uses approximately 266 MiB.
+
+With network access disabled in the tablet WebView, the app reloaded from its
+cache. The worklet produced nonzero samples in Master and solo guitar while
+the same playback clock continued to advance. The guitar level changed during
+playback, the final enabled stem stayed protected, and pausing held the frame.
+After the test the Pi returned to idle. The saved chart, beat anchors and master
+alignment again matched the pre-installation evidence. This verifies playback
+and timing preservation. An audible isolation review and iPad Safari check
+remain open.
