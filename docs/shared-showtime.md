@@ -8,9 +8,17 @@ The Pi owns song playback. A viewer joins the active song at its current positio
 
 In **Paired phones**, enable **Can control Showtime** for each device that operates playback. **Mobile Showtime defaults** stores separate Live band and Reference count-in, audio levels and routing on the Pi. Controllers can start saved songs, stop, jump to or restart sections, adjust levels, nudge Live band BPM and pause or resume Reference. Mobile can also display song recordings in progress.
 
+To play a retained recording, choose a saved song, set **Playback** to **Reference**,
+confirm the retained timing map, and tap **Play on Pi**. Transport uses the latest
+connected session state and the Pi checks its revision and permissions. Clock
+synchronisation is used for the chart position. If the state stream stops or
+Studio cannot start playback, the picker explains why **Play on Pi** is unavailable.
+
 ## Offline practice
 
-Open **Practice packs** while connected and download the songs you want on that device. Packs store the chart, timing, prepared cue audio and retained reference audio where available. The browser or Android WebView stores verified assets with their song revision and refreshes the download while Studio is reachable. The last complete copy remains usable if an update fails.
+While connected, open **Songs → Practice downloads** in your browser or
+**Settings → Manage practice downloads** in XR Personal Mix. Download the songs
+you want on that device. On Android tablets, open **Practice** to play downloads. Packs store the chart, timing, prepared cue audio and retained reference audio where available. The browser or Android WebView stores verified assets with their song revision and refreshes the download while Studio is reachable. The last complete copy remains usable if an update fails.
 
 Live band practice generates clicks and plays prepared cues against the chart. Reference practice plays click and downloaded announcements against the saved, adjusted beat map while the recording or stems play. Unmapped parts play audio without a guessed click. Section names are announced during the preceding bar when the bar is mapped and the recording has room for the clip. A custom cue takes precedence. **Mix** has local **Click** and **Announcements** levels and a **Reference** level when playing the recording. A level of zero mutes that source.
 
@@ -47,8 +55,8 @@ playback. On narrow screens they wrap onto a second row in the same bar. The
 original recording plays when all five groups are enabled at full level. Any
 mute or level change uses the synchronised stems. At least one group stays
 enabled. **Mix** holds per-stem levels and the applicable live click, voice and
-reference levels. Follow-only devices have the full lyrics width and can browse,
-open Practice packs, or exit.
+reference levels. Follow-only devices have the full lyrics width and can browse
+or exit.
 
 [XRSM-50](https://kelvinkroll.atlassian.net/browse/XRSM-50) shipped as the web-only
 Pi release `studio-20261119-bottom-transport`. The guarded update, rollback to
@@ -145,3 +153,12 @@ The retained **Whiskey In The Jar** reference advanced through beats at 133 BPM 
 The final production web build, seven song-clock tests, four-viewport Showtime browser regression, Android dev assembly, Android unit-test task and shared engine JVM tests passed. Android lint passed with zero errors and 23 warnings after making each trust domain explicitly exclude subdomains. The installed APK matched SHA-256 `2a5c87d56ff36f22b4b55a1f2dc601df1a09280235bc5dd6f5063d1c3723cae5`. The under-10 ms physical screen/audio gate, intended-WLAN device qualification, 300 ms transport scheduling, native frame integration and iPad Safari test remain open under XRSM-41.
 
 [Android implementation and device record](https://github.com/krollk/XR-18-Personal-Mixer/commit/4b7cff07e386b8334e8f014100bc8359f0dd00fc). Local device reports and screenshots are retained under ignored `artifacts/xrsm-41/`; pairing credentials and recordings are excluded from Git.
+
+## Live-stage transport follow-up — 19 November 2026
+
+The production UI build, JavaScript unit tests, four-viewport Showtime test and
+offline Practice browser test passed. A browser fixture kept the Pi state stream
+fresh while the clock endpoint returned an error. Reference start, pause, resume
+and stop reached the fixture with the expected run and revision. A stale stream
+disabled transport until updates returned. Viewer permissions and the separate
+practice download page passed. The fixture issued no commands to physical hardware.
