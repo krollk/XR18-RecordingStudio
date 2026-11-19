@@ -10,13 +10,11 @@ In **Paired phones**, enable **Can control Showtime** for each device that opera
 
 ## Offline practice
 
-Open **Practice packs** while connected. Search by title or artist and sort by **Title**, **Artist** or **Last synced**. Select an undownloaded song and choose **Download**. Use **Downloaded** to browse the songs saved on that device. Select one to see its last sync time and choose **Practise** or **Remove download**. The picker keeps its search, sort and selection when you exit practice.
-
-Packs store the chart, timing, prepared cue audio and retained reference audio where available. The browser or Android WebView stores verified assets with their song revision and refreshes the download while Studio is reachable. The last complete copy remains usable if an update fails.
+Open **Practice packs** while connected and download the songs you want on that device. Packs store the chart, timing, prepared cue audio and retained reference audio where available. The browser or Android WebView stores verified assets with their song revision and refreshes the download while Studio is reachable. The last complete copy remains usable if an update fails.
 
 Live band practice generates clicks and plays prepared cues against the chart. Reference practice plays click and downloaded announcements against the saved, adjusted beat map while the recording or stems play. Unmapped parts play audio without a guessed click. Section names are announced during the preceding bar when the bar is mapped and the recording has room for the clip. A custom cue takes precedence. **Mix** has local **Click** and **Announcements** levels and a **Reference** level when playing the recording. A level of zero mutes that source.
 
-The picker shows each download’s size and audio contents. **Reference audio** and **Reference + stems** open in Reference mode by default. **Live band cues** packs default to Live band. Browser storage can be cleared by the operating system, so check downloaded songs before going offline.
+A pack with retained reference audio shows **Reference audio downloaded** and opens practice in Reference mode by default. Packs without a retained recording show **Reference audio unavailable** and default to Live band. Browser storage can be cleared by the operating system, so check downloaded songs before going offline.
 
 [XRSM-45](https://kelvinkroll.atlassian.net/browse/XRSM-45) restored click and
 speech in Reference practice. The stem player renders both against its existing
