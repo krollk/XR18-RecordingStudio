@@ -12,11 +12,8 @@ import {
   Disc3,
   LocateFixed,
   Music2,
-  Play,
   Plus,
   Search,
-  SkipBack,
-  SkipForward,
   Square,
   RotateCcw,
   Trash2,
@@ -35,6 +32,7 @@ import { useResearchConnection } from "./useResearchConnection";
 import { Modal } from "./Modal";
 import { SongProgress, useSongPosition } from "./SongClock";
 import { Showtime } from "./Showtime";
+import { PlaybackButtons, TransportIconButton } from "./PlaybackButtons";
 import { SongLyrics } from "./SongLyrics";
 import { TimingRepair } from './TimingRepair';
 import { TimelineDialog } from './TimelineDialog';
@@ -974,25 +972,25 @@ export function Songs() {
     });
   }
 
-  const sectionNavigationControls = sectionNavigation && (
-    <div className="song-section-navigation" role="group" aria-label="Section playback navigation">
-      <button aria-label="Previous section" title="Previous section"
-        disabled={activeIndex <= 0 || !canJumpTo(entries[activeIndex - 1]?.section.id)}
-        onClick={() => jumpTo(entries[activeIndex - 1]?.section.id)}>
-        <SkipBack size={17} aria-hidden="true" /><span>Previous</span>
-      </button>
-      <button aria-label="Restart section" title="Restart section"
-        disabled={!canJumpTo(entries[activeIndex]?.section.id)}
-        onClick={() => jumpTo(entries[activeIndex]?.section.id)}>
-        <RotateCcw size={17} aria-hidden="true" /><span>Restart</span>
-      </button>
-      <button aria-label="Next section" title="Next section"
-        disabled={activeIndex < 0 || !canJumpTo(entries[activeIndex + 1]?.section.id)}
-        onClick={() => jumpTo(entries[activeIndex + 1]?.section.id)}>
-        <span>Next</span><SkipForward size={17} aria-hidden="true" />
-      </button>
-    </div>
-  );
+  function sectionAction(sectionId?: string) {
+    return sectionNavigation && canJumpTo(sectionId) ? () => jumpTo(sectionId) : undefined;
+  }
+  const referencePlaying = !!reference.position && !reference.position.paused;
+  const referenceToggle = reference.position && !blocked && !referenceBusy && !reference.position.pending
+    ? () => void perform(referencePlaying ? "Pausing song" : "Resuming song",
+        () => reference.send(referencePlaying ? "pause" : "resume")) : undefined;
+  const transport = {
+    previous: sectionAction(entries[activeIndex - 1]?.section.id),
+    next: activeIndex >= 0 ? sectionAction(entries[activeIndex + 1]?.section.id) : undefined,
+    playPause: reference.position ? referenceToggle : canPlay ? () => void perform("Preparing song", () => play()) : undefined,
+    playLabel: reference.position ? referencePlaying ? "Pause" : "Resume" : playLabel,
+    playing: referencePlaying,
+    stop: canStop ? () => void perform("Stopping song", stop) : undefined,
+    stopLabel,
+    primaryPlay: !running && !reference.position,
+  };
+  const restartSection = sectionNavigation && <TransportIconButton icon={RotateCcw}
+    label="Restart section" action={sectionAction(entries[activeIndex]?.section.id)} />;
 
   const latestConflictSong = conflict?.songs.find((song) => song.id === draft?.id);
   const conflictingOffset = draft ? offsetDrafts[draft.id]?.value : undefined;
@@ -1126,10 +1124,8 @@ export function Songs() {
         connectionError={!connected || (referenceMode && !!reference.error)} completed={autoFinished} onExit={()=>setShowtime(false)}
         trailingControls={stemButtons}
         controls={<>{error && <span role="alert">{error}</span>}
-          {!viewingRun && !reference.position && <button disabled={!canPlay} onClick={()=>void perform('Preparing song',()=>play())}>{playLabel}</button>}
-          {reference.position && <button disabled={blocked||referenceBusy||reference.position.pending} onClick={()=>void perform(reference.position?.paused?'Resuming song':'Pausing song',()=>reference.send(reference.position?.paused?'resume':'pause'))}>{reference.position.paused?'Resume':'Pause'}</button>}
-          <button disabled={blocked||referenceBusy||status?.state==="finalising"||(!viewingRun&&!reference.position)} onClick={()=>void perform('Stopping song',stop)}>{stopLabel}</button>
-          {sectionNavigationControls}
+          <PlaybackButtons {...transport} />
+          {restartSection}
         </>} />}
 
       <header className="songs-heading page-heading">
@@ -1466,8 +1462,16 @@ export function Songs() {
           <section className="song-workspace" ref={workspaceControls.workspace}>
             <div className="song-back">
               <button onClick={() => backToSongs()}>
-                <ArrowLeft size={17} /> Back to songs
+                <ArrowLeft size={17} aria-hidden="true" /> Back to songs
               </button>
+              <div className="song-save-actions">
+                <span className="song-save-state" role="status">{saveState}</span>
+                <button className="primary" aria-disabled={!canSave}
+                  onClick={() => { if (canSave) void perform("Saving song", () => save()); }}>
+                  Save song
+                  {pendingOffset ? " and lyric offset" : draft.source_map ? " · accept reviewed map" : ""}
+                </button>
+              </div>
             </div>
             <>
               <header className="song-titlebar">
@@ -1528,46 +1532,8 @@ export function Songs() {
                   role="group"
                   aria-label="Playback controls"
                 >
-                  <button
-                    className="primary"
-                    aria-disabled={!canSave}
-                    onClick={() => { if (canSave) void perform("Saving song", () => save()); }}
-                  >
-                    Save song
-                    {pendingOffset
-                      ? " and lyric offset"
-                      : draft.source_map
-                        ? " · accept reviewed map"
-                        : ""}
-                  </button>
-                  <span className="song-save-state" role="status">{saveState}</span>
-                  <button
-                    className="primary"
-                    aria-disabled={!canPlay}
-                    onClick={() => { if (canPlay) void perform("Preparing song", () => play()); }}
-                  >
-                    <Play size={18} /> {playLabel}
-                  </button>
-                  {reference.position && (
-                    <button
-                      disabled={
-                        blocked || referenceBusy || reference.position.pending
-                      }
-                      onClick={() =>
-                        void perform(
-                          reference.position?.paused
-                            ? "Resuming song"
-                            : "Pausing song",
-                          () =>
-                            reference.send(
-                              reference.position?.paused ? "resume" : "pause",
-                            ),
-                        )
-                      }
-                    >
-                      {reference.position.paused ? "Resume" : "Pause"}
-                    </button>
-                  )}
+                  <PlaybackButtons {...transport} keepFocus />
+                  {restartSection}
                   {!running && (
                     <button
                       className="record-button"
@@ -1588,13 +1554,6 @@ export function Songs() {
                       <span className="song-record-short" aria-hidden="true">Record</span>
                     </button>
                   )}
-                  <button
-                    aria-disabled={!canStop}
-                    onClick={() => { if (canStop) void perform("Stopping song", stop); }}
-                  >
-                    <Square size={17} /> {stopLabel}
-                  </button>
-                  {sectionNavigationControls}
                   {sectionWorkspace && viewingRun && position?.phase === "song" && !awaitingArrangement && (
                     <button className="song-follow" aria-label="Jump to playing section" title="Jump to playing section" onClick={workspaceControls.jumpToSection}>
                       <LocateFixed className="song-follow-icon" size={17} aria-hidden="true" />
@@ -2964,24 +2923,11 @@ export function Songs() {
           {saveRecoveryNotice}
           <section className="song-alignment-panel" aria-label="Reference controls">
             <div className="song-alignment-transport" role="group" aria-label="Reference playback controls">
-              {reference.position ? (
-                <>
-                  <button disabled={blocked || referenceBusy || reference.position.pending}
-                    onClick={() => {
-                      const paused = reference.position?.paused;
-                      void perform(paused ? "Resuming song" : "Pausing song", () => reference.send(paused ? "resume" : "pause"));
-                    }}>
-                    {reference.position.paused ? "Resume" : "Pause"}
-                  </button>
-                  <button disabled={!canStop} onClick={() => void perform("Stopping song", stop)}>Stop</button>
-                  <span>{reference.position.seconds.toFixed(1)} s</span>
-                </>
-              ) : (
-                <button className="primary" disabled={!canPlayReference}
-                  onClick={() => void perform("Preparing reference playback", playReference)}>
-                  <Play size={16} /> Play reference
-                </button>
-              )}
+              <PlaybackButtons {...transport} stop={reference.position ? transport.stop : undefined} stopLabel="Stop"
+                playLabel={reference.position ? transport.playLabel : "Play reference"}
+                playPause={reference.position ? referenceToggle : canPlayReference
+                  ? () => void perform("Preparing reference playback", playReference) : undefined} />
+              {reference.position && <span>{reference.position.seconds.toFixed(1)} s</span>}
               {busy && <span role="status">{busy}…</span>}
               {stemButtons}
             </div>

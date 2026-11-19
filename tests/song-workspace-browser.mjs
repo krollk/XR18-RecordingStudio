@@ -822,6 +822,17 @@ try {
     page.getByText("Saved", { exact: true }).filter({ visible: true }),
   );
   await inFirstView(transport.getByRole("button", { name: "Play song" }));
+  const songActions = page.locator(".song-back");
+  const back = await byButton(songActions, "Back to songs").boundingBox();
+  const save = await byButton(songActions, "Save song").boundingBox();
+  const history = await button("Version history").boundingBox();
+  assert.ok(Math.abs(back.y - save.y) <= 1 && save.x > back.x && save.y + save.height < history.y);
+  const primaryTransport = transport.getByRole("group", { name: "Playback", exact: true });
+  const icons = primaryTransport.getByRole("button");
+  assert.deepEqual(await icons.evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))),
+    ['Previous section', 'Play song', 'Stop', 'Next section']);
+  assert.equal(await primaryTransport.locator('button svg').count(), 4);
+  assert.equal(await icons.allTextContents().then(text => text.join('')), '');
   assert.equal(await page.locator(".song-tool[open]").count(), 0);
   await page.screenshot({
     path: fileURLToPath(new URL("desktop-sections.png", output)),
@@ -1454,13 +1465,13 @@ try {
   await byButton(phone, longSong.title).tap();
   await live(phone).filter({ hasText: "Playing saved song" }).waitFor({ state: "attached" });
   assert.equal(session.song.arrangement.sections[0].bars, 14);
-  const navigation = phone.getByRole("group", { name: "Section playback navigation" });
+  const navigation = phone.getByRole("group", { name: "Playback", exact: true });
   const requestCount = commands.length;
   const playing = (index) => summaries(phone).nth(index).and(phone.locator("[aria-current=step]"));
   await byButton(navigation, "Previous section").tap();
   await playing(0).waitFor();
   assert.ok(await byButton(navigation, "Previous section").isDisabled());
-  await byButton(navigation, "Restart section").press("Enter");
+  await byButton(phone, "Restart section").press("Enter");
   await byButton(navigation, "Next section").tap();
   await playing(1).waitFor();
   await summaries(phone).nth(3).tap();

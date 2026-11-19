@@ -59,6 +59,10 @@ try {
   const stems = page.getByRole('group', { name: 'Reference stems', exact: true });
   const gains = () => page.evaluate(() => window.mixMessages.at(-1)?.gains);
   const position = () => page.evaluate(() => window.framesSeen.at(-1));
+  const toolbarDrift = () => page.locator('.stage-controls').evaluate(panel => {
+    const stage = panel.closest('.showtime-stage');
+    return Math.abs(stage.getBoundingClientRect().bottom - parseFloat(getComputedStyle(stage).paddingBottom) - panel.getBoundingClientRect().bottom);
+  });
   await page.goto('http://127.0.0.1:5206/stems.fixture.html');
   assert.ok(await button('Previous section').isDisabled());
   await button('Play').click();
@@ -91,7 +95,7 @@ try {
   await mix.getByLabel('announcements level', { exact: true }).fill('0.33');
   assert.equal(await page.evaluate(() => window.guideMessages.at(-1).voice), .33);
   await page.waitForFunction(frame => window.framesSeen.at(-1).frame > frame + 3000, before.frame);
-  for (const [width, height, sidebar] of [[800, 1100, true], [1100, 800, false], [390, 844, false], [844, 390, false], [320, 640, false]]) {
+  for (const [width, height] of [[800, 1100], [1100, 800], [390, 844], [844, 390], [320, 640]]) {
     await page.setViewportSize({ width, height });
     assert.ok(await mix.isVisible());
     assert.equal((await position()).epoch, before.epoch);
@@ -106,7 +110,7 @@ try {
       const box = panel.getBoundingClientRect(), reading = chart.getBoundingClientRect();
       const stemBox = panel.querySelector('.stem-buttons').getBoundingClientRect();
       const stop = panel.querySelector('button[aria-label="Stop"]').getBoundingClientRect();
-      return { right: box.left >= reading.right, below: box.top >= reading.bottom,
+      return { below: box.top >= reading.bottom,
         fits: box.right <= innerWidth && box.bottom <= innerHeight,
         aligned: getComputedStyle(chart).textAlign === 'left' && Math.abs(lyric.getBoundingClientRect().left - reading.left) <= 2,
         rightAligned: Math.abs(stemBox.right - box.right) <= 1,
@@ -116,7 +120,8 @@ try {
           return bounds.width >= 44 && bounds.height >= 44;
         }) };
     });
-    assert.deepEqual(layout, { right: sidebar, below: !sidebar, fits: true, aligned: true, rightAligned: true, afterStop: true, touch: true });
+    assert.deepEqual(layout, { below: true, fits: true, aligned: true, rightAligned: true, afterStop: true, touch: true });
+    assert.ok(await toolbarDrift() <= 1);
     await button('Mix').click();
   }
   await mix.getByRole('button', { name: 'Close dialog' }).click();
@@ -134,6 +139,7 @@ try {
   assert.equal((await position()).frame, paused);
   await button('Next section').click();
   await page.waitForFunction(() => window.framesSeen.at(-1).frame === 48000 * 8 && window.framesSeen.at(-1).paused);
+  assert.ok(await toolbarDrift() <= 1);
   assert.ok(await button('Next section').isDisabled());
   await page.waitForTimeout(100); // A queued paused cursor must not undo the jump.
   await button('Play').click();
@@ -153,6 +159,7 @@ try {
   await more.getByRole('button', { name: 'Browse lyrics' }).click();
   await more.waitFor({ state: 'hidden' });
   assert.ok(await page.getByLabel('Scrolling lyrics').isVisible());
+  assert.ok(await toolbarDrift() <= 1);
   await button('More').click();
   await more.getByRole('button', { name: 'Resume following' }).click();
   await button('Play').click();

@@ -378,7 +378,6 @@ export function SharedShowtime() {
       staleTimingStatus="Resyncing · holding last confirmed position"
       connectionError={!!frozen} completed={false} onExit={exit}
       transportPaused={referenceMode ? state.cursor?.paused : undefined}
-      tabletSidebar={controlsAvailable}
       tabletControls={(sectionId, browseAction) => {
         const section = state.cursor?.count_in?.section_id || state.cursor?.anchor?.section_id || sectionId;
         const index = sections.findIndex(item => item.id === section);

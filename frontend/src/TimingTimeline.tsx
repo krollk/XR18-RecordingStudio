@@ -1,10 +1,11 @@
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftToLine, ArrowRightToLine, Minus, Pencil, Plus } from "lucide-react";
+import { ArrowLeftToLine, ArrowRightToLine, Minus, Pause, Pencil, Play, Plus, Square } from "lucide-react";
 import { api } from "./api";
 import type { SongLibrary, SongOptions } from "./song-types";
 import { useTimelineMixer, type ListeningRange } from "./useTimelineMixer";
 import { StemButtons, StemLevelControls } from "./StemControls";
+import { TransportIconButton } from "./PlaybackButtons";
 import { TimelineSaveTarget } from "./TimelineDialog";
 import {
   addChord,
@@ -1134,13 +1135,10 @@ function Workbench({
         <section className="tw-panel" aria-labelledby={`${panelId}-playback`}>
           <h3 id={`${panelId}-playback`}>Playback and navigation</h3>
           <div className="tw-tools">
-            <button disabled={locked || mixer.busy} onClick={play}>
-              {playing ? "Pause" : "Play"}
-            </button>
-            {mixerOutput && mixer.active && <button disabled={mixer.busy}
-              onClick={() => void mixer.stop().catch(error => setMixerError(String(error)))}>
-              Stop
-            </button>}
+            <TransportIconButton icon={playing ? Pause : Play} label={playing ? "Pause" : "Play"}
+              action={locked || mixer.busy ? undefined : play} />
+            {mixerOutput && mixer.active && <TransportIconButton icon={Square} label="Stop"
+              action={mixer.busy ? undefined : () => void mixer.stop().catch(error => setMixerError(String(error)))} />}
             {canMixStems && <StemButtons value={mixer.stemMix} onChange={mixer.changeMix} disabled={locked || mixer.busy} />}
           </div>
           {canMixStems && <details><summary>Stem levels</summary>

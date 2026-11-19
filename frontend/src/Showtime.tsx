@@ -232,7 +232,6 @@ export function Showtime({
   controls,
   trailingControls,
   tabletControls,
-  tabletSidebar = true,
   transportPaused,
   onExit,
 }: {
@@ -250,7 +249,6 @@ export function Showtime({
   controls?: ReactNode;
   trailingControls?: ReactNode;
   tabletControls?: (sectionId: string | undefined, browseAction: { label: string; toggle: () => void }) => ReactNode;
-  tabletSidebar?: boolean;
   transportPaused?: boolean;
   onExit: () => void;
 }) {
@@ -448,7 +446,7 @@ export function Showtime({
       role="dialog"
       aria-modal="true"
       aria-label="Showtime"
-      className={`showtime-stage${tabletControls ? " showtime-stage-tablet" : ""}${tabletControls && tabletSidebar ? " showtime-stage-sidebar" : ""}`}
+      className={`showtime-stage${tabletControls ? " showtime-stage-tablet" : ""}`}
       onKeyDown={(e) => {
         if (e.defaultPrevented || (e.target instanceof Element && e.target.closest("dialog"))) return;
         if (e.key === "Escape") {
@@ -590,6 +588,7 @@ export function Showtime({
             ? `${chord.chord.timing_basis === "estimated" ? "Estimated alignment" : "Chart timing"}${chord.chord.timing_review?.status === "unresolved" ? " · needs review" : ""}`
             : "No current timed chord"}
         </small>
+        {!browse && lyricNote && <small className="showtime-lyric-note">{lyricNote}</small>}
       </div>
       <footer className="showtime-controls">
         {tabletControls ? tabletControls(p?.section_id, browseAction) : <>
@@ -598,9 +597,6 @@ export function Showtime({
           <button onClick={onExit}>Exit Showtime</button>
           {trailingControls}
         </>}
-        {!browse && lyricNote && (
-          <small className="showtime-lyric-note">{lyricNote}</small>
-        )}
       </footer>
     </div>,
     document.body,

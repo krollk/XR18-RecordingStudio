@@ -53,6 +53,11 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const reading = page.locator(".showtime-reading");
+  const bottomAligned = () => page.locator('.showtime-controls').evaluate(footer => {
+    const stage = footer.closest('.showtime-stage');
+    return Math.abs(innerHeight - footer.getBoundingClientRect().bottom -
+      parseFloat(getComputedStyle(stage).paddingBottom)) <= 1;
+  });
   const rows = reading.locator(".showtime-lyric-row");
   const currentChord = reading.locator(
     '.showtime-chord-chip[aria-current="true"] strong',
@@ -116,12 +121,7 @@ try {
       ),
       true,
     );
-    assert.equal(
-      await page
-        .locator(".showtime-controls")
-        .evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight),
-      true,
-    );
+    assert.ok(await bottomAligned());
     await page.screenshot({
       path: new URL(
         "../artifacts/xrsm-6/" + width + "x" + height + ".png",
@@ -282,6 +282,7 @@ try {
     name: "Instrumental section progress",
   });
   await sectionProgress.waitFor();
+  assert.ok(await bottomAligned());
   assert.equal(
     await instrumental.locator(".showtime-instrumental").evaluate((element) => {
       const { left, width } = element.getBoundingClientRect();
@@ -331,7 +332,7 @@ try {
   await page.getByText("Enter", { exact: true }).click();
   await page.evaluate(() => window.untimed());
   await page
-    .locator(".showtime-controls")
+    .locator(".showtime-lyric-note")
     .getByText("Line timing unavailable", { exact: true })
     .waitFor();
   assert.deepEqual(await readLyrics(), expectedLyrics);
@@ -365,12 +366,7 @@ try {
     ),
     true,
   );
-  assert.equal(
-    await page
-      .locator(".showtime-controls")
-      .evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight),
-    true,
-  );
+  assert.ok(await bottomAligned());
   await enterFullscreen.click();
   await returnToWindow.waitFor();
   await page.getByRole("button", { name: "Exit Showtime" }).click();

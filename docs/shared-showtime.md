@@ -34,8 +34,8 @@ Python/native tests passed. The output check measured signal and clock position.
 
 ## Tablet playback controls
 
-Practice and paired live Showtime use a right-hand sidebar in tablet portrait
-and a bottom bar in landscape or narrow portrait. Lyrics are left aligned.
+Practice and paired live Showtime use a bottom bar in portrait and landscape.
+Lyrics are left aligned and scroll independently above it.
 Previous and Next select adjacent playable sections. Practice keeps the playing
 or paused state on a jump and Stop returns to the first audio frame. An opening
 downbeat before the recording starts uses the first available frame in Practice.
@@ -43,12 +43,28 @@ Live Reference section jumps keep the Pi's two-bar lead-in. Live Band has Stop
 and section navigation. Its BPM nudges and other secondary actions are in **More**.
 
 Use the right-aligned instrument buttons to mute and unmute stems during
-playback. In the portrait sidebar they sit below the transport buttons. The
+playback. On narrow screens they wrap onto a second row in the same bar. The
 original recording plays when all five groups are enabled at full level. Any
 mute or level change uses the synchronised stems. At least one group stays
 enabled. **Mix** holds per-stem levels and the applicable live click, voice and
 reference levels. Follow-only devices have the full lyrics width and can browse,
 open Practice packs, or exit.
+
+[XRSM-50](https://kelvinkroll.atlassian.net/browse/XRSM-50) shipped as the web-only
+Pi release `studio-20261119-bottom-transport`. The guarded update, rollback to
+`studio-20261119-playback-startup`, and reinstallation passed. The installer
+verified the served files and the saved library and timing. Chromium checks
+covered the Songs header, icon order and keyboard controls, and bottom placement
+on desktop, tablet and phone layouts with long lyrics, instrumental sections
+and Browse lyrics. The production build and four PCM worklet tests passed.
+
+On the Samsung SM-X526B, Hypersonic Missiles reopened offline. The controls sat
+at the bottom in portrait and landscape, and browsing lyrics kept the same
+position for the bar. Stem changes and rotation kept one worklet and an advancing
+playhead. Live Reference stayed on the same run and cursor through rotation and
+kept the toolbar at the bottom during the two-bar section lead-in. Follow-only
+access, reconnect, pause and resume, and live Band navigation passed. The saved
+chart, 516 anchors, and master alignment matched before and after the checks.
 
 [XRSM-48](https://kelvinkroll.atlassian.net/browse/XRSM-48) shipped as the UI-only
 Pi release `studio-20261119-stem-icons`. The guarded updater verified the served

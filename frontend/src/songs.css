@@ -150,8 +150,24 @@
   color: var(--muted);
 }
 .song-back {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 16px 24px 0;
 }
+.song-back > button { flex: none; }
+.song-save-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.song-back button { min-height: 44px; }
+.song-save-actions button { max-width: 100%; white-space: normal; }
+.song-save-actions button[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 .song-library-tools {
   justify-content: flex-end;
   gap: 8px;
@@ -425,27 +441,18 @@
   opacity: 0.55;
   cursor: default;
 }
-.song-section-navigation {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.song-section-navigation button {
-  white-space: nowrap;
-}
+.song-rehearsal .song-transport button.transport-icon { width: 44px; padding: 0; }
 .song-follow-icon {
   display: none;
 }
 @media (max-width: 650px), (max-height: 500px) {
-  .song-section-navigation button span,
-  .song-transport:has(.song-section-navigation) .song-follow :is(.song-follow-label, .song-follow-short) {
+  .song-transport .song-follow :is(.song-follow-label, .song-follow-short) {
     display: none;
   }
-  .song-transport:has(.song-section-navigation) .song-follow-icon {
+  .song-transport .song-follow-icon {
     display: inline-block;
   }
-  .song-rehearsal .song-section-navigation button,
-  .song-rehearsal .song-transport:has(.song-section-navigation) .song-follow {
+  .song-rehearsal .song-transport .song-follow {
     min-width: 44px;
     padding-inline: 8px;
   }
@@ -1387,10 +1394,21 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   color: var(--text, #fff);
   padding: clamp(12px, 2vw, 28px);
   display: grid;
+  grid-template-areas: "heading" "timing" "notice" "chart" "chords" "controls";
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
   gap: 12px;
   overflow: hidden;
   box-sizing: border-box;
+}
+.showtime-stage > .showtime-heading { grid-area: heading; }
+.showtime-stage > .showtime-timing { grid-area: timing; }
+.showtime-stage > .showtime-notice { grid-area: notice; }
+.showtime-stage > :is(.showtime-reading, .showtime-browse) { grid-area: chart; }
+.showtime-stage > .showtime-chords { grid-area: chords; }
+.showtime-stage > .showtime-controls {
+  grid-area: controls;
+  align-self: end;
 }
 .showtime-heading {
   display: flex;
@@ -1665,11 +1683,12 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   border-top: 1px solid var(--line);
   padding-top: 8px;
 }
-.stage-transport, .stage-actions {
+.playback-buttons, .stage-actions {
   display: flex;
   gap: 4px;
   align-items: center;
 }
+.playback-buttons { flex: none; }
 .stage-actions { margin-inline-start: auto; }
 .stage-controls.has-stems .stage-actions { margin-inline-start: 0; }
 .showtime-stage-tablet .stage-controls button {
@@ -1677,12 +1696,13 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   min-height: 44px;
   padding: 4px 8px;
 }
-.stage-transport button, .stage-actions button {
+button.transport-icon, .stage-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
 }
+button.transport-icon { width: 44px; min-height: 44px; padding: 0; }
 .stage-controls svg { width: 20px; height: 20px; flex: none; }
 .stage-dialog .stage-settings {
   border: 0;
@@ -1711,30 +1731,6 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   .stage-controls.has-stems { flex-wrap: wrap; }
   .stage-controls > .stem-buttons { flex-basis: 100%; }
   .stage-controls { gap: 4px; padding-top: 4px; }
-}
-@media (orientation: portrait) and (min-width: 600px) {
-  .showtime-stage-sidebar { grid-template-columns: minmax(0, 1fr) clamp(8rem, 19vw, 12rem); }
-  .showtime-stage-sidebar .showtime-heading { grid-column: 1 / -1; }
-  .showtime-stage-sidebar > :is(.showtime-timing, .showtime-notice, .showtime-reading, .showtime-browse, .showtime-chords) {
-    grid-column: 1;
-  }
-  .showtime-stage-sidebar .showtime-controls {
-    grid-column: 2;
-    grid-row: 2 / -1;
-    overflow: auto;
-    overscroll-behavior: contain;
-    border-left: 1px solid var(--line);
-    padding-left: 8px;
-  }
-  .showtime-stage-sidebar { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
-  .showtime-stage-sidebar :is(.stage-controls, .stage-transport, .stage-actions) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-items: stretch;
-  }
-  .showtime-stage-sidebar .stage-controls { border-top: 0; padding-top: 0; gap: 12px; }
-  .showtime-stage-sidebar .stage-actions { margin: 0; order: 1; }
-  .showtime-stage-sidebar .stage-actions button > span { display: inline; }
 }
 .stem-buttons {
   display: flex;

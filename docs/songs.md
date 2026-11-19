@@ -12,6 +12,12 @@ Select **Song details** next to **Showtime** to edit the title, artist, recordin
 
 The unified song workspace ([XRSM-10](https://kelvinkroll.atlassian.net/browse/XRSM-10)) opens in **Sections**. Expand a row to edit that section. The same row shows its position in the song and highlights when it plays. **Lyrics** shares the transport with **Sections**. Stop the current song to edit its structure.
 
+**Save song** sits at the top right across from **Back to songs**. The transport
+uses icons for **Previous section**, **Play/Pause**, **Stop**, and **Next
+section**. The labels remain available to assistive technology and on hover.
+Showtime keeps its controls below the lyric and chord area in portrait and
+landscape. [XRSM-50](https://kelvinkroll.atlassian.net/browse/XRSM-50)
+
 [XRSM-13](https://kelvinkroll.atlassian.net/browse/XRSM-13) puts the **Reference audio** switch after **Spoken cues**. Turn it on to include the recording in rehearsal playback. **Go to bar or beat** appears during reference playback. Adjust Reference, Click and Voice volume together under **Playback settings**. Find source notes, reference diagnostics and song-wide timing repair under **Song details → Timing and sources**.
 
 Choose **Edit alignment** beside **+ Add section** to open the waveform dialog. It shows the retained recording under the song's bar and beat lines. Select **Play reference** and wait for the count-in. Drag the waveform to bring an onset under its bar line. The click and cues move when you release. Use **Zoom**, **Scroll timeline** and **Show playhead** to inspect different parts of the recording. A positive **Grid offset (s)** moves the clicks later. If the start lines up but later bars drift, try **Grid BPM** and listen again at both places. Choose **Save alignment** before stopping, or **Revert** to restore the saved settings. You can close the dialog and reopen it during playback to continue editing. [XRSM-35](https://kelvinkroll.atlassian.net/browse/XRSM-35) · [XRSM-37](https://kelvinkroll.atlassian.net/browse/XRSM-37)

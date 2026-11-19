@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Ellipsis, Pause, Play, SkipBack, SkipForward, SlidersHorizontal, Square } from "lucide-react";
+import { Ellipsis, SlidersHorizontal } from "lucide-react";
 import { Modal } from "./Modal";
+import { PlaybackButtons } from "./PlaybackButtons";
 import { StemButtons } from "./StemControls";
 import { changeStem, stemLabel, stemNames, type StemMix } from "./stem-mix";
 
@@ -23,19 +24,9 @@ export function StageControls({ transport, mix, levels, more, browse, message, d
   return <>
     {!dialog && message}
     <div className={`stage-controls${mix ? " has-stems" : ""}`} aria-label="Stage controls" role="group">
-      {transport && <div className="stage-transport" role="group" aria-label="Playback">
-        <button type="button" aria-label="Previous section" title="Previous section" disabled={disabled || !transport.previous}
-          onClick={transport.previous}><SkipBack aria-hidden="true" /></button>
-        {transport.playPause && <button type="button" aria-label={transport.playing ? "Pause" : "Play"}
-          title={transport.playing ? "Pause" : "Play"} disabled={disabled} onClick={transport.playPause}>
-          {transport.playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-        </button>}
-        <button type="button" aria-label="Stop" title="Stop" disabled={disabled} onClick={transport.stop}>
-          <Square aria-hidden="true" />
-        </button>
-        <button type="button" aria-label="Next section" title="Next section" disabled={disabled || !transport.next}
-          onClick={transport.next}><SkipForward aria-hidden="true" /></button>
-      </div>}
+      {transport && <PlaybackButtons playing={transport.playing} showPlay={!!transport.playPause}
+        previous={disabled ? undefined : transport.previous} next={disabled ? undefined : transport.next}
+        playPause={disabled ? undefined : transport.playPause} stop={disabled ? undefined : transport.stop} />}
       <div className="stage-actions">
         {hasMix && <button type="button" aria-haspopup="dialog" aria-label="Mix" title="Mix"
           onClick={event => { event.currentTarget.focus(); setDialog("mix"); }}>
