@@ -6,44 +6,51 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 type ToastKind = "info" | "pending" | "success" | "warning" | "error";
-type ToastNotice = {
+type ToastOptions = {
+  actionError?: boolean;
+  scope?: string;
+};
+type ToastNotice = ToastOptions & {
   id: number;
   kind: ToastKind;
   message: string;
-  actionError?: boolean;
 };
 type Toasts = {
-  show: (message: string, kind?: ToastKind, actionError?: boolean) => number;
+  show: (message: string, kind?: ToastKind, options?: ToastOptions) => number;
   dismiss: (id: number) => void;
+  dismissScope: (scope: string) => void;
 };
-const ToastContext = createContext<Toasts>({ show: () => 0, dismiss: () => {} });
+const ToastContext = createContext<Toasts>({ show: () => 0, dismiss: () => {}, dismissScope: () => {} });
 export const useToast = () => useContext(ToastContext);
 
 // Polling may deliver the same status many times. Announce it once per occurrence.
-export function useToastNotice(message: string | undefined, kind: ToastKind = "info") {
+export function useToastNotice(message: string | undefined, kind: ToastKind = "info", scope?: string) {
   const { show } = useToast();
-  const previous = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (message && message !== previous.current) show(message, kind);
-    previous.current = message;
-  }, [kind, message, show]);
+    if (message) show(message, kind, { scope });
+  }, [kind, message, scope, show]);
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [notices, setNotices] = useState<ToastNotice[]>([]);
   const nextId = useRef(0);
-  const show = useCallback<Toasts["show"]>((message, kind = "info", actionError) => {
+  const show = useCallback<Toasts["show"]>((message, kind = "info", options) => {
     if (!message.trim()) return 0;
     const id = ++nextId.current;
     setNotices(current => current.some(notice =>
-      notice.kind === kind && notice.message === message
-    ) ? current : [...current.slice(-2), { id, message, kind, actionError }]);
+      notice.kind === kind && notice.message === message && notice.scope === options?.scope
+    ) ? current : [...current.slice(-2), { id, message, kind, ...options }]);
     return id;
   }, []);
   const dismiss = useCallback((id: number) => {
     setNotices(current => current.filter(notice => notice.id !== id));
   }, []);
-  const value = useMemo(() => ({ show, dismiss }), [show, dismiss]);
+  const dismissScope = useCallback((scope: string) => {
+    setNotices(current => current.some(notice => notice.scope === scope)
+      ? current.filter(notice => notice.scope !== scope)
+      : current);
+  }, []);
+  const value = useMemo(() => ({ show, dismiss, dismissScope }), [show, dismiss, dismissScope]);
   return (
     <ToastContext.Provider value={value}>
       {children}

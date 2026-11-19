@@ -113,6 +113,7 @@ const gridAnchors = [
 const initialAlignment = { offset_seconds: .35, bpm: song.bpm };
 let savedAlignment = initialAlignment, workingAlignment = savedAlignment, referencePosition, referenceOptions;
 let rejectWaveform = true;
+let delayReferenceStopStatus = false;
 const sockets = new Set();
 let prepared,
   session,
@@ -404,7 +405,7 @@ try {
             workingAlignment = savedAlignment;
             status.state = "idle";
             delete status.songs;
-            broadcast();
+            if (!delayReferenceStopStatus) broadcast();
             return json({ ok: true });
           case "timing-repair-inspect":
             return json({ affected_ids: [], sections: [], latest:
@@ -1332,9 +1333,29 @@ try {
   assert.equal(await page.getByLabel("Go to bar or beat").count(), 0);
   assert.equal(await page.getByText("Unverified reference timing map", {exact:true}).count(), 0);
   await page.getByText("Fixture playback warning", {exact:true}).waitFor();
+  const oldBackups = status.backups;
+  status.backups = { path: "/fixture/backups", available: false, message: "Fixture backup unavailable." };
+  broadcast();
   await editAlignment.click();
   await alignmentDialog.waitFor();
-  await byButton(referenceTool, "Stop").click();
+  const dialogToast = text => alignmentDialog.locator(".feedback-toast").filter({ hasText: text });
+  const confirmation = dialogToast("Playback stopped.");
+  if (await confirmation.isVisible())
+    await confirmation.getByRole("button", { name: "Dismiss notification" }).click();
+  await dialogToast("Fixture playback warning").waitFor();
+  await dialogToast("Fixture backup unavailable.").waitFor();
+  delayReferenceStopStatus = true;
+  try {
+    await byButton(referenceTool, "Stop").click();
+    await confirmation.waitFor();
+    assert.equal(await dialogToast("Fixture playback warning").count(), 0);
+    assert.equal(await dialogToast("Fixture backup unavailable.").count(), 1);
+  } finally {
+    delayReferenceStopStatus = false;
+    status.backups = oldBackups;
+    broadcast();
+  }
+  await dialogToast("Fixture backup unavailable.").getByRole("button", { name: "Dismiss notification" }).click();
   await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "false");
   assert.equal(await offsetField.inputValue(), "0.420");
   await page.keyboard.press("Escape");

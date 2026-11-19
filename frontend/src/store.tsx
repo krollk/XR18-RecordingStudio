@@ -97,7 +97,7 @@ function useStudio() {
     null,
   );
   const setError = useCallback((message: string) => {
-    if (message) show(message, "error", true);
+    if (message) show(message, "error", { actionError: true });
   }, [show]);
   const gate = useRef(false),
     lastChange = useRef("");

@@ -144,7 +144,7 @@ function summary(song?: Song) {
 }
 
 export function Songs() {
-  const { show: notify } = useToast();
+  const { show: notify, dismissScope } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
   const songLocation = location.state as SongLocation | null;
@@ -226,6 +226,11 @@ export function Songs() {
     ((status?.state === "recording" || status?.state === "finalising") && !!status.active?.song_run_id);
   const mixerPreview = status?.state === "songs" && !!status.songs?.timeline_preview;
   const runId = mixerPreview ? undefined : status?.songs?.run_id;
+  const [stoppedRun, setStoppedRun] = useState<string>();
+  const warningRun = running && runId !== stoppedRun ? runId : undefined;
+  useLayoutEffect(() => {
+    if (warningRun) return () => dismissScope(warningRun);
+  }, [warningRun, dismissScope]);
   const playingSession = running && session?.run_id === runId ? session : null;
   const playingSongId = running && !mixerPreview
     ? status?.songs?.song_id || playingSession?.song.id
@@ -284,13 +289,13 @@ export function Songs() {
   useToastNotice(linkedSong && library && !linkedRecord && view === "list"
     ? "This song could not be found in the saved library." : undefined, "warning");
   useToastNotice(options.reference || alignmentOpen ? reference.error : undefined, "error");
-  useToastNotice(playbackWarnings.join(" "), "warning");
-  useToastNotice(running && status?.songs?.click_enabled === false
+  useToastNotice(warningRun ? playbackWarnings.join(" ") : undefined, "warning", warningRun);
+  useToastNotice(warningRun && status?.songs?.click_enabled === false
     ? "Click is off for this run. The song clock still advances. Stop, enable Click and press Play to hear it through the Aux return."
-    : undefined, "warning");
-  useToastNotice(position?.omitted_cues
+    : undefined, "warning", warningRun);
+  useToastNotice(warningRun && position?.omitted_cues
     ? "Some speech could not fit or load and was omitted. Click and section tracking continue."
-    : undefined, "warning");
+    : undefined, "warning", warningRun);
   const bypassSectionBpm = !referenceMode && (viewingRun ? !!playingSession?.bypass_section_bpm : options.bypass_section_bpm);
   const checkingTimingReference = !reference.info && !reference.error;
   const timingReferenceIssue = !reference.info
@@ -757,12 +762,19 @@ export function Songs() {
         ? "The Pi is idle and the previous start cannot be replayed. Choose Play or Record to begin."
         : "Transport checked on the Pi. The current run is shown below.");
     } else if (actual.state === "idle" && !actual.error) {
+      clearRunWarnings(attemptedRun);
       notify(recording
         ? "The Pi has stopped. Check the take in Library to confirm it was saved."
         : "Playback stopped.");
     } else if (actual.songs?.run_id === attemptedRun) {
       notify("The Pi still shows this run. Check its status before choosing Stop again.");
     }
+  }
+  function clearRunWarnings(endedRun?: string) {
+    if (!endedRun) return;
+    // A status update still describing the old run can arrive after Stop is confirmed.
+    setStoppedRun(endedRun);
+    dismissScope(endedRun);
   }
   async function transportCommand<T>(attempt: TransportAttempt, request: () => Promise<T>) {
     try {
@@ -826,7 +838,10 @@ export function Songs() {
     const recording = status?.state === "recording";
     const result = await transportCommand({ operation: "stop", recording, runId }, () =>
       send<{ok: boolean}>({ action: status?.songs?.reference || reference.position ? "reference-stop" : "stop", run_id: runId }));
-    if (result?.ok) notify(recording ? "Recording saved." : "Playback stopped.");
+    if (result?.ok) {
+      clearRunWarnings(runId);
+      notify(recording ? "Recording saved." : "Playback stopped.");
+    }
     setPrepared(null);
   }
   async function capture(action: "mark" | "undo-mark" | "finish") {
