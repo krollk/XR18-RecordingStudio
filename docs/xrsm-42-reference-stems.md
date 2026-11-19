@@ -4,16 +4,20 @@
 
 ## Use
 
-Save a song with its retained reference recording. In Songs, open **Reference
-stems** and choose **Split into stems**. Starting or cancelling cloud work uses
-the existing unlocked Song lookup connection. Progress remains visible after a
-browser reload. Cancellation preserves the original recording and any previous
-completed generation. A failed or uncertain attempt requires an explicit retry.
+Save a song with its retained reference recording. In Songs, choose **Split into
+stems** beside the record icon. The dialog shows the current step and an
+indeterminate progress bar while the server works. Hide it and reopen it with
+**View split progress**, including after a reload. When the saved reference has
+valid stems, the toolbar shows a disabled **Stems ready** button. Starting or
+cancelling cloud work uses the existing unlocked Song lookup connection.
+Cancellation preserves the original recording and any previous completed
+generation. A failed or uncertain attempt requires an explicit retry.
 
 The five playback groups are **Vocals, Guitars, Bass, Drums and Other**. Other
 includes the model's piano output. The transport toolbar has one icon button
-per group, with all five enabled by default. Muting a group or changing a stem
-level uses the synchronised stems. Restoring every group to full level returns
+per group, with all five enabled by default. Open **Playback settings** for
+individual stem levels. Muting a group or changing a stem level uses the
+synchronised stems. Restoring every group to full level returns
 to the original master. At least one group remains enabled. The existing
 overall Reference level, click, voice and output routing still apply. The same
 controls are available during mixer timeline playback, for permitted shared

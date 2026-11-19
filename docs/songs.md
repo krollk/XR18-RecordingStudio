@@ -10,7 +10,9 @@ Each saved song has a browser link at `#/songs/<song-id>`. Refresh or open that 
 
 Select **Song details** next to **Showtime** to edit the title, artist, recording version, tempo and meter. **Save song** saves the changes and closes the dialog. **Done** or Escape returns to the workspace with pending edits in the draft. Sources, reference diagnostics and whole-song timing tools are under **Timing and sources** in the same dialog. [XRSM-16](https://kelvinkroll.atlassian.net/browse/XRSM-16)
 
-The unified song workspace ([XRSM-10](https://kelvinkroll.atlassian.net/browse/XRSM-10)) opens in **Sections**. Expand a row to edit that section. The same row shows its position in the song and highlights when it plays. **Lyrics** shares the transport with **Sections**. Stop the current song to edit its structure.
+The song workspace opens directly to **Sections**. Expand a row to edit that section. It shows its position in the song and highlights while playing. Stop the current song to edit its structure. Songs with lyric cues can still display them in **Showtime**. Use **Playback settings** to adjust their display offset.
+
+The transport's red disc icon records the song from the beginning. **Split into stems** sits beside it and opens the split progress dialog. [Reference stems and offline practice](xrsm-42-reference-stems.md)
 
 **Save song** sits at the top right across from **Back to songs**. The transport
 uses icons for **Previous section**, **Play/Pause**, **Stop**, and **Next
@@ -22,7 +24,7 @@ landscape. [XRSM-50](https://kelvinkroll.atlassian.net/browse/XRSM-50)
 
 Choose **Edit alignment** beside **+ Add section** to open the waveform dialog. It shows the retained recording under the song's bar and beat lines. Select **Play reference** and wait for the count-in. Drag the waveform to bring an onset under its bar line. The click and cues move when you release. Use **Zoom**, **Scroll timeline** and **Show playhead** to inspect different parts of the recording. A positive **Grid offset (s)** moves the clicks later. If the start lines up but later bars drift, try **Grid BPM** and listen again at both places. Choose **Save alignment** before stopping, or **Revert** to restore the saved settings. You can close the dialog and reopen it during playback to continue editing. [XRSM-35](https://kelvinkroll.atlassian.net/browse/XRSM-35) · [XRSM-37](https://kelvinkroll.atlassian.net/browse/XRSM-37)
 
-The library book opens **Lyrics**. It is green when all saved sections are free of chord and lyric timing warnings, amber when any section has a timing warning, and neutral for songs without sections. The library headphones shortcut and separate **Checked by ear** workflow were removed in [XRSM-39](https://kelvinkroll.atlassian.net/browse/XRSM-39).
+The library book opens the song's **Sections**. It is green when all saved sections are free of chord and lyric timing warnings, amber when any section has a timing warning, and neutral for songs without sections. The library headphones shortcut and separate **Checked by ear** workflow were removed in [XRSM-39](https://kelvinkroll.atlassian.net/browse/XRSM-39).
 
 For XRSM-39, the production build, 40 JavaScript tests, 38 catalog and timing tests on Ubuntu WSL, and the Songs and timeline browser suites in Windows Chrome passed. The browser checked both book colors, the Lyrics shortcut at 390 pixels, alignment from Sections, and timeline edits and saves against fixtures.
 

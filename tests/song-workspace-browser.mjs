@@ -144,6 +144,8 @@ let pendingReferenceRefresh;
 const commands = [];
 const unexpected = [];
 let fixtureHasStems = false;
+let stemJob = null;
+const stemActions = [];
 const broadcast = () =>
   sockets.forEach((socket) => socket.send(JSON.stringify(status)));
 function setPosition(index, beat = 1) {
@@ -289,7 +291,7 @@ try {
           case "import":
             return json({ songs: body.document.songs, issues: {} });
           case "reference-stems-status":
-            return json({ available: fixtureHasStems && body.song_id === song.id, job: null });
+            return json({ available: fixtureHasStems && body.song_id === song.id, job: body.song_id === song.id ? stemJob : null });
           case "reference-status":
             if (pendingReferenceRefresh && body.song.id === timingSong.id) await pendingReferenceRefresh;
             if (body.song.id === song.id) return json({
@@ -558,6 +560,15 @@ try {
         }
       }
       if (path === "/api/backup-check") return json({});
+      if (["stems-start", "stems-cancel", "stems-retry"].some(action => path === "/api/openai/" + action)) {
+        assert.equal(body.song_id, song.id);
+        const action = path.split("/").at(-1);
+        stemActions.push(action);
+        stemJob = action === "stems-cancel"
+          ? { id: "fixture-split", status: "cancelled", message: "Split cancelled." }
+          : { id: "fixture-split", status: "running", message: "Separating reference audio in the cloud." };
+        return json(stemJob);
+      }
       if (path === "/api/openai/status") return json({ unlocked: true });
       if (path === "/api/openai/research-ready")
         return json({ available: true, message: "Ready" });
@@ -775,7 +786,7 @@ try {
   }
   async function expectSections(title) {
     await page.getByRole("heading", { name: title, exact: true }).waitFor();
-    assert.equal(await button("Sections").getAttribute("aria-pressed"), "true");
+    assert.equal(await page.getByRole("navigation", { name: "Song workspace" }).count(), 0);
     assert.equal(await button("Arrangement").count(), 0);
     assert.equal(
       await page.getByText("Run of show", { exact: true }).count(),
@@ -795,7 +806,7 @@ try {
   await fixture.scrollIntoViewIfNeeded();
   assert.deepEqual(commands.slice(beforeList).filter(cmd=>['read','read-song'].includes(cmd.action)).map(cmd=>[cmd.action, cmd.view]), [['read', 'catalog']]);
   const bookFor = (scope, title, status) => scope.filter({ has: button(title) })
-    .getByRole("button", { name: `Open lyrics: ${status}`, exact: true });
+    .getByRole("button", { name: `Open sections: ${status}`, exact: true });
   const clearBook = bookFor(page.getByRole("row"), "Fixture copy 0", "No section timing warnings");
   const warningBook = bookFor(page.getByRole("row"), "Fixture copy 1", "Sections have timing warnings");
   const palette = await page.evaluate(() => {
@@ -819,7 +830,7 @@ try {
   assert.equal(await mobileBook.evaluate(el => getComputedStyle(el).color), palette.clear);
   await mobileBook.click();
   await page.getByRole("heading", { name: "Fixture copy 0", exact: true }).waitFor();
-  await page.getByText("Accepted without an onset", { exact: true }).waitFor();
+  await expectSections("Fixture copy 0");
   await button("Back to songs").click();
   assert.equal(await mobileBook.evaluate(el => document.activeElement === el), true);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -969,21 +980,7 @@ try {
   const starts = () =>
     commands.filter((command) => command.action === "start").length;
   const playCount = starts();
-  await button("Lyrics").click();
-  await page
-    .locator(".song-lyrics-with-offset")
-    .getByText("A fixture line", { exact: true })
-    .waitFor();
-  assert.equal(
-    await transport
-      .getByRole("button", { name: "Stop", exact: true })
-      .isEnabled(),
-    true,
-  );
-  await page.screenshot({
-    path: fileURLToPath(new URL("desktop-lyrics-running.png", output)),
-  });
-  await button("Sections").click();
+  assert.equal(await button("Lyrics").count(), 0);
   await verseRow.locator("summary[aria-current=step]").waitFor();
   assert.equal(starts(), playCount);
   await transport.getByRole("button", { name: "Stop", exact: true }).click();
@@ -1108,9 +1105,37 @@ try {
   await page.locator(".showtime-stage").waitFor({ state: "hidden" });
 
   await backToList(page);
-  fixtureHasStems = true;
   await fixture.click();
   await expectSections(song.title);
+  const splitButton = byButton(transport, "Split into stems");
+  const recordButton = byButton(transport, "Record song from beginning");
+  assert.equal((await recordButton.textContent()).trim(), "", "The record control is icon-only");
+  assert.equal(await recordButton.locator("svg").count(), 1);
+  assert.ok(await splitButton.evaluate(el => el.previousElementSibling?.getAttribute("aria-label") === "Record song from beginning"));
+  assert.equal(await page.locator("details.reference-stems").count(), 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal((await recordButton.boundingBox()).y, (await splitButton.boundingBox()).y);
+  await splitButton.click();
+  const splitDialog = page.getByRole("dialog", { name: "Split reference into stems" });
+  const splitProgress = splitDialog.getByRole("progressbar", { name: "Stem split progress" });
+  await splitDialog.getByText("Separating reference audio in the cloud.").waitFor();
+  await splitProgress.waitFor();
+  assert.equal(await splitProgress.getAttribute("value"), null, "The provider reports no percentage");
+  await byButton(splitDialog, "Hide progress").click();
+  await byButton(transport, "View split progress").click();
+  await byButton(splitDialog, "Cancel split").click();
+  await splitDialog.getByText("Split cancelled.").waitFor();
+  await byButton(splitDialog, "Retry split").click();
+  await splitDialog.getByText("Separating reference audio in the cloud.").waitFor();
+  fixtureHasStems = true;
+  stemJob = { id: "fixture-split", status: "ready", message: "Five aligned stem groups are ready." };
+  await splitDialog.getByText("Reference stems are ready.").waitFor();
+  assert.equal(await splitProgress.getAttribute("value"), "1");
+  await byButton(splitDialog, "Done").click();
+  assert.equal(await byButton(transport, "Stems ready").isDisabled(), true);
+  assert.ok(await waitForFocus(byButton(transport, "Stems ready")));
+  assert.deepEqual(stemActions, ["stems-start", "stems-cancel", "stems-retry"]);
+  await page.setViewportSize({ width: 1440, height: 900 });
   const stemToolbar = transport.getByRole("group", { name: "Reference stems" });
   await stemToolbar.waitFor();
   assert.equal(await stemToolbar.getByRole("button", { pressed: true }).count(), 5);
@@ -1137,6 +1162,7 @@ try {
   await disclosure("Playback settings").click();
   const volume = page.getByRole("slider", { name: "Reference volume" });
   await volume.waitFor();
+  await page.getByRole("slider", { name: "guitar stem volume" }).waitFor();
   assert.ok(await volume.evaluate(el => el.closest("label")?.previousElementSibling?.textContent?.includes("Voice")));
   await volume.fill("0.35");
   await referenceToggle.uncheck();
@@ -1262,12 +1288,8 @@ try {
   await alignmentDialog.waitFor({ state: "detached" });
   await referenceToggle.uncheck();
   await backToList(page);
-  await libraryRow.getByRole("button", { name: /Open lyrics/ }).click();
-  await page
-    .locator(".song-lyrics-with-offset")
-    .getByText("A fixture line", { exact: true })
-    .waitFor();
-  assert.equal(await button("Lyrics").getAttribute("aria-pressed"), "true");
+  await libraryRow.getByRole("button", { name: /Open sections/ }).click();
+  await expectSections(song.title);
   await button("Back to songs").click();
 
   await button("New song").click();
