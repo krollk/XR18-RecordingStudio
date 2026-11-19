@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
+import { Download, FileAudio, Play, Search, Trash2 } from "lucide-react";
 import { Showtime } from "./Showtime";
 import { Practice } from "./Practice";
 import { StageControls } from "./StageControls";
@@ -209,13 +210,161 @@ function useLive(binding: Binding | null, open: boolean) {
   return { state, chart, matching, reconnecting, timingUncertain, feed, referenceAtFrame, issue, expired };
 }
 
+type PracticeBrowse = {
+  query: string;
+  downloaded: boolean;
+  sort: "title" | "artist" | "recent";
+  selectedId: string;
+};
+
+function PracticePicker({ catalog, catalogState, packs, localPacksPending, busy, offlineReady, browse, onBrowse,
+  practiseButton, onPractise, onDownload, onRemove }: {
+  catalog: SongListing[];
+  catalogState: "loading" | "ready" | "unavailable";
+  packs: Pack[];
+  localPacksPending: boolean;
+  busy: string;
+  offlineReady: boolean;
+  browse: PracticeBrowse;
+  onBrowse: (change: Partial<PracticeBrowse>) => void;
+  practiseButton: Ref<HTMLButtonElement>;
+  onPractise: (pack: Pack) => void;
+  onDownload: (id: string) => void;
+  onRemove: (pack: Pack) => void;
+}) {
+  const local = new Map(packs.map(pack => [pack.manifest.song.id, pack]));
+  const songs = new Map(catalog.map(song => [song.id, song]));
+  for (const pack of packs) {
+    const song = pack.manifest.song;
+    if (!songs.has(song.id)) songs.set(song.id, song);
+  }
+  const words = browse.query.toLocaleLowerCase().trim().split(/\s+/);
+  const rows = Array.from(songs.values(), song => ({ song, pack: local.get(song.id) }))
+    .filter(({ song, pack }) => {
+      const name = (song.title + " " + (song.artist || "")).toLocaleLowerCase();
+      return (!browse.downloaded || pack) && words.every(word => name.includes(word));
+    })
+    .sort((a, b) => {
+      if (browse.sort === "recent") {
+        const newestFirst = (b.pack?.synced ?? 0) - (a.pack?.synced ?? 0);
+        if (newestFirst) return newestFirst;
+      }
+      if (browse.sort === "artist") {
+        const byArtist = (a.song.artist || "").localeCompare(b.song.artist || "");
+        if (byArtist) return byArtist;
+      }
+      return a.song.title.localeCompare(b.song.title) || a.song.id.localeCompare(b.song.id);
+    });
+  const selected = rows.find(({ song }) => song.id === browse.selectedId);
+  const selectedPack = selected?.pack;
+  const emptyMessage = localPacksPending || (!browse.downloaded && catalogState === "loading")
+    ? "Loading practice songs…"
+    : browse.query.trim() ? "No songs match your search."
+    : browse.downloaded ? "No songs downloaded on this device."
+    : catalogState === "unavailable" ? "Connect to Studio to browse and download songs."
+    : "No songs available for practice.";
+
+  return <section className="practice-picker" aria-labelledby="practice-picker-title">
+    <div className="practice-picker-toolbar">
+      <div className="practice-picker-heading">
+        <h2 id="practice-picker-title">Practice pack</h2>
+        <p role="status">{busy || (catalogState === "unavailable" ? "Studio unavailable" :
+          localPacksPending ? "Checking downloads…" : `${packs.length} downloaded`)}</p>
+      </div>
+      <div className="practice-picker-tools">
+        <label className="practice-search">
+          <Search size={17} aria-hidden="true" />
+          <input type="search" aria-label="Find a practice song or artist" placeholder="Find a song or artist…"
+            value={browse.query} onChange={event => onBrowse({ query: event.target.value })} />
+        </label>
+        <div className="practice-filters" role="group" aria-label="Show practice songs">
+          <button type="button" aria-pressed={!browse.downloaded} onClick={() => onBrowse({ downloaded: false })}>All songs</button>
+          <button type="button" aria-pressed={browse.downloaded} onClick={() => onBrowse({ downloaded: true })}>Downloaded</button>
+        </div>
+        <label className="practice-sort">
+          <span>Sort by</span>
+          <select value={browse.sort} onChange={event => onBrowse({ sort: event.target.value as PracticeBrowse["sort"] })}>
+            <option value="title">Title</option>
+            <option value="artist">Artist</option>
+            <option value="recent">Last synced</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <div className="practice-picker-list">
+      {rows.length ? <>
+        <div className="practice-entry practice-entry-head" aria-hidden="true">
+          <span>Song</span><span>Audio</span><span>Size</span>
+        </div>
+        <div role="radiogroup" aria-label="Practice songs">
+          {rows.map(({ song, pack }) => {
+            const reference = pack?.manifest.reference;
+            const audio = reference?.pcm ? "Reference + stems" : reference ? "Reference audio" :
+              pack ? "Live band cues" : "Not downloaded";
+            const bytes = pack && Object.values(pack.manifest.assets).reduce((sum, asset) => sum + asset.bytes, 0);
+            return <label className="practice-entry practice-song" key={song.id}>
+              <input type="radio" name="practice-song" value={song.id} checked={song.id === selected?.song.id}
+                aria-label={[song.title, song.artist].filter(Boolean).join(" · ")}
+                aria-describedby={`practice-audio-${song.id}`}
+                onChange={() => onBrowse({ selectedId: song.id })} />
+              <span className="practice-song-name">
+                <FileAudio size={18} aria-hidden="true" />
+                <span><strong>{song.title}</strong>{song.artist && <span>{song.artist}</span>}</span>
+              </span>
+              <span className="practice-song-audio" id={`practice-audio-${song.id}`}>{audio}</span>
+              <span className="practice-song-size">{bytes === undefined ? "" : `${(bytes / 1_000_000).toFixed(1)} MB`}</span>
+            </label>;
+          })}
+        </div>
+      </> : <p className="practice-empty" role="status">{emptyMessage}</p>}
+    </div>
+    {rows.length > 0 && <div className="practice-picker-footer">
+      <div className="practice-selection">
+        {selected ? <>
+          <strong>{selected.song.title}</strong>
+          <span>{selectedPack ? `Synced ${new Date(selectedPack.synced).toLocaleString()}` :
+            catalogState === "unavailable" ? "Connect to Studio to download" : "Download for offline practice"}</span>
+        </> : <span>Select a song</span>}
+      </div>
+      <div className="practice-actions">
+        {selectedPack && <button type="button" disabled={!!busy} onClick={() => onRemove(selectedPack)}>
+          <Trash2 size={16} aria-hidden="true" /> Remove download
+        </button>}
+        {selected && !selectedPack ? <button type="button" className="primary"
+          disabled={!!busy || localPacksPending || catalogState !== "ready"} onClick={() => onDownload(selected.song.id)}>
+          <Download size={17} aria-hidden="true" /> Download
+        </button> : <button ref={practiseButton} type="button" className="primary" disabled={!selectedPack}
+          onClick={() => { if (selectedPack) onPractise(selectedPack); }}>
+          <Play size={17} aria-hidden="true" /> Practise
+        </button>}
+      </div>
+    </div>}
+    {!offlineReady && catalogState === "ready" && <p className="practice-offline-note">
+      Keep this screen open while connected to prepare offline access.
+    </p>}
+  </section>;
+}
+
 export function SharedShowtime() {
   const [binding, setBinding] = useState(readBinding);
   const [view, setView] = useState<"live" | "home" | "practice">("live");
   const [code, setCode] = useState("");
   const [catalog, setCatalog] = useState<SongListing[]>([]);
+  const [catalogState, setCatalogState] = useState<"loading" | "ready" | "unavailable">("loading");
   const [packs, setPacks] = useState<Pack[]>([]);
+  const [localPacksPending, setLocalPacksPending] = useState(true);
+  const [practiceBrowse, setPracticeBrowse] = useState<PracticeBrowse>({
+    query: "", downloaded: false, sort: "title", selectedId: "",
+  });
   const [practice, setPractice] = useState<Pack | null>(null);
+  const practiseButton = useRef<HTMLButtonElement>(null);
+  const returningFromPractice = useRef(false);
+  useEffect(() => {
+    if (view === "home" && returningFromPractice.current) {
+      returningFromPractice.current = false;
+      practiseButton.current?.focus();
+    }
+  }, [view]);
   const [search, setSearch] = useState("");
   const [songId, setSongId] = useState("");
   const [mode, setMode] = useState<"band" | "reference">("band");
@@ -226,7 +375,8 @@ export function SharedShowtime() {
   const commandPending = useRef(false);
   const [downloading, setDownloading] = useState("");
   const [offlineReady, setOfflineReady] = useState(false);
-  const [checked, setChecked] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const removalPending = useRef(false);
   const packsRef = useRef<Pack[]>([]);
   const update = useRef<AbortController | null>(null);
   const live = useLive(binding, view === "live");
@@ -257,17 +407,34 @@ export function SharedShowtime() {
   useEffect(() => {
     if (!binding) return;
     let disposed = false;
-    const reload = () => void request<{songs: SongListing[]}>("catalog", binding, { signal: AbortSignal.timeout(4000) })
-      .then(value => { if (!disposed) setCatalog(value.songs); }).catch(() => {});
+    let catalogRequest = 0;
+    setCatalogState("loading");
+    setLocalPacksPending(true);
+    const reload = () => {
+      const version = ++catalogRequest;
+      void request<{songs: SongListing[]}>("catalog", binding, { signal: AbortSignal.timeout(4000) })
+        .then(value => {
+          if (disposed || version !== catalogRequest) return;
+          setCatalog(value.songs);
+          setCatalogState("ready");
+        }).catch(() => {
+          if (!disposed && version === catalogRequest) setCatalogState("unavailable");
+        });
+    };
     reload();
     void localPacks(binding).then(value => {
       if (!disposed) { packsRef.current = value; setPacks(value); }
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      if (!disposed) setLocalPacksPending(false);
+    });
     const warm = () => void warmOffline().then(value => { if (!disposed) setOfflineReady(value); }).catch(() => {});
     warm();
     window.addEventListener("online", reload);
     window.addEventListener("online", warm);
-    const offline = () => setChecked(false);
+    const offline = () => {
+      catalogRequest++;
+      setCatalogState("unavailable");
+    };
     window.addEventListener("offline", offline);
     const catalogTimer = window.setInterval(reload, 15000);
     return () => {
@@ -282,7 +449,7 @@ export function SharedShowtime() {
   useEffect(() => {
     if (!binding || (view === "live" && state?.run_id) || view === "practice") return;
     const refresh = async () => {
-      if (update.current || !packsRef.current.length) return;
+      if (update.current || removalPending.current || !packsRef.current.length) return;
       const operation = new AbortController();
       update.current = operation;
       try {
@@ -300,12 +467,10 @@ export function SharedShowtime() {
               packsRef.current = packsRef.current.filter(item => item.key !== pack.key);
               setPacks(packsRef.current);
             } else {
-              setChecked(false);
               return;
             }
           }
         }
-        setChecked(true);
       } finally { update.current = null; setDownloading(""); }
     };
     const resume = () => void refresh();
@@ -341,7 +506,7 @@ export function SharedShowtime() {
     } finally { commandPending.current = false; setBusy(false); }
   }
   async function addPack(id: string) {
-    if (!binding || update.current) return;
+    if (!binding || update.current || removalPending.current || localPacksPending) return;
     const operation = new AbortController();
     update.current = operation;
     setDownloading(id); setError("");
@@ -350,18 +515,32 @@ export function SharedShowtime() {
       const next = await downloadPack(binding, id, old, operation.signal);
       packsRef.current = [...packsRef.current.filter(pack => pack.key !== next.key), next];
       setPacks(packsRef.current);
-      setChecked(true);
       void navigator.storage?.persist?.().catch(() => {});
     } catch (problem) {
       if (!operation.signal.aborted) setError(String(problem));
     } finally { update.current = null; setDownloading(""); }
+  }
+  async function discardPack(pack: Pack) {
+    if (update.current || removalPending.current) return;
+    removalPending.current = true;
+    setRemoving(true); setError("");
+    try {
+      await removePack(pack.key);
+      packsRef.current = packsRef.current.filter(item => item.key !== pack.key);
+      setPacks(packsRef.current);
+    } catch (problem) { setError(String(problem)); }
+    finally { removalPending.current = false; setRemoving(false); }
   }
   function exit() {
     const bridge = (window as Window & { XRPersonalMix?: { exit: () => void } }).XRPersonalMix;
     if (bridge) bridge.exit(); else setView("home");
   }
   if (view === "practice" && practice) {
-    return <Practice pack={practice} onExit={() => { setPractice(null); setView("home"); }} />;
+    return <Practice pack={practice} onExit={() => {
+      returningFromPractice.current = true;
+      setPractice(null);
+      setView("home");
+    }} />;
   }
   if (binding && view === "live" && state?.run_id && shown) {
     const frozen = live.reconnecting || !live.matching || state.jump_pending || state.cursor?.pending || live.expired;
@@ -425,15 +604,17 @@ export function SharedShowtime() {
       }} />;
   }
   const available = catalog.filter(song => (song.title + " " + song.artist).toLowerCase().includes(search.trim().toLowerCase()));
-  const missing = available.filter(song => !packs.some(pack => pack.manifest.song.id === song.id));
-  return <main className="shared-showtime">
+  return <main className={view === "home" ? "shared-showtime practice-home" : "shared-showtime"}>
     <header>
       <h1>{view === "live" ? "Showtime" : "Showtime & practice"}</h1>
-      <AppearanceSelect />
-      <button onClick={view === "live" ? exit : () => {
-        const bridge = (window as Window & { XRPersonalMix?: { exit: () => void } }).XRPersonalMix;
-        if (bridge) bridge.exit(); else location.assign("/");
-      }}>{view === "live" ? "Exit Showtime" : "Back to mixer"}</button>
+      <div className="shared-showtime-actions">
+        <AppearanceSelect />
+        {binding && view === "home" && <button onClick={() => { setError(""); setView("live"); }}>Open Showtime</button>}
+        <button onClick={view === "live" ? exit : () => {
+          const bridge = (window as Window & { XRPersonalMix?: { exit: () => void } }).XRPersonalMix;
+          if (bridge) bridge.exit(); else location.assign("/");
+        }}>{view === "live" ? "Exit Showtime" : "Back to mixer"}</button>
+      </div>
     </header>
     {(error || live.issue) && <p role="alert">{error || live.issue}</p>}
     {(!binding || live.expired) && <form onSubmit={pair}>
@@ -459,27 +640,12 @@ export function SharedShowtime() {
       </section>}
       <button onClick={() => setView("home")}>Practice packs</button>
     </>}
-    {binding && view === "home" && <>
-      <button onClick={() => { setError(""); setView("live"); }}>Open Showtime</button>
-      <section aria-label="Practice pack">
-        <h2>Practice pack</h2>
-        <p role="status">{downloading ? "Updating practice pack…" : checked ? "Up to date" : "Showing last completed downloads"}</p>
-        {!offlineReady && <p>Open this screen while connected to Studio to prepare offline access.</p>}
-        {packs.map(pack => <article key={pack.key}>
-          <div><strong>{pack.manifest.song.title}</strong>
-            <small>{pack.manifest.reference?.pcm ? "Reference + five stems downloaded" : pack.manifest.reference ? "Reference audio downloaded" : "Reference audio unavailable"}</small>
-            <small>{(Object.values(pack.manifest.assets).reduce((n, asset) => n + asset.bytes, 0) / 1_000_000).toFixed(1)} MB downloaded</small>
-            <small>Synced {new Date(pack.synced).toLocaleString()}</small></div>
-          <button onClick={() => { setPractice(pack); setView("practice"); }}>Practise</button>
-          <button disabled={!!downloading} onClick={() => void removePack(pack.key).then(() => {
-            packsRef.current = packsRef.current.filter(item => item.key !== pack.key); setPacks(packsRef.current);
-          }).catch(problem => setError(String(problem)))}>Remove</button>
-        </article>)}
-        <label>Search saved songs <input value={search} onChange={event => setSearch(event.target.value)} /></label>
-        {missing.map(song => <article key={song.id}>
-          <strong>{song.title}</strong><button disabled={!!downloading} onClick={() => void addPack(song.id)}>Download</button>
-        </article>)}
-      </section>
-    </>}
+    {binding && view === "home" && <PracticePicker
+      catalog={catalog} catalogState={catalogState} packs={packs} localPacksPending={localPacksPending}
+      busy={removing ? "Removing download…" : downloading ? "Updating practice pack…" : ""}
+      offlineReady={offlineReady} browse={practiceBrowse} practiseButton={practiseButton}
+      onBrowse={change => setPracticeBrowse(current => ({ ...current, ...change }))}
+      onPractise={pack => { setPractice(pack); setView("practice"); }}
+      onDownload={id => void addPack(id)} onRemove={pack => void discardPack(pack)} />}
   </main>;
 }
