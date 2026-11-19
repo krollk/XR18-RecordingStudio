@@ -51,6 +51,37 @@ def save_payload(key=KEY):
     return {"api_key": key, "passphrase": PHRASE, "billing_acknowledged": True}
 
 
+async def test_stem_controls_use_the_launching_apps_jobs(config, fake_engine, monkeypatch):
+    # Like python -m studio.web, this executes the module with a second identity.
+    # We can start its app without invoking the CLI or a cloud request.
+    spec = importlib.util.spec_from_file_location("studio._service_entrypoint_test", create_app.__code__.co_filename)
+    entry = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(entry)
+    app = entry.create_app(config, fake_engine)
+    jobs = app[entry.STUDIO].songs.stems
+    start = AsyncMock(return_value={"status": "queued"})
+    cancel = AsyncMock(return_value={"status": "cancelled"})
+    monkeypatch.setattr(jobs, "start", start)
+    monkeypatch.setattr(jobs, "cancel", cancel)
+    async with TestClient(TestServer(app)) as client:
+        payload = {"song_id": "saved-song"}
+        locked = await client.post("/api/openai/stems-start", json=payload, headers=HEADERS)
+        assert locked.status == 401
+        start.assert_not_awaited()
+        assert (await client.post("/api/openai/save", json=save_payload(), headers=HEADERS)).status == 200
+        for action in ("start", "retry", "cancel"):
+            response = await client.post("/api/openai/stems-" + action, json=payload, headers=HEADERS)
+            assert response.status == 200, await response.text()
+        assert [call.args for call in start.await_args_list] == [("saved-song",), ("saved-song",)]
+        assert [call.kwargs for call in start.await_args_list] == [{"retry": False}, {"retry": True}]
+        cancel.assert_awaited_once_with("saved-song")
+        start.side_effect = RuntimeError("private failure detail")
+        response = await client.post("/api/openai/stems-start", json=payload, headers=HEADERS)
+        assert response.status == 503
+        assert "Replicate split" in (await response.json())["error"]
+        assert "private failure detail" not in await response.text()
+
+
 def test_encryption_tampering_and_storage_boundaries(tmp_path):
     store = CredentialStore(tmp_path / "state", tmp_path / "recordings")
     store.save(KEY, PHRASE)

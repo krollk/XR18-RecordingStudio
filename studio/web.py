@@ -382,7 +382,7 @@ def create_app(config, engine=None):
     app[STUDIO] = studio
     app[SOCKETS] = set()
     app[READ_LIMIT] = asyncio.Semaphore(2)
-    register_ai(app, config)
+    register_ai(app, config, studio.songs.stems)
     async def close_browsers(app):
         showtime.closing = True
         await asyncio.gather(*(ws.close(code=1001, message=b"Studio restarting") for ws in tuple(app[SOCKETS])))

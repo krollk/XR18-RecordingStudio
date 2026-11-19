@@ -161,3 +161,22 @@ After the test the Pi returned to idle. The saved chart, beat anchors and master
 alignment again matched the pre-installation evidence. This verifies playback
 and timing preservation. An audible isolation review and iPad Safari check
 remain open.
+
+## Pi stem request fix
+
+[XRSM-46](https://kelvinkroll.atlassian.net/browse/XRSM-46) fixed the Split into
+stems, Retry and Cancel requests when the Pi launches via `python -m studio.web`.
+The authenticated routes now use the stem controller registered by the running
+app. Previously the integration handler imported a second web module identity
+and looked up an application key that the running app did not own.
+
+The failing Lonely Boy requests left no saved job or prediction ID. Its retained
+reference fingerprint matched, the drive met the reserve check, and Replicate's
+read-only account check passed. An authenticated smoke test on the installed Pi
+code verified all three routes with an isolated worker. The focused local suite
+passed 33 tests, including reproduction of the original HTTP 503 before the fix.
+
+The guarded updater installed `studio-20261119-stem-endpoint`, rolled back to
+`studio-20261119-practice-cues`, and reinstalled the fix. The release changes
+only the two backend modules. The saved song library and timing and alignment
+files matched through the exercise.

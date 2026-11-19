@@ -21,9 +21,11 @@ from .song_local import LocalAudioJobs
 from .song_cloud import CloudAudioJobs
 from .music_provider import reachable as music_reachable
 from .provider_credentials import ProviderStore,PROVIDERS,check_key,validate_key
+from .stem_jobs import StemJobs
 
 COOKIE = "xr18_openai_session"
 SESSION_SECONDS = 4 * 60 * 60
+STEM_JOBS = web.AppKey("stem_jobs", StemJobs)
 
 
 def local_connection(request):
@@ -216,8 +218,7 @@ class AISettings:
                 return self.grant(request, key)
         session = self.session(request)
         if action in ('stems-start', 'stems-retry', 'stems-cancel'):
-            from .web import STUDIO
-            jobs = request.app[STUDIO].songs.stems
+            jobs = request.app[STEM_JOBS]
             result = (await jobs.cancel(payload.get('song_id')) if action == 'stems-cancel' else
                       await jobs.start(payload.get('song_id'), retry=action == 'stems-retry'))
             return web.json_response(result)
@@ -298,12 +299,15 @@ async def handle_ai(request):
     except StudioError:
         raise
     except Exception:
+        if request.match_info["action"].startswith("stems-"):
+            raise StudioError("Studio could not update the Replicate split. Check the saved reference and Song lookup connection.", 503) from None
         raise StudioError("The OpenAI settings operation failed. Check the private store and connection on the Pi.", 503) from None
 
 
-def register_ai(app, config):
+def register_ai(app, config, stem_jobs):
     manager = AISettings(config)
     app[SETTINGS] = manager
+    app[STEM_JOBS] = stem_jobs
     app.router.add_get("/api/openai/{action:status|options}", handle_ai)
     app.router.add_post("/api/openai/{action:save|unlock|lock|remove|test|lookup|agent-start|agent-status|agent-resume|agent-cancel|local-options|local-start|local-status|local-resume|local-cancel|cloud-start|cloud-status|research-ready|research-start|research-log|connections|connection-test|connection-save|connection-remove|stems-start|stems-retry|stems-cancel}", handle_ai)
 
