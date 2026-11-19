@@ -15,7 +15,7 @@ generation. A failed or uncertain attempt requires an explicit retry.
 
 The five playback groups are **Vocals, Guitars, Bass, Drums and Other**. Other
 includes the model's piano output. The transport toolbar has one icon button
-per group, with all five enabled by default. Open **Playback settings** for
+per group, with all five enabled by default. Use the **Playback settings** gear for
 individual stem levels. Muting a group or changing a stem level uses the
 synchronised stems. Restoring every group to full level returns
 to the original master. At least one group remains enabled. The existing

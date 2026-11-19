@@ -12,7 +12,7 @@ Select **Song details** next to **Showtime** to edit the title, artist, recordin
 
 The song workspace opens directly to **Sections**. Expand a row to edit that section. It shows its position in the song and highlights while playing. Stop the current song to edit its structure. Songs with lyric cues can still display them in **Showtime**. Use **Playback settings** to adjust their display offset.
 
-The transport's red disc icon records the song from the beginning. **Split into stems** sits beside it and opens the split progress dialog. [Reference stems and offline practice](xrsm-42-reference-stems.md)
+The transport's red disc icon records the song from the beginning. **Split into stems** sits beside it and opens the split progress dialog. The gear button opens **Playback settings**, with aligned percentage sliders for the click, voice, reference and any available stems. Timing, output routing and lyric offset controls sit below the levels. Changes apply as you make them. The song's lyric offset uses **Save offset**. **Preview cue** closes the dialog so the main transport is available. [Reference stems and offline practice](xrsm-42-reference-stems.md)
 
 [XRSM-54](https://kelvinkroll.atlassian.net/browse/XRSM-54) shipped to the Studio Pi on 19 November 2026 as `studio-20261119-song-toolbar`, built from `f14e6fc`. The recorder was idle with soundcheck routing active. **Return Live** restored live inputs before the guarded install, rollback and reinstall. All 10 served UI files matched the release manifest. All 97 other release files matched the previous release. The saved song library and protected timing metadata matched their snapshots.
 

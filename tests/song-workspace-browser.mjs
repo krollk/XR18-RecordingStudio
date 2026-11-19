@@ -856,7 +856,7 @@ try {
     ['Previous section', 'Play song', 'Stop', 'Next section']);
   assert.equal(await primaryTransport.locator('button svg').count(), 4);
   assert.equal(await icons.allTextContents().then(text => text.join('')), '');
-  assert.equal(await page.locator(".song-tool[open]").count(), 0);
+  assert.equal(await page.getByRole("dialog", { name: "Playback settings" }).count(), 0);
   await page.screenshot({
     path: fileURLToPath(new URL("desktop-sections.png", output)),
   });
@@ -989,20 +989,27 @@ try {
     true,
   );
 
-  await disclosure("Playback settings").click();
-  await page
+  const playbackSettings = byButton(transport, "Playback settings");
+  const playbackDialog = page.getByRole("dialog", { name: "Playback settings", exact: true });
+  assert.equal((await playbackSettings.textContent()).trim(), "");
+  assert.equal(await playbackSettings.locator("svg").count(), 1);
+  assert.equal(await page.locator("summary").filter({ hasText: "Playback settings" }).count(), 0);
+  await playbackSettings.press("Enter");
+  await playbackDialog.waitFor();
+  assert.ok(await playbackDialog.evaluate(el => el.contains(document.activeElement)));
+  await playbackDialog
     .getByText("Use song default BPM (bypass section tempos)", { exact: true })
     .click();
   assert.match(
     await verseRow.locator(":scope > summary").innerText(),
     /116 BPM.*3\/4/,
   );
-  await button("Preview cue").click();
+  await byButton(playbackDialog, "Preview cue").click();
+  await playbackDialog.waitFor({ state: "detached" });
   await verseRow.locator("summary[aria-current=step]").waitFor();
   assert.equal(prepared.preview, true);
   assert.equal(prepared.options.bypass_section_bpm, true);
   await transport.getByRole("button", { name: "Stop", exact: true }).click();
-  await disclosure("Playback settings").click();
   loseStartReply = true;
   await transport
     .getByRole("button", { name: "Record song from beginning" })
@@ -1159,12 +1166,36 @@ try {
   assert.equal(await referenceToggle.isChecked(), false, "Opening the alignment dialog leaves the audio preference alone");
   await referenceToggle.check();
   assert.equal(await page.locator(".reference-wave").count(), 0, "Reference playback does not mount the editor on the main screen");
-  await disclosure("Playback settings").click();
-  const volume = page.getByRole("slider", { name: "Reference volume" });
+  await playbackSettings.click();
+  const volume = playbackDialog.getByRole("slider", { name: "Reference volume" });
   await volume.waitFor();
-  await page.getByRole("slider", { name: "guitar stem volume" }).waitFor();
+  await playbackDialog.getByRole("slider", { name: "guitar stem volume" }).waitFor();
   assert.ok(await volume.evaluate(el => el.closest("label")?.previousElementSibling?.textContent?.includes("Voice")));
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const layout = await playbackDialog.evaluate(el => ({
+      sliders: [...el.querySelectorAll('input[type="range"]')].map(input => {
+        const { x, width, height } = input.getBoundingClientRect();
+        return [x, width, height];
+      }),
+      overflow: el.querySelector(".modal-body").scrollWidth > el.querySelector(".modal-body").clientWidth,
+    }));
+    assert.equal(layout.sliders.length, 8);
+    assert.ok(layout.sliders[0][1] >= 100);
+    assert.ok(layout.sliders[0][2] >= 44);
+    assert.ok(layout.sliders.every(row => row.every((value, i) => Math.abs(value - layout.sliders[0][i]) <= 1)));
+    assert.equal(layout.overflow, false);
+  }
   await volume.fill("0.35");
+  assert.equal(await volume.getAttribute("aria-valuetext"), "35%");
+  await byButton(playbackDialog, "Done").click();
+  assert.ok(await waitForFocus(playbackSettings));
+  await playbackSettings.click();
+  assert.equal(await volume.inputValue(), "0.35");
+  await page.keyboard.press("Escape");
+  await playbackDialog.waitFor({ state: "detached" });
+  assert.ok(await waitForFocus(playbackSettings));
+  await page.setViewportSize({ width: 1440, height: 900 });
   await referenceToggle.uncheck();
   await editAlignment.click();
   await alignmentDialog.waitFor();

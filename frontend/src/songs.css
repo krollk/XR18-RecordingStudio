@@ -382,19 +382,11 @@
   font-size: 11px;
   padding: 7px;
 }
-.song-options input[type="range"] {
-  width: 80px;
-  accent-color: var(--accent);
-  padding: 0;
-}
 .song-options input[type="checkbox"] {
   width: 16px;
   height: 16px;
   accent-color: var(--accent);
   margin: 0;
-}
-.song-options button {
-  font-size: 11px;
 }
 .song-rehearsal {
   position: sticky;
@@ -421,7 +413,7 @@
   cursor: default;
 }
 .song-rehearsal .song-transport button.transport-icon { width: 44px; padding: 0; }
-.song-record-stems { display: inline-flex; align-items: center; gap: 8px; }
+.song-toolbar-actions { display: inline-flex; align-items: center; gap: 8px; }
 .song-follow-icon {
   display: none;
 }
@@ -500,22 +492,47 @@
     width: auto;
   }
 }
-.song-workspace-tools {
-  margin: 0 24px 18px;
-}
-.song-tool {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  min-width: 0;
-}
-.song-tool > summary {
-  cursor: pointer;
-  padding: 10px 12px;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
 .song-tool-body {
   padding: 12px 16px 16px;
+}
+.playback-settings-dialog {
+  width: min(600px, calc(100% - 24px));
+}
+.playback-settings-dialog .modal-body {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+.playback-settings-dialog :is(.playback-settings-group, .stem-controls) {
+  display: grid;
+  min-inline-size: 0;
+  gap: 4px;
+  margin: 0;
+  padding: 4px 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.playback-settings-dialog legend {
+  padding-inline: 4px;
+  font-weight: 650;
+}
+.playback-settings-dialog .song-toggle {
+  flex-direction: row;
+  align-items: center;
+  min-height: 44px;
+}
+.playback-settings-select {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(55%, 13rem));
+  align-items: center;
+  min-height: 44px;
+}
+.playback-settings-select select { min-inline-size: 0; }
+.playback-settings-dialog .modal-footer > .actions { justify-content: flex-end; }
+.playback-settings-dialog .modal-footer button {
+  padding-inline: 10px;
+  white-space: nowrap;
+  gap: 6px;
 }
 .song-timing-details {
   margin: 0 16px 12px;
@@ -1152,9 +1169,6 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   .song-titlebar p {
     font-size: 10px;
   }
-  .song-workspace-tools {
-    margin-inline: 14px;
-  }
   .song-rehearsal {
     padding-inline: 14px;
   }
@@ -1192,46 +1206,15 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
     grid-template-columns: 1fr;
   }
 }
-.song-lyric-offset {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px;
-  margin-bottom: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-.song-lyric-offset > div:first-child {
-  flex-basis: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 12px;
-}
-.song-lyric-offset button {
-  padding: 8px;
-  min-height: 44px;
-  font-size: 12px;
-}
-.song-lyric-offset .actions {
-  gap: 6px;
-}
-.song-lyric-offset small {
-  display: block;
-  color: var(--muted);
-}
-.song-lyric-offset > small {
-  flex-basis: 100%;
-}
+.song-lyric-offset button { padding-inline: 8px; }
+.song-lyric-offset .actions { margin-block: 4px; }
 .song-offset-nudges {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 8ch minmax(0, 1fr);
   align-items: center;
   gap: 8px;
 }
 .song-offset-nudges output {
-  min-width: 60px;
   text-align: center;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
@@ -1709,7 +1692,13 @@ button.transport-icon { width: 44px; min-height: 44px; padding: 0; }
 }
 .stem-controls { min-width: 0; margin-inline: 0; border: 1px solid var(--border, #45505b); border-radius: 8px; padding: 10px; }
 .stem-split-progress { display: block; inline-size: 100%; accent-color: var(--accent); }
-.stem-levels { display: grid; gap: 10px; }
-.stem-levels label.stem-level { display: grid; grid-template-columns: minmax(60px, 1fr) minmax(0, 2fr) 3em; gap: 8px; align-items: center; }
-.stem-level input[type="range"] { width: 100%; min-width: 0; }
+.stem-levels { display: grid; gap: 4px; }
+.song-volume-slider {
+  display: grid;
+  grid-template-columns: min(7rem, 34%) minmax(0, 1fr) 4ch;
+  align-items: center;
+  gap: 6px;
+}
+.song-volume-slider input[type="range"] { inline-size: 100%; min-inline-size: 0; margin: 0; padding: 0; }
+.song-volume-value { text-align: end; font-variant-numeric: tabular-nums; }
 .reference-stems small { display: block; max-width: 40em; }

@@ -1,5 +1,6 @@
 import { Drum, Guitar, MicVocal, Piano } from "lucide-react";
 import type { SVGProps } from "react";
+import { VolumeSlider } from "./VolumeSlider";
 import { changeStem, cleanStemMix, stemLabel, stemNames, type StemMix } from "./stem-mix";
 
 type Controls = {
@@ -42,13 +43,9 @@ export function StemLevelControls({ value, onChange, disabled = false }: Control
   return <fieldset className="stem-controls" disabled={disabled}>
     <legend>Stem levels</legend>
     <div className="stem-levels">
-      {stemNames.map(name => <label key={name} className="stem-level">
-        <span>{stemLabel(name)}</span>
-        <input type="range" min={0} max={1} step={.01} aria-label={`${name} stem volume`}
-          value={mix.stems[name].volume} disabled={!mix.stems[name].enabled}
-          onChange={event => onChange(changeStem(mix, name, { volume: event.currentTarget.valueAsNumber }))} />
-        <output>{Math.round(mix.stems[name].volume * 100)}%</output>
-      </label>)}
+      {stemNames.map(name => <VolumeSlider key={name} label={stemLabel(name)} name={`${name} stem volume`}
+        value={mix.stems[name].volume} step={0.01} disabled={!mix.stems[name].enabled}
+        onChange={volume => onChange(changeStem(mix, name, { volume }))} />)}
     </div>
   </fieldset>;
 }

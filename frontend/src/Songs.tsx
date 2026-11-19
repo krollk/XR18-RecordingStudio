@@ -16,6 +16,7 @@ import {
   Search,
   Square,
   RotateCcw,
+  Settings,
   Trash2,
   Upload,
   Volume2,
@@ -40,6 +41,7 @@ import { ReferenceAlignment } from './ReferenceAlignment';
 import { ReferencePlayback } from './ReferencePlayback';
 import { ReferenceStemSplit, useReferenceStems } from './ReferenceStems';
 import { StemButtons, StemLevelControls } from './StemControls';
+import { VolumeSlider } from "./VolumeSlider";
 import { restoreStemMix, type StemMix } from './stem-mix';
 import { useReferencePlayback, referenceSongPosition } from './useReferencePlayback';
 import {
@@ -188,6 +190,8 @@ export function Songs() {
   const [detailsSongId, setDetailsSongId] = useState<string>();
   const detailsButton = useRef<HTMLButtonElement>(null);
   const songDetailsOpen = view === "detail" && !!draft && draft.id === detailsSongId;
+  const [playbackSettingsSongId, setPlaybackSettingsSongId] = useState<string>();
+  const playbackSettingsOpen = view === "detail" && !!draft && draft.id === playbackSettingsSongId;
   const [alignmentSongId, setAlignmentSongId] = useState<string>();
   const alignmentButton = useRef<HTMLButtonElement>(null);
   const alignmentOpen = view === "detail" && !!draft && draft.id === alignmentSongId;
@@ -242,6 +246,7 @@ export function Songs() {
   const reference = useReferencePlayback(view === "detail" ? activeSong : null,
     status?.state === "songs" && !mixerPreview ? "songs" : "idle", setSavedInVisit);
   const referenceBusy = reference.busy;
+  const playbackLevelsLocked = referenceBusy || (running && !reference.position);
   const restoredReferenceRun = useRef("");
   useEffect(() => {
     const id = reference.position?.run_id;
@@ -687,6 +692,7 @@ export function Songs() {
   useEffect(() => {
     if (view === "list") {
       setShowtime(false);
+      setPlaybackSettingsSongId(undefined);
       closeSongDetails();
     }
   }, [view]);
@@ -792,6 +798,7 @@ export function Songs() {
     leavingAfterChoice.current = true;
     setSavedInVisit(undefined);
     setShowtime(false);
+    setPlaybackSettingsSongId(undefined);
     closeSongDetails();
     setSectionReview(undefined);
     setCloseError("");
@@ -1533,7 +1540,7 @@ export function Songs() {
                 >
                   <PlaybackButtons {...transport} keepFocus />
                   {restartSection}
-                  <div className="song-record-stems">
+                  <div className="song-toolbar-actions">
                     {!running && (
                       <button
                         type="button"
@@ -1556,6 +1563,11 @@ export function Songs() {
                     )}
                     <ReferenceStemSplit key={draft.id} split={split}
                       disabled={blocked || referenceBusy || (running && !reference.position)} />
+                    <button type="button" className="transport-icon" title="Playback settings"
+                      aria-label="Playback settings" aria-haspopup="dialog"
+                      onClick={() => setPlaybackSettingsSongId(draft.id)}>
+                      <Settings size={19} aria-hidden="true" />
+                    </button>
                   </div>
                   {sectionWorkspace && viewingRun && position?.phase === "song" && !awaitingArrangement && (
                     <button className="song-follow" aria-label="Jump to playing section" title="Jump to playing section" onClick={workspaceControls.jumpToSection}>
@@ -1699,11 +1711,40 @@ export function Songs() {
                   section tracking continue.
                 </p>
               ) : null}
-              <div className="song-workspace-tools">
-                <details className="song-tool">
-                  <summary>Playback settings</summary>
-                  <div className="song-options">
-                    <label>
+              {playbackSettingsOpen && (
+                <Modal title="Playback settings" className="playback-settings-dialog"
+                  onClose={() => setPlaybackSettingsSongId(undefined)}>
+                  {error && <p className="notice" role="alert">{error}</p>}
+                  <fieldset className="playback-settings-group">
+                    <legend>Levels</legend>
+                    <VolumeSlider label="Click" name="Click volume" value={options.click_volume}
+                      disabled={playbackLevelsLocked} onChange={value => option("click_volume", value)} />
+                    <VolumeSlider label="Voice" name="Voice volume" value={options.voice_volume}
+                      disabled={playbackLevelsLocked} onChange={value => option("voice_volume", value)} />
+                    <VolumeSlider label="Reference" name="Reference volume" value={options.reference_volume}
+                      disabled={playbackLevelsLocked || !options.reference} onChange={value => option("reference_volume", value)} />
+                  </fieldset>
+                  {stemsReady && <StemLevelControls value={options} onChange={stemMix} disabled={playbackLevelsLocked} />}
+                  <fieldset className="playback-settings-group">
+                    <legend>Timing and output</legend>
+                    <label className="playback-settings-select">
+                      <span>Output</span>
+                      <select
+                        value={options.route}
+                        disabled={playbackLevelsLocked}
+                        onChange={(e) =>
+                          option(
+                            "route",
+                            e.target.value as SongOptions["route"],
+                          )
+                        }
+                      >
+                        <option value="mono">Mono · 17 + 18</option>
+                        <option value="left">Left only · 17</option>
+                        <option value="right">Right only · 18</option>
+                      </select>
+                    </label>
+                    <label className="song-toggle">
                       <input
                         type="checkbox"
                         checked={options.bypass_section_bpm}
@@ -1734,8 +1775,8 @@ export function Songs() {
                       />
                       Stop at song end
                     </label>
-                    <label>
-                      Recording tail
+                    <label className="playback-settings-select">
+                      <span>Recording tail</span>
                       <select
                         aria-label="Recording tail"
                         value={options.record_tail_seconds}
@@ -1758,169 +1799,82 @@ export function Songs() {
                         ))}
                       </select>
                     </label>
-                    <label>
-                      Click {Math.round(options.click_volume * 100)}%
-                      <input
-                        aria-label="Click volume"
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        disabled={
-                          (running && !reference.position) || referenceBusy
-                        }
-                        value={options.click_volume}
-                        onChange={(e) =>
-                          option("click_volume", Number(e.target.value))
-                        }
-                      />
-                    </label>
-                    <label>
-                      Voice {Math.round(options.voice_volume * 100)}%
-                      <input
-                        aria-label="Voice volume"
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        disabled={
-                          (running && !reference.position) || referenceBusy
-                        }
-                        value={options.voice_volume}
-                        onChange={(e) =>
-                          option("voice_volume", Number(e.target.value))
-                        }
-                      />
-                    </label>
-                    <label>
-                      Reference {Math.round(options.reference_volume * 100)}%
-                      <input
-                        aria-label="Reference volume"
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        disabled={
-                          (running && !reference.position) ||
-                          referenceBusy ||
-                          !options.reference
-                        }
-                        value={options.reference_volume}
-                        onChange={(e) =>
-                          option("reference_volume", Number(e.target.value))
-                        }
-                      />
-                    </label>
-                    <label>
-                      Output
-                      <select
-                        value={options.route}
-                        disabled={
-                          (running && !reference.position) || referenceBusy
-                        }
-                        onChange={(e) =>
-                          option(
-                            "route",
-                            e.target.value as SongOptions["route"],
-                          )
-                        }
-                      >
-                        <option value="mono">Mono · 17 + 18</option>
-                        <option value="left">Left only · 17</option>
-                        <option value="right">Right only · 18</option>
-                      </select>
-                    </label>
-                    <button
-                      disabled={
-                        !canStart ||
-                        options.reference ||
-                        referenceBusy ||
-                        !draft.arrangement?.sections.length ||
-                        !options.voice
-                      }
-                      onClick={() =>
-                        void perform("Preparing first cue preview", () =>
-                          play(false, true),
-                        )
-                      }
-                    >
-                      <Volume2 size={16} /> Preview cue
+                  </fieldset>
+                  {(!!storedOffset || activeSong?.arrangement?.sections.some(section => section.lyrics?.length)) && (
+                    <fieldset className="song-lyric-offset playback-settings-group">
+                      <legend>Lyric timing offset</legend>
+                      <div className="song-offset-nudges">
+                        <button
+                          disabled={editingLocked || offsetMs <= -10000}
+                          onClick={() => adjustLyricOffset(offsetMs - 100)}
+                        >
+                          Earlier −0.1 s
+                        </button>
+                        <output aria-label="Lyric offset">
+                          {offsetMs > 0 ? "+" : ""}
+                          {(offsetMs / 1000).toFixed(1)} s
+                        </output>
+                        <button
+                          disabled={editingLocked || offsetMs >= 10000}
+                          onClick={() => adjustLyricOffset(offsetMs + 100)}
+                        >
+                          Later +0.1 s
+                        </button>
+                      </div>
+                      <div className="actions">
+                        <button
+                          disabled={editingLocked || offsetMs === 0}
+                          onClick={() => adjustLyricOffset(0)}
+                        >
+                          Reset
+                        </button>
+                        <button
+                          className="primary"
+                          disabled={
+                            blocked || !pendingOffset || !savedOffsetSong
+                          }
+                          onClick={() =>
+                            void perform("Saving lyric offset", saveLyricOffset)
+                          }
+                        >
+                          Save offset
+                        </button>
+                        {pendingOffset && (
+                          <button disabled={editingLocked} onClick={discardLyricOffset}>
+                            Use saved offset
+                          </button>
+                        )}
+                      </div>
+                      <small>
+                        {pendingOffset
+                          ? "Preview · not saved"
+                          : "Saved for this song"}{" "}
+                        ·{" "}
+                        {offsetMs < 0
+                          ? "Lyrics appear earlier"
+                          : offsetMs > 0
+                            ? "Lyrics appear later"
+                            : "No adjustment"}
+                        {!savedOffsetSong ? " · Save the song first" : ""}
+                      </small>
+                    </fieldset>
+                  )}
+                  <div className="actions">
+                    <button type="button"
+                      disabled={!canStart || options.reference || referenceBusy ||
+                        !draft.arrangement?.sections.length || !options.voice}
+                      onClick={() => {
+                        setPlaybackSettingsSongId(undefined);
+                        void perform("Preparing first cue preview", () => play(false, true));
+                      }}>
+                      <Volume2 size={16} aria-hidden="true" /> Preview cue
+                    </button>
+                    <button type="button" className="primary" onClick={() => setPlaybackSettingsSongId(undefined)}>
+                      Done
                     </button>
                   </div>
-                  {stemsReady && <div className="song-tool-body">
-                    <StemLevelControls value={options} onChange={stemMix}
-                      disabled={referenceBusy || (running && !reference.position)} />
-                  </div>}
-                  {(!!storedOffset || activeSong?.arrangement?.sections.some(section => section.lyrics?.length)) && (
-                    <div className="song-tool-body">
-                      <div
-                        className="song-lyric-offset"
-                        role="group"
-                        aria-label="Lyric timing offset"
-                      >
-                        <div>
-                          <strong>Lyric timing</strong>
-                          <small>Only highlighting and scrolling</small>
-                        </div>
-                        <div className="song-offset-nudges">
-                          <button
-                            disabled={editingLocked || offsetMs <= -10000}
-                            onClick={() => adjustLyricOffset(offsetMs - 100)}
-                          >
-                            Earlier −0.1 s
-                          </button>
-                          <output aria-label="Lyric offset">
-                            {offsetMs > 0 ? "+" : ""}
-                            {(offsetMs / 1000).toFixed(1)} s
-                          </output>
-                          <button
-                            disabled={editingLocked || offsetMs >= 10000}
-                            onClick={() => adjustLyricOffset(offsetMs + 100)}
-                          >
-                            Later +0.1 s
-                          </button>
-                        </div>
-                        <div className="actions">
-                          <button
-                            disabled={editingLocked || offsetMs === 0}
-                            onClick={() => adjustLyricOffset(0)}
-                          >
-                            Reset
-                          </button>
-                          <button
-                            className="primary"
-                            disabled={
-                              blocked || !pendingOffset || !savedOffsetSong
-                            }
-                            onClick={() =>
-                              void perform("Saving lyric offset", saveLyricOffset)
-                            }
-                          >
-                            Save offset
-                          </button>
-                          {pendingOffset && (
-                            <button disabled={editingLocked} onClick={discardLyricOffset}>
-                              Use saved offset
-                            </button>
-                          )}
-                        </div>
-                        <small>
-                          {pendingOffset
-                            ? "Preview · not saved"
-                            : "Saved for this song"}{" "}
-                          ·{" "}
-                          {offsetMs < 0
-                            ? "Lyrics appear earlier"
-                            : offsetMs > 0
-                              ? "Lyrics appear later"
-                              : "No adjustment"}
-                          {!savedOffsetSong ? " · Save the song first" : ""}
-                        </small>
-                      </div>
-                    </div>
-                  )}
-                </details>
-              </div>
+                </Modal>
+              )}
               {songDetailsOpen && (
                 <Modal title="Song details" onClose={closeSongDetails} restoreFocusFallback={() => detailsButton.current}>
                   {error && <p className="error-text" role="alert">{error}</p>}
