@@ -311,27 +311,12 @@ class ReferenceStore:
             atomic_json(cache_manifest,{'sha256':digest(output),'frames':frames,'sample_rate':rate})
         return output,frames,value
 
-    def prepare_live(self,song,rate,clips):
+    def prepare_live(self,song,rate,clips,*,source=None):
         """Decode immutable reference once; clicks and speech are mixed by the audio thread."""
         folder=self.retain(song)
         if not self.map_path(song).is_file():raise StudioError('A matching timing map is required.',422)
         mapping=self.validate_map(song,json.loads(self.map_path(song).read_text()))
-        output=folder/f'live-reference-{rate}.wav';manifest=output.with_suffix('.json')
-        valid=False
-        if output.exists() and manifest.exists():
-            valid=digest(output)==json.loads(manifest.read_text()).get('sha256')
-        if not valid:
-            duration=self.asset(song)[1]['decoded_duration_seconds']
-            self.storage.check(self.storage.config.reserve_bytes+int(duration*rate*4)+1024*1024)
-            with tempfile.TemporaryDirectory(dir=folder) as temporary:
-                stage=Path(temporary)/'reference.wav'
-                subprocess.run(['ffmpeg','-v','error','-nostdin','-i',str(folder/'reference.webm'),'-ar',str(rate),'-ac','2','-c:a','pcm_s16le',str(stage)],check=True,timeout=120)
-                with stage.open('r+b') as stream:os.fsync(stream.fileno())
-                stage.replace(output)
-                atomic_json(manifest,{'sha256':digest(output)})
-        with wave.open(str(output)) as audio:
-            if audio.getnchannels()!=2 or audio.getsampwidth()!=2 or audio.getframerate()!=rate:raise StudioError('Invalid reference decode.',422)
-            frames=audio.getnframes()
+        output, frames = source if source is not None else self._live_decode(song, folder, rate)
         from .reference_mix import cue_events
         events,warnings=cue_events(song,mapping,clips)
         boundaries=[a['seconds'] for a in mapping['anchors'] if a['beat']==1]
@@ -340,3 +325,27 @@ class ReferenceStore:
             event['duration_seconds']=clips[event['text']]['seconds']
         mapping['playback_warnings']=warnings
         return output,frames,mapping,{'anchors':mapping['anchors'],'cues':events}
+
+    def _live_decode(self, song, folder, rate):
+        from .timing_cache import file_stamp, read_cache, write_cache
+        output=folder/f'live-reference-{rate}.wav';manifest=output.with_suffix('.json')
+        expected = read_cache(manifest)
+        stamp = file_stamp(output.stat()) if output.is_file() else None
+        if stamp and expected.get('sha256') and (expected.get('stamp') == stamp or
+                (digest(output) == expected['sha256'] and file_stamp(output.stat()) == stamp)):
+            if expected.get('stamp') != stamp:
+                write_cache(manifest, {'sha256': expected['sha256'], 'stamp': stamp})
+        else:
+            duration=self.asset(song)[1]['decoded_duration_seconds']
+            self.storage.check(self.storage.config.reserve_bytes+int(duration*rate*4)+1024*1024)
+            with tempfile.TemporaryDirectory(dir=folder) as temporary:
+                stage=Path(temporary)/'reference.wav'
+                subprocess.run(['ffmpeg','-v','error','-nostdin','-i',str(folder/'reference.webm'),'-ar',str(rate),'-ac','2','-c:a','pcm_s16le',str(stage)],check=True,timeout=120)
+                with stage.open('r+b') as stream:os.fsync(stream.fileno())
+                stage.replace(output)
+                stamp = file_stamp(output.stat())
+                atomic_json(manifest,{'sha256':digest(output),'stamp':stamp})
+        with wave.open(str(output)) as audio:
+            if audio.getnchannels()!=2 or audio.getsampwidth()!=2 or audio.getframerate()!=rate:raise StudioError('Invalid reference decode.',422)
+            frames=audio.getnframes()
+        return output, frames

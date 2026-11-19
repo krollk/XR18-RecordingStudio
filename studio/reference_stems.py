@@ -18,6 +18,7 @@ import wave
 
 from .storage import StudioError, atomic_json, sync_dir
 from .song_reference_store import digest
+from .timing_cache import file_stamp, read_cache, write_cache
 
 STEMS = ('vocals', 'guitar', 'bass', 'drums', 'other')
 SOURCES = ('master', *STEMS)
@@ -27,6 +28,7 @@ SETTINGS = {'model_name': 'htdemucs_6s', 'output_format': 'wav', 'float32': True
             'clip_mode': 'clamp', 'shifts': 1, 'overlap': .25}
 RATE = 48000
 CHUNK_SECONDS = 8
+PLAYBACK_VERIFICATION = 'playback-verification-v1.json'
 INPUT_RATE = 44100
 INPUT_ATTENUATION = .125
 # Leave room for the multipart envelope under Replicate's 100 MB input limit.
@@ -44,7 +46,7 @@ def validate_binding(value):
         raise StudioError('Invalid reference stem generation.', 422)
 
 
-def load(store, song, *, verify=False):
+def load(store, song, *, verify=False, playback_only=False):
     binding = song.get('_reference_stems')
     validate_binding(binding)
     if not binding:
@@ -71,24 +73,35 @@ def load(store, song, *, verify=False):
             end += chunk['frames']
         if end != manifest['frames']:
             raise ValueError()
-        for item in [*manifest['files'].values(), *manifest['chunks']]:
+        items = list(manifest['files'].values())
+        if not playback_only:
+            items.extend(manifest['chunks'])
+        cache_path = store.storage.safe(root / PLAYBACK_VERIFICATION) if playback_only else None
+        previous = read_cache(cache_path) if cache_path else {}
+        verified = {}
+        for item in items:
             name = item['name']
             if not re.fullmatch(r'(master|vocals|guitar|bass|drums|other|pcm-[0-9]{4})\.(wav|pcm)', name):
                 raise ValueError()
             path = store.storage.safe(root / name)
-            if not path.is_file() or path.stat().st_size != item['bytes']:
+            stat = path.stat()
+            if not path.is_file() or stat.st_size != item['bytes']:
                 raise ValueError()
             if verify:
-                stat = path.stat()
-                key = (str(path), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, item['sha256'])
+                stamp = file_stamp(stat)
+                expected = item['sha256']
+                key = (str(path), *stamp, expected)
                 cache = getattr(store, '_stem_verified_files', set())
-                if key not in cache:
-                    if digest(path) != item['sha256']:
+                if key not in cache and previous.get(name) != [stamp, expected]:
+                    if digest(path) != expected or file_stamp(path.stat()) != stamp:
                         raise ValueError()
                     if len(cache) >= 512:
                         cache.clear()
                     cache.add(key)
                     store._stem_verified_files = cache
+                verified[name] = [stamp, expected]
+        if cache_path and verify and verified != previous:
+            write_cache(cache_path, verified)
         return root, manifest
     except (OSError, KeyError, ValueError, TypeError):
         raise StudioError('The retained stem generation is incomplete or damaged. Retry splitting to recover it.', 422) from None
@@ -226,11 +239,13 @@ def assemble(stage, source_sha, checkpoint=lambda: None):
     peak = 0
     # Decode at the same rate for portable chunking; raw float output avoids
     # assumptions about WAV extensible headers produced by FFmpeg.
+    playback_verification = {}
     for name in SOURCES:
         checkpoint()
         path = output / (name + '.wav')
         convert('-i', path, '-f', 'f32le', stage / (name + '-48.raw'))
         manifest['files'][name] = item(path)
+        playback_verification[path.name] = [file_stamp(path.stat()), manifest['files'][name]['sha256']]
         with (stage / (name + '-48.raw')).open('rb') as stream:
             while values := floats(stream, RATE * 2):
                 checkpoint()
@@ -267,6 +282,7 @@ def assemble(stage, source_sha, checkpoint=lambda: None):
         manifest['separation_key'], manifest['files'], manifest['chunks'], manifest['pcm_gain']
     ], sort_keys=True).encode()).hexdigest()
     atomic_json(output / 'manifest.json', manifest)
+    write_cache(output / PLAYBACK_VERIFICATION, playback_verification)
     for path in output.iterdir():
         with path.open('rb') as stream:
             os.fsync(stream.fileno())
@@ -299,3 +315,12 @@ def playback(store, song, rate):
             or abs(frames - manifest['frames'] * rate / RATE) > 1):
         raise StudioError('Invalid prepared reference stem playback file.', 422)
     return output, frames
+
+
+def playback_sources(store, song):
+    """Use the retained stereo WAVs directly at their original sample rate."""
+    loaded = load(store, song, verify=True, playback_only=True)
+    if not loaded:
+        return None
+    root, manifest = loaded
+    return tuple(root / manifest['files'][name]['name'] for name in SOURCES), manifest['frames']

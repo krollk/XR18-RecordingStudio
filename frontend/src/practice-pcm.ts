@@ -53,11 +53,16 @@ export class PracticePCM {
   guideLevels(levels: GuideLevels) {
     this.post("guide-levels", { click: levels.click, voice: levels.announcements });
   }
-  private async fill() {
+  private async fill(starting = false) {
     const epoch = this.epoch;
     const index = this.pcm.chunks.findIndex(chunk => chunk.start_frame <= this.frame && this.frame < chunk.start_frame + chunk.frames);
     if (index < 0) return;
-    for (let i = index; i <= Math.min(index + 1, this.pcm.chunks.length - 1); i++) {
+    const first = this.pcm.chunks[index];
+    const remaining = first.start_frame + first.frames - this.frame;
+    // Start on the first chunk when there is time to decode the following one
+    // during playback. Close to a boundary, keep both chunks ready for a seek.
+    const lookahead = starting && remaining >= 2 * this.pcm.sample_rate ? 0 : 1;
+    for (let i = index; i <= Math.min(index + lookahead, this.pcm.chunks.length - 1); i++) {
       if (this.loaded.has(i)) continue;
       const chunk = this.pcm.chunks[i], file = this.files[chunk.asset];
       const compressed = this.pcm.encoding === practiceOpus;
@@ -82,8 +87,9 @@ export class PracticePCM {
   }
   async play(seconds: number, mix: StemMix, levels: GuideLevels) {
     this.seek(seconds); this.problem = false;
-    await this.fill();
-    if (this.disposed || this.problem) return;
+    const epoch = this.epoch;
+    await this.fill(true);
+    if (epoch !== this.epoch || this.disposed || this.problem) return;
     this.mix(mix, levels.reference); this.guideLevels(levels); this.playing = true; this.post("play");
   }
   mix(value: StemMix, level = 1) {

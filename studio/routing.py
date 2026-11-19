@@ -125,8 +125,17 @@ class RoutingClient:
             pass
 
     def read(self, paths):
-        self.drain()
-        pending, replies = set(paths), {}
+        # Read replies between batches so a full console snapshot does not
+        # overflow the queue and wait for a timeout before the retry.
+        ordered = sorted(set(paths))
+        replies = {}
+        for start in range(0, len(ordered), 32):
+            self.drain()
+            replies.update(self._read_batch(set(ordered[start:start + 32])))
+        return replies
+
+    def _read_batch(self, pending):
+        replies = {}
         for _ in range(3):
             for path in sorted(pending):
                 self.sock.sendto(query(path), self.peer)
@@ -159,11 +168,13 @@ class RoutingClient:
         values = validate({path: reply[0] for path, reply in raw.items()})
         return {"device": info[1], "values": values}
 
-    def write(self, target):
+    def write(self, target, *, current=None):
         validate(target)
         # Configure assignments first; switch input sources last.
         paths = sorted(target, key=lambda path: (path.endswith("/rtnsw"), path))
-        remaining = paths
+        remaining = paths if current is None else [path for path in paths if current[path] != target[path]]
+        if not remaining:
+            return  # The fresh, complete snapshot already verifies this route.
         for _ in range(3):
             for path in remaining:
                 self.sock.sendto(osc_string(path) + osc_string(",i") + struct.pack(">i", target[path]), self.peer)
@@ -197,7 +208,7 @@ def apply_routing(host, target, save_before, expected_device=None):
             raise RoutingFailure("Saved routing belongs to a different mixer; nothing changed")
         save_before(before)
         try:
-            client.write(target)
+            client.write(target, current=before['values'])
         except (OSError, ValueError) as error:
             try:
                 client.write(before["values"])

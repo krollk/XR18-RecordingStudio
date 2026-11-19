@@ -449,7 +449,7 @@ class Engine {
         finished();
     }
 
-    void playback(std::unique_ptr<Pcm> pcm, json tracks, uint64_t total, uint64_t finish) {
+    void playback(std::unique_ptr<Pcm> pcm, json tracks, uint64_t total, uint64_t finish, uint64_t padding) {
         auto ring = std::make_unique<Ring>();
         std::atomic<bool> reader_stop{false}, reader_done{false};
         std::thread reader;
@@ -462,20 +462,26 @@ class Engine {
                     for (auto& track : tracks) {
                         auto file = std::make_unique<Sound>(track.at("path").get<std::string>(), SFM_READ);
                         require(file->info.samplerate == rate && file->info.channels == static_cast<int>(track.at("outputs").size()) &&
-                                static_cast<uint64_t>(file->info.frames) == total, "Playback tracks have mismatched formats or lengths");
-                        require(sf_seek(file->file, start, SEEK_SET) == static_cast<sf_count_t>(start), "Seek failed");
+                                static_cast<uint64_t>(file->info.frames) == total - padding, "Playback tracks have mismatched formats or lengths");
                         auto mapping = track.at("outputs").get<std::vector<int>>();
                         for (auto& output : mapping) --output;
                         outputs.push_back(std::move(mapping));
                         files.push_back(std::move(file));
                     }
+                    auto seek_sources = [&](uint64_t position) {
+                        const auto source = static_cast<sf_count_t>(position > padding ? position - padding : 0);
+                        for (auto& file : files) require(sf_seek(file->file, source, SEEK_SET) == source, "Playback seek failed");
+                    };
+                    seek_sources(start);
                     std::array<int32_t, PERIOD * CHANNELS> data{};
+                    std::array<float, PERIOD * 2> stereo{};
+                    const bool stem_sources = reference_live && reference_timeline.stem_sources;
                     for (uint64_t position = start; !reader_stop; ) {
                         uint64_t first, end; bool repeat;
                         { std::lock_guard<std::mutex> guard(mutex); first = loop_start; end = loop_end; repeat = loop_enabled; }
                         if (repeat && position >= end) {
                             position = first;
-                            for (auto& file : files) require(sf_seek(file->file, position, SEEK_SET) == static_cast<sf_count_t>(position), "Loop seek failed");
+                            seek_sources(position);
                         }
                         if (position >= finish) break;
                         auto block = ring->write();
@@ -483,17 +489,28 @@ class Engine {
                         block->data.fill(0);
                         block->frames = std::min<uint64_t>(PERIOD, (repeat ? end : finish)-position);
                         block->position = position;
-                        for (size_t t = 0; t < files.size(); ++t) {
+                        const size_t silence = position < padding ? std::min<uint64_t>(block->frames, padding - position) : 0;
+                        const auto audio_frames = static_cast<sf_count_t>(block->frames - silence);
+                        if (stem_sources && silence) std::fill_n(block->reference.begin(), silence * 12, 0.f);
+                        for (size_t t = 0; audio_frames && t < files.size(); ++t) {
                             auto& file = files[t];
-                            if(reference_live && reference_timeline.stem_sources) {
-                                require(files.size()==1&&file->info.channels==12,"Invalid reference stem channels");
-                                require(sf_readf_float(file->file,block->reference.data(),block->frames)==static_cast<sf_count_t>(block->frames),"Stem disk read failed");
+                            if (stem_sources) {
+                                if (files.size() == 1) {
+                                    require(sf_readf_float(file->file, block->reference.data() + silence * 12, audio_frames)
+                                            == audio_frames, "Stem disk read failed");
+                                } else {
+                                    require(sf_readf_float(file->file, stereo.data(), audio_frames) == audio_frames, "Stem disk read failed");
+                                    for (size_t i = 0; i < static_cast<size_t>(audio_frames); ++i) {
+                                        block->reference[(i + silence) * 12 + t * 2] = stereo[i * 2];
+                                        block->reference[(i + silence) * 12 + t * 2 + 1] = stereo[i * 2 + 1];
+                                    }
+                                }
                                 continue;
                             }
-                            require(sf_readf_int(file->file, data.data(), block->frames) == static_cast<sf_count_t>(block->frames), "Playback disk read failed");
-                            for (size_t i = 0; i < block->frames; ++i)
+                            require(sf_readf_int(file->file, data.data(), audio_frames) == audio_frames, "Playback disk read failed");
+                            for (size_t i = 0; i < static_cast<size_t>(audio_frames); ++i)
                                 for (int c = 0; c < file->info.channels; ++c) {
-                                    block->data[i*CHANNELS+outputs[t][c]] = data[i*file->info.channels+c];
+                                    block->data[(i + silence)*CHANNELS+outputs[t][c]] = data[i*file->info.channels+c];
                                 }
                         }
                         // Equal timing on every channel preserves multitrack phase.
@@ -686,7 +703,7 @@ public:
                 {"reference_frame",reference_frame.load()}, {"reference_epoch",reference_epoch.load()},
                 {"reference_position_age_ms", reference_playback && !paused ? std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-reference_position_at).count() : 0.},
                 {"reference_playback",reference_playback.load()},{"reference_live",reference_live},
-                {"reference_ranges",true}, {"reference_stems",true},
+                {"reference_ranges",true}, {"reference_stems",true}, {"reference_direct_audio",true},
                 {"reference_pending",reference_pending.load() || reference_request_epoch.load()!=reference_epoch.load()},
                 {"seconds", double(shown_frames) / rate}, {"sample_rate", rate}, {"xruns", xruns.load()},
                 {"capture_queue_high_water_blocks", capture_queue_high_water.load()},
@@ -916,9 +933,12 @@ public:
             require(tracks.is_array() && !tracks.empty() && tracks.size() <= CHANNELS, "Invalid playback tracks");
             std::array<bool, CHANNELS> used{};
             uint64_t total = cmd.at("frames");
+            const auto padding = cmd.value("reference_padding_frames", uint64_t{0});
+            require(total > padding && (!padding || (cmd.value("reference", false) && cmd.contains("reference_plan"))),
+                    "Invalid reference padding");
             for (auto& track : tracks) {
                 Sound file(track.at("path").get<std::string>(), SFM_READ);
-                require(file.info.samplerate == requested && file.info.frames == static_cast<sf_count_t>(total) &&
+                require(file.info.samplerate == requested && file.info.frames == static_cast<sf_count_t>(total - padding) &&
                         file.info.channels == static_cast<int>(track.at("outputs").size()), "Invalid playback file");
                 for (int output : track.at("outputs")) {
                     require(output >= 1 && output <= 18 && !used[output-1], "Invalid or duplicate playback output");
@@ -950,8 +970,15 @@ public:
                 require(cmd.value("reference",false)&&!next_audition,"Invalid live reference mode");
                 const auto& plan=cmd.at("reference_plan");
                 reference_timeline.stem_sources=plan.value("stem_sources",false);
-                if(reference_timeline.stem_sources)
-                    require(tracks.size()==1&&tracks[0].at("outputs")==json::array({1,2,3,4,5,6,7,8,9,10,11,12}),"Invalid stem source layout");
+                if (reference_timeline.stem_sources) {
+                    if (tracks.size() == 1) {
+                        require(tracks[0].at("outputs") == json::array({1,2,3,4,5,6,7,8,9,10,11,12}), "Invalid stem source layout");
+                    } else {
+                        require(tracks.size() == 6, "Invalid stem source layout");
+                        for (size_t index = 0; index < tracks.size(); ++index)
+                            require(tracks[index].at("outputs") == json::array({index * 2 + 1, index * 2 + 2}), "Invalid stem source order");
+                    }
+                }
                 require(plan.at("anchors").is_array()&&plan.at("anchors").size()>=2&&plan.at("anchors").size()<=20000,"Invalid reference anchors");
                 reference_timeline.beats.clear();reference_timeline.downbeats.clear();reference_timeline.cues.clear();
                 reference_timeline.duration=double(total)/requested;
@@ -998,7 +1025,7 @@ public:
             transition_ms = fade;
             play_end = finish; loop_start = a*rate; loop_end = b*rate; loop_enabled = enabled;
             frames = enabled && start >= b ? loop_start : first_frame;
-            worker = std::thread(&Engine::playback, this, std::move(pcm), tracks, total, finish);
+            worker = std::thread(&Engine::playback, this, std::move(pcm), tracks, total, finish, padding);
         } else {
             std::vector<int> channels;
             json filenames = json::object();

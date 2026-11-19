@@ -12,13 +12,13 @@ assert.ok(readFileSync(new URL(manifest['index.html'].file, production), 'utf8')
 const fixture = new URL('../frontend/stems.fixture.tsx', import.meta.url);
 const html = new URL('../frontend/stems.fixture.html', import.meta.url);
 writeFileSync(fixture, `import React from 'react';import{createRoot}from'react-dom/client';import{Practice}from'./src/Practice';import './src/tokens.css';import './src/style.css';import './src/ux.css';import './src/songs.css';
-window.framesSeen=[];window.guideMessages=[];window.mixMessages=[];window.scheduled=[];
+window.framesSeen=[];window.guideMessages=[];window.mixMessages=[];window.chunkCommands=[];window.scheduled=[];
 const Native=window.AudioWorkletNode;
 window.AudioWorkletNode=class extends Native{constructor(...args){
   super(...args);this.port.addEventListener('message',e=>{window.framesSeen.push(e.data);if(window.framesSeen.length>1000)window.framesSeen.shift()});
   this.port.start();
   const post=this.port.postMessage.bind(this.port);
-  this.port.postMessage=(data,...rest)=>{if(data.command.startsWith('guide'))window.guideMessages.push(data);if(data.command==='mix')window.mixMessages.push(data);post(data,...rest)};
+  this.port.postMessage=(data,...rest)=>{if(data.command.startsWith('guide'))window.guideMessages.push(data);if(data.command==='mix')window.mixMessages.push(data);if(['play','chunk'].includes(data.command))window.chunkCommands.push({command:data.command,start:data.start});post(data,...rest)};
 }};
 const startAudio=AudioBufferSourceNode.prototype.start;
 AudioBufferSourceNode.prototype.start=function(when,...rest){
@@ -63,6 +63,10 @@ try {
   assert.ok(await button('Previous section').isDisabled());
   await button('Play').click();
   await page.waitForFunction(() => window.framesSeen.some(x => x.frame > 5000));
+  await page.waitForFunction(() => window.chunkCommands.length >= 3);
+  assert.deepEqual(await page.evaluate(() => window.chunkCommands.slice(0, 3)), [
+    {command: 'chunk', start: 0}, {command: 'play', start: undefined}, {command: 'chunk', start: 384000},
+  ]);
   assert.equal(await stems.getByRole('button', { pressed: true }).count(), 5);
   assert.equal(await stems.locator('button svg').count(), 5);
   assert.deepEqual(await gains(), [1, 0, 0, 0, 0, 0]);

@@ -107,6 +107,24 @@ def test_partial_snapshot_cannot_be_used_for_write(mixer_peer, monkeypatch):
     assert not state["writes"] and not saved
 
 
+def test_apply_writes_only_routing_changes_and_still_snapshots_repeats(mixer_peer, monkeypatch):
+    port, state = mixer_peer
+    import studio.routing as routing
+    monkeypatch.setattr(routing, "RoutingClient", lambda host, *args: RoutingClient(host, port, timeout=.06))
+    target = profile("playback")
+    original = state["values"].copy()
+    changes = {key: value for key, value in target.items() if original[key] != value}
+    saved = []
+    assert apply_routing("127.0.0.1", target, saved.append)["values"] == target
+    assert dict(state["writes"]) == changes
+    assert state["values"] == target
+    assert saved[0]["values"] == original
+    state["writes"].clear()
+    assert apply_routing("127.0.0.1", target, saved.append)["values"] == target
+    assert saved[1]["values"] == target
+    assert not state["writes"]
+
+
 async def test_service_persists_original_across_modes_and_restart(config, fake_engine, monkeypatch):
     cfg = replace(config, mixer_ip="127.0.0.1")
     original = {"device": "Mixer-test", "values": profile("recording")}

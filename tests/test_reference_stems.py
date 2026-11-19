@@ -3,6 +3,7 @@ from array import array
 import copy
 import json
 import math
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -11,6 +12,7 @@ import pytest
 
 from studio import practice_opus, reference_stems as stems, reference_alignment as alignment
 from studio.reference_mix import mix_options
+from studio.song_reference_store import ReferenceStore
 from studio.service import Studio
 from studio.showtime import Showtime
 from studio.storage import StudioError, atomic_json
@@ -37,6 +39,39 @@ def generation(studio, song, frames=4800):
                 'sample_rate': 48000, 'frames': frames, 'pcm_gain': 1}
     atomic_json(root / 'manifest.json', manifest)
     return root, manifest
+
+
+def test_direct_playback_reuses_verified_wavs_across_restart_and_rechecks_changes(config, fake_engine, monkeypatch):
+    studio = Studio(config, fake_engine)
+    song, _, _ = fixture(studio)
+    root, manifest = generation(studio, song)
+    song['_reference_stems'] = {key: manifest[key] for key in ('generation', 'audio_sha256')}
+    store = studio.songs.reference.store
+    paths = tuple(root / (name + '.wav') for name in stems.SOURCES)
+    assert stems.playback_sources(store, song) == (paths, manifest['frames'])
+
+    restarted = ReferenceStore(store.storage, store.state)
+    digest = stems.digest
+    hashed = []
+    def track_digest(path):
+        hashed.append(path)
+        return digest(path)
+    monkeypatch.setattr(stems, 'digest', track_digest)
+    assert stems.playback_sources(restarted, song) == (paths, manifest['frames'])
+    assert not hashed
+    # A lost offline chunk must still fail pack validation while live playback
+    # reads only its retained WAVs.
+    (root / 'pcm-0000.pcm').unlink()
+    assert stems.playback_sources(restarted, song) == (paths, manifest['frames'])
+    with pytest.raises(StudioError, match='damaged'):
+        stems.load(restarted, song, verify=True)
+    guitar = root / 'guitar.wav'
+    stamp = guitar.stat()
+    guitar.write_bytes(b'corrupt')
+    os.utime(guitar, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    with pytest.raises(StudioError, match='damaged'):
+        stems.playback_sources(restarted, song)
+    assert hashed[-1] == guitar
 
 
 @pytest.mark.parametrize('url', ['http://replicate.delivery/a', 'https://evil.example/a',
@@ -378,25 +413,43 @@ def test_assemble_preserves_frames_combines_piano_and_restores_common_gain(tmp_p
     with pytest.raises(StudioError, match='frame count'): stems.assemble(tmp_path, 'a'*64)
 
 
-async def test_native_float_sources_switch_without_reset_and_seek_together(config, native_process, tmp_path):
+@pytest.mark.parametrize('direct', [False, True])
+async def test_native_float_sources_switch_without_reset_and_seek_together(config, native_process, tmp_path, direct):
     rate, frames = 48000, 48000
     raw, path = tmp_path / 'sources.raw', tmp_path / 'sources.wav'
     values = array('f')
     for i in range(frames):
         value = math.sin(i * 2 * math.pi * 220 / rate) * .1
         values.extend([value, value] + [value / 5] * 10)
-    raw.write_bytes(values.tobytes())
-    stems.ffmpeg('-f', 'f32le', '-ar', rate, '-ac', 12, '-i', raw, '-c:a', 'pcm_f32le', path)
+    padding = 0
+    if direct:
+        tracks = []
+        padding = 46719
+        for index in range(6):
+            stereo = array('f', [0]) * (frames * 2)
+            stereo[::2] = values[index * 2::12]
+            stereo[1::2] = values[index * 2 + 1::12]
+            raw.write_bytes(stereo.tobytes())
+            wave_path = tmp_path / f'source-{index}.wav'
+            stems.ffmpeg('-f', 'f32le', '-ar', rate, '-ac', 2, '-i', raw, '-c:a', 'pcm_f32le', wave_path)
+            tracks.append({'path': str(wave_path), 'outputs': [index * 2 + 1, index * 2 + 2]})
+    else:
+        raw.write_bytes(values.tobytes())
+        stems.ffmpeg('-f', 'f32le', '-ar', rate, '-ac', 12, '-i', raw, '-c:a', 'pcm_f32le', path)
+        tracks = [{'path': str(path), 'outputs': list(range(1, 13))}]
     engine = Engine(config.socket)
     options = mix_options({'click': False})
     settings = alignment.settings(options, {'bpm': 120, 'offset_seconds': 0}, 120)
-    plan = {'stem_sources': True, 'anchors': [{'seconds': .1, 'beat': 1}, {'seconds': .8, 'beat': 2}], 'cues': []}
-    result = await engine.call('play', rate=rate, frames=frames, reference=True,
-        reference_plan=plan, reference_settings=settings,
-        tracks=[{'path': str(path), 'outputs': list(range(1, 13))}])
+    shift = padding / rate
+    plan = {'stem_sources': True, 'anchors': [{'seconds': shift + .1, 'beat': 1}, {'seconds': shift + .8, 'beat': 2}], 'cues': []}
+    result = await engine.call('play', rate=rate, frames=frames + padding, reference=True,
+        reference_plan=plan, reference_settings=settings, tracks=tracks, reference_padding_frames=padding)
     assert result['reference_stems']
     await asyncio.sleep(.06)
     before = await engine.call('status')
+    if direct:
+        assert 0 < before['reference_frame'] < padding
+        assert before['meters'][16:18] == [0, 0]
     for i in range(10):
         settings['stem_mode'] = i % 2 == 0
         settings['stem_gains'] = [0, 1, 0, 0, 0]
@@ -405,13 +458,15 @@ async def test_native_float_sources_switch_without_reset_and_seek_together(confi
         assert result['reference_frame'] >= before['reference_frame']
     await engine.call('pause')
     await asyncio.sleep(.03)
-    await engine.call('seek', seconds=.5)
+    await engine.call('seek', seconds=shift + .5)
     for _ in range(100):
         result = await engine.call('status')
         if not result['reference_pending']: break
         await asyncio.sleep(.005)
-    assert result['reference_frame'] == 24000
+    assert result['reference_frame'] == padding + 24000
     await engine.call('resume')
     await asyncio.sleep(.06)
-    assert (await engine.call('status'))['reference_frame'] > 24000
+    resumed = await engine.call('status')
+    assert resumed['reference_frame'] > padding + 24000
+    assert resumed['meters'][16] > 0
     await engine.call('stop')

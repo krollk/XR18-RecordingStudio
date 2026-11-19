@@ -376,7 +376,9 @@ async def test_voice_too_long_omitted_and_preview_finishes(config, fake_engine, 
 
 async def test_prepared_voice_starts_with_click_timeline_without_numbers(config, fake_engine, native_process, tmp_path):
     value = song(); value["bpm"] = 300
-    plan = await plan_for(config, fake_engine, value, count_in="1", click=False, voice_volume=1)
+    plan = await plan_for(config, fake_engine, value, count_in="1", click=False)
+    # The test supplies its own speech files instead of running the synthesizer.
+    plan["voice_volume"] = 1
     import struct
     for name, duration, sample in (("Intro", .3, 3276), ("2", .1, 16384)):
         path = tmp_path/(name+".wav")

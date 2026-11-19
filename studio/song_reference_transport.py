@@ -14,6 +14,15 @@ from . import reference_verification as verification
 from . import reference_waveform
 
 
+def native_audio(source, plan, padding):
+    if isinstance(source, tuple):
+        tracks = [{'path': str(path), 'outputs': [index * 2 + 1, index * 2 + 2]}
+                  for index, path in enumerate(source)]
+    else:
+        tracks = [{'path': str(source), 'outputs': list(range(1, 13)) if plan.get('stem_sources') else [17, 18]}]
+    return {'tracks': tracks, **({'reference_padding_frames': padding} if padding else {})}
+
+
 class ReferenceTransport:
     def __init__(self, songs):
         self.songs=songs
@@ -301,23 +310,29 @@ class ReferenceTransport:
                 phrases=[s.get('spoken_label') or s['name'] for s in arrangement['sections']]+[c['text'] for c in arrangement['cues']]
                 self._preparing_timeline = timeline
                 try:
-                    clips,warnings=await asyncio.to_thread(self.songs.speech.prepare,phrases,self.studio.config.sample_rate)
-                    path,frames,mapping,plan=await asyncio.to_thread(self.store.prepare_live,song,self.studio.config.sample_rate,clips)
-                    from .reference_stems import playback as stem_playback
-                    stem_source = await asyncio.to_thread(stem_playback, self.store, song, self.studio.config.sample_rate)
+                    rate = self.studio.config.sample_rate
+                    virtual_padding = self.studio.engine_status.get('reference_direct_audio') is True
+                    clips,warnings=await asyncio.to_thread(self.songs.speech.prepare,phrases,rate)
+                    from . import reference_stems
+                    if virtual_padding and rate == reference_stems.RATE:
+                        stem_source = await asyncio.to_thread(reference_stems.playback_sources, self.store, song)
+                    else:
+                        stem_source = await asyncio.to_thread(reference_stems.playback, self.store, song, rate)
                     if stem_source:
                         if not self.studio.engine_status.get('reference_stems'):
                             raise StudioError('Update the audio engine before playing this stem generation.', 503)
-                        path, frames = stem_source
-                        plan['stem_sources'] = True
                     elif options['reference_source'] == 'stems':
                         raise StudioError('Split this saved reference before selecting Stems.', 422)
+                    path,frames,mapping,plan = await asyncio.to_thread(self.store.prepare_live, song, rate, clips, source=stem_source)
+                    if stem_source:
+                        plan['stem_sources'] = True
                     saved,revision=alignment.load(self.store,song,mapping)
                     warnings+=mapping.get('playback_warnings',[])
                     from .reference_count_in import prepare as prepare_count_in
                     count_bars='off' if timeline else (payload.get('options') or {}).get('count_in','off')
                     source=(path,frames,plan)
-                    path,frames,plan,padding,count_in=await asyncio.to_thread(prepare_count_in,path,frames,mapping,plan,song,saved,self.studio.config.sample_rate,count_bars,clips)
+                    path,frames,plan,padding,count_in=await asyncio.to_thread(
+                        prepare_count_in,path,frames,mapping,plan,song,saved,rate,count_bars,clips,virtual=virtual_padding)
                     if timeline:
                         limit = min(timeline['end'], frames / self.studio.config.sample_rate)
                         timeline['end'] = playback['end_seconds'] = playback['loop']['end'] = limit
@@ -331,8 +346,8 @@ class ReferenceTransport:
                         await self.studio._click_operation(self.studio.click_return.prepare)
                         if timeline and timeline.get('cancelled'):
                             raise StudioError('Timeline playback was cancelled.', 409)
-                        result=await self.studio.engine.call('play',rate=self.studio.config.sample_rate,
-                            tracks=[{'path':str(path),'outputs':list(range(1,13)) if plan.get('stem_sources') else [17,18]}],frames=frames,reference=True,
+                        result=await self.studio.engine.call('play',rate=rate,
+                            **native_audio(path, plan, padding if virtual_padding else 0),frames=frames,reference=True,
                             reference_plan=plan,reference_settings=alignment.settings(options,saved,song['bpm']), **playback)
                         if result.get('reference_playback') is not True or result.get('reference_live') is not True:
                             raise StudioError('Install the matching reference-capable audio engine before using this mode.',503)
@@ -344,7 +359,7 @@ class ReferenceTransport:
                     self._preparing_timeline = None
                 self.run={'id':identifier,'song':song,'map':mapping,'rate':self.studio.config.sample_rate,'warnings':warnings,
                     'alignment':saved.copy(),'saved_alignment':saved.copy(),'revision':revision,'options':options,'plan':plan,'padding':padding,'count_in':count_in,
-                    'source':source}
+                    'source':source,'virtual_padding':virtual_padding}
                 self.songs.session={'run_id':identifier,'song':song,'capture':False,'preview':True,
                                     'reference':True,**playback_metadata,'warnings':['Unverified reference timing map',*warnings]}
                 if timeline:
@@ -370,13 +385,14 @@ class ReferenceTransport:
                     raise StudioError('Wait for the previous seek to finish.',409)
                 from .reference_count_in import prepare as prepare_count_in
                 source,source_frames,source_plan=run['source']
+                virtual_padding = run.get('virtual_padding', False)
                 path,frames,plan,padding,count_in=await asyncio.to_thread(
                     prepare_count_in,source,source_frames,run['map'],source_plan,run['song'],
-                    run['alignment'],run['rate'],'2',{},section_id)
+                    run['alignment'],run['rate'],'2',{},section_id,virtual=virtual_padding)
                 try:
                     await self.studio.engine.call('stop')
                     result=await self.studio.engine.call('play',rate=run['rate'],seconds=plan['count_in']['start'],
-                        tracks=[{'path':str(path),'outputs':list(range(1,13)) if plan.get('stem_sources') else [17,18]}],frames=frames,reference=True,
+                        **native_audio(path, plan, padding if virtual_padding else 0),frames=frames,reference=True,
                         reference_plan=plan,reference_settings=alignment.settings(run['options'],run['alignment'],run['song']['bpm']))
                     if not result.get('reference_live'):
                         raise StudioError('The reference engine did not start.',503)
