@@ -144,6 +144,8 @@ class StemJobs:
                 raw.extend(block)
                 if len(raw) > 4 * 1024 * 1024:
                     raise StudioError('Cloud split response exceeded its limit.', 502)
+            if response.status == 413 and method == 'POST' and path == '/files':
+                raise StudioError('Replicate rejected this audio upload as too large. No paid split was created.', 413)
             if response.status >= 300:
                 raise StudioError('Cloud split returned HTTP ' + str(response.status) + '.', 502)
             return json.loads(raw)
@@ -236,13 +238,16 @@ class StemJobs:
                         return
                     await self.idle(job)
                     self.save(job, status='preparing', message='Preparing the exact retained reference.')
-                    await asyncio.to_thread(audio.ffmpeg, '-i', folder / 'reference.webm', '-ar', 44100,
-                                           '-ac', 2, '-af', 'volume=0.125', '-c:a', 'pcm_f32le', stage / 'input.wav',
-                                           checkpoint=lambda: self.checkpoint(job))
+                    upload = await asyncio.to_thread(audio.prepare_upload, folder / 'reference.webm', stage,
+                                                     checkpoint=lambda: self.checkpoint(job))
                     await self.idle(job)
-                    with (stage / 'input.wav').open('rb') as stream:
+                    upload_format = upload.suffix[1:]
+                    self.save(job, upload_format=upload_format, upload_bytes=upload.stat().st_size,
+                              message='Uploading the prepared reference to Replicate.')
+                    with upload.open('rb') as stream:
                         form = aiohttp.FormData()
-                        form.add_field('content', stream, filename='reference.wav', content_type='audio/wav')
+                        form.add_field('content', stream, filename='reference.' + upload_format,
+                                       content_type='audio/' + upload_format)
                         uploaded = await self.request(session, 'POST', '/files', data=form)
                     self.save(job, status='submitting', message='Submitting one cloud separation request.')
                     # Persist submitting BEFORE the POST. A lost reply must not

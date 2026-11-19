@@ -266,6 +266,85 @@ async def test_low_space_fails_before_any_cloud_submission(config, fake_engine, 
     assert 'space' in jobs.status(song['id'])['message']
 
 
+def test_prepare_upload_bounds_size_and_preserves_the_reference_timeline(tmp_path, monkeypatch):
+    rate, frames = 44100, 18041
+    raw = tmp_path / 'source.raw'
+    values = array('f', (math.sin(2 * math.pi * frequency * frame / rate) * .3
+                         for frame in range(frames) for frequency in (197, 341)))
+    raw.write_bytes(values.tobytes())
+    source = tmp_path / 'source.wav'
+    stems.ffmpeg('-f', 'f32le', '-ar', rate, '-ac', 2, '-i', raw, '-c:a', 'pcm_f32le', source)
+    stage = tmp_path / 'stage'
+    stage.mkdir()
+    master = stems.prepare_upload(source, stage)
+    assert master.name == 'input.wav'
+    original = master.read_bytes()
+
+    monkeypatch.setattr(stems, 'UPLOAD_LIMIT_BYTES', master.stat().st_size - 1)
+    upload = stems.prepare_upload(source, stage)
+    assert upload.name == 'upload.flac' and upload.stat().st_size <= stems.UPLOAD_LIMIT_BYTES
+    assert master.read_bytes() == original
+    recovered = tmp_path / 'decoded.raw'
+    stems.ffmpeg('-i', upload, '-f', 'f32le', recovered)
+    with recovered.open('rb') as stream:
+        decoded = stems.floats(stream, frames * 2 + 1)
+    assert len(decoded) == frames * 2
+    assert max(abs(a * stems.INPUT_ATTENUATION - b) for a, b in zip(values, decoded)) <= 2 ** -23
+
+    monkeypatch.setattr(stems, 'UPLOAD_LIMIT_BYTES', 1)
+    with pytest.raises(StudioError, match='even as FLAC. No paid split was created') as error:
+        stems.prepare_upload(source, stage)
+    assert error.value.status == 413
+
+
+async def test_upload_413_stops_before_prediction_creation(config, fake_engine, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    studio = Studio(config, fake_engine)
+    song, _, _ = fixture(studio)
+    studio.songs.save({'songs': [song], 'revision': studio.songs.read()['revision']})
+    jobs = studio.songs.stems
+    source = studio.songs.reference.store.asset(song)[1]
+    job = {'id': '7'*32, 'song_id': song['id'], 'status': 'queued', 'generation': 'a'*64,
+           'audio_sha256': source['audio_sha256']}
+    jobs.save(job)
+    calls = []
+
+    class Rejected:
+        status = 413
+
+        @property
+        def content(self):
+            return self
+
+        async def iter_chunked(self, _):
+            yield b'oversized input'
+
+    class Session:
+        @asynccontextmanager
+        async def request(self, method, url, **kwargs):
+            calls.append((method, url))
+            yield Rejected()
+
+    @asynccontextmanager
+    async def client():
+        yield Session()
+
+    def prepare(_, stage, checkpoint):
+        upload = stage / 'upload.flac'
+        upload.write_bytes(b'fixture upload')
+        return upload
+
+    monkeypatch.setattr(jobs, 'client', client)
+    monkeypatch.setattr(stems, 'prepare_upload', prepare)
+    await jobs.run(job)
+    result = jobs.status(song['id'])
+    assert calls == [('POST', 'https://api.replicate.com/v1/files')]
+    assert result['status'] == 'failed' and 'prediction_id' not in result
+    assert result['upload_format'] == 'flac' and result['upload_bytes'] == len(b'fixture upload')
+    assert 'No paid split was created' in result['message']
+
+
 def test_assemble_preserves_frames_combines_piano_and_restores_common_gain(tmp_path):
     if not __import__('shutil').which('ffmpeg'): pytest.skip('FFmpeg required')
     rate, frames = 44100, 4410

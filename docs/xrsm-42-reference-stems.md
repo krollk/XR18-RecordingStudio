@@ -190,3 +190,21 @@ master timing files matched the pre-split checks. Replicate reported about
 25.9 seconds of compute, with an estimated compute cost of US$0.0058 at the
 configured rate. Billing and musical separation quality were outside this
 check.
+
+## Long reference uploads
+
+[XRSM-47](https://kelvinkroll.atlassian.net/browse/XRSM-47) fixes the upload
+failure seen on **Motorcycle Emptiness**. The roughly 130 MB float WAV exceeded
+Replicate's documented 100 MB file limit, and the failed upload created no
+prediction. [Replicate input files](https://replicate.com/docs/topics/predictions/input-files)
+
+Studio leaves room for multipart overhead. When the float upload exceeds
+99 MB, it prepares a 24-bit stereo FLAC at the same 44.1 kHz sample rate. The
+unaltered float WAV still provides the local master and reconstruction check.
+An upload that remains oversized after compression stops before prediction
+creation. Provider 413 responses on the file upload route now identify the
+size failure explicitly. The one-prediction spending guard still applies.
+
+The focused suite passed 35 tests. It covers the original WAV path, FLAC
+frame counts and sample precision, the size preflight, and a mocked provider
+413 response that never reached prediction creation.

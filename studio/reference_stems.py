@@ -27,6 +27,10 @@ SETTINGS = {'model_name': 'htdemucs_6s', 'output_format': 'wav', 'float32': True
             'clip_mode': 'clamp', 'shifts': 1, 'overlap': .25}
 RATE = 48000
 CHUNK_SECONDS = 8
+INPUT_RATE = 44100
+INPUT_ATTENUATION = .125
+# Leave room for the multipart envelope under Replicate's 100 MB input limit.
+UPLOAD_LIMIT_BYTES = 99_000_000
 
 
 def generation_key(sha):
@@ -141,10 +145,27 @@ def item(path, **extra):
     return {'name': path.name, 'sha256': digest(path), 'bytes': path.stat().st_size, **extra}
 
 
+def prepare_upload(reference, stage, checkpoint=None):
+    master = stage / 'input.wav'
+    ffmpeg('-i', reference, '-ar', INPUT_RATE, '-ac', 2, '-af', f'volume={INPUT_ATTENUATION}',
+           '-c:a', 'pcm_f32le', master, checkpoint=checkpoint)
+    if master.stat().st_size <= UPLOAD_LIMIT_BYTES:
+        return master
+
+    # Retain the float decode for the local master and reconstruction check.
+    # FLAC carries 24-bit PCM with the same rate, channels and frame positions.
+    compressed = stage / 'upload.flac'
+    ffmpeg('-i', master, '-c:a', 'flac', '-sample_fmt', 's32', '-bits_per_raw_sample', 24,
+           compressed, checkpoint=checkpoint)
+    if compressed.stat().st_size > UPLOAD_LIMIT_BYTES:
+        raise StudioError('This recording exceeds Replicate’s upload limit even as FLAC. No paid split was created.', 413)
+    return compressed
+
+
 def assemble(stage, source_sha, checkpoint=lambda: None):
     """Validate provider frames/reconstruction before publishing anything.
 
-    input.wav is the exact reference decoded to 44.1 kHz, uploaded at 1/8 gain.
+    input.wav is the exact reference decoded to 44.1 kHz at 1/8 gain.
     Returned float WAVs must not have hit the provider's clipping ceiling.
     """
     stage = Path(stage)
