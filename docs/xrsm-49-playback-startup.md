@@ -60,10 +60,32 @@ startup latency were outside the timed samples.
 
 The native build, production TypeScript build, 155 focused Python/native
 regressions, four worklet tests and the Chromium Songs, Practice and Showtime
-regressions passed. The
-reference comparison kept 368,896 padding frames and the same saved song
-library. Coverage includes old/new engine paths, stem switching, exact seeks,
+regressions passed. The reference comparison kept 368,896 padding frames and
+the same saved song library. Coverage includes old/new engine paths, stem switching, exact seeks,
 count-in padding, corrupt assets, routing retries and rollback. The Pi's
 installed release was `studio-20261119-stem-icons` during the comparison. The
 verified `studio-20261119-playback-startup` candidate was staged with that
 installed release available for rollback.
+
+## Live activation verification
+
+The guarded updater installed `studio-20261119-playback-startup`, rolled back
+to `studio-20261119-stem-icons`, then reinstalled the performance release. After
+each switch the saved song library and timing for all three stemmed references
+matched the pre-update API fingerprints. The final release served the verified
+UI files.
+
+On the live XR18, three low-level Hypersonic Missiles Reference starts reached
+the first advancing frame in 522, 733 and 980 ms, measured from the Pi's local
+request. The Band start took 860 ms. Reference ran through its four-bar count-in,
+switched Master and Stems on the same cursor, paused, sought to a saved downbeat
+within one frame, and resumed. The run added no buffer underruns. Aux and full
+XR18 routing snapshots matched after Stop. The saved chart, all 516 anchors
+and master alignment matched, and the Pi returned to idle.
+
+The installed UI on the Samsung SM-X526B took 240–333 ms to produce the first
+advancing worklet frame across five offline start and section-jump samples.
+The pack also reopened after an offline reload. Stem switching and rotation
+kept one worklet and the same playhead, and the downloaded track crossed its
+first eight-second chunk boundary without buffering. The live figures measure
+engine status, and the tablet figures measure worklet status.
