@@ -2,7 +2,7 @@
 
 [XRSM-41](https://kelvinkroll.atlassian.net/browse/XRSM-41)
 
-Open **Songs → Shared Showtime** or go to `/showtime` on the Pi's HTTPS address. In the Android dev app, **Showtime** sits beside **Mix**, **MORE ME** and **Mixes**. A paired device opens the stage directly. An unpaired device opens **Connect Showtime**; enter the Studio HTTPS address and a code from **Room Control → Member profiles → Paired phones**. Successful pairing opens the stage automatically. **Settings → Open Showtime** remains available. Pair browsers on the shared screen using the same kind of code.
+Open **Songs → Shared Showtime** or go to `/showtime` on the Pi's HTTPS address. In the Android dev app, **Showtime** sits beside **Mix**, **MORE ME** and **Mixes**. A paired device opens the stage directly. On an unpaired Android device, **Connect Showtime** opens the camera. Scan the QR from **Room Control → Member profiles → Paired phones → Pair a phone** to connect and open the stage automatically. **Enter manually** uses the address and six-digit code from the same dialog. **Settings → Open Showtime** remains available. The browser screen pairs using the six-digit code.
 
 The Pi owns song playback. A viewer joins the active song at its current position or waits for a song to start. **Exit Showtime** closes the viewer and leaves the song playing. Reopening follows the current run. If updates become stale or the chart changes, the display holds its last confirmed position while it resynchronises.
 

@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import contextlib
+import ipaddress
 import io
 import json
 import logging
@@ -10,11 +11,13 @@ import ssl
 import signal
 from pathlib import Path
 import queue
+import re
 import tarfile
 import threading
 from urllib.parse import urlsplit, quote
 
 from aiohttp import web, WSMsgType
+from cryptography import x509
 from .config import Config
 from .engine import Engine
 from .service import Studio
@@ -28,6 +31,7 @@ LOG = logging.getLogger(__name__)
 STUDIO = web.AppKey("studio", Studio)
 SOCKETS = web.AppKey("sockets", set)
 READ_LIMIT = web.AppKey("read_limit", asyncio.Semaphore)
+PAIRING_ORIGINS = web.AppKey("pairing_origins", tuple)
 SHOWTIME = web.AppKey("showtime", Showtime)
 SHOWTIME_API = "/api/showtime/v1/"
 
@@ -79,6 +83,41 @@ async def timing_review_audio(request):
     return web.FileResponse(path, headers={'Content-Type':'audio/wav'})
 
 
+def pairing_origin(authority):
+    try:
+        url = urlsplit(f"https://{authority}")
+        host, port = url.hostname, url.port
+        if not host or url.username is not None or url.path or url.query or url.fragment:
+            return None
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            if host == "localhost" or host.endswith(".localhost") or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", host):
+                return None
+        else:
+            if address.is_loopback or address.is_unspecified or address.is_multicast or "%" in host:
+                return None
+            host = f"[{address}]" if address.version == 6 else str(address)
+        if port == 0:
+            return None
+        return f"https://{host}" + (f":{port}" if port not in (None, 443) else "")
+    except ValueError:
+        return None
+
+
+def certificate_pairing_origins(config):
+    if not (config.tls_cert and config.tls_key):
+        return ()
+    try:
+        leaf = x509.load_pem_x509_certificates(Path(config.tls_cert).read_bytes())[0]
+        names = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except x509.ExtensionNotFound:
+        return ()
+    addresses = [f"[{ip}]" if ip.version == 6 else str(ip) for ip in names.get_values_for_type(x509.IPAddress)]
+    hosts = addresses + names.get_values_for_type(x509.DNSName)
+    return tuple(origin for host in hosts if (origin := pairing_origin(f"{host}:{config.tls_port}")))
+
+
 async def personal_mix(request):
     manager = request.app[STUDIO].personal_mixes
     action = request.match_info["action"]
@@ -88,6 +127,10 @@ async def personal_mix(request):
     if not isinstance(payload, dict): raise StudioError("Send a JSON object", 400)
     if action == "manage":
         result = await manager.manage(payload)
+        if payload.get("action") == "pair-code":
+            current = pairing_origin(request.host) if request.secure else None
+            origins = list(dict.fromkeys(filter(None, (current, *request.app[PAIRING_ORIGINS]))))[:3]
+            result = {**result, "studio_id": manager.capabilities()["studio_id"], "origins": origins}
     elif action == "pair":
         result = await manager.pair(payload, request.remote or "unknown")
     elif action == "member":
@@ -380,6 +423,7 @@ def create_app(config, engine=None):
     showtime = Showtime(studio)
     app[SHOWTIME] = showtime
     app[STUDIO] = studio
+    app[PAIRING_ORIGINS] = certificate_pairing_origins(config)
     app[SOCKETS] = set()
     app[READ_LIMIT] = asyncio.Semaphore(2)
     register_ai(app, config, studio.songs.stems)
