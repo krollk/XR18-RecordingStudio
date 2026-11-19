@@ -3267,12 +3267,33 @@ main {
   display: grid;
   gap: 18px;
 }
+.member-pair-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+}
+.member-pair-qr {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+.member-pair-manual {
+  flex: 1 1 190px;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.member-pair-manual > button {
+  justify-self: start;
+}
 .member-pair-code {
   background: var(--accent-surface);
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 22px;
-  margin-top: 20px;
+  padding: 12px;
   text-align: center;
 }
 .member-pair-code strong {

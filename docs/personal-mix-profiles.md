@@ -6,8 +6,8 @@ Studio stores named mixes for each band member independently of sessions and rec
 
 ## Use
 
-1. In Studio, open **Room Control → Member profiles** and choose **New member**. The member list works like Library: choose a member on the left, browse/search their **Saved mixes** in the centre, and inspect the selected mix on the right. The details show source mixer, More Me, Me inputs, group gains, remembered Restore gains and input settings. Use **Paired phones → Pair a phone** to generate a pairing code. Rename/delete controls are beside the selected member or mix; phone revocation is in **Paired phones**. Browsing and searching do not recall settings.
-2. In XR Personal Mix, open **Settings → Studio Engineer integration**, switch it on and enter the reachable Studio address and a valid pairing code. Codes expire after five minutes and work once. The engineer can pair additional phones or revoke individual pairings. New installations have the integration off; existing pairings remain enabled but require fresh authenticated contact.
+1. In Studio, open **Room Control → Member profiles**, choose the member, then open **Paired phones → Pair a phone**. The dialog shows a QR code, the copyable Studio address and a six-digit code. The QR and manual code share one use and expire after five minutes. **Generate new code** replaces both.
+2. In XR Personal Mix, open **Settings → Studio Engineer integration**, switch it on and choose **Pair with Studio**. Point the camera at the QR code and the app connects automatically. Use **Enter manually** to type a reachable Studio address and the code. If the tablet cannot resolve the Pi hostname, choose an IP address in the Studio dialog. The engineer can pair additional phones or revoke individual pairings. New installations have the integration off. Existing pairings require fresh authenticated contact.
 3. Once paired and reachable, **Mixes → Retrieve mix from Studio** appears alongside local mix cards. Use it to browse saved Studio mixes, or choose **Save to Studio…** to save the current setup or upload a local XR18 mix. Uploading a local mix again updates its Studio copy using the same ID; current-mix saves create separate entries. **Refresh mixes** checks for changes; rejected edits are not silently retried. The card disappears after a failed contact check. Switching the integration off stops checks and retains its pairing; Forget pairing removes it. Direct mixer control and local mixes remain independent.
 4. **Retrieve to device** creates a new local copy with its full groups, input pictures, Me selections, More Me balance and remembered Off-group gains. Retrieval sends no mixer commands.
 5. To recall, select the destination Aux on the phone or in Studio, then **Preview recall → Apply**. Review the current Aux name, mixer identity, input names and before/after levels. Changed names are highlighted; inputs are matched by number. The output master volume is preserved.
@@ -24,6 +24,8 @@ Profile JSON and bounded document history live in `personal-mixes/` beside Studi
 
 Pairing-token hashes and the installation identity live separately in `personal-mix-credentials.json` and are excluded from backups. Restored profiles therefore require new pairing on another installation. Codes and recall previews are memory-only and expire on restart. The Android app remembers its binding in app-private preferences; Android backup remains disabled.
 
+The QR lists the Pi's HTTPS address and up to two alternatives from its certificate. The Android app reads the QR on-device and checks the Studio identity over HTTPS before sending the code. A failed or unconfirmed pairing requires an explicit retry. HTTP-only Studio installations can use manual entry.
+
 The member API scopes a bearer credential to one profile. Bearer credentials are refused on engineer and recorder endpoints. The existing Studio engineer interface still trusts the local network; pairing does not add authentication to that interface or restrict direct XR18 OSC access. Use this feature on the same trusted recording LAN as Studio. The current HTTP installation and direct OSC connection do not provide encrypted transport.
 
 ## HTTP contract
@@ -33,7 +35,7 @@ All paths are under `/api/personal-mix/v1/`. Mutating requests require JSON and 
 | Endpoint | Behaviour |
 | --- | --- |
 | `GET capabilities` | Returns version, persistent `studio_id`, supported model and Aux destinations. No token required. |
-| `POST manage` | Engineer operations: `list`, `create`, `rename-profile`, `delete-profile`, `pair-code`, `revoke`; saved-mix actions below also accept a `profile` ID. |
+| `POST manage` | Engineer operations include `list`, `create`, `rename-profile`, `delete-profile`, `pair-code` and `revoke`. `pair-code` returns `code`, `expires_in`, `studio_id` and up to three HTTPS `origins` for the QR. Saved-mix actions also accept a `profile` ID. |
 | `POST pair` | `{code, device}` returns `{token, studio_id, profile}`. Pairing attempts are bounded. |
 | `POST member` | Requires `Authorization: Bearer …`; derives profile from the token. `get`, `save`, `rename`, `delete`, `preview`, `apply` are supported. |
 

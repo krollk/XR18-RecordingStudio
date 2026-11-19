@@ -106,6 +106,7 @@ class PersonalMixes:
         self.credentials_path = studio.config.routing_backup.parent / "personal-mix-credentials.json"
         self.lock = asyncio.Lock()
         self.codes = {}; self.attempts = {}; self.previews = {}
+        self.issued_codes = {}
 
     def credentials(self):
         if self.credentials_path.exists(): return read_json(self.credentials_path)
@@ -179,10 +180,15 @@ class PersonalMixes:
                 return self.view(key)
             key = payload.get("profile"); current = self.view(key)
             if action == "pair-code":
-                self.codes = {c: e for c, e in self.codes.items() if e[0] != key and e[1] > time.monotonic()}
+                now = time.monotonic()
+                self.codes = {c: e for c, e in self.codes.items() if e[0] != key and e[1] > now}
+                self.issued_codes = {c: expiry for c, expiry in self.issued_codes.items() if expiry > now}
                 code = f"{secrets.randbelow(1000000):06d}"
-                while code in self.codes: code = f"{secrets.randbelow(1000000):06d}"
-                self.codes[code] = (key, time.monotonic() + 300)
+                while code in self.issued_codes:
+                    code = f"{secrets.randbelow(1000000):06d}"
+                expires = now + 300
+                self.codes[code] = (key, expires)
+                self.issued_codes[code] = expires
                 return {"code": code, "expires_in": 300}
             if action == "revoke":
                 value = self.credentials()
