@@ -23,7 +23,8 @@ async def test_timeline_uses_saved_reference_mix_and_owns_its_transport(config, 
     monkeypatch.setattr(studio, "_restore_returns", AsyncMock())
     monkeypatch.setattr(studio.songs.speech, "prepare", lambda *_: ({}, []))
     plan = {"anchors": mapping["anchors"], "cues": []}
-    monkeypatch.setattr(reference.store, "prepare_live", lambda *_: (folder / "reference.wav", 30 * 48000, mapping, plan))
+    monkeypatch.setattr(reference.store, "prepare_live", lambda song, rate, clips, *, source=None: (
+        folder / "reference.wav", 30 * 48000, mapping, plan))
     call = fake_engine.call
 
     async def engine(command, **kwargs):

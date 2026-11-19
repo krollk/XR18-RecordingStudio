@@ -155,20 +155,26 @@ async def test_repeat_uses_original_chart_and_rechecks_cached_measurements(tmp_p
     await jobs.close()
 
 
-@pytest.mark.asyncio
-async def test_only_trusted_same_origin_can_start_local_work(config,fake_engine,monkeypatch):
+@pytest.mark.parametrize('action', ['local-start', 'local-resume'])
+async def test_retired_local_work_rejects_same_origin_and_foreign_requests(
+        config, fake_engine, monkeypatch, action):
     from aiohttp.test_utils import TestClient, TestServer
     from studio.web import create_app
     from studio.ai_settings import SETTINGS
-    app=create_app(config)
-    manager=app[SETTINGS].local_jobs
-    monkeypatch.setattr(manager,'start',AsyncMock(return_value={'id':'local_fixture123','status':'queued'}))
+    app = create_app(config)
+    manager = app[SETTINGS].local_jobs
+    operation = AsyncMock()
+    monkeypatch.setattr(manager, action.removeprefix('local-'), operation)
+    path = f'/api/openai/{action}'
     async with TestClient(TestServer(app)) as client:
-        result=await client.post('/api/openai/local-start',json={},headers={'X-Studio-Client':'1'})
-        assert result.status==200
-        bad=await client.post('/api/openai/local-start',json={},headers={'X-Studio-Client':'1','Origin':'https://foreign.invalid'})
-        assert bad.status==403
-        assert manager.start.await_count==1
+        headers = {'X-Studio-Client': '1', 'Origin': str(client.make_url('/').origin())}
+        async with client.post(path, json={}, headers=headers) as response:
+            assert response.status == 410
+            assert 'retired' in (await response.json())['error']
+        headers['Origin'] = 'https://foreign.invalid'
+        async with client.post(path, json={}, headers=headers) as response:
+            assert response.status == 403
+        operation.assert_not_called()
 
 
 @pytest.mark.asyncio

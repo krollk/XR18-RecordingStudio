@@ -1,4 +1,14 @@
-# Verification — updated 3 November 2026
+# Verification — updated 19 November 2026
+
+## GitHub Actions recorder verification
+
+Verify recorder reported 5 failed and 855 passed on the XRSM-25 timeline commit. Two of those failures cleared after the XRSM-40 research changes. The subsequent run on `main` reported 8 failed and 894 passed, including three from the original run. [Run #56](https://github.com/krollk/XR18-RecordingStudio/actions/runs/43981469467) · [Run #124](https://github.com/krollk/XR18-RecordingStudio/actions/runs/44604803792)
+
+The tests now use synthetic fixtures for legacy incomplete song research and selective timing review with Undo. The retired local start/resume routes are checked for HTTP 410 on same-origin requests and HTTP 403 on foreign-origin requests. The reference transport and mixer tests pass the current `prepare_live` arguments to their test doubles. The native cue test enables its generated clip and waits for the engine to play the whole count-in before checking the peak.
+
+A clean Ubuntu WSL checkout built the native engine and passed all 66 affected tests without local research artifacts.
+
+On Linux, build the recorder with `cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo` and `cmake --build build -j2`, then run `python -m pip install -e '.[test]'` and `python -m pytest -q`. The workflow installs the Linux build and audio dependencies. This change is limited to tests and documentation and needs no Pi release. Revert the test commit to roll back.
 
 ## Shared group order — installed 3 November 2026
 

@@ -60,7 +60,9 @@ async def test_short_sections_keep_each_announcement(config, fake_engine, clock_
 
 async def test_native_ignores_numeric_and_count_bank_clips(config, fake_engine, native_process, tmp_path):
     value=song();value['bpm']=300
-    plan=await plan_for(config,fake_engine,value,count_in='1',click=False,voice_volume=1)
+    plan=await plan_for(config,fake_engine,value,count_in='1',click=False)
+    # The test supplies its own clips, so enable their output after preparation.
+    plan['voice_volume'] = 1
     # A short name leaves every subsequent beat free. Inject both legacy clip
     # formats; any automatic count would exceed the small name's peak.
     for name,sample in [('Intro',3000)]+[(str(n),20000) for n in range(1,13)]+[(f'count:300:{n}',25000) for n in range(1,13)]:
@@ -73,8 +75,11 @@ async def test_native_ignores_numeric_and_count_bank_clips(config, fake_engine, 
     for style in ('one-bar','combined','two-bar'):
         plan['announcement_style']=style
         await engine.call('song-start',rate=48000,run_id=style,**plan)
-        await asyncio.sleep(.72)
-        state=await engine.call('status')
+        async with asyncio.timeout(3):
+            state = await engine.call('status')
+            while state['frames'] < 4 * 48000 * 60 // value['bpm']:
+                await asyncio.sleep(.02)
+                state = await engine.call('status')
         assert .059 < state['peak_hold'][16] < .061
         assert state['song_position']['omitted_cues']==0
         await engine.call('stop')

@@ -16,16 +16,26 @@ def module(name):
     result=importlib.util.module_from_spec(spec);spec.loader.exec_module(result);return result
 music=module('song_music_cloud'); research=module('song_native_research'); worker=module('song_cloud_runner')
 
-def test_original_motorcycle_failure_is_reported_incomplete(tmp_path):
-    original=ROOT/'artifacts/motorcycle-research-20261112/original/d2363a6a-5623-47dc-aeb5-4a37f71a38c9/job.json'
-    job=json.loads(original.read_text(encoding='utf8'))
+def test_legacy_lyrics_only_research_is_reported_incomplete(tmp_path):
+    # A legacy job could be marked ready after obtaining only unsegmented lyrics.
+    rows = [{'text': f'Fixture lyric {n}'} for n in range(1, 35)]
+    job = {
+        'id': '00000000-0000-4000-8000-000000000001',
+        'mode': 'research',
+        'status': 'ready',
+        'song': {'arrangement': {'sections': [
+            {'name': 'Complete lyrics', 'bars': None, 'lyrics': rows, 'chords': []},
+        ]}},
+    }
     jobs=CloudAudioJobs(tmp_path);folder=jobs.folder(job['id']);folder.mkdir(parents=True)
     (folder/'job.json').write_text(json.dumps(job))
     result=jobs.status(job['id'])
     assert result['status']=='incomplete'
     check=result['quality']['research']
-    assert {'BPM','musical key','time signature','song structure','chord progression'}<=set(check['missing'])
-    assert check['text_rows']==34
+    assert set(check['missing']) == {'BPM', 'musical key', 'time signature', 'song structure',
+                                     'section bar counts', 'chord progression'}
+    assert check['text_rows'] == len(rows)
+    assert result['song'] == job['song']
     assert json.loads((folder/'job.json').read_text())==job
 
 def test_audit_removes_credentials_and_ignores_unrelated_files(tmp_path):
