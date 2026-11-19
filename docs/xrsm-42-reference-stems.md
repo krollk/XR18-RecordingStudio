@@ -180,3 +180,13 @@ The guarded updater installed `studio-20261119-stem-endpoint`, rolled back to
 `studio-20261119-practice-cues`, and reinstalled the fix. The release changes
 only the two backend modules. The saved song library and timing and alignment
 files matched through the exercise.
+
+After approval, one Replicate prediction for **Lonely Boy** finished and
+published Vocals, Guitars, Bass, Drums and Other. The master and stems share
+9,295,360 frames at 48 kHz. Reconstruction correlation was approximately
+0.9973. The Songs API returned ready, with the new generation attached to the
+saved song and all 540 beat anchors present. The complete chart and saved
+master timing files matched the pre-split checks. Replicate reported about
+25.9 seconds of compute, with an estimated compute cost of US$0.0058 at the
+configured rate. Billing and musical separation quality were outside this
+check.
