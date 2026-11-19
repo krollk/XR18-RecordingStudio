@@ -12,9 +12,37 @@ assert.ok(readFileSync(new URL(manifest['index.html'].file, production), 'utf8')
 const fixture = new URL('../frontend/stems.fixture.tsx', import.meta.url);
 const html = new URL('../frontend/stems.fixture.html', import.meta.url);
 writeFileSync(fixture, `import React from 'react';import{createRoot}from'react-dom/client';import{Practice}from'./src/Practice';import './src/tokens.css';import './src/style.css';import './src/ux.css';import './src/songs.css';
-window.framesSeen=[];const Native=window.AudioWorkletNode;window.AudioWorkletNode=class extends Native{constructor(...args){super(...args);this.port.addEventListener('message',e=>{window.framesSeen.push(e.data);if(window.framesSeen.length>1000)window.framesSeen.shift()});this.port.start()}};
+window.framesSeen=[];window.guideMessages=[];window.scheduled=[];
+const Native=window.AudioWorkletNode;
+window.AudioWorkletNode=class extends Native{constructor(...args){
+  super(...args);this.port.addEventListener('message',e=>{window.framesSeen.push(e.data);if(window.framesSeen.length>1000)window.framesSeen.shift()});
+  this.port.start();
+  const post=this.port.postMessage.bind(this.port);
+  this.port.postMessage=(data,...rest)=>{if(data.command.startsWith('guide'))window.guideMessages.push(data);post(data,...rest)};
+}};
+const startAudio=AudioBufferSourceNode.prototype.start;
+AudioBufferSourceNode.prototype.start=function(when,...rest){
+  window.scheduled.push({when,duration:this.buffer?.duration});return startAudio.call(this,when,...rest);
+};
 const rate=48000,frames=rate*16,files={},chunks=[];for(let start=0;start<frames;start+=rate*8){const pcm=new Int16Array(rate*8*12);for(let i=0;i<rate*8;i++){let master=0;for(let s=1;s<6;s++){const n=Math.round(Math.sin((start+i)*Math.PI*2*(110+s*55)/rate)*1500);master+=n;pcm[i*12+s*2]=pcm[i*12+s*2+1]=n;}pcm[i*12]=pcm[i*12+1]=master;}const asset='chunk'+start;files[asset]=new Blob([pcm.buffer]);chunks.push({asset,start_frame:start,frames:rate*8});}
-const section={id:'verse',name:'Verse',bars:4,bpm:120,meter:'4/4',lyrics:[{text:'Approved lyric remains timed',repair_position:{start:.1,end:7}}],chords:[{chord:'D',bar:1,beat:1,timing_basis:'transcription'}]};const song={id:'stem-fixture',title:'Synced stems',artist:'Fixture',recording:'',bpm:120,meter:'4/4',pulse:'written',arrangement:{sections:[section,{...section,id:'chorus',name:'Chorus'}],cues:[]}};const anchors=Array.from({length:32},(_,i)=>({seconds:i*.5,section_id:i<16?'verse':'chorus',bar:Math.floor(i%16/4)+1,beat:i%4+1}));const pack={key:'stem-test',manifest:{version:2,revision:'2',song,assets:{},voice:{},warnings:[],reference:{asset:'unused',anchors,review:{},pcm:{sample_rate:rate,frames,channels:12,gain:1,generation:'fixture',chunks}}},files};createRoot(document.getElementById('root')).render(<Practice pack={pack} onExit={()=>{}}/>);`);
+function wave(count, hz) {
+  const bytes=new ArrayBuffer(44+count*2), data=new DataView(bytes);
+  for (const [index, title] of [[0,'RIFF'],[8,'WAVE'],[12,'fmt '],[36,'data']])
+    [...title].forEach((char,offset)=>data.setUint8(index+offset,char.charCodeAt(0)));
+  for (const [index,value] of [[4,36+count*2],[16,16],[24,rate],[28,rate*2],[40,count*2]]) data.setUint32(index,value,true);
+  for (const [index,value] of [[20,1],[22,1],[32,2],[34,16]]) data.setUint16(index,value,true);
+  for (let i=0;i<count;i++) data.setInt16(44+i*2,3000*Math.sin(i*2*Math.PI*hz/rate),true);
+  return new Blob([bytes],{type:'audio/wav'});
+}
+files.cue=wave(rate/5,440);files.intro=wave(rate/8,550);
+const legacy=location.search.includes('master');
+if(legacy) files.master=wave(frames,120);
+const section={id:'verse',name:'Verse',bars:4,bpm:120,meter:'4/4',lyrics:[{text:'Approved lyric remains timed',repair_position:{start:.1,end:7}}],chords:[{chord:'D',bar:1,beat:1,timing_basis:'transcription'}]};
+const song={id:'stem-fixture',title:'Synced stems',artist:'Fixture',recording:'',bpm:120,meter:'4/4',pulse:'written',arrangement:{sections:[section,{...section,id:'chorus',name:'Chorus'}],cues:[{id:'cue',section_id:'verse',bar:1,text:'Custom cue'}]}};
+const anchors=Array.from({length:32},(_,i)=>({seconds:i*.5,section_id:i<16?'verse':'chorus',bar:Math.floor(i%16/4)+1,beat:i%4+1}));
+const review={unmapped_ranges:[{start:2.3,end:2.6,reason:'Fixture gap'}]};
+const pack={key:legacy?'master-test':'stem-test',manifest:{version:legacy?1:2,revision:'test',song,assets:{},voice:{Chorus:'cue','Custom cue':'intro'},warnings:[],reference:{asset:'master',anchors,review,pcm:legacy?undefined:{sample_rate:rate,frames,channels:12,gain:1,generation:'fixture',chunks}}},files};
+createRoot(document.getElementById('root')).render(<Practice pack={pack} onExit={()=>{}}/>);`);
 writeFileSync(html, '<html><div id="root"></div><script type="module" src="/stems.fixture.tsx"></script></html>');
 let server, browser;
 try {
@@ -33,6 +61,11 @@ try {
   assert.ok(await button('Previous section').isDisabled());
   await button('Play').click();
   await page.waitForFunction(() => window.framesSeen.some(x => x.frame > 5000));
+  const guide = await page.evaluate(() => window.guideMessages.find(message => message.command === 'guide').events);
+  assert.equal(guide[0].frame, 0);
+  assert.equal(guide[0].voice, 'intro');
+  assert.equal(guide.find(event => event.voice === 'cue')?.frame, 288000);
+  assert.ok(!guide.some(event => event.frame === 120000));
   const before = await position();
   for (const name of ['Vocals', 'Guitars', 'Bass', 'Drums']) await button(name).click();
   assert.ok(await button('Other').isDisabled());
@@ -42,6 +75,10 @@ try {
   assert.equal(await mix.getByLabel('Reference source').inputValue(), 'stems');
   assert.ok(await mix.getByLabel('guitar stem volume').isDisabled());
   await mix.getByLabel('other stem volume').fill('0.4');
+  await mix.getByLabel('click level', { exact: true }).fill('0');
+  assert.equal(await page.evaluate(() => window.guideMessages.at(-1).click), 0);
+  await mix.getByLabel('announcements level', { exact: true }).fill('0.33');
+  assert.equal(await page.evaluate(() => window.guideMessages.at(-1).voice), .33);
   await page.waitForFunction(frame => window.framesSeen.at(-1).frame > frame + 3000, before.frame);
   for (const [width, height, sidebar] of [[800, 1100, true], [1100, 800, false], [390, 844, false], [844, 390, false], [320, 640, false]]) {
     await page.setViewportSize({ width, height });
@@ -100,15 +137,22 @@ try {
   await more.getByRole('button', { name: 'Resume following' }).click();
   await button('Play').click();
   await button('Pause').waitFor();
+  await page.waitForFunction(() => window.scheduled.some(node => Math.abs(node.duration - .125) < .001));
   await button('Next section').click();
   await button('Pause').waitFor();
   await page.locator('.showtime-timing').getByText('Chorus', { exact: true }).waitFor();
   await button('Stop').click();
   await page.locator('.showtime-timing').getByText('Verse', { exact: true }).waitFor();
+  await page.goto('http://127.0.0.1:5206/stems.fixture.html?master');
+  await button('Play').click();
+  await page.waitForFunction(() => window.scheduled.length >= 3);
+  const legacy = await page.evaluate(() => window.scheduled.slice(0, 3));
+  assert.deepEqual(legacy.map(node => Math.round(node.duration * 1000)), [16000, 18, 125]);
+  assert.ok(legacy.every(node => node.when === legacy[0].when), 'Legacy master, click and cue use the same Web Audio position');
   assert.deepEqual(errors, []);
   mkdirSync(new URL('../artifacts/xrsm-42/', import.meta.url), { recursive: true });
   writeFileSync(new URL('../artifacts/xrsm-42/browser-report.json', import.meta.url), JSON.stringify({ live_switch_kept_epoch: true, last_stem_protected: true,
     pause_and_section_seek: true, rotation_kept_epoch: true, live_and_paused_navigation: true, focus_restored: true,
-    rewind: true, portrait_landscape_and_phone: true, errors }, null, 2));
+    rewind: true, portrait_landscape_and_phone: true, guide_with_stems_and_legacy_master: true, errors }, null, 2));
   console.log('Practice browser checks passed: responsive controls, rotation, focus, mixing, section jumps and Stop.');
 } finally { await browser?.close(); await server?.close(); unlinkSync(fixture); unlinkSync(html); }

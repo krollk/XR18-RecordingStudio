@@ -9,7 +9,7 @@ type Mix = Required<StemMix>;
 export function StageControls({ transport, mix, levels, more, browse, message, disabled = false }: {
   transport?: { previous?: Action; next?: Action; playPause?: Action; playing: boolean; stop: Action };
   mix?: { value: Mix; change: (value: Mix) => void; remote?: boolean };
-  levels?: { values: Record<string, number>; change: (name: string, value: number) => void };
+  levels?: { values: Record<string, number>; change: (name: string, value: number) => void; remote?: boolean };
   more: ReactNode;
   browse: { label: string; toggle: Action };
   message?: ReactNode;
@@ -76,7 +76,7 @@ export function StageControls({ transport, mix, levels, more, browse, message, d
         </>}
         {levels && Object.entries(levels.values).map(([name, value]) => <StageLevel key={name}
           label={name[0].toUpperCase() + name.slice(1)} accessibleLabel={name + " level"} value={value}
-          remote blocked={disabled} change={level => levels.change(name, level)} />)}
+          remote={levels.remote} blocked={disabled} change={level => levels.change(name, level)} />)}
       </fieldset>
     </Modal>}
     {dialog === "more" && <Modal title="More" className="stage-dialog" onClose={close}>

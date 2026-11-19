@@ -1,6 +1,7 @@
 import type { PCMReference } from "./showtime-client";
 import { decodePracticeOpus, practiceOpus } from "./practice-opus";
 import { cleanStemMix, stemNames, type StemMix } from "./stem-mix";
+import { voiceFor, type GuideCue, type GuideLevels } from "./practice-guide";
 
 export class PracticePCM {
   private node: AudioWorkletNode;
@@ -39,6 +40,19 @@ export class PracticePCM {
     return new PracticePCM(context, pcm, files, changed, failed);
   }
   private post(command: string, extra: object = {}) { this.node.port.postMessage({ command, epoch: this.epoch, ...extra }); }
+  setGuide(cues: GuideCue[], clicks: AudioBuffer[], clips: Map<string, AudioBuffer>) {
+    const voices: Record<string, Float32Array> = {};
+    const events = cues.map(cue => {
+      const clip = voiceFor(cue, clips);
+      const voice = clip && cue.voice?.asset;
+      if (clip && voice && !voices[voice]) voices[voice] = clip.getChannelData(0);
+      return { frame: Math.round(cue.at * this.pcm.sample_rate), downbeat: cue.downbeat, voice };
+    });
+    this.post("guide", { events, clicks: clicks.map(clip => clip.getChannelData(0)), voices });
+  }
+  guideLevels(levels: GuideLevels) {
+    this.post("guide-levels", { click: levels.click, voice: levels.announcements });
+  }
   private async fill() {
     const epoch = this.epoch;
     const index = this.pcm.chunks.findIndex(chunk => chunk.start_frame <= this.frame && this.frame < chunk.start_frame + chunk.frames);
@@ -66,11 +80,11 @@ export class PracticePCM {
     this.loaded.clear();
     this.post("reset", { frame: this.frame, total: this.pcm.frames, rate: this.pcm.sample_rate, scale: this.pcm.gain });
   }
-  async play(seconds: number, mix: StemMix, level = 1) {
+  async play(seconds: number, mix: StemMix, levels: GuideLevels) {
     this.seek(seconds); this.problem = false;
     await this.fill();
     if (this.disposed || this.problem) return;
-    this.mix(mix, level); this.playing = true; this.post("play");
+    this.mix(mix, levels.reference); this.guideLevels(levels); this.playing = true; this.post("play");
   }
   mix(value: StemMix, level = 1) {
     const mix = cleanStemMix(value);

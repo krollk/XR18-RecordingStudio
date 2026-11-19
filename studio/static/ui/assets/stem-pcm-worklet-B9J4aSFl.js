@@ -4,12 +4,17 @@ class StemPCMProcessor extends AudioWorkletProcessor {
     super();
     this.blocks = []; this.frame = 0; this.running = false;
     this.epoch = 0; this.ticks = 0; this.targets = [1, 0, 0, 0, 0, 0];
-    this.gains = [...this.targets]; this.level = 1;
+    this.gains = [...this.targets]; this.level = 1; this.levelTarget = 1;
+    this.guide = []; this.guideIndex = 0; this.clickClip = null; this.voiceClip = null;
+    this.clickLevel = 0; this.voiceLevel = 0; this.clickTarget = 0; this.voiceTarget = 0;
     this.port.onmessage = ({ data }) => {
       if (data.command === 'reset') {
         this.epoch = data.epoch; this.blocks = []; this.frame = data.frame;
         this.total = data.total; this.rate = data.rate; this.scale = data.scale;
         this.running = false;
+        const index = this.guide.findIndex(event => event.frame >= this.frame);
+        this.guideIndex = index === -1 ? this.guide.length : index;
+        this.clickClip = this.voiceClip = null;
       } else if (data.epoch !== this.epoch) return;
       else if (data.command === 'chunk') {
         this.blocks.push({ start: data.start, data: new Int16Array(data.bytes), frames: data.frames });
@@ -17,8 +22,29 @@ class StemPCMProcessor extends AudioWorkletProcessor {
       }
       else if (data.command === 'play') this.running = true;
       else if (data.command === 'pause') this.running = false;
-      else if (data.command === 'mix') { this.targets = data.gains; this.level = data.level; }
+      else if (data.command === 'mix') { this.targets = data.gains; this.levelTarget = data.level; }
+      else if (data.command === 'guide') { this.guide = data.events; this.clicks = data.clicks; this.voices = data.voices; }
+      else if (data.command === 'guide-levels') { this.clickTarget = data.click; this.voiceTarget = data.voice; }
     };
+  }
+  guideSample(smooth) {
+    while (this.guide[this.guideIndex]?.frame <= this.frame) {
+      const event = this.guide[this.guideIndex++];
+      this.clickStart = event.frame;
+      this.clickClip = this.clicks[Number(event.downbeat)];
+      if (event.voice) {
+        this.voiceStart = event.frame;
+        this.voiceClip = this.voices[event.voice];
+      }
+    }
+    this.clickLevel += (this.clickTarget - this.clickLevel) * smooth;
+    this.voiceLevel += (this.voiceTarget - this.voiceLevel) * smooth;
+    const rate = sampleRate / this.rate;
+    const click = this.clickClip?.[Math.floor((this.frame - this.clickStart) * rate)];
+    const voice = this.voiceClip?.[Math.floor((this.frame - this.voiceStart) * rate)];
+    if (click === undefined) this.clickClip = null;
+    if (voice === undefined) this.voiceClip = null;
+    return (click ?? 0) * this.clickLevel + (voice ?? 0) * this.voiceLevel;
   }
   process(_inputs, outputs) {
     const output = outputs[0];
@@ -35,6 +61,7 @@ class StemPCMProcessor extends AudioWorkletProcessor {
       if (!block || block.start > frame || (frame + 1 < this.total && (!nextBlock || nextBlock.start > frame + 1))) {
         buffering = true; continue;
       }
+      this.level += (this.levelTarget - this.level) * smooth;
       for (let source = 0; source < 6; source++) {
         this.gains[source] += (this.targets[source] - this.gains[source]) * smooth;
         for (let channel = 0; channel < 2; channel++) {
@@ -42,6 +69,11 @@ class StemPCMProcessor extends AudioWorkletProcessor {
           const next = frame + 1 < this.total ? nextBlock.data[(frame + 1 - nextBlock.start) * 12 + source * 2 + channel] / 32767 : first;
           output[channel][i] += (first + (next - first) * fraction) * this.gains[source] * this.level * this.scale;
         }
+      }
+      if (this.guide.length) {
+        const guide = this.guideSample(smooth);
+        output[0][i] += guide;
+        output[1][i] += guide;
       }
       this.frame = Math.min(this.total, this.frame + this.rate / sampleRate);
     }

@@ -397,7 +397,7 @@ export function SharedShowtime() {
             change: options => void control("stems", { options }),
           } : undefined}
           levels={controlsAvailable && state.gains ? {
-            values: state.gains,
+            values: state.gains, remote: true,
             change: (name, value) => void control("gains", { gains: { [name]: value } }),
           } : undefined}
           message={error && <span role="alert">{error}</span>}

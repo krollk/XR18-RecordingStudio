@@ -12,7 +12,25 @@ In **Paired phones**, enable **Can control Showtime** for each device that opera
 
 Open **Practice packs** while connected and download the songs you want on that device. Packs store the chart, timing, prepared cue audio and retained reference audio where available. The browser or Android WebView stores verified assets with their song revision and refreshes the download while Studio is reachable. The last complete copy remains usable if an update fails.
 
-Live band practice generates clicks and plays prepared cues against the chart. Reference practice follows the cached recording and available beat anchors. A pack with retained reference audio shows **Reference audio downloaded** and opens practice in Reference mode by default. Packs without a retained recording show **Reference audio unavailable** and default to Live band. Browser storage can be cleared by the operating system, so check downloaded songs before going offline.
+Live band practice generates clicks and plays prepared cues against the chart. Reference practice plays click and downloaded announcements against the saved, adjusted beat map while the recording or stems play. Unmapped parts play audio without a guessed click. Section names are announced during the preceding bar when the bar is mapped and the recording has room for the clip. A custom cue takes precedence. **Mix** has local **Click** and **Announcements** levels and a **Reference** level when playing the recording. A level of zero mutes that source.
+
+A pack with retained reference audio shows **Reference audio downloaded** and opens practice in Reference mode by default. Packs without a retained recording show **Reference audio unavailable** and default to Live band. Browser storage can be cleared by the operating system, so check downloaded songs before going offline.
+
+[XRSM-45](https://kelvinkroll.atlassian.net/browse/XRSM-45) restored click and
+speech in Reference practice. The stem player renders both against its existing
+worklet playhead, so pauses, seeks and buffer stalls affect all audio together.
+Older master-only packs use the same Web Audio start time for the recording
+and the guides. Existing downloads and level settings are stored locally.
+
+The UI-only Pi release `studio-20261119-practice-cues` passed rollback to
+`studio-20261118-tablet-controls` and reinstallation. The existing
+*Hypersonic Missiles* pack on the Samsung SM-X526B passed a forced offline
+reload. Output samples independently confirmed an audible click and a
+downloaded announcement at the mapped downbeat at 25.297 s, with one worklet
+and the same epoch through live level changes. The saved library, all 516 beat
+anchors, master alignment and stem generation matched before and after. The
+production build, both Chromium regressions, four worklet tests and 21 focused
+Python/native tests passed. The output check measured signal and clock position.
 
 ## Tablet playback controls
 

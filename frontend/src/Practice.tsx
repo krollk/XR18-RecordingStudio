@@ -7,9 +7,10 @@ import type { ReferenceInfo } from "./useReferencePlayback";
 import { StageControls } from "./StageControls";
 import { cleanStemMix, type StemMix } from "./stem-mix";
 import { PracticePCM } from "./practice-pcm";
+import { defaultGuideLevels, practiceClicks, practiceGuide, voiceFor, type GuideLevels } from "./practice-guide";
 
 export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
-  const { song, voice, reference, warnings } = pack.manifest;
+  const { song, reference, warnings } = pack.manifest;
   const { sections } = useMemo(() => lyricTimeline(song), [song]);
   const spans = useMemo(() => {
     let time = 0;
@@ -23,14 +24,17 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
   const [mode, setMode] = useState<"band" | "reference">(reference ? "reference" : "band");
   const modeRef = useRef(mode); modeRef.current = mode;
   const [playing, setPlaying] = useState(false);
-  const [bandStart, setBandStart] = useState(0);
+  const [scheduledStart, setScheduledStart] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [guideNotice, setGuideNotice] = useState("");
   const audio = useRef<AudioContext | null>(null);
   const origin = useRef(0);
   const elapsed = useRef(0);
   const effects = useRef<AudioScheduledSourceNode[]>([]);
   const clips = useRef(new Map<string, AudioBuffer>());
+  const clicks = useRef<AudioBuffer[] | null>(null);
+  const outputs = useRef<Record<keyof GuideLevels, GainNode> | null>(null);
   const active = useRef(true);
   const pcm = useRef<PracticePCM | null>(null);
   const [buffering, setBuffering] = useState(false);
@@ -38,12 +42,33 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     try { return cleanStemMix(JSON.parse(localStorage.getItem("xr-practice-stems/" + pack.key) || "{}")); }
     catch { return cleanStemMix(); }
   });
+  const [levels, setLevels] = useState(() => {
+    const values = { ...defaultGuideLevels };
+    try {
+      const saved = JSON.parse(localStorage.getItem("xr-practice-levels/" + pack.key) || "{}");
+      for (const name of Object.keys(values) as (keyof GuideLevels)[]) {
+        if (Number.isFinite(saved?.[name])) values[name] = Math.max(0, Math.min(1, saved[name]));
+      }
+    } catch { /* Use default levels if preferences are unavailable. */ }
+    return values;
+  });
+  const guide = useMemo(() => practiceGuide(pack.manifest, spans, mode), [pack.manifest, spans, mode]);
   const seconds = () => mode === "reference" && reference?.pcm ? elapsed.current :
     audio.current && playing ? Math.max(elapsed.current, audio.current.currentTime - origin.current) : elapsed.current;
   function changeMix(value: Required<StemMix>) {
     setStemMix(value);
-    pcm.current?.mix(value);
+    pcm.current?.mix(value, levels.reference);
     try { localStorage.setItem("xr-practice-stems/" + pack.key, JSON.stringify(value)); }
+    catch { /* The current mix remains usable if device storage is unavailable. */ }
+  }
+  function changeLevel(name: string, value: number) {
+    const next = { ...levels, [name]: value };
+    setLevels(next);
+    if (name === "reference") pcm.current?.mix(stemMix, value);
+    else pcm.current?.guideLevels(next);
+    const output = outputs.current?.[name as keyof GuideLevels];
+    if (output) output.gain.setTargetAtTime(value, output.context.currentTime, .005);
+    try { localStorage.setItem("xr-practice-levels/" + pack.key, JSON.stringify(next)); }
     catch { /* The current mix remains usable if device storage is unavailable. */ }
   }
 
@@ -80,29 +105,47 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     try {
       const context = audio.current ??= new AudioContext();
       await context.resume();
+      clicks.current ??= practiceClicks(context);
+      const speech = [...new Set(guide.flatMap(cue => cue.voice ? [cue.voice.asset] : []))];
+      const announcements = await Promise.allSettled(speech.map(asset => decoded(context, asset)));
+      if (!active.current) return;
+      setGuideNotice(mode === "reference" && guide.length === 0
+        ? "No saved beats are available for click and announcements."
+        : announcements.some(result => result.status === "rejected")
+          ? "Some downloaded announcements could not play."
+          : "");
       if (mode === "reference" && reference?.pcm) {
-        if (!pcm.current) pcm.current = await PracticePCM.create(context, reference.pcm, pack.files,
-          (at, waiting, ended) => {
-            if (modeRef.current !== "reference") return;
-            elapsed.current = at; setBuffering(waiting);
-            if (ended) { setPlaying(false); elapsed.current = 0; }
-          }, message => { setError(message); setPlaying(false); });
-        if (!active.current) { pcm.current.dispose(); pcm.current = null; return; }
-        await pcm.current.play(at, stemMix);
+        if (!pcm.current) {
+          const transport = await PracticePCM.create(context, reference.pcm, pack.files, (at, waiting, ended) => {
+              if (modeRef.current !== "reference") return;
+              elapsed.current = at; setBuffering(waiting);
+              if (ended) { setPlaying(false); elapsed.current = 0; }
+            }, message => { setError(message); setPlaying(false); });
+          if (!active.current) { transport.dispose(); return; }
+          transport.setGuide(guide, clicks.current, clips.current);
+          pcm.current = transport;
+        }
+        await pcm.current.play(at, stemMix, levels);
         if (active.current) setPlaying(true);
         return;
       }
-      const names = mode === "reference" && reference ? [reference.asset] : Object.values(voice);
-      await Promise.all([...new Set(names)].map(sha => decoded(context, sha)));
-      if (!active.current) return;
+      if (!outputs.current) {
+        outputs.current = { reference: context.createGain(), click: context.createGain(), announcements: context.createGain() };
+        for (const name of Object.keys(levels) as (keyof GuideLevels)[]) {
+          outputs.current[name].gain.value = levels[name];
+          outputs.current[name].connect(context.destination);
+        }
+      }
       if (mode === "reference" && reference) {
-        const buffer = clips.current.get(reference.asset)!;
+        const buffer = await decoded(context, reference.asset);
+        if (!active.current) return;
         elapsed.current = at < buffer.duration ? at : 0;
         const node = context.createBufferSource();
         node.buffer = buffer;
-        node.connect(context.destination);
+        node.connect(outputs.current.reference);
         node.onended = () => {
           if (effects.current.includes(node)) {
+            silence();
             elapsed.current = 0;
             setPlaying(false);
           }
@@ -113,8 +156,8 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
       } else {
         elapsed.current = at < end ? at : 0;
         origin.current = context.currentTime + .05 - elapsed.current;
-        setBandStart(value => value + 1);
       }
+      setScheduledStart(value => value + 1);
       setPlaying(true);
     } catch (problem) {
       setError(String(problem));
@@ -129,61 +172,46 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
       void audio.current?.close();
       audio.current = null;
       clips.current.clear();
+      clicks.current = null;
+      outputs.current = null;
     };
   }, []);
   useEffect(() => {
-    if (!playing || mode !== "band" || !audio.current) return;
+    if (!playing || (mode === "reference" && reference?.pcm) || !audio.current || !outputs.current || !clicks.current) return;
     const context = audio.current;
-    const cues = new Map((song.arrangement?.cues ?? []).map(cue => [cue.section_id + "/" + cue.bar, cue.text]));
-    let next = elapsed.current;
+    const buses = outputs.current;
+    const beatSounds = clicks.current;
+    let index = guide.findIndex(cue => cue.at >= elapsed.current);
+    if (index < 0) index = guide.length;
+    function scheduleClip(clip: AudioBuffer, when: number, bus: GainNode) {
+      const node = context.createBufferSource();
+      node.buffer = clip;
+      node.connect(bus);
+      node.onended = () => { effects.current = effects.current.filter(source => source !== node); };
+      effects.current.push(node);
+      node.start(when);
+    }
     const schedule = () => {
       const position = context.currentTime - origin.current;
-      if (position >= end) {
+      if (mode === "band" && position >= end) {
         elapsed.current = end;
         setPlaying(false);
         return;
       }
       const horizon = position + .15;
-      for (const [i, span] of spans.entries()) {
-        if (span.last <= next || span.first >= horizon) continue;
-        const first = Math.max(0, Math.ceil((next - span.first) / span.beat - 1e-8));
-        for (let index = first; index < (span.end - span.start) * span.pulses; index++) {
-          const at = span.first + index * span.beat;
-          if (at >= horizon) break;
-          const when = origin.current + at;
-          if (when < context.currentTime) continue;
-          const pulse = context.createOscillator(), level = context.createGain();
-          const downbeat = index % span.pulses === 0;
-          pulse.frequency.value = downbeat ? 1760 : 880;
-          level.gain.setValueAtTime(.24, when);
-          level.gain.exponentialRampToValueAtTime(.001, when + .018);
-          pulse.connect(level).connect(context.destination);
-          pulse.start(when);
-          pulse.stop(when + .018);
-          effects.current.push(pulse);
-          pulse.onended = () => { effects.current = effects.current.filter(node => node !== pulse); };
-          if (!downbeat) continue;
-          const bar = index / span.pulses + 1;
-          const nextSection = spans[i + 1]?.section;
-          const label = cues.get(span.section.id + "/" + bar) ||
-            (bar === span.end - span.start && nextSection ? nextSection.spoken_label || nextSection.name : "");
-          const clip = clips.current.get(voice[label]);
-          if (clip && clip.duration <= span.beat * span.pulses) {
-            const node = context.createBufferSource();
-            node.buffer = clip;
-            node.connect(context.destination);
-            node.start(when);
-            effects.current.push(node);
-            node.onended = () => { effects.current = effects.current.filter(source => source !== node); };
-          }
-        }
+      while (index < guide.length && guide[index].at < horizon) {
+        const cue = guide[index++];
+        const when = origin.current + cue.at;
+        if (when < context.currentTime) continue;
+        scheduleClip(beatSounds[Number(cue.downbeat)], when, buses.click);
+        const voice = voiceFor(cue, clips.current);
+        if (voice) scheduleClip(voice, when, buses.announcements);
       }
-      next = horizon;
     };
     schedule();
     const timer = window.setInterval(schedule, 25);
     return () => window.clearInterval(timer);
-  }, [bandStart, end, mode, playing, song, spans, voice]);
+  }, [scheduledStart, end, mode, playing, reference, guide]);
 
   function bandPosition(offset = 0): DisplayPosition | null {
     const at = Math.max(0, seconds() - offset / 1000);
@@ -242,11 +270,14 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
         previous: previous ? () => reposition(previous.at, playing) : undefined,
         next: next ? () => reposition(next.at, playing) : undefined }}
         mix={mode === "reference" && reference?.pcm ? { value: stemMix, change: changeMix } : undefined}
+        levels={{ values: mode === "reference" ? levels : { click: levels.click, announcements: levels.announcements },
+          change: changeLevel }}
         message={error ? <span role="alert">{error}</span> : (busy || buffering) ?
-          <span role="status">{busy ? "Preparing practice audio…" : "Buffering practice audio…"}</span> : undefined}
+          <span role="status">{busy ? "Preparing practice audio…" : "Buffering practice audio…"}</span> :
+          guideNotice ? <span role="status">{guideNotice}</span> : undefined}
         more={<>
           <label>Practice mode <select aria-label="Practice mode" value={mode} disabled={busy} onChange={event => {
-            reposition(0); setMode(event.target.value as typeof mode);
+            reposition(0); setGuideNotice(""); setMode(event.target.value as typeof mode);
           }}>
             <option value="band">Live band chart</option>
             {reference && <option value="reference">Reference practice</option>}

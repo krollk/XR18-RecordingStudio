@@ -58,3 +58,37 @@ test('a different device rate uses one resampling phase without accumulating ste
   send('mix', { gains: [0, 0, 1, 0, 0, 0], level: .8 });
   assert.equal(node.epoch, 1);
 });
+
+test('downloaded click and voice share exact PCM frames through buffering, pause and seek', () => {
+  const { node, send, process } = mixer();
+  const click = new Float32Array(16).fill(.2);
+  const voice = new Float32Array(64).fill(.4);
+  send('guide', { events: [
+    { frame: 300, downbeat: true, voice: 'announcement' },
+    { frame: 410, downbeat: false },
+  ], clicks: [click, click], voices: { announcement: voice } });
+  send('guide-levels', { click: 1, voice: 1 });
+  send('chunk', { start: 0, frames: 320, bytes: new Int16Array(320 * 12).buffer });
+  send('play');
+  process(); process();
+  const [withBeat] = process();
+  assert.equal(withBeat[43], 0);
+  assert.ok(withBeat[44] > .4, 'Both guides begin on native frame 300');
+  assert.ok(withBeat[60] > .25 && withBeat[60] < withBeat[44], 'Voice continues after the click');
+  assert.equal(node.frame, 319);
+  assert.ok(process()[0].every(sample => sample === 0), 'Buffering also freezes the guide');
+  send('chunk', { start: 320, frames: 320, bytes: new Int16Array(320 * 12).buffer });
+  const [afterBuffer] = process();
+  assert.ok(afterBuffer[0] > .25, 'The voice resumes at its source position');
+  assert.equal(afterBuffer[45], 0);
+  assert.ok(afterBuffer[91] > .1, 'The next mapped click uses the same frame clock');
+  send('pause');
+  assert.ok(process()[0].every(sample => sample === 0));
+  send('reset', { epoch: 2, rate: 48000, total: 96000, frame: 390, scale: 1 });
+  send('chunk', { epoch: 2, start: 390, frames: 320, bytes: new Int16Array(320 * 12).buffer });
+  send('guide-levels', { epoch: 2, click: 1, voice: 0 });
+  send('play', { epoch: 2 });
+  const [afterSeek] = process();
+  assert.ok(afterSeek.slice(0, 20).every(sample => sample === 0), 'A seek skips the earlier announcement');
+  assert.ok(afterSeek[20] > .1);
+});
