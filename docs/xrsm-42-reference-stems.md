@@ -208,3 +208,17 @@ size failure explicitly. The one-prediction spending guard still applies.
 The focused suite passed 35 tests. It covers the original WAV path, FLAC
 frame counts and sample precision, the size preflight, and a mocked provider
 413 response that never reached prediction creation.
+
+The guarded Pi release `studio-20261119-stem-upload` passed rollback to
+`studio-20261119-stem-endpoint` and reinstallation. A local dry run on the
+retained **Motorcycle Emptiness** recording reduced the measured upload from
+130,169,180 to 68,578,572 bytes. The float WAV matched the original failed
+upload byte for byte. Both formats had 16,271,136 stereo frames at 44.1 kHz
+and started at frame zero.
+
+The one approved FLAC prediction finished and all five stem groups are ready
+on the saved song. The master and stems share 17,710,080 frames at 48 kHz,
+and the retained checksums passed. The saved chart, master alignment and
+all 664 beat anchors were preserved. Replicate reported about 34.8 seconds
+of compute, an estimated US$0.0078 at the configured rate. Listening quality
+and actual billing were outside this check.
