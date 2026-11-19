@@ -162,3 +162,10 @@ fresh while the clock endpoint returned an error. Reference start, pause, resume
 and stop reached the fixture with the expected run and revision. A stale stream
 disabled transport until updates returned. Viewer permissions and the separate
 practice download page passed. The fixture issued no commands to physical hardware.
+
+The Pi serves `studio-20261119-showtime-controls` from `947b6be`.
+The guarded updater installed it, rolled back to `studio-20261119-toast-run-cleanup`,
+and reinstalled it. Both services were active and Studio was idle with live
+routing restored. All 10 served UI files matched the staged release. The other
+97 release files, saved song library and 822 protected timing records matched the
+baseline. Rollback is available under Setup → System & recovery → Updates & rollback.
