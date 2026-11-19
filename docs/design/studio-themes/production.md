@@ -42,4 +42,10 @@ The Python run had **894 passes and eight failures**. All eight also failed on t
 
 ## Release and rollback
 
-XRSM-53 packages the source and prebuilt UI on the feature branch. The Pi and physical XR18 were outside this delivery. Device pairing on a real phone, physical gain movement, rehearsal-room visibility and independent musical or audio accuracy require hardware evaluation. To roll back this implementation, revert the XRSM-53 implementation commit and use the source, built assets and Showtime build manifest from the same revision. No recorder data migration is involved.
+On 19 November 2026 the Studio Pi installed `studio-20261119-afterhours-daylight` using the built UI from [df49b9d](https://github.com/krollk/XR18-RecordingStudio/commit/df49b9d089c126de48c636b11aaafe00c55baa3d). The appliance updater rolled back to `studio-20261119-qr-pairing` and then reinstalled the theme. A song ran between switches. The final switch waited until transport was idle and live routing was already restored. No playback stop command was issued by the deployment.
+
+All 10 served UI files matched the release manifest. The 97 files outside the UI, including the native engine, matched the QR-pairing release. The saved song library and protected timing metadata matched their snapshots. The engine and web services were active after installation.
+
+A fresh browser session opened the Pi over trusted HTTPS. All seven workspaces opened through the actual navigation in Afterhours and Daylight Console at 1440 and 390 px. Room Control rendered 17 meter strips, the appearance survived a reload, and a separate Shared Showtime tab synchronized the preference. The live checks used browser viewports. Physical phone pairing, gain movement and audio quality were outside these checks.
+
+For appliance rollback, open **Setup → System & recovery → Updates & rollback** when transport is idle with live routing restored. Choose **Roll back…** and confirm that the previous release is `studio-20261119-qr-pairing`. The updater exercised this path during deployment. No recorder data migration is involved.
