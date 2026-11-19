@@ -12,7 +12,7 @@ import { LiveCommands } from "./live-commands";
 import { RoomMeterFeed } from "./room-meters";
 import { SongClockFeed } from "./song-clock";
 import type { Selection, Status, SoundcheckPassage } from "./types";
-import { activityText } from "./Feedback";
+import { activityText, useToast } from "./Feedback";
 type Preferences = {
   version: number;
   selection: Selection | null;
@@ -78,6 +78,7 @@ function initial(): Preferences {
   }
 }
 function useStudio() {
+  const { show } = useToast();
   const [conflict, setConflict] = useState<{
     command: string;
     payload: unknown;
@@ -90,17 +91,14 @@ function useStudio() {
   const [status, setStatus] = useState<Status | null>(null),
     [connected, setConnected] = useState(false),
     [prefs, setPrefs] = useState(initial),
-    [error, updateError] = useState(""),
     [busy, setBusy] = useState("");
-  const [errorVersion, setErrorVersion] = useState(0);
   const [operationState, setOperationState] = useState("");
   const [operationTarget, setOperationTarget] = useState<Selection | null>(
     null,
   );
   const setError = useCallback((message: string) => {
-    updateError(message);
-    if (message) setErrorVersion((v) => v + 1);
-  }, []);
+    if (message) show(message, "error", true);
+  }, [show]);
   const gate = useRef(false),
     lastChange = useRef("");
   const [liveCommands] = useState(() => new LiveCommands());
@@ -238,8 +236,6 @@ function useStudio() {
     connected,
     prefs,
     setPrefs,
-    error,
-    errorVersion,
     setError,
     busy,
     activityLabel: connected
@@ -265,7 +261,4 @@ export function Provider({ children }: { children: ReactNode }) {
 }
 export function useApp() {
   return useContext(Context)!;
-}
-export function useOptionalApp() {
-  return useContext(Context);
 }

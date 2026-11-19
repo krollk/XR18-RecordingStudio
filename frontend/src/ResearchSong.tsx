@@ -1,3 +1,4 @@
+import { useToastNotice } from "./Feedback";
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { NavLink } from 'react-router-dom';
 import { Download, Search } from 'lucide-react';
@@ -32,6 +33,7 @@ export function ResearchSong({ initial, onClose, onResult }:{ initial:Song|null;
   const [job, setJob] = useState<Job|null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  useToastNotice(error, "error");
   const [now,setNow] = useState(Date.now());
   const [downloading,setDownloading] = useState(false);
   const queryEdited=useRef(false);
@@ -145,7 +147,6 @@ export function ResearchSong({ initial, onClose, onResult }:{ initial:Song|null;
         {job.status !== 'running' && <p className="hint">API usage estimate: ${job.results.reduce((sum,r)=>sum+(r.usage_priced_usd||0),0).toFixed(3)}. Provider billing may differ.</p>}
         {job.shared_budget && <p className="hint">Shared trial allowance remaining: ${job.shared_budget.remaining_guard_usd.toFixed(2)} of ${job.shared_budget.limit_usd.toFixed(2)}, after conservative reservations. Cached analysis is reused.</p>}
       </section>}
-      {error && <p role="alert">{error}</p>}
       <p className="hint">Research saves partial results. Resume to reuse finished work and continue missing checks under the shared $5 trial limit.</p>
       <div className="dialog-actions"><button type="button" onClick={onClose}>Close</button>
         {job?.song && sameQuery && !running && <button type="button" onClick={()=>onResult(job.song!)}>{job.status==='incomplete'?'Review partial draft':'Review researched song'}</button>}

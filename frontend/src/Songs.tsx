@@ -1,3 +1,4 @@
+import { useToast, useToastNotice } from "./Feedback";
 import { memo, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Ref } from "react";
 import { NavLink, useBlocker, useLocation, useNavigate } from "react-router-dom";
@@ -143,6 +144,7 @@ function summary(song?: Song) {
 }
 
 export function Songs() {
+  const { show: notify } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
   const songLocation = location.state as SongLocation | null;
@@ -198,7 +200,6 @@ export function Songs() {
   const [uncertainSave, setUncertainSave] = useState<SaveAttempt | null>(null);
   const [uncertainTransport, setUncertainTransport] = useState<TransportAttempt | null>(null);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [options, setOptions] = useState(readOptions);
   const openAlignment = useCallback((songId: string) => setAlignmentSongId(songId), []);
   const [session, setSession] = useState<SongSession | null>(null);
@@ -278,6 +279,18 @@ export function Songs() {
       ? activeSong && referenceSongPosition(activeSong, reference.info)
       : audiblePosition || status?.engine.song_position
     : null;
+  useToastNotice(error, "error");
+  useToastNotice(closeError, "error");
+  useToastNotice(linkedSong && library && !linkedRecord && view === "list"
+    ? "This song could not be found in the saved library." : undefined, "warning");
+  useToastNotice(options.reference || alignmentOpen ? reference.error : undefined, "error");
+  useToastNotice(playbackWarnings.join(" "), "warning");
+  useToastNotice(running && status?.songs?.click_enabled === false
+    ? "Click is off for this run. The song clock still advances. Stop, enable Click and press Play to hear it through the Aux return."
+    : undefined, "warning");
+  useToastNotice(position?.omitted_cues
+    ? "Some speech could not fit or load and was omitted. Click and section tracking continue."
+    : undefined, "warning");
   const bypassSectionBpm = !referenceMode && (viewingRun ? !!playingSession?.bypass_section_bpm : options.bypass_section_bpm);
   const checkingTimingReference = !reference.info && !reference.error;
   const timingReferenceIssue = !reference.info
@@ -448,7 +461,6 @@ export function Songs() {
   const edit = useCallback((next: Song) => {
     setDraft(next);
     setDirty(true);
-    setMessage("");
   }, []);
   function canReplaceDraft() {
     return !editingLocked && (!dirty || window.confirm("Discard the unsaved song draft?"));
@@ -553,7 +565,6 @@ export function Songs() {
     setDirty(false);
     openSections();
     setError("");
-    setMessage("");
     setPrepared(null);
   }
   const openLinkedSong = useEffectEvent((saved: Song) => {
@@ -603,7 +614,6 @@ export function Songs() {
     operationPending.current = true;
     setBusy(label);
     setError("");
-    setMessage("");
     try {
       await action();
     } catch (e) {
@@ -623,7 +633,7 @@ export function Songs() {
     setDirty(false);
     setConflict(null);
     closeSongDetails();
-    setMessage("Song saved.");
+    notify("Song saved.");
   }
   async function recoverSave(attempt: SaveAttempt) {
     const { library: latest, saved } = await send<{ library: SongLibrary; saved: boolean }>({
@@ -639,7 +649,7 @@ export function Songs() {
       setConflict(latest);
       return;
     }
-    setMessage("The Pi does not show this save. Your draft is kept. Choose Save song to try again.");
+    notify("The Pi does not show this save. Your draft is kept. Choose Save song to try again.");
   }
   async function save(reviewed?: SongLibrary) {
     const base = reviewed ?? await fullLibrary();
@@ -743,15 +753,15 @@ export function Songs() {
     setStatus(actual);
     setUncertainTransport(null);
     if (operation === "start") {
-      setMessage(actual.state === "idle"
+      notify(actual.state === "idle"
         ? "The Pi is idle and the previous start cannot be replayed. Choose Play or Record to begin."
         : "Transport checked on the Pi. The current run is shown below.");
     } else if (actual.state === "idle" && !actual.error) {
-      setMessage(recording
+      notify(recording
         ? "The Pi has stopped. Check the take in Library to confirm it was saved."
         : "Playback stopped.");
     } else if (actual.songs?.run_id === attemptedRun) {
-      setMessage("The Pi still shows this run. Check its status before choosing Stop again.");
+      notify("The Pi still shows this run. Check its status before choosing Stop again.");
     }
   }
   async function transportCommand<T>(attempt: TransportAttempt, request: () => Promise<T>) {
@@ -816,7 +826,7 @@ export function Songs() {
     const recording = status?.state === "recording";
     const result = await transportCommand({ operation: "stop", recording, runId }, () =>
       send<{ok: boolean}>({ action: status?.songs?.reference || reference.position ? "reference-stop" : "stop", run_id: runId }));
-    if (result?.ok) setMessage(recording ? "Recording saved." : "Playback stopped.");
+    if (result?.ok) notify(recording ? "Recording saved." : "Playback stopped.");
     setPrepared(null);
   }
   async function capture(action: "mark" | "undo-mark" | "finish") {
@@ -827,7 +837,7 @@ export function Songs() {
     setBoundaries(value.boundaries);
     if (value.arrangement) {
       setCaptureReview(value.arrangement);
-      setMessage(
+      notify(
         "Capture finished. Review and name the sections, then explicitly replace the arrangement.",
       );
     }
@@ -982,7 +992,7 @@ export function Songs() {
         bypassSectionBpm={bypassSectionBpm} reference={referenceMode?reference.info:undefined}
         connectionError={!connected || (referenceMode && !!reference.error)} completed={autoFinished} onExit={()=>setShowtime(false)}
         trailingControls={stemButtons}
-        controls={<>{error && <span role="alert">{error}</span>}
+        controls={<>
           <PlaybackButtons {...transport} />
           {restartSection}
         </>} />}
@@ -1013,18 +1023,7 @@ export function Songs() {
       </header>
       {!researchConnection.available && <p className="hint">{researchConnection.message}{" "}
         <NavLink to="/setup?section=openai">Song lookup settings</NavLink></p>}
-      {error && !songDetailsOpen && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
       {openingSong && !error && <p role="status">{connected ? "Opening saved song…" : "Waiting for the Pi to open this song…"}</p>}
-      {linkedSong && library && !linkedRecord && view === "list" && (
-        <p className="notice" role="status">This song could not be found in the saved library.</p>
-      )}
-      <p className={message ? "notice song-operation-message" : "song-operation-message"} role="status" aria-atomic="true">
-        {message}
-      </p>
       {busy && (view !== "detail" || showtime) && (
         <p className="hint" role="status">
           {busy}…
@@ -1032,12 +1031,6 @@ export function Songs() {
       )}
       {!alignmentOpen && transportRecoveryNotice}
       {!songDetailsOpen && saveRecoveryNotice}
-      {running && status?.songs?.click_enabled === false && (
-        <p className="notice" role="status">
-          Click is off for this run. The song clock still advances. Stop, enable
-          Click and press Play to hear it through the Aux return.
-        </p>
-      )}
       {running && (view === "list" || !viewingRun) && (
         <section
           className="song-playing-banner"
@@ -1489,9 +1482,6 @@ export function Songs() {
                     </NavLink>
                   )}
                 </div>
-              {!alignmentOpen && options.reference && reference.error && (
-                <p className="notice song-reference-navigation" role="alert">{reference.error}</p>
-              )}
               {prepared && (
                 <div className="notice">
                   <strong>Timeline ready · review speech</strong>
@@ -1542,23 +1532,9 @@ export function Songs() {
                   )}
                 </div>
               )}
-              {playbackWarnings.length > 0 && (
-                <div className="notice">
-                  {playbackWarnings.map((warning, i) => (
-                    <p key={i}>{warning}</p>
-                  ))}
-                </div>
-              )}
-              {position?.omitted_cues ? (
-                <p className="notice">
-                  Some speech could not fit or load and was omitted. Click and
-                  section tracking continue.
-                </p>
-              ) : null}
               {playbackSettingsOpen && (
                 <Modal title="Playback settings" className="playback-settings-dialog"
                   onClose={() => setPlaybackSettingsSongId(undefined)}>
-                  {error && <p className="notice" role="alert">{error}</p>}
                   <fieldset className="playback-settings-group">
                     <legend>Levels</legend>
                     <VolumeSlider label="Click" name="Click volume" value={options.click_volume}
@@ -1662,8 +1638,6 @@ export function Songs() {
               )}
               {songDetailsOpen && (
                 <Modal title="Song details" onClose={closeSongDetails} restoreFocusFallback={() => detailsButton.current}>
-                  {error && <p className="error-text" role="alert">{error}</p>}
-                  {message && <p className="notice" role="status">{message}</p>}
                   {saveRecoveryNotice}
                   <div className="song-editor song-details-form">
                     <fieldset
@@ -1844,7 +1818,7 @@ export function Songs() {
                             setDraft(null);
                             setDirty(false);
                             backToSongs(true);
-                            setMessage("Song removed. Undo restores it.");
+                            notify("Song removed. Undo restores it.");
                           })
                         }
                       >
@@ -2319,7 +2293,7 @@ export function Songs() {
                             )
                               return;
                             setCaptureReview(null);
-                            setMessage(
+                            notify(
                               "Captured structure is now your draft. Save song to replace the saved arrangement.",
                             );
                           }}
@@ -2453,7 +2427,7 @@ export function Songs() {
           onResult={(song) => {
             if (!openDraft(song)) return;
             setResearch(false);
-            setMessage(
+            notify(
               "Research is a draft. Review sources, unknowns and every section before saving or playback.",
             );
           }}
@@ -2468,11 +2442,6 @@ export function Songs() {
             Your draft is intact. Review the differences before choosing which
             version to keep.
           </p>
-          {error && (
-            <p className="error-text" role="alert">
-              {error}
-            </p>
-          )}
           {!latestConflictSong ? (
             <p>This song was removed from the saved library.</p>
           ) : differences.length ? (
@@ -2591,7 +2560,7 @@ export function Songs() {
                   setImported(null);
                   setPrepared(null);
                   backToSongs(true);
-                  setMessage(
+                  notify(
                     `Imported ${imported.songs.length} ${imported.songs.length === 1 ? "song" : "songs"}.`,
                   );
                 })
@@ -2629,7 +2598,6 @@ export function Songs() {
                   ? "Play the reference to prepare an estimated bar grid."
                   : reference.info?.message || "Checking reference audio…"}
             </p>
-            {(error || reference.error) && <p role="alert">{error || reference.error}</p>}
             {activeSong && reference.info?.alignment && (
               <ReferenceAlignment
                 key={activeSong.id}
@@ -2654,7 +2622,7 @@ export function Songs() {
           onClose={() => setHistorySong(undefined)} onRestore={(value) => {
             applyTimingLibrary(value);
             setHistorySong(undefined);
-            setMessage("Song version restored. The previous state is in Version history.");
+            notify("Song version restored. The previous state is in Version history.");
           }} />
       )}
       {closeGuard.state === "blocked" && (
@@ -2663,7 +2631,6 @@ export function Songs() {
           setCloseError(""); closeGuard.reset();
         }}>
           <p>Save a major revision to mark the song as it stands at the end of this visit. Accepted lane revisions are kept either way.</p>
-          {closeError && <p role="alert" className="notice">{closeError}</p>}
           <div className="actions">
             <button className="primary" disabled={!!busy || !!uncertainSave}
               onClick={() => void closeWithMajor(closeGuard.proceed)}>Save major revision</button>

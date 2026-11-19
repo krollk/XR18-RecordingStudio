@@ -1,3 +1,4 @@
+import { useToastNotice } from "./Feedback";
 import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { integration, type Connection } from "./openai-client";
@@ -40,6 +41,7 @@ export function AudioResearch({
   const [connection, setConnection] = useState<Connection | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useToastNotice(error, "error");
   useEffect(() => {
     integration<Connection>("status")
       .then(setConnection)
@@ -197,7 +199,6 @@ export function AudioResearch({
         </>
       )}
       {id && !job && <p role="status">Checking the saved analysis job…</p>}
-      {error && <p role="alert">{error}</p>}
       {!job && error === "Analysis job not found." && (
         <button
           type="button"

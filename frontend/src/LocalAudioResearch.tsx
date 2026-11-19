@@ -1,3 +1,4 @@
+import { useToastNotice } from "./Feedback";
 import { useEffect, useState } from "react";
 import { integration } from "./openai-client";
 import type { Song } from "./song-types";
@@ -15,6 +16,7 @@ export function LocalAudioResearch({ title, artist, recording, initial, onResult
   const [job, setJob] = useState<Job | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useToastNotice(error, "error");
   useEffect(() => {
     let live = true;
     setAvailable(false);
@@ -88,7 +90,6 @@ export function LocalAudioResearch({ title, artist, recording, initial, onResult
       }}>Dismiss local job</button>}
     </>}
     {id && !job && <p role="status">Checking local analysis…</p>}
-    {error && <p role="alert">{error}</p>}
     {id && !job && error === "Local analysis job not found." && <button type="button" onClick={() => {
       localStorage.removeItem(STORAGE); setId(""); setError("");
     }}>Clear missing local job</button>}

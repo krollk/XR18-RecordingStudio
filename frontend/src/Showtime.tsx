@@ -1,3 +1,4 @@
+import { useToast } from "./Feedback";
 import {
   Fragment,
   useEffect,
@@ -255,7 +256,7 @@ export function Showtime({
   );
   const [browse, setBrowse] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const [fullscreenError, setFullscreenError] = useState(false);
+  const { show } = useToast();
   const [sample, setSample] = useState<{
     position: SongPosition | null;
     lyricCue: ReturnType<typeof lyricCueAt>;
@@ -268,7 +269,6 @@ export function Showtime({
   useEffect(() => {
     const syncFullscreen = () => {
       setFullscreen(document.fullscreenElement === root.current);
-      setFullscreenError(false);
     };
     document.addEventListener("fullscreenchange", syncFullscreen);
     return () =>
@@ -277,12 +277,11 @@ export function Showtime({
   async function toggleFullscreen() {
     const stage = root.current;
     if (!stage) return;
-    setFullscreenError(false);
     try {
       if (document.fullscreenElement === stage) await document.exitFullscreen();
       else await stage.requestFullscreen();
     } catch {
-      setFullscreenError(true);
+      show("Could not change fullscreen mode.", "error");
     }
   }
   useEffect(() => {
@@ -520,9 +519,7 @@ export function Showtime({
           ? staleTimingStatus || "Timing updates lost — holding last position"
           : connectionError
             ? "Connection unavailable"
-            : fullscreenError
-              ? "Could not change fullscreen mode"
-              : p?.cue || timingStatus || " "}
+            : p?.cue || timingStatus || " "}
       </div>
       {browse ? (
         <div className="showtime-browse">

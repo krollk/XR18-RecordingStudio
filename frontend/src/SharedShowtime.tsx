@@ -1,3 +1,4 @@
+import { useToast, useToastNotice } from "./Feedback";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Showtime } from "./Showtime";
 import { Practice } from "./Practice";
@@ -220,7 +221,8 @@ export function SharedShowtime() {
   const [songId, setSongId] = useState("");
   const [mode, setMode] = useState<"band" | "reference">("band");
   const [accepted, setAccepted] = useState(false);
-  const [error, setError] = useState("");
+  const { show } = useToast();
+  const setError = (message: string) => show(message, "error");
   const [busy, setBusy] = useState(false);
   const [acknowledged, setAcknowledged] = useState<Pick<LiveState, "instance" | "revision">>();
   const commandPending = useRef(false);
@@ -316,7 +318,7 @@ export function SharedShowtime() {
 
   async function pair(event: FormEvent) {
     event.preventDefault();
-    setError(""); setBusy(true);
+    setBusy(true);
     try {
       const result = await (await studioRequest("/api/personal-mix/v1/pair", undefined, {
         method: "POST", body: JSON.stringify({ code, device: "Showtime browser" }),
@@ -330,7 +332,7 @@ export function SharedShowtime() {
   async function control(action: string, extra: Record<string, unknown> = {}) {
     if (!binding || !state || commandBusy || commandPending.current || !controller) return;
     commandPending.current = true;
-    setError(""); setBusy(true);
+    setBusy(true);
     try {
       const result = await request<{state: LiveState}>("command", binding, { method: "POST", body: JSON.stringify({
         id: crypto.randomUUID(), instance: state.instance, revision: state.revision, run_id: state.run_id, action, ...extra,
@@ -344,7 +346,7 @@ export function SharedShowtime() {
     if (!binding || update.current) return;
     const operation = new AbortController();
     update.current = operation;
-    setDownloading(id); setError("");
+    setDownloading(id);
     try {
       const old = packsRef.current.find(pack => pack.manifest.song.id === id);
       const next = await downloadPack(binding, id, old, operation.signal);
@@ -360,6 +362,7 @@ export function SharedShowtime() {
     const bridge = (window as Window & { XRPersonalMix?: { exit: () => void } }).XRPersonalMix;
     if (bridge) bridge.exit(); else setView("home");
   }
+  useToastNotice(live.issue ?? undefined, "error");
   if (view === "practice" && practice) {
     return <Practice pack={practice} onExit={() => { setPractice(null); setView("home"); }} />;
   }
@@ -400,7 +403,6 @@ export function SharedShowtime() {
             values: state.gains, remote: true,
             change: (name, value) => void control("gains", { gains: { [name]: value } }),
           } : undefined}
-          message={error && <span role="alert">{error}</span>}
           more={<>
             {controlsAvailable && <>
               {sections.length > 1 && <label>Jump to section
@@ -435,7 +437,7 @@ export function SharedShowtime() {
         if (bridge) bridge.exit(); else location.assign("/");
       }}>{view === "live" ? "Exit Showtime" : "Back to mixer"}</button>
     </header>
-    {(error || live.issue) && <p role="alert">{error || live.issue}</p>}
+    {live.issue && live.expired && <p>{live.issue}</p>}
     {(!binding || live.expired) && <form onSubmit={pair}>
       <label>Studio pairing code <input value={code} inputMode="numeric" maxLength={6} onChange={event => setCode(event.target.value)} /></label>
       <button disabled={busy || !/^\d{6}$/.test(code)}>Pair this device</button>
@@ -460,7 +462,7 @@ export function SharedShowtime() {
       <button onClick={() => setView("home")}>Practice packs</button>
     </>}
     {binding && view === "home" && <>
-      <button onClick={() => { setError(""); setView("live"); }}>Open Showtime</button>
+      <button onClick={() => setView("live")}>Open Showtime</button>
       <section aria-label="Practice pack">
         <h2>Practice pack</h2>
         <p role="status">{downloading ? "Updating practice pack…" : checked ? "Up to date" : "Showing last completed downloads"}</p>

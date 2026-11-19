@@ -124,10 +124,6 @@
   flex: none;
   font-variant-numeric: tabular-nums;
 }
-.scene-feedback {
-  color: var(--accent);
-  font-size: 14px;
-}
 @media (max-width: 1500px) and (min-width: 701px) {
   .scene-library {
     grid-template-columns: minmax(160px, 0.7fr) minmax(200px, 1.3fr);

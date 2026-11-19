@@ -125,7 +125,6 @@ input.desk-fader:focus-visible { outline-color: var(--accent); }
 .song-chord { color: var(--cue-ink); }
 .song-chord.is-current { background: var(--accent); color: var(--accent-ink); outline-color: var(--accent); }
 .song-timing-actions button.needs-review, .song-review-badge,
-.action-error { color: var(--amber); }
 .song-review-badge { border-color: currentColor; }
 .checklist-item.issue { border-inline-start: 3px solid var(--amber); }
 .checklist-item.checked { border-inline-start: 3px solid var(--accent); }

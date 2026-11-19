@@ -1,3 +1,4 @@
+import { useToast, useToastNotice } from "./Feedback";
 import { useEffect, useRef, useState } from "react";
 import { integration, type Connection } from "./openai-client";
 import { useResearchPreferences } from "./research-preferences";
@@ -10,8 +11,9 @@ export function ResearchSettings({
   const { options, preferences, update, error, storageError } =
     useResearchPreferences();
   const [testing, setTesting] = useState(false);
-  const [message, setMessage] = useState("");
-  const [testError, setTestError] = useState("");
+  const { show } = useToast();
+  useToastNotice(error, "error");
+  useToastNotice(storageError, "error");
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -32,7 +34,6 @@ export function ResearchSettings({
         Changes are saved automatically in this browser and used by Songs
         research.
       </p>
-      {error && <p role="alert">{error}</p>}
       {!options || !preferences || !selected ? (
         <p role="status">Loading research settings…</p>
       ) : (
@@ -51,12 +52,12 @@ export function ResearchSettings({
                     ? preferences.effort
                     : options.default_effort;
                   update({ ...preferences, model: next.id, effort });
-                  setMessage(
+                  show(
                     effort !== preferences.effort
                       ? "Light reasoning selected because this model does not support the previous effort."
                       : "",
                   );
-                  setTestError("");
+                  show("");
                 }}
               >
                 {options.models.map((item) => (
@@ -110,19 +111,18 @@ export function ResearchSettings({
             disabled={testing || !connection?.unlocked}
             onClick={async () => {
               setTesting(true);
-              setMessage("");
-              setTestError("");
               try {
                 const result = await integration<{ message: string }>("test", {
                   model: preferences.model,
                 });
-                if (active.current) setMessage(result.message);
+                if (active.current) show(result.message, "success");
               } catch (failure) {
                 if (active.current)
-                  setTestError(
+                  show(
                     failure instanceof Error
                       ? failure.message
                       : "Model test failed.",
+                    "error",
                   );
               } finally {
                 if (active.current) setTesting(false);
@@ -134,12 +134,6 @@ export function ResearchSettings({
           {!connection?.unlocked && (
             <p className="hint">
               Unlock the saved key above to test model access or research songs.
-            </p>
-          )}
-          {message && <p role="status">{message}</p>}
-          {testError && (
-            <p className="error-text" role="alert">
-              {testError}
             </p>
           )}
           <label>
@@ -179,7 +173,6 @@ export function ResearchSettings({
           </p>
         </>
       )}
-      {storageError && <p role="alert">{storageError}</p>}
     </section>
   );
 }

@@ -1,103 +1,154 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext, useCallback, useContext, useEffect, useLayoutEffect,
+  useMemo, useRef, useState, type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
-export type ToastNotice = {
+type ToastKind = "info" | "pending" | "success" | "warning" | "error";
+type ToastNotice = {
   id: number;
-  kind: "pending" | "success" | "error";
+  kind: ToastKind;
   message: string;
+  actionError?: boolean;
 };
+type Toasts = {
+  show: (message: string, kind?: ToastKind, actionError?: boolean) => number;
+  dismiss: (id: number) => void;
+};
+const ToastContext = createContext<Toasts>({ show: () => 0, dismiss: () => {} });
+export const useToast = () => useContext(ToastContext);
 
-function toastHost() {
-  const dialogs = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
-  return dialogs[dialogs.length - 1] ?? document.body;
+// Polling may deliver the same status many times. Announce it once per occurrence.
+export function useToastNotice(message: string | undefined, kind: ToastKind = "info") {
+  const { show } = useToast();
+  const previous = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (message && message !== previous.current) show(message, kind);
+    previous.current = message;
+  }, [kind, message, show]);
 }
 
-/** Feedback stays outside the workspace flow, including while a dialog is open. */
-export function FeedbackToast({
-  notice,
-  onDismiss,
-}: {
-  notice: ToastNotice;
-  onDismiss: () => void;
-}) {
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [notices, setNotices] = useState<ToastNotice[]>([]);
+  const nextId = useRef(0);
+  const show = useCallback<Toasts["show"]>((message, kind = "info", actionError) => {
+    if (!message.trim()) return 0;
+    const id = ++nextId.current;
+    setNotices(current => current.some(notice =>
+      notice.kind === kind && notice.message === message
+    ) ? current : [...current.slice(-2), { id, message, kind, actionError }]);
+    return id;
+  }, []);
+  const dismiss = useCallback((id: number) => {
+    setNotices(current => current.filter(notice => notice.id !== id));
+  }, []);
+  const value = useMemo(() => ({ show, dismiss }), [show, dismiss]);
+  return (
+    <ToastContext.Provider value={value}>
+      {children}
+      {notices.length > 0 && <ToastViewport notices={notices} dismiss={dismiss} />}
+    </ToastContext.Provider>
+  );
+}
+
+function toastHost() {
+  const fullscreen = document.fullscreenElement;
+  const dialogs = document.querySelectorAll("dialog[open]");
+  return dialogs[dialogs.length - 1] ?? fullscreen ?? document.body;
+}
+
+function ToastViewport({ notices, dismiss }: { notices: ToastNotice[]; dismiss: Toasts["dismiss"] }) {
   const ref = useRef<HTMLDivElement>(null);
   const [host, setHost] = useState(toastHost);
   useLayoutEffect(() => {
-    // Modal dialogs make the rest of the document inert. Keep the toast in
-    // the active dialog, and move it back out if that dialog closes.
-    const observer = new MutationObserver(() => setHost(toastHost()));
+    // Outside a modal, a toast's dismiss button would be inert.
+    const syncHost = () => setHost(toastHost());
+    const observer = new MutationObserver(syncHost);
     observer.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
       attributeFilter: ["open"],
     });
-    return () => observer.disconnect();
+    document.addEventListener("fullscreenchange", syncHost);
+    syncHost();
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("fullscreenchange", syncHost);
+    };
   }, []);
   useLayoutEffect(() => {
-    const element = ref.current!;
+    const element = ref.current;
+    // A save may show a toast and close its dialog in the same commit.
+    if (!element?.isConnected) return;
     // Native popovers sit above modal dialogs without taking keyboard focus.
     if (typeof element.showPopover === "function") element.showPopover();
     return () => {
       if (
+        element.isConnected &&
         typeof element.hidePopover === "function" &&
         element.matches(":popover-open")
       )
         element.hidePopover();
     };
   }, [host]);
-  useEffect(() => {
-    if (notice.kind !== "success") return;
-    const timer = window.setTimeout(onDismiss, 2400);
-    return () => window.clearTimeout(timer);
-  }, [notice.id, notice.kind, onDismiss]);
   const native = typeof document.body.showPopover === "function";
   return createPortal(
     <div
       ref={ref}
       popover={native ? "manual" : undefined}
-      className={`feedback-toast feedback-toast-${notice.kind}`}
+      className={`feedback-toasts${host === document.body ? " feedback-toasts-page" : ""}`}
     >
-      <span
-        role={notice.kind === "error" ? "alert" : "status"}
-        aria-atomic="true"
-      >
-        {notice.message}
-      </span>
-      <button
-        type="button"
-        aria-label="Dismiss notification"
-        onClick={onDismiss}
-      >
-        <X size={18} aria-hidden="true" />
-      </button>
+      {notices.map(notice => <FeedbackToast key={notice.id} notice={notice} dismiss={dismiss} />)}
     </div>,
     host,
   );
 }
 
-export function ErrorNotice({ message }: { message: string }) {
-  if (!message) return null;
-  const technical =
-    /\[Errno|Traceback|HTTP \d|exception|invalid argument|fetch|networkerror/i.test(
-      message,
-    );
+function FeedbackToast({ notice, dismiss }: { notice: ToastNotice; dismiss: Toasts["dismiss"] }) {
+  const { id, message, kind, actionError } = notice;
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (hovered || focused) return;
+    const timer = window.setTimeout(() => dismiss(id), kind === "error" || kind === "warning" ? 8000 : 5000);
+    return () => window.clearTimeout(timer);
+  }, [dismiss, focused, hovered, id, kind]);
+  const technical = actionError &&
+    /\[Errno|Traceback|HTTP \d|exception|invalid argument|fetch|networkerror/i.test(message);
   return (
-    <div className="action-error" role="alert">
-      <strong>
-        {technical ? "The action could not be confirmed." : message}
-      </strong>
-      <p>
-        Nothing is retried automatically. Check the current state before trying
-        again.
-      </p>
-      {technical && (
-        <details>
-          <summary>Technical details</summary>
-          <pre>{message}</pre>
-        </details>
-      )}
+    <div
+      className={`feedback-toast feedback-toast-${kind}`}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={e => {
+        if (e.relatedTarget instanceof HTMLElement && !e.currentTarget.contains(e.relatedTarget)) {
+          previousFocus.current = e.relatedTarget;
+        }
+        setFocused(true);
+      }}
+      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}
+    >
+      <div className="feedback-toast-content">
+        <span role={kind === "error" ? "alert" : "status"} aria-atomic="true">
+          {technical ? "The action could not be confirmed." : message}
+          {actionError && <small>Check the current state before trying again.</small>}
+        </span>
+        {technical && <details><summary>Technical details</summary><pre>{message}</pre></details>}
+      </div>
+      <button
+        type="button"
+        aria-label="Dismiss notification"
+        onMouseDown={e => e.preventDefault()}
+        onClick={e => {
+          if (e.currentTarget === document.activeElement) previousFocus.current?.focus({ preventScroll: true });
+          dismiss(id);
+        }}
+      >
+        <X size={18} aria-hidden="true" />
+      </button>
     </div>
   );
 }

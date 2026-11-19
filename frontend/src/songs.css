@@ -439,8 +439,7 @@
 .song-quick-options {
   border-top: 0;
 }
-.song-sr-status,
-.song-operation-message:empty {
+.song-sr-status {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1232,7 +1231,6 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   gap: 8px;
 }
 .song-alignment-transport > span { color: var(--muted); font-size: .85rem; }
-.song-reference-navigation { margin: 0 24px 16px; }
 .reference-alignment-editor {
   min-width: 0;
   margin: 0;
@@ -1281,7 +1279,6 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 .reference-wave-pan { display: flex; align-items: center; gap: 8px; }
 .reference-wave-pan input { flex: 1; min-width: 0; }
 @media (max-width: 700px) {
-  .song-reference-navigation { margin-inline: 14px; }
 }
 /* Keep reference safety controls available even in the fullscreen song view. */
 .transport:has(.reference-transport-pause) { z-index: 95; }

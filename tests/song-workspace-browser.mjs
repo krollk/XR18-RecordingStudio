@@ -708,7 +708,8 @@ try {
     await live(page).filter({ hasText: "Playing draft. Section 2, Verse." }).waitFor({ state: "attached" });
     const stop = stopButton(page);
     await tabTo(page, stop);
-    await page.locator(".song-operation-message").evaluate((el) => { window.songOperationMessage = el; });
+    const workspace = page.locator(".song-workspace");
+    const workspaceTop = () => workspace.evaluate(el => el.getBoundingClientRect().top + window.scrollY);
     const events = [];
     await live(page).evaluate((el) => {
       window.songAnnouncements = [];
@@ -725,10 +726,24 @@ try {
     assert.deepEqual(events, ["Playing draft. Section 1, Percussion intro."]);
     assert.ok(await focused(stop));
     if (screenReader) await new Promise((resolve) => setTimeout(resolve, 700));
+    const beforeStop = await workspaceTop();
     await page.keyboard.press("Enter");
-    await page.getByText("Playback stopped.", { exact: true }).waitFor();
-    assert.ok(await page.locator(".song-operation-message").evaluate((el) =>
-      el === window.songOperationMessage && el.getAttribute("role") === "status" && el.textContent.trim() === "Playback stopped."));
+    const stopped = page.locator(".feedback-toast").filter({ hasText: "Playback stopped." });
+    await stopped.getByRole("status").getByText("Playback stopped.", { exact: true }).waitFor();
+    assert.equal(await workspaceTop(), beforeStop);
+    assert.ok(await focused(stop));
+    const offsets = await page.locator(".feedback-toasts").evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const transport = document.querySelector(".transport").getBoundingClientRect();
+      return {
+        right: document.documentElement.clientWidth - box.right,
+        aboveTransport: transport.top - box.bottom,
+      };
+    });
+    assert.ok(offsets.right >= 11 && offsets.right <= 13, JSON.stringify(offsets));
+    assert.ok(offsets.aboveTransport >= 10, JSON.stringify(offsets));
+    await stopped.waitFor({ state: "hidden", timeout: 8000 });
+    assert.equal(await workspaceTop(), beforeStop);
     const save = byButton(page, "Save song");
     await tabTo(page, save);
     await page.keyboard.press("Enter");
@@ -748,7 +763,9 @@ try {
     assert.equal(session.song.arrangement.sections[0].bars, 11);
     await tabTo(page, stop);
     await page.keyboard.press("Enter");
-    await page.getByText("Playback stopped.", { exact: true }).waitFor();
+    await stopped.waitFor();
+    await stopped.getByRole("button", { name: "Dismiss notification" }).click();
+    await stopped.waitFor({ state: "hidden" });
     await noOverflow(page);
     if (screenReader) await new Promise((resolve) => setTimeout(resolve, 1000));
     await page.close();
@@ -1459,6 +1476,7 @@ try {
   await byButton(phoneDetails, "Save song").tap();
   await phoneDetails.waitFor({ state: "hidden" });
   await phone.locator(".song-save-state").getByText("Saved", { exact: true }).waitFor();
+  await phone.locator(".feedback-toasts-page").getByText("Song saved.", { exact: true }).waitFor();
   await byButton(phone, "Play song").tap();
   await live(phone).filter({ hasText: "Playing saved song. Section 1, Intro." }).waitFor({ state: "attached" });
   await stopButton(phone).tap();
@@ -1755,7 +1773,10 @@ try {
   assert.ok(await closeReview.isVisible());
   rejectMajor = true;
   await byButton(closeReview, 'Save major revision').click();
-  await closeReview.getByRole('alert').filter({hasText: 'The song edits were saved, but the major revision'}).waitFor();
+  const reviewToast = closeReview.locator('.feedback-toast').filter({hasText: 'The song edits were saved, but the major revision'});
+  await reviewToast.getByRole('alert').waitFor();
+  await reviewToast.getByRole('button', { name: 'Dismiss notification' }).click();
+  await reviewToast.waitFor({state: 'hidden'});
   assert.equal(library.songs.find(song => song.id === timingSong.id).title, 'Edited after minor');
   await byButton(closeReview, 'Save major revision').click();
   await closeReview.waitFor({state: 'hidden'});

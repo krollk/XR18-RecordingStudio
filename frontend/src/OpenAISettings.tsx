@@ -1,3 +1,4 @@
+import { useToast, useToastNotice } from "./Feedback";
 import { useEffect, useRef, useState } from "react";
 import { LockKeyhole } from "lucide-react";
 import "./openai-settings.css";
@@ -10,7 +11,8 @@ export function OpenAISettings() {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const { show } = useToast();
+  useToastNotice(error, "error");
   const [billing, setBilling] = useState(false);
   const [replace, setReplace] = useState(false);
   const [remove, setRemove] = useState(false);
@@ -44,10 +46,9 @@ export function OpenAISettings() {
   async function perform(action: string, payload: object = {}) {
     setBusy(action);
     setError("");
-    setMessage("");
     try {
       if (action === "test" || action === "research-ready")
-        setMessage(
+        show(
           (await integration<{ message: string }>(action, payload)).message,
         );
       else {
@@ -55,7 +56,7 @@ export function OpenAISettings() {
         setReplace(false);
         setRemove(false);
         setBilling(false);
-        setMessage(
+        show(
           action === "save"
             ? "Key saved encrypted on the Pi. This browser is unlocked for 4 hours."
             : action === "unlock"
@@ -297,12 +298,6 @@ export function OpenAISettings() {
             : "Updating the connection…"}
         </p>
       )}
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
-      {message && <p role="status">{message}</p>}
       <p>
         Research song runs one cloud workflow: find the song information,
         retrieve an available album recording, check timing quality and prepare

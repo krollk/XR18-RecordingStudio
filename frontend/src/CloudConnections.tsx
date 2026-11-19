@@ -1,3 +1,4 @@
+import { useToast, useToastNotice } from "./Feedback";
 import { useEffect, useRef, useState } from "react";
 import { integration } from "./openai-client";
 
@@ -33,8 +34,9 @@ export function CloudConnections({
   const [removing, setRemoving] = useState<Service | null>(null);
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const { show } = useToast();
   const [error, setError] = useState("");
+  useToastNotice(error, "error");
   const keyInput = useRef<HTMLInputElement>(null);
   const phraseInput = useRef<HTMLInputElement>(null);
   const active = useRef(true);
@@ -62,14 +64,13 @@ export function CloudConnections({
   ) {
     setBusy(true);
     setError("");
-    setMessage("");
     try {
       const result = await integration<{ message: string }>(action, {
         provider: service.id,
         ...payload,
       });
       if (!active.current) return;
-      setMessage(result.message);
+      show(result.message, "success");
       setEditing(null);
       setRemoving(null);
       await refresh();
@@ -299,12 +300,6 @@ export function CloudConnections({
           <strong>{source.name}</strong> · {source.purpose} · No key required
         </p>
       ))}
-      {message && <p role="status">{message}</p>}
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
     </div>
   );
 }
