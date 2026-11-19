@@ -14,6 +14,10 @@ The song workspace opens directly to **Sections**. Expand a row to edit that sec
 
 The transport's red disc icon records the song from the beginning. **Split into stems** sits beside it and opens the split progress dialog. [Reference stems and offline practice](xrsm-42-reference-stems.md)
 
+[XRSM-54](https://kelvinkroll.atlassian.net/browse/XRSM-54) shipped to the Studio Pi on 19 November 2026 as `studio-20261119-song-toolbar`, built from `f14e6fc`. The recorder was idle with soundcheck routing active. **Return Live** restored live inputs before the guarded install, rollback and reinstall. All 10 served UI files matched the release manifest. All 97 other release files matched the previous release. The saved song library and protected timing metadata matched their snapshots.
+
+The live HTTPS browser check used **Lonely Boy** and its saved stems at 1440 and 390 px. It verified the record icon, disabled **Stems ready**, direct Sections view, individual stem levels and Showtime. The split progress, cancel and retry checks used a browser fixture. For appliance rollback, use **Setup → System & recovery → Updates & rollback** to select **Roll back…** to `studio-20261119-afterhours-daylight` when the recorder is idle with live routing restored.
+
 **Save song** sits at the top right across from **Back to songs**. The transport
 uses icons for **Previous section**, **Play/Pause**, **Stop**, and **Next
 section**. The labels remain available to assistive technology and on hover.
