@@ -16,7 +16,6 @@ import {
   lyricCueAt,
   chordAt,
   chordsForLine,
-  advanceLyricPosition,
   type ChordEntry,
   type LyricEntry,
 } from "./lyric-timeline";
@@ -221,7 +220,6 @@ export function Showtime({
   song,
   feed,
   runId,
-  offsetMs,
   bypassSectionBpm,
   reference,
   referenceAtFrame,
@@ -236,9 +234,8 @@ export function Showtime({
   onExit,
 }: {
   song: Song;
-  feed: Pick<SongClockFeed, "read" | "readDelayed">;
+  feed: Pick<SongClockFeed, "read">;
   runId?: string;
-  offsetMs: number;
   bypassSectionBpm: boolean;
   reference?: ReferenceInfo | null;
   referenceAtFrame?: () => ReferenceInfo | null;
@@ -315,13 +312,7 @@ export function Showtime({
         : reference !== undefined
           ? referenceSongPosition(song, ref ?? null)
           : feed.read(runId);
-      const lyric =
-        reference !== undefined
-          ? referenceLyricPosition(song, ref ?? null, offsetMs)
-          : offsetMs > 0
-            ? feed.readDelayed(runId, offsetMs)
-            : audible && advanceLyricPosition(timeline, audible, -offsetMs);
-      const chordPosition =
+      const mappedPosition =
         reference !== undefined
           ? referenceLyricPosition(song, ref ?? null)
           : audible;
@@ -336,8 +327,8 @@ export function Showtime({
                 position: audible
                   ? { ...audible, beat_fraction: undefined }
                   : null,
-                lyricCue: lyric ? lyricCueAt(timeline, lyric) : null,
-                chord: chordPosition ? chordAt(timeline, chordPosition) : null,
+                lyricCue: mappedPosition ? lyricCueAt(timeline, mappedPosition) : null,
+                chord: mappedPosition ? chordAt(timeline, mappedPosition) : null,
                 stale: false,
               };
         return JSON.stringify(old) === JSON.stringify(next) ? old : next;
@@ -346,7 +337,7 @@ export function Showtime({
     };
     tick();
     return () => cancelAnimationFrame(frame);
-  }, [song, timeline, feed, runId, offsetMs, reference !== undefined]);
+  }, [song, timeline, feed, runId, reference !== undefined]);
   const p = sample.position;
   const playbackSectionId =
     p?.phase === "song" && !completed ? p.section_id : null;
@@ -540,7 +531,6 @@ export function Showtime({
             song={song}
             feed={feed}
             runId={runId}
-            offsetMs={offsetMs}
             bypassSectionBpm={bypassSectionBpm}
             reference={reference}
           />

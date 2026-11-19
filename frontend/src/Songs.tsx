@@ -78,7 +78,7 @@ type SongRecording = {
   session: string;
   channels: { input: number; name: string }[];
 };
-type SaveAttempt = { song: Song; original: Song | null; includedOffset: boolean };
+type SaveAttempt = { song: Song; original: Song | null };
 type TransportAttempt = {
   operation: "start" | "stop";
   token?: string;
@@ -137,7 +137,6 @@ function summary(song?: Song) {
         bpm: song.bpm,
         meter: song.meter,
         key: song.key,
-        lyric_offset_ms: song.lyric_offset_ms ?? 0,
         arrangement: song.arrangement,
       }
     : "Not present";
@@ -171,9 +170,6 @@ export function Songs() {
   const bypassClose = useRef(false);
   const leavingAfterChoice = useRef(false);
   const draftBase = useRef<Song | null>(null);
-  const [offsetDrafts, setOffsetDrafts] = useState<
-    Record<string, { value: number; base: number }>
-  >({});
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState("title");
   const view = routeId && draft?.id === routeId ? "detail" : "list";
@@ -204,7 +200,6 @@ export function Songs() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [options, setOptions] = useState(readOptions);
-  const [referenceSelection, setReferenceSelection] = useState('0');
   const openAlignment = useCallback((songId: string) => setAlignmentSongId(songId), []);
   const [session, setSession] = useState<SongSession | null>(null);
   const [boundaries, setBoundaries] = useState<number[]>([1]);
@@ -235,6 +230,9 @@ export function Songs() {
     ? status?.songs?.song_id || playingSession?.song.id
     : undefined;
   const viewingRun = !!draft && running && draft.id === playingSongId;
+  const playbackWarnings = viewingRun
+    ? status?.songs?.warnings.filter(warning => warning !== "Unverified reference timing map") ?? []
+    : [];
   const awaitingArrangement = viewingRun && !playingSession;
   const activeSong = viewingRun ? playingSession?.song ?? null : draft;
   const savedStemSong = view === "detail" ? library?.songs.find(song => song.id === draft?.id) : undefined;
@@ -295,20 +293,8 @@ export function Songs() {
     () => activeSong ? sectionTimingWarnings(activeSong, bypassSectionBpm) : new Map<string, TimingWarnings>(),
     [activeSong, bypassSectionBpm],
   );
-  const offsetSongId = activeSong?.id;
-  const savedOffsetSong = library?.songs.find((s) => s.id === offsetSongId);
-  const storedOffset =
-    savedOffsetSong?.lyric_offset_ms ??
-    (running && status?.songs?.song_id === offsetSongId
-      ? status?.songs?.lyric_offset_ms
-      : undefined) ??
-    activeSong?.lyric_offset_ms ??
-    0;
-  const pendingOffset = offsetSongId ? offsetDrafts[offsetSongId] : undefined;
-  const offsetMs = pendingOffset?.value ?? storedOffset;
-  const hasOffsetEdits = Object.keys(offsetDrafts).length > 0;
   const pendingReferenceEdits = sectionTimelineDirty || toolsTimelineDirty || !!reference.info?.alignment_dirty;
-  const pendingSongEdits = dirty || (!!routeId && !!offsetDrafts[routeId]);
+  const pendingSongEdits = dirty;
   const closeGuard = useBlocker(({ nextLocation }) => {
     if (bypassClose.current || view !== "detail" || !routeId) return false;
     if (!(pendingSongEdits || pendingReferenceEdits || savedInVisit === routeId || uncertainSave)) return false;
@@ -364,7 +350,7 @@ export function Songs() {
     : undefined;
   const editingLocked = !!busy || !!uncertainSave || !!uncertainTransport;
   const blocked = editingLocked || !connected;
-  const canSave = !blocked && !!library && !!draft && (dirty || !!offsetDrafts[draft.id]);
+  const canSave = !blocked && !!library && !!draft && dirty;
   const canStop = !blocked && !referenceBusy && status?.state !== "finalising" &&
     (viewingRun || !!reference.position);
   const captureRunning = viewingRun && status?.songs?.capture;
@@ -447,99 +433,17 @@ export function Songs() {
   useEffect(() => {
     if (connected) checkOutstanding();
   }, [connected]);
-  const sharedOffset = status?.songs?.lyric_offset_ms;
-  const sharedSongId = status?.songs?.song_id;
-  useEffect(() => {
-    if (!sharedSongId || sharedOffset === undefined) return;
-    setLibrary(
-      (previous) =>
-        previous && {
-          ...previous,
-          songs: previous.songs.map((s) =>
-            s.id === sharedSongId && (s.lyric_offset_ms ?? 0) !== sharedOffset
-              ? { ...s, lyric_offset_ms: sharedOffset }
-              : s,
-          ),
-        },
-    );
-    setDraft((previous) =>
-      previous?.id === sharedSongId && (previous.lyric_offset_ms ?? 0) !== sharedOffset
-        ? { ...previous, lyric_offset_ms: sharedOffset }
-        : previous,
-    );
-  }, [sharedSongId, sharedOffset]);
-  useEffect(() => {
-    localStorage.setItem("xr18-song-options", JSON.stringify(options));
-    setPrepared(null);
-  }, [options]);
   useEffect(() => {
     setPrepared(null);
   }, [draft, options]);
   useEffect(() => {
-    if (!dirty && !hasOffsetEdits && !reference.info?.alignment_dirty) return;
+    if (!dirty && !reference.info?.alignment_dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, hasOffsetEdits, reference.info?.alignment_dirty]);
-
-  function adjustLyricOffset(value: number) {
-    if (!offsetSongId || editingLocked) return;
-    const bounded = Math.max(-10000, Math.min(10000, Math.round(value)));
-    setOffsetDrafts((previous) => {
-      const next = { ...previous };
-      const base = next[offsetSongId]?.base ?? storedOffset;
-      if (bounded === base) delete next[offsetSongId];
-      else next[offsetSongId] = { value: bounded, base };
-      return next;
-    });
-  }
-  function discardLyricOffset() {
-    if (!offsetSongId || editingLocked) return;
-    setOffsetDrafts((previous) => {
-      const next = { ...previous };
-      delete next[offsetSongId];
-      return next;
-    });
-  }
-  async function saveLyricOffset() {
-    if (!offsetSongId || !pendingOffset) return;
-    const saved = pendingOffset.value;
-    try {
-      const value = await send<SongLibrary>({
-        action: "lyric-offset",
-        song_id: offsetSongId,
-        offset_ms: saved,
-        expected_offset_ms: pendingOffset.base,
-      });
-      setLibrary(value);
-      setSavedInVisit(offsetSongId);
-      setDraft((previous) =>
-        previous?.id === offsetSongId
-          ? { ...previous, lyric_offset_ms: saved }
-          : previous,
-      );
-      setOffsetDrafts((previous) => {
-        const next = { ...previous };
-        if (next[offsetSongId]?.value === saved) delete next[offsetSongId];
-        else if (next[offsetSongId])
-          next[offsetSongId] = { ...next[offsetSongId], base: saved };
-        return next;
-      });
-      setMessage(
-        "Lyric offset saved for this song. Click timing is unchanged.",
-      );
-    } catch (e) {
-      if (e instanceof ApiError && e.code === "edit_conflict") {
-        setLibrary(await send<SongLibrary>({ action: "read" }));
-        throw new Error(
-          "This song’s lyric offset changed on another screen. Choose Use saved offset, then nudge again.",
-        );
-      }
-      throw e;
-    }
-  }
+  }, [dirty, reference.info?.alignment_dirty]);
 
   const edit = useCallback((next: Song) => {
     setDraft(next);
@@ -585,7 +489,6 @@ export function Songs() {
   }
   function openDraft(song: Song) {
     if (!canReplaceDraft()) return false;
-    discardUnsavedSongOffset();
     if (draft?.id !== song.id)
       draftBase.current = library?.songs.find((saved) => saved.id === song.id) ?? null;
     edit(song);
@@ -645,7 +548,6 @@ export function Songs() {
     openDetail(saved);
   }
   function loadSavedSong(saved: Song) {
-    discardUnsavedSongOffset();
     draftBase.current = saved;
     setDraft(structuredClone(saved));
     setDirty(false);
@@ -696,14 +598,6 @@ export function Songs() {
       closeSongDetails();
     }
   }, [view]);
-  function discardUnsavedSongOffset() {
-    if (!draft || library?.songs.some((song) => song.id === draft.id)) return;
-    setOffsetDrafts((previous) => {
-      const next = { ...previous };
-      delete next[draft.id];
-      return next;
-    });
-  }
   async function perform(label: string, action: () => Promise<unknown>) {
     if (operationPending.current) return;
     operationPending.current = true;
@@ -726,12 +620,6 @@ export function Songs() {
     setSavedInVisit(saved.id);
     setDraft(saved);
     draftBase.current = saved;
-    if (attempt.includedOffset)
-      setOffsetDrafts((previous) => {
-        const next = { ...previous };
-        delete next[attempt.song.id];
-        return next;
-      });
     setDirty(false);
     setConflict(null);
     closeSongDetails();
@@ -760,20 +648,15 @@ export function Songs() {
       focusReviewField("song-title-input");
       throw new Error("Enter a song title before saving.");
     }
-    const offset = offsetDrafts[draft.id];
-    const savingSong = offset
-      ? { ...draft, lyric_offset_ms: offset.value }
-      : draft;
     const original = base.songs.find((song) => song.id === draft.id) ?? null;
-    if (!reviewed && (!equalSongValue(original, draftBase.current) ||
-      (offset && original && (original.lyric_offset_ms ?? 0) !== offset.base))) {
+    if (!reviewed && !equalSongValue(original, draftBase.current)) {
       setConflict(base);
       return;
     }
-    const attempt = { song: savingSong, original, includedOffset: !!offset };
+    const attempt = { song: draft, original };
     const songs = original
-      ? base.songs.map((s) => (s.id === draft.id ? savingSong : s))
-      : [...base.songs, savingSong];
+      ? base.songs.map((s) => (s.id === draft.id ? draft : s))
+      : [...base.songs, draft];
     try {
       const value = await send<SongLibrary>({
         action: "save",
@@ -846,9 +729,6 @@ export function Songs() {
       discardToolsTimeline.current?.();
       setDraft(draftBase.current);
       setDirty(false);
-      if (draft) setOffsetDrafts(previous => {
-        const next = { ...previous }; delete next[draft.id]; return next;
-      });
       leaveSong(proceed);
     } catch (e) {
       setCloseError(`Could not discard the pending edits: ${e instanceof Error ? e.message : String(e)}`);
@@ -999,13 +879,8 @@ export function Songs() {
     label="Restart section" action={sectionAction(entries[activeIndex]?.section.id)} />;
 
   const latestConflictSong = conflict?.songs.find((song) => song.id === draft?.id);
-  const conflictingOffset = draft ? offsetDrafts[draft.id]?.value : undefined;
-  const differences = useMemo(() => {
-    if (!latestConflictSong || !draft) return [];
-    return songDifferences(latestConflictSong, conflictingOffset === undefined
-      ? draft
-      : { ...draft, lyric_offset_ms: conflictingOffset });
-  }, [latestConflictSong, draft, conflictingOffset]);
+  const differences = useMemo(() => latestConflictSong && draft
+    ? songDifferences(latestConflictSong, draft) : [], [latestConflictSong, draft]);
   const missingResearchFields = useMemo(() => {
     if (!draft?.source_map) return [];
     const fields: { label: string; id: string; section?: boolean }[] = [];
@@ -1073,28 +948,6 @@ export function Songs() {
       </button>
     </div>
   );
-  const seekAnchor = reference.info?.anchors[Number(referenceSelection)];
-  const referenceSeek = reference.position && (
-    <div className="reference-seek">
-      <label>Go to bar or beat
-        <select value={referenceSelection} onChange={(e) => setReferenceSelection(e.target.value)}>
-          {reference.info?.anchors.map((anchor, index) => (
-            <option key={index} value={index}>
-              {activeSong?.arrangement?.sections.find((s) => s.id === anchor.section_id)?.name}
-              {" · bar "}{anchor.bar}, beat {anchor.beat}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button
-        disabled={blocked || referenceBusy || reference.position.pending || reference.position.count_in?.isolated || !seekAnchor}
-        onClick={() => { if (seekAnchor) void perform("Moving playback", () => reference.send("seek", seekAnchor)); }}
-      >
-        Go
-      </button>
-    </div>
-  );
-
   return (
     <div className="songs-page">
       {sectionReview && reviewEntry && draft && (
@@ -1126,7 +979,7 @@ export function Songs() {
       )}
       {showtime && activeSong && <Showtime key={activeSong.id} song={activeSong} feed={songClock}
         runId={referenceMode ? reference.position?.run_id : viewingRun ? runId : undefined}
-        offsetMs={offsetMs} bypassSectionBpm={bypassSectionBpm} reference={referenceMode?reference.info:undefined}
+        bypassSectionBpm={bypassSectionBpm} reference={referenceMode?reference.info:undefined}
         connectionError={!connected || (referenceMode && !!reference.error)} completed={autoFinished} onExit={()=>setShowtime(false)}
         trailingControls={stemButtons}
         controls={<>{error && <span role="alert">{error}</span>}
@@ -1263,7 +1116,7 @@ export function Songs() {
               <div className="actions">
                 <button
                   disabled={
-                    blocked || dirty || hasOffsetEdits || !library?.can_undo
+                    blocked || dirty || !library?.can_undo
                   }
                   onClick={() =>
                     void perform("Undoing library edit", async () => {
@@ -1284,7 +1137,7 @@ export function Songs() {
                 </button>
                 <button
                   disabled={
-                    blocked || dirty || hasOffsetEdits || !library?.can_redo
+                    blocked || dirty || !library?.can_redo
                   }
                   onClick={() =>
                     void perform("Redoing library edit", async () => {
@@ -1308,7 +1161,6 @@ export function Songs() {
           </div>
           {draft &&
             (dirty ||
-              offsetDrafts[draft.id] ||
               !library?.songs.some((song) => song.id === draft.id)) && (
               <div className="song-draft-banner">
                 <div>
@@ -1415,8 +1267,7 @@ export function Songs() {
                             onOpenSections={() => choose(song)}
                             playing={playingSongId === song.id}
                             unsaved={
-                              (draft?.id === song.id && dirty) ||
-                              !!offsetDrafts[song.id]
+                              (draft?.id === song.id && dirty)
                             }
                             needsReview={!!library.issues[song.id]?.length}
                           />
@@ -1453,8 +1304,7 @@ export function Songs() {
                       onOpenSections={() => choose(song)}
                       playing={playingSongId === song.id}
                       unsaved={
-                        (draft?.id === song.id && dirty) ||
-                        !!offsetDrafts[song.id]
+                        (draft?.id === song.id && dirty)
                       }
                       needsReview={!!library.issues[song.id]?.length}
                     />
@@ -1475,7 +1325,7 @@ export function Songs() {
                 <button className="primary" aria-disabled={!canSave}
                   onClick={() => { if (canSave) void perform("Saving song", () => save()); }}>
                   Save song
-                  {pendingOffset ? " and lyric offset" : draft.source_map ? " · accept reviewed map" : ""}
+                  {draft.source_map ? " · accept reviewed map" : ""}
                 </button>
               </div>
             </div>
@@ -1506,7 +1356,6 @@ export function Songs() {
                           : playingVersion}
                     </span>
                   )}
-                  {pendingOffset && <span>Lyric offset unsaved</span>}
                   <div className="song-title-actions">
                     <button ref={detailsButton} aria-haspopup="dialog" onClick={() => setDetailsSongId(draft.id)}>
                       Song details
@@ -1640,11 +1489,6 @@ export function Songs() {
                     </NavLink>
                   )}
                 </div>
-              {!alignmentOpen && referenceSeek && (
-                <section className="song-reference-navigation" aria-label="Reference playback position">
-                  {referenceSeek}
-                </section>
-              )}
               {!alignmentOpen && options.reference && reference.error && (
                 <p className="notice song-reference-navigation" role="alert">{reference.error}</p>
               )}
@@ -1698,13 +1542,13 @@ export function Songs() {
                   )}
                 </div>
               )}
-              {viewingRun && status?.songs?.warnings.length ? (
+              {playbackWarnings.length > 0 && (
                 <div className="notice">
-                  {status.songs.warnings.map((warning, i) => (
+                  {playbackWarnings.map((warning, i) => (
                     <p key={i}>{warning}</p>
                   ))}
                 </div>
-              ) : null}
+              )}
               {position?.omitted_cues ? (
                 <p className="notice">
                   Some speech could not fit or load and was omitted. Click and
@@ -1800,65 +1644,6 @@ export function Songs() {
                       </select>
                     </label>
                   </fieldset>
-                  {(!!storedOffset || activeSong?.arrangement?.sections.some(section => section.lyrics?.length)) && (
-                    <fieldset className="song-lyric-offset playback-settings-group">
-                      <legend>Lyric timing offset</legend>
-                      <div className="song-offset-nudges">
-                        <button
-                          disabled={editingLocked || offsetMs <= -10000}
-                          onClick={() => adjustLyricOffset(offsetMs - 100)}
-                        >
-                          Earlier −0.1 s
-                        </button>
-                        <output aria-label="Lyric offset">
-                          {offsetMs > 0 ? "+" : ""}
-                          {(offsetMs / 1000).toFixed(1)} s
-                        </output>
-                        <button
-                          disabled={editingLocked || offsetMs >= 10000}
-                          onClick={() => adjustLyricOffset(offsetMs + 100)}
-                        >
-                          Later +0.1 s
-                        </button>
-                      </div>
-                      <div className="actions">
-                        <button
-                          disabled={editingLocked || offsetMs === 0}
-                          onClick={() => adjustLyricOffset(0)}
-                        >
-                          Reset
-                        </button>
-                        <button
-                          className="primary"
-                          disabled={
-                            blocked || !pendingOffset || !savedOffsetSong
-                          }
-                          onClick={() =>
-                            void perform("Saving lyric offset", saveLyricOffset)
-                          }
-                        >
-                          Save offset
-                        </button>
-                        {pendingOffset && (
-                          <button disabled={editingLocked} onClick={discardLyricOffset}>
-                            Use saved offset
-                          </button>
-                        )}
-                      </div>
-                      <small>
-                        {pendingOffset
-                          ? "Preview · not saved"
-                          : "Saved for this song"}{" "}
-                        ·{" "}
-                        {offsetMs < 0
-                          ? "Lyrics appear earlier"
-                          : offsetMs > 0
-                            ? "Lyrics appear later"
-                            : "No adjustment"}
-                        {!savedOffsetSong ? " · Save the song first" : ""}
-                      </small>
-                    </fieldset>
-                  )}
                   <div className="actions">
                     <button type="button"
                       disabled={!canStart || options.reference || referenceBusy ||
@@ -2058,11 +1843,6 @@ export function Songs() {
                             setLibrary(value);
                             setDraft(null);
                             setDirty(false);
-                            setOffsetDrafts((previous) => {
-                              const next = { ...previous };
-                              delete next[draft.id];
-                              return next;
-                            });
                             backToSongs(true);
                             setMessage("Song removed. Undo restores it.");
                           })
@@ -2129,7 +1909,7 @@ export function Songs() {
                         </button>
                       </div>
                     ) : null}
-                    {timingToolsSong === draft.id && (activeSong && savedOffsetSong ? (
+                    {timingToolsSong === draft.id && (activeSong && library?.songs.some(song => song.id === activeSong.id) ? (
                       <TimingRepair
                         key={activeSong.id}
                         song={activeSong}
@@ -2731,11 +2511,6 @@ export function Songs() {
                   conflict.songs.find((s) => s.id === draft.id) || null;
                 setDraft(saved);
                 draftBase.current = saved;
-                setOffsetDrafts((previous) => {
-                  const next = { ...previous };
-                  delete next[draft.id];
-                  return next;
-                });
                 if (!saved) backToSongs(true);
                 setDirty(false);
                 setConflict(null);
@@ -2798,15 +2573,6 @@ export function Songs() {
                   const current = await fullLibrary();
                   const incoming = new Set(imported.songs.map((s) => s.id));
                   if (!canReplaceDraft()) return;
-                  if (
-                    Object.keys(offsetDrafts).some((songId) =>
-                      incoming.has(songId),
-                    ) &&
-                    !window.confirm(
-                      "Discard unsaved lyric offset previews for the imported songs?",
-                    )
-                  )
-                    return;
                   const value = await send<SongLibrary>({
                     action: "save",
                     revision: current.revision,
@@ -2817,17 +2583,9 @@ export function Songs() {
                     ],
                   });
                   setLibrary(value);
-                  discardUnsavedSongOffset();
                   setDraft(
                     (previous) =>
                       value.songs.find((s) => s.id === previous?.id) || null,
-                  );
-                  setOffsetDrafts((previous) =>
-                    Object.fromEntries(
-                      Object.entries(previous).filter(
-                        ([songId]) => !incoming.has(songId),
-                      ),
-                    ),
                   );
                   setDirty(false);
                   setImported(null);
@@ -2885,7 +2643,6 @@ export function Songs() {
                 onRevert={() => void perform("Restoring saved alignment", () => reference.send("revert-alignment"))}
               />
             )}
-            {referenceSeek}
             {position && reference.info?.review?.sections?.some((s) => s.section_id === position.section_id) && (
               <p role="note">{reference.info.review.sections.find((s) => s.section_id === position.section_id)?.note}</p>
             )}

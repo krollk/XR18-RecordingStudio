@@ -112,5 +112,9 @@ async def test_practice_pack_revision_and_asset_allowlist(config, fake_engine, m
         assert (await client.get(PATH + 'asset/' + tune['id'] + '/' + '0'*64, headers=headers)).status == 409
         tune['lyric_offset_ms'] = 200
         second = await (await client.get(route, headers=headers)).json()
-        assert second['revision'] != first['revision']
+        assert second['revision'] == first['revision']
         assert second['assets'] == first['assets']
+        tune['title'] = 'Edited practice chart'
+        third = await (await client.get(route, headers=headers)).json()
+        assert third['revision'] != first['revision']
+        assert third['assets'] == first['assets']

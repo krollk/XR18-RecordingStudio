@@ -1206,20 +1206,6 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
     grid-template-columns: 1fr;
   }
 }
-.song-lyric-offset button { padding-inline: 8px; }
-.song-lyric-offset .actions { margin-block: 4px; }
-.song-offset-nudges {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 8ch minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-}
-.song-offset-nudges output {
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-}
-
 /* Research activity remains readable on narrow screens and with long provider errors. */
 .research-progress { min-width:0; border-top:1px solid var(--border, #46505e); padding-top:12px; }
 .research-summary { display:flex; flex-wrap:wrap; gap:12px 24px; margin:12px 0; }
@@ -1294,18 +1280,6 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 .reference-wave-playhead { stroke: var(--text); stroke-width: 2px; }
 .reference-wave-pan { display: flex; align-items: center; gap: 8px; }
 .reference-wave-pan input { flex: 1; min-width: 0; }
-.reference-seek {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 8px;
-}
-.reference-seek label {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-.reference-seek select { width: 100%; min-width: 0; }
 @media (max-width: 700px) {
   .song-reference-navigation { margin-inline: 14px; }
 }

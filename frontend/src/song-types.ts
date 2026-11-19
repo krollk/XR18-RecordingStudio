@@ -56,7 +56,6 @@ export type Song = {
   meter: string | null;
   pulse: "dotted" | "written";
   arrangement: Arrangement | null;
-  lyric_offset_ms?: number;
   duration_seconds?: number | null;
   first_downbeat_seconds?: number | null;
   sources?: { description: string; url: string }[];
@@ -115,7 +114,6 @@ export type SongSession = {
   capture: boolean;
   warnings: string[];
   capture_key?: string;
-  lyric_offset_ms?: number;
 };
 export type SongOptions = {
   reference_source?: "master" | "stems";

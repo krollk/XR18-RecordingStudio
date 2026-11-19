@@ -366,7 +366,8 @@ try {
             referencePosition = { song_id: body.song.id, run_id, seconds: -1, anchor: null, paused: false, pending: false,
               count_in: { bar: 1, bars: 1, beat: 1, beats: 4, bpm: song.bpm } };
             status.state = "songs";
-            status.songs = { run_id, song_id: body.song.id, title: body.song.title, reference: true, warnings: [] };
+            status.songs = { run_id, song_id: body.song.id, title: body.song.title, reference: true,
+              warnings: ["Unverified reference timing map", "Fixture playback warning"] };
             broadcast();
             return json({ run_id });
           }
@@ -506,9 +507,6 @@ try {
               run_id: session.run_id,
               song_id: session.song.id,
               title: session.song.title,
-              lyric_offset_ms:
-                library.songs.find((entry) => entry.id === session.song.id)
-                  ?.lyric_offset_ms ?? 0,
               warnings: [],
             };
             if (recording)
@@ -996,6 +994,7 @@ try {
   assert.equal(await page.locator("summary").filter({ hasText: "Playback settings" }).count(), 0);
   await playbackSettings.press("Enter");
   await playbackDialog.waitFor();
+  assert.equal(await playbackDialog.getByText("Lyric timing offset",{exact:true}).count(),0);
   assert.ok(await playbackDialog.evaluate(el => el.contains(document.activeElement)));
   await playbackDialog
     .getByText("Use song default BPM (bypass section tempos)", { exact: true })
@@ -1258,7 +1257,7 @@ try {
   assert.ok(await waitForFocus(editAlignment));
   assert.equal(status.state, "songs", "Closing the dialog leaves playback running");
   assert.equal(await page.locator(".reference-wave").count(), 0);
-  assert.ok(await page.getByRole("region", { name: "Reference playback position" }).isVisible());
+  assert.equal(await page.getByRole("region", { name: "Reference playback position" }).count(), 0);
   await editAlignment.click();
   await referenceTool.getByText("Unsaved alignment", { exact: true }).waitFor();
   assert.ok(Math.abs(Number(await offsetField.inputValue()) - afterDrag.at(-1).offset_seconds) < .001);
@@ -1309,9 +1308,15 @@ try {
   assert.equal(referencePosition.paused, true);
   await byButton(referenceTool, "Resume").click();
   await byButton(referenceTool, "Pause").waitFor();
-  await referenceTool.getByLabel("Go to bar or beat").selectOption("8");
-  await byButton(referenceTool, "Go").click();
-  assert.equal(referencePosition.anchor.bar, 3);
+  assert.equal(await page.getByLabel("Go to bar or beat").count(), 0);
+  await page.keyboard.press("Escape");
+  await alignmentDialog.waitFor({ state: "detached" });
+  await transport.getByRole("button", {name:"Pause", exact:true}).waitFor();
+  assert.equal(await page.getByLabel("Go to bar or beat").count(), 0);
+  assert.equal(await page.getByText("Unverified reference timing map", {exact:true}).count(), 0);
+  await page.getByText("Fixture playback warning", {exact:true}).waitFor();
+  await editAlignment.click();
+  await alignmentDialog.waitFor();
   await byButton(referenceTool, "Stop").click();
   await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "false");
   assert.equal(await offsetField.inputValue(), "0.420");

@@ -371,7 +371,7 @@ export function SharedShowtime() {
     const sections = shown.song.arrangement?.sections ?? [];
     const playable = (section: { id: string }) => !referenceMode || downbeats.has(section.id);
     const jump = (id: string) => void control("jump", { section_id: id });
-    return <Showtime song={shown.song} runId={state.run_id} offsetMs={state.offset_ms ?? 0}
+    return <Showtime song={shown.song} runId={state.run_id}
       bypassSectionBpm={state.bypass_section_bpm === true} feed={live.feed}
       reference={referenceMode ? shown.reference ?? null : undefined}
       referenceAtFrame={referenceMode ? live.referenceAtFrame : undefined}
