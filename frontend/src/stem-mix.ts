@@ -15,5 +15,16 @@ export function cleanStemMix(value: StemMix = {}): Required<StemMix> {
       stems[name] = { enabled: entry.enabled, volume: Math.max(0, Math.min(1, entry.volume)) };
   }
   if (!stemNames.some(name => stems[name].enabled)) stems.vocals.enabled = true;
-  return { reference_source: value.reference_source === "stems" ? "stems" : "master", stems };
+  const fullMix = stemNames.every(name => stems[name].enabled && stems[name].volume === 1);
+  return { reference_source: fullMix ? "master" : "stems", stems };
+}
+
+export function restoreStemMix(value?: StemMix | null): Required<StemMix> {
+  // Older master preferences may carry an inaudible stem selection from a
+  // previous mix. Keep the full mix the listener actually selected.
+  return cleanStemMix(value?.reference_source === "master" ? undefined : value ?? undefined);
+}
+
+export function changeStem(mix: Required<StemMix>, name: StemName, patch: Partial<StemLevels[StemName]>) {
+  return cleanStemMix({ stems: { ...mix.stems, [name]: { ...mix.stems[name], ...patch } } });
 }

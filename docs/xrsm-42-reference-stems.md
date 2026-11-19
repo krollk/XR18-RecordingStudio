@@ -11,11 +11,13 @@ browser reload. Cancellation preserves the original recording and any previous
 completed generation. A failed or uncertain attempt requires an explicit retry.
 
 The five playback groups are **Vocals, Guitars, Bass, Drums and Other**. Other
-includes the model's piano output. Select **Master** or **Stems**, then change
-enabled groups and their levels during playback. At least one group remains
-enabled. The existing overall Reference level, click, voice and output routing
-still apply. The same controls are available during mixer timeline playback,
-for permitted shared Showtime controllers, and in downloaded Reference practice.
+includes the model's piano output. The transport toolbar has one icon button
+per group, with all five enabled by default. Muting a group or changing a stem
+level uses the synchronised stems. Restoring every group to full level returns
+to the original master. At least one group remains enabled. The existing
+overall Reference level, click, voice and output routing still apply. The same
+controls are available during mixer timeline playback, for permitted shared
+Showtime controllers, and in downloaded Reference practice.
 
 All six stereo sources continue advancing when muted. Switching a source changes
 its gain with a short ramp; it does not seek or restart the audio. Pauses, seeks,

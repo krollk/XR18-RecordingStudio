@@ -1665,31 +1665,25 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   border-top: 1px solid var(--line);
   padding-top: 8px;
 }
-.stage-transport, .stage-stems, .stage-actions {
+.stage-transport, .stage-actions {
   display: flex;
   gap: 4px;
   align-items: center;
 }
 .stage-actions { margin-inline-start: auto; }
-.stage-stems { flex: 1; justify-content: center; }
+.stage-controls.has-stems .stage-actions { margin-inline-start: 0; }
 .showtime-stage-tablet .stage-controls button {
   min-width: 44px;
   min-height: 44px;
   padding: 4px 8px;
 }
-.stage-transport button, .stage-stems button, .stage-actions button {
+.stage-transport button, .stage-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
 }
 .stage-controls svg { width: 20px; height: 20px; flex: none; }
-.stage-stems button { font-size: .88rem; }
-.stage-stems button[aria-pressed="true"] {
-  background: var(--accent-surface);
-  color: var(--accent);
-  border-color: var(--accent);
-}
 .stage-dialog .stage-settings {
   border: 0;
   margin: 0;
@@ -1700,13 +1694,12 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 }
 .stage-settings :is(button, select, input[type="range"]) { min-height: 44px; }
 .stage-settings select { max-width: 100%; }
-.stage-settings .stage-level, .stage-settings .stage-source {
+.stage-settings .stage-level {
   display: grid;
   align-items: center;
   gap: 8px;
   grid-template-columns: minmax(5rem, 1fr) minmax(0, 3fr) 3em;
 }
-.stage-settings .stage-source { grid-template-columns: minmax(5rem, 1fr) minmax(0, 4fr); }
 .stage-level input { min-width: 0; width: 100%; }
 .stage-tempo { display: flex; gap: 8px; }
 .stage-tempo button { flex: 1; }
@@ -1714,15 +1707,9 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 @media (max-width: 820px) {
   .stage-actions button > span { display: none; }
 }
-@media (max-width: 700px) {
+@media (max-width: 640px) {
   .stage-controls.has-stems { flex-wrap: wrap; }
-  .stage-stems {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(44px, 1fr));
-    flex-basis: 100%;
-    order: 1;
-  }
-  .showtime-stage-tablet .stage-stems button { padding-inline: 2px; font-size: .78rem; }
+  .stage-controls > .stem-buttons { flex-basis: 100%; }
   .stage-controls { gap: 4px; padding-top: 4px; }
 }
 @media (orientation: portrait) and (min-width: 600px) {
@@ -1740,19 +1727,39 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
     padding-left: 8px;
   }
   .showtime-stage-sidebar { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
-  .showtime-stage-sidebar :is(.stage-controls, .stage-transport, .stage-stems, .stage-actions) {
+  .showtime-stage-sidebar :is(.stage-controls, .stage-transport, .stage-actions) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-items: stretch;
   }
   .showtime-stage-sidebar .stage-controls { border-top: 0; padding-top: 0; gap: 12px; }
-  .showtime-stage-sidebar .stage-stems { order: unset; }
-  .showtime-stage-sidebar .stage-actions { margin: 0; }
+  .showtime-stage-sidebar .stage-actions { margin: 0; order: 1; }
   .showtime-stage-sidebar .stage-actions button > span { display: inline; }
 }
-/* Shared reference stem controls also appear in mobile practice. */
-.stem-controls { min-width: 0; border: 1px solid var(--border, #45505b); border-radius: 8px; padding: 10px; }
+.stem-buttons {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-inline-start: auto;
+  gap: 4px;
+}
+.stem-buttons button {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px;
+  display: grid;
+  place-items: center;
+}
+.stem-buttons svg { width: 20px; height: 20px; }
+.stem-buttons button[aria-pressed="true"] {
+  background: var(--accent-surface);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.stem-controls { min-width: 0; margin-inline: 0; border: 1px solid var(--border, #45505b); border-radius: 8px; padding: 10px; }
 .stem-levels { display: grid; gap: 10px; }
-.stem-level { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(80px, 2fr) 3em; gap: 8px; align-items: center; }
+.stem-levels label.stem-level { display: grid; grid-template-columns: minmax(60px, 1fr) minmax(0, 2fr) 3em; gap: 8px; align-items: center; }
 .stem-level input[type="range"] { width: 100%; min-width: 0; }
 .reference-stems small { display: block; max-width: 40em; }

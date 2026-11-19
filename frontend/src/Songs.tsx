@@ -41,8 +41,9 @@ import { TimelineDialog } from './TimelineDialog';
 import { sectionTimingWarnings, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
 import { ReferenceAlignment } from './ReferenceAlignment';
 import { ReferencePlayback } from './ReferencePlayback';
-import { ReferenceStems } from './ReferenceStems';
-import type { StemMix } from './stem-mix';
+import { ReferenceStems, useReferenceStems } from './ReferenceStems';
+import { StemButtons } from './StemControls';
+import { restoreStemMix, type StemMix } from './stem-mix';
 import { useReferencePlayback, referenceSongPosition } from './useReferencePlayback';
 import {
   id,
@@ -110,11 +111,12 @@ function readOptions(): SongOptions {
     return {
       ...defaults,
       ...saved,
+      ...restoreStemMix(saved),
       bypass_section_bpm: saved?.bypass_section_bpm === true && !saved?.reference,
       announcement_style: "one-bar",
     };
   } catch {
-    return defaults;
+    return { ...defaults, ...restoreStemMix() };
   }
 }
 function download(value: unknown, filename: string) {
@@ -234,6 +236,12 @@ export function Songs() {
   const viewingRun = !!draft && running && draft.id === playingSongId;
   const awaitingArrangement = viewingRun && !playingSession;
   const activeSong = viewingRun ? playingSession?.song ?? null : draft;
+  const savedStemSong = view === "detail" ? library?.songs.find(song => song.id === draft?.id) : undefined;
+  const split = useReferenceStems(savedStemSong?.id);
+  const sourceHash = draft?.audio_quality?.source_manifest?.audio_sha256;
+  const stemsReady = split.status
+    ? split.status.available && (!split.status.generation || split.status.generation.audio_sha256 === sourceHash)
+    : !!sourceHash && savedStemSong?._reference_stems?.audio_sha256 === sourceHash;
   const reference = useReferencePlayback(view === "detail" ? activeSong : null,
     status?.state === "songs" && !mixerPreview ? "songs" : "idle", setSavedInVisit);
   const referenceBusy = reference.busy;
@@ -243,9 +251,12 @@ export function Songs() {
     const liveOptions = reference.info?.live_options;
     if (id && id !== restoredReferenceRun.current && liveOptions) {
       restoredReferenceRun.current = id;
-      setOptions((previous) => ({ ...previous, ...liveOptions }));
+      const { reference_source, stems, ...transportOptions } = liveOptions;
+      setOptions((previous) => ({ ...previous, ...transportOptions,
+        ...(reference_source === "stems" || activeSong?._reference_stems ? restoreStemMix({ reference_source, stems }) : {}),
+      }));
     }
-  }, [reference.position?.run_id, reference.info?.live_options]);
+  }, [reference.position?.run_id, reference.info?.live_options, activeSong?._reference_stems]);
   const tailing =
     viewingRun && status?.state === "recording" && !!status.engine.song_ending;
   const autoFinished =
@@ -913,7 +924,8 @@ export function Songs() {
     setPrepared(null);
     await transportCommand({ operation: "start", reference_request_id: requestId }, () =>
       send({ action: "reference-start", request_id: requestId, song: draft,
-        options: { ...options, reference: true, bypass_section_bpm: false },
+        options: { ...options, reference: true, bypass_section_bpm: false,
+          reference_source: stemsReady ? options.reference_source : "master" },
         accept_unverified: true, use_bpm_grid: reference.info?.timing === "missing" }));
   }
   async function stop() {
@@ -947,6 +959,9 @@ export function Songs() {
     setOptions(previous => ({ ...previous, ...value }));
     if (reference.position) reference.mix(value);
   }
+  const stemButtons = stemsReady && (!running || referenceMode) && (
+    <StemButtons value={options} onChange={stemMix} disabled={blocked || referenceBusy || !!reference.position?.pending} />
+  );
 
   function jumpTo(sectionId?: string) {
     if (!sectionNavigation || !sectionId || !canJumpTo(sectionId)) return;
@@ -1092,6 +1107,7 @@ export function Songs() {
             initialLane={sectionReview.kind}
             disabled={blocked || (running && !mixerPreview) || dirty}
             mixerOptions={options}
+            mixerStemsReady={stemsReady}
             mixerPreview={mixerPreview}
             referenceIssue={timingReferenceIssue}
             referenceChecking={checkingTimingReference}
@@ -1108,6 +1124,7 @@ export function Songs() {
         runId={referenceMode ? reference.position?.run_id : viewingRun ? runId : undefined}
         offsetMs={offsetMs} bypassSectionBpm={bypassSectionBpm} reference={referenceMode?reference.info:undefined}
         connectionError={!connected || (referenceMode && !!reference.error)} completed={autoFinished} onExit={()=>setShowtime(false)}
+        trailingControls={stemButtons}
         controls={<>{error && <span role="alert">{error}</span>}
           {!viewingRun && !reference.position && <button disabled={!canPlay} onClick={()=>void perform('Preparing song',()=>play())}>{playLabel}</button>}
           {reference.position && <button disabled={blocked||referenceBusy||reference.position.pending} onClick={()=>void perform(reference.position?.paused?'Resuming song':'Pausing song',()=>reference.send(reference.position?.paused?'resume':'pause'))}>{reference.position.paused?'Resume':'Pause'}</button>}
@@ -1586,6 +1603,7 @@ export function Songs() {
                     </button>
                   )}
                   {busy && <span className="song-save-state" role="status">{busy}…</span>}
+                  {stemButtons}
                 </div>
               </div>
                 <div
@@ -1732,8 +1750,7 @@ export function Songs() {
                 ))}
               </nav>
               <div className="song-workspace-tools">
-                <ReferenceStems songId={draft.id} value={options} onChange={stemMix}
-                  saved={!!library?.songs.some(song => song.id === draft.id)}
+                <ReferenceStems split={split} value={options} onChange={stemMix} stemsReady={stemsReady}
                   disabled={referenceBusy || (running && !reference.position)} />
                 <details className="song-tool">
                   <summary>Playback settings</summary>
@@ -2145,6 +2162,7 @@ export function Songs() {
                         library={library}
                         disabled={blocked || (running && !mixerPreview) || dirty}
                         mixerOptions={options}
+                        mixerStemsReady={stemsReady}
                         mixerPreview={mixerPreview}
                         referenceIssue={timingReferenceIssue}
                         referenceChecking={checkingTimingReference}
@@ -2965,6 +2983,7 @@ export function Songs() {
                 </button>
               )}
               {busy && <span role="status">{busy}…</span>}
+              {stemButtons}
             </div>
             <p role="status">
               {reference.info?.timing === "unverified"

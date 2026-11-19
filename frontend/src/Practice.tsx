@@ -5,7 +5,7 @@ import { anchorAt, type Pack } from "./showtime-client";
 import type { DisplayPosition } from "./song-clock";
 import type { ReferenceInfo } from "./useReferencePlayback";
 import { StageControls } from "./StageControls";
-import { cleanStemMix, type StemMix } from "./stem-mix";
+import { restoreStemMix, type StemMix } from "./stem-mix";
 import { PracticePCM } from "./practice-pcm";
 import { defaultGuideLevels, practiceClicks, practiceGuide, voiceFor, type GuideLevels } from "./practice-guide";
 
@@ -39,8 +39,8 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
   const pcm = useRef<PracticePCM | null>(null);
   const [buffering, setBuffering] = useState(false);
   const [stemMix, setStemMix] = useState(() => {
-    try { return cleanStemMix(JSON.parse(localStorage.getItem("xr-practice-stems/" + pack.key) || "{}")); }
-    catch { return cleanStemMix(); }
+    try { return restoreStemMix(JSON.parse(localStorage.getItem("xr-practice-stems/" + pack.key) || "{}")); }
+    catch { return restoreStemMix(); }
   });
   const [levels, setLevels] = useState(() => {
     const values = { ...defaultGuideLevels };

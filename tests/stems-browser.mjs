@@ -12,13 +12,13 @@ assert.ok(readFileSync(new URL(manifest['index.html'].file, production), 'utf8')
 const fixture = new URL('../frontend/stems.fixture.tsx', import.meta.url);
 const html = new URL('../frontend/stems.fixture.html', import.meta.url);
 writeFileSync(fixture, `import React from 'react';import{createRoot}from'react-dom/client';import{Practice}from'./src/Practice';import './src/tokens.css';import './src/style.css';import './src/ux.css';import './src/songs.css';
-window.framesSeen=[];window.guideMessages=[];window.scheduled=[];
+window.framesSeen=[];window.guideMessages=[];window.mixMessages=[];window.scheduled=[];
 const Native=window.AudioWorkletNode;
 window.AudioWorkletNode=class extends Native{constructor(...args){
   super(...args);this.port.addEventListener('message',e=>{window.framesSeen.push(e.data);if(window.framesSeen.length>1000)window.framesSeen.shift()});
   this.port.start();
   const post=this.port.postMessage.bind(this.port);
-  this.port.postMessage=(data,...rest)=>{if(data.command.startsWith('guide'))window.guideMessages.push(data);post(data,...rest)};
+  this.port.postMessage=(data,...rest)=>{if(data.command.startsWith('guide'))window.guideMessages.push(data);if(data.command==='mix')window.mixMessages.push(data);post(data,...rest)};
 }};
 const startAudio=AudioBufferSourceNode.prototype.start;
 AudioBufferSourceNode.prototype.start=function(when,...rest){
@@ -56,11 +56,16 @@ try {
   const button = name => page.getByRole('button', { name, exact: true });
   const mix = page.getByRole('dialog', { name: 'Mix', exact: true });
   const more = page.getByRole('dialog', { name: 'More', exact: true });
+  const stems = page.getByRole('group', { name: 'Reference stems', exact: true });
+  const gains = () => page.evaluate(() => window.mixMessages.at(-1)?.gains);
   const position = () => page.evaluate(() => window.framesSeen.at(-1));
   await page.goto('http://127.0.0.1:5206/stems.fixture.html');
   assert.ok(await button('Previous section').isDisabled());
   await button('Play').click();
   await page.waitForFunction(() => window.framesSeen.some(x => x.frame > 5000));
+  assert.equal(await stems.getByRole('button', { pressed: true }).count(), 5);
+  assert.equal(await stems.locator('button svg').count(), 5);
+  assert.deepEqual(await gains(), [1, 0, 0, 0, 0, 0]);
   const guide = await page.evaluate(() => window.guideMessages.find(message => message.command === 'guide').events);
   assert.equal(guide[0].frame, 0);
   assert.equal(guide[0].voice, 'intro');
@@ -70,11 +75,13 @@ try {
   for (const name of ['Vocals', 'Guitars', 'Bass', 'Drums']) await button(name).click();
   assert.ok(await button('Other').isDisabled());
   assert.equal(await button('Guitars').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await gains(), [0, 0, 0, 0, 0, 1]);
   await button('Mix').focus();
   await page.keyboard.press('Enter');
-  assert.equal(await mix.getByLabel('Reference source').inputValue(), 'stems');
+  assert.equal(await mix.getByRole('combobox').count(), 0);
   assert.ok(await mix.getByLabel('guitar stem volume').isDisabled());
   await mix.getByLabel('other stem volume').fill('0.4');
+  assert.deepEqual(await gains(), [0, 0, 0, 0, 0, .4]);
   await mix.getByLabel('click level', { exact: true }).fill('0');
   assert.equal(await page.evaluate(() => window.guideMessages.at(-1).click), 0);
   await mix.getByLabel('announcements level', { exact: true }).fill('0.33');
@@ -93,19 +100,28 @@ try {
       const lyric = chart?.querySelector('.showtime-lyric-entry');
       const panel = document.querySelector('.stage-controls');
       const box = panel.getBoundingClientRect(), reading = chart.getBoundingClientRect();
+      const stemBox = panel.querySelector('.stem-buttons').getBoundingClientRect();
+      const stop = panel.querySelector('button[aria-label="Stop"]').getBoundingClientRect();
       return { right: box.left >= reading.right, below: box.top >= reading.bottom,
         fits: box.right <= innerWidth && box.bottom <= innerHeight,
         aligned: getComputedStyle(chart).textAlign === 'left' && Math.abs(lyric.getBoundingClientRect().left - reading.left) <= 2,
+        rightAligned: Math.abs(stemBox.right - box.right) <= 1,
+        afterStop: stemBox.top >= stop.bottom || stemBox.left >= stop.right,
         touch: [...panel.querySelectorAll('button')].every(el => {
           const bounds = el.getBoundingClientRect();
           return bounds.width >= 44 && bounds.height >= 44;
         }) };
     });
-    assert.deepEqual(layout, { right: sidebar, below: !sidebar, fits: true, aligned: true, touch: true });
+    assert.deepEqual(layout, { right: sidebar, below: !sidebar, fits: true, aligned: true, rightAligned: true, afterStop: true, touch: true });
     await button('Mix').click();
   }
-  await mix.getByLabel('Reference source').selectOption('master');
   await mix.getByRole('button', { name: 'Close dialog' }).click();
+  for (const name of ['Vocals', 'Guitars', 'Bass', 'Drums']) await button(name).click();
+  assert.deepEqual(await gains(), [0, 1, 1, 1, 1, .4]);
+  await button('Mix').click();
+  await mix.getByLabel('other stem volume').fill('1');
+  await mix.getByRole('button', { name: 'Close dialog' }).click();
+  assert.deepEqual(await gains(), [1, 0, 0, 0, 0, 0]);
   assert.equal((await position()).epoch, before.epoch);
   await button('Pause').click();
   await page.waitForFunction(() => window.framesSeen.at(-1).paused);
@@ -144,6 +160,7 @@ try {
   await button('Stop').click();
   await page.locator('.showtime-timing').getByText('Verse', { exact: true }).waitFor();
   await page.goto('http://127.0.0.1:5206/stems.fixture.html?master');
+  assert.equal(await stems.count(), 0);
   await button('Play').click();
   await page.waitForFunction(() => window.scheduled.length >= 3);
   const legacy = await page.evaluate(() => window.scheduled.slice(0, 3));

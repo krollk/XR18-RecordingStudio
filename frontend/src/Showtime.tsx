@@ -230,6 +230,7 @@ export function Showtime({
   connectionError,
   completed,
   controls,
+  trailingControls,
   tabletControls,
   tabletSidebar = true,
   transportPaused,
@@ -247,6 +248,7 @@ export function Showtime({
   connectionError: boolean;
   completed: boolean;
   controls?: ReactNode;
+  trailingControls?: ReactNode;
   tabletControls?: (sectionId: string | undefined, browseAction: { label: string; toggle: () => void }) => ReactNode;
   tabletSidebar?: boolean;
   transportPaused?: boolean;
@@ -594,6 +596,7 @@ export function Showtime({
           {controls}
           <button type="button" onClick={browseAction.toggle}>{browseAction.label}</button>
           <button onClick={onExit}>Exit Showtime</button>
+          {trailingControls}
         </>}
         {!browse && lyricNote && (
           <small className="showtime-lyric-note">{lyricNote}</small>

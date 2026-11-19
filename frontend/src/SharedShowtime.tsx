@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Showtime } from "./Showtime";
 import { Practice } from "./Practice";
 import { StageControls } from "./StageControls";
-import { cleanStemMix } from "./stem-mix";
+import { restoreStemMix } from "./stem-mix";
 import { SongClockFeed } from "./song-clock";
 import {
   anchorAt, downloadPack, localPacks, removePack, request, studioRequest, watch,
@@ -393,7 +393,7 @@ export function SharedShowtime() {
             stop: () => void control("stop"),
           } : undefined}
           mix={controlsAvailable && referenceMode && state.stems_available ? {
-            value: cleanStemMix(state.stem_mix), remote: true,
+            value: restoreStemMix(state.stem_mix), remote: true,
             change: options => void control("stems", { options }),
           } : undefined}
           levels={controlsAvailable && state.gains ? {

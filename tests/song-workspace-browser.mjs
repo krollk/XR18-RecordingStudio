@@ -143,6 +143,7 @@ function timelineData(sectionId, job = timingJob) {
 let pendingReferenceRefresh;
 const commands = [];
 const unexpected = [];
+let fixtureHasStems = false;
 const broadcast = () =>
   sockets.forEach((socket) => socket.send(JSON.stringify(status)));
 function setPosition(index, beat = 1) {
@@ -288,7 +289,7 @@ try {
           case "import":
             return json({ songs: body.document.songs, issues: {} });
           case "reference-stems-status":
-            return json({ available: false, job: null });
+            return json({ available: fixtureHasStems && body.song_id === song.id, job: null });
           case "reference-status":
             if (pendingReferenceRefresh && body.song.id === timingSong.id) await pendingReferenceRefresh;
             if (body.song.id === song.id) return json({
@@ -372,6 +373,10 @@ try {
             assert.equal(body.run_id, referencePosition?.run_id);
             referencePosition = { ...referencePosition, paused: body.action === "reference-pause" };
             return json({ position: referencePosition });
+          case "reference-mix":
+            assert.equal(body.run_id, referencePosition?.run_id);
+            referenceOptions = { ...referenceOptions, ...body.options };
+            return json({ options: referenceOptions });
           case "reference-seek":
             assert.equal(body.run_id, referencePosition?.run_id);
             referencePosition = { ...referencePosition, seconds: body.seconds, anchor: {
@@ -1080,8 +1085,13 @@ try {
   await page.locator(".showtime-stage").waitFor({ state: "hidden" });
 
   await backToList(page);
+  fixtureHasStems = true;
   await fixture.click();
   await expectSections(song.title);
+  const stemToolbar = transport.getByRole("group", { name: "Reference stems" });
+  await stemToolbar.waitFor();
+  assert.equal(await stemToolbar.getByRole("button", { pressed: true }).count(), 5);
+  await byButton(stemToolbar, "Vocals").click();
   const editAlignment = button("Edit alignment");
   await editAlignment.click();
   const alignmentDialog = page.getByRole("dialog", { name: "Edit alignment" });
@@ -1120,6 +1130,17 @@ try {
   assert.ok((await alignmentWave.textContent()).includes(`Bar ${savedBars() + 1}`), "Bar numbers continue across the meter change");
   await byButton(referenceTool, "Play reference").click();
   await referenceTool.getByText("Wait for the count-in to finish before adjusting alignment.").waitFor();
+  assert.equal(referenceOptions.reference_source, "stems");
+  assert.equal(referenceOptions.stems.vocals.enabled, false);
+  const referenceRun = referencePosition.run_id;
+  const modalStems = referenceTool.getByRole("group", { name: "Reference stems" });
+  assert.ok((await modalStems.boundingBox()).x >= (await byButton(referenceTool, "Stop").boundingBox()).x);
+  const switchedToMaster = page.waitForResponse(response =>
+    response.request().method() === "POST" && response.request().postDataJSON()?.action === "reference-mix");
+  await byButton(modalStems, "Vocals").click();
+  assert.ok((await switchedToMaster).ok());
+  assert.equal(referenceOptions.reference_source, "master");
+  assert.equal(referencePosition.run_id, referenceRun);
   assert.equal(await offsetField.isDisabled(), true);
   referencePosition = { ...referencePosition, seconds: 2, anchor: gridAnchors[3], count_in: null };
   await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "true");

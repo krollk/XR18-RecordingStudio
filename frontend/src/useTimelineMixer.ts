@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { SongOptions } from "./song-types";
-import { cleanStemMix, type StemMix } from "./stem-mix";
+import { restoreStemMix, type StemMix } from "./stem-mix";
 
 export type ListeningRange = { start: number; end: number; loop: boolean };
 type MixerRun = ListeningRange & { id: string };
@@ -13,6 +13,7 @@ export function useTimelineMixer(
   sectionId: string,
   revision: string,
   options: SongOptions | undefined,
+  availableBeforePlay: boolean,
   setPosition: (value: number) => void,
   setError: (value: string) => void,
 ) {
@@ -26,8 +27,8 @@ export function useTimelineMixer(
   const [warnings, setWarnings] = useState<string[]>([]);
   const [stemsAvailable, setStemsAvailable] = useState(false);
   const [stemMix, setStemMix] = useState(() => {
-    try { return cleanStemMix(JSON.parse(localStorage.getItem("xr-timeline-stems") || "null") ?? options); }
-    catch { return cleanStemMix(options); }
+    try { return restoreStemMix(JSON.parse(localStorage.getItem("xr-timeline-stems") || "null") ?? options); }
+    catch { return restoreStemMix(options); }
   });
   const mixPending = useRef<Required<StemMix> | null>(null), sendingMix = useRef(false);
   function changeMix(value: Required<StemMix>) {
@@ -129,7 +130,8 @@ export function useTimelineMixer(
         id: jobId, section_id: sectionId, revision,
         seconds, start_seconds: range.start, end_seconds: range.end, loop: range.loop,
         accept_unverified: true,
-        options: { ...options, ...stemMix, reference: true },
+        options: { ...options, ...stemMix, reference: true,
+          reference_source: availableBeforePlay ? stemMix.reference_source : "master" },
       });
       if (run.current !== current) return;
       setActive(!!reply.position);

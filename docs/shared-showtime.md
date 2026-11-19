@@ -42,10 +42,29 @@ downbeat before the recording starts uses the first available frame in Practice.
 Live Reference section jumps keep the Pi's two-bar lead-in. Live Band has Stop
 and section navigation. Its BPM nudges and other secondary actions are in **More**.
 
-Use the stem switches during playback. A switch selects Stems and keeps at least
-one group enabled. **Mix** holds Master / Stems and per-stem levels, plus the
-applicable live click, voice and reference levels. Follow-only devices have the
-full lyrics width and can browse, open Practice packs, or exit.
+Use the right-aligned instrument buttons to mute and unmute stems during
+playback. In the portrait sidebar they sit below the transport buttons. The
+original recording plays when all five groups are enabled at full level. Any
+mute or level change uses the synchronised stems. At least one group stays
+enabled. **Mix** holds per-stem levels and the applicable live click, voice and
+reference levels. Follow-only devices have the full lyrics width and can browse,
+open Practice packs, or exit.
+
+[XRSM-48](https://kelvinkroll.atlassian.net/browse/XRSM-48) shipped as the UI-only
+Pi release `studio-20261119-stem-icons`. The guarded updater verified the served
+files, exercised rollback to `studio-20261119-stem-upload`, and restored the new
+release. On the Samsung SM-X526B, Hypersonic Missiles reopened offline from the
+existing download. Muting and restoring vocals, opening Mix and rotating the
+screen kept one worklet and an advancing cursor. Landscape put all five buttons
+to the right of Stop with at least 44 × 44 CSS pixels per target. The paired
+live Reference run kept its cursor through the same controls and rotation.
+Follow-only access, reconnect, section lead-in and live Band navigation passed.
+The complete saved song library and the song's 516 anchors, alignment, reviewed
+timing and stem generation matched before and after.
+
+The production build, Songs, Showtime and Practice Chromium regressions, 23
+focused Python/native tests and four PCM worklet tests passed. Phone layout was
+checked in Chromium. Physical phone and iPad Safari were outside this run.
 
 [XRSM-44](https://kelvinkroll.atlassian.net/browse/XRSM-44) installed the UI-only
 Pi release `studio-20261118-tablet-controls`. The guarded update, rollback to

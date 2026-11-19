@@ -4,7 +4,7 @@ import { ArrowLeftToLine, ArrowRightToLine, Minus, Pencil, Plus } from "lucide-r
 import { api } from "./api";
 import type { SongLibrary, SongOptions } from "./song-types";
 import { useTimelineMixer, type ListeningRange } from "./useTimelineMixer";
-import { StemControls } from "./StemControls";
+import { StemButtons, StemLevelControls } from "./StemControls";
 import { TimelineSaveTarget } from "./TimelineDialog";
 import {
   addChord,
@@ -76,6 +76,7 @@ export function TimingTimeline({
   onDraftChange,
   renderResearch,
   mixerOptions,
+  mixerStemsReady,
   initialLane = "chords",
 }: {
   jobId: string;
@@ -88,6 +89,7 @@ export function TimingTimeline({
   onDraftChange?: TimelineDraftChange;
   renderResearch?: (draftChanged: boolean, locked: boolean) => ReactNode;
   mixerOptions?: SongOptions;
+  mixerStemsReady?: boolean;
   initialLane?: "chords" | "lyrics";
 }) {
   const identity = `${jobId}:${sectionId}:${revision}`;
@@ -156,6 +158,7 @@ export function TimingTimeline({
           onDraftChange={onDraftChange}
           renderResearch={renderResearch}
           mixerOptions={mixerOptions}
+          mixerStemsReady={mixerStemsReady}
         />
       )}
     </div>
@@ -172,6 +175,7 @@ function Workbench({
   onDraftChange,
   renderResearch,
   mixerOptions,
+  mixerStemsReady,
 }: {
   data: TimelineData;
   jobId: string;
@@ -181,6 +185,7 @@ function Workbench({
   onDraftChange?: TimelineDraftChange;
   renderResearch?: (draftChanged: boolean, locked: boolean) => ReactNode;
   mixerOptions?: SongOptions;
+  mixerStemsReady?: boolean;
   initialLane: "chords" | "lyrics";
 }) {
   const saveTarget = useContext(TimelineSaveTarget);
@@ -239,8 +244,9 @@ function Workbench({
     [browserPlaying, setPlaying] = useState(false);
   const [browserOutput, setBrowserOutput] = useState(false);
   const [mixerError, setMixerError] = useState("");
-  const mixer = useTimelineMixer(jobId, data.section_id, revision, mixerOptions, setPosition, setMixerError);
+  const mixer = useTimelineMixer(jobId, data.section_id, revision, mixerOptions, !!mixerStemsReady, setPosition, setMixerError);
   const mixerOutput = !!mixerOptions && !browserOutput;
+  const canMixStems = mixerOutput && (mixer.active ? mixer.stemsAvailable : mixerStemsReady);
   const playing = mixerOutput ? mixer.playing : browserPlaying;
   const [loop, setLoop] = useState<{ start: number; end: number } | null>(null),
     [looping, setLooping] = useState(false);
@@ -1127,9 +1133,6 @@ function Workbench({
       <div className="tw-panels">
         <section className="tw-panel" aria-labelledby={`${panelId}-playback`}>
           <h3 id={`${panelId}-playback`}>Playback and navigation</h3>
-          {mixerOutput && mixer.stemsAvailable && <details><summary>Reference stems</summary>
-            <StemControls available value={mixer.stemMix} onChange={mixer.changeMix} disabled={locked || mixer.busy} />
-          </details>}
           <div className="tw-tools">
             <button disabled={locked || mixer.busy} onClick={play}>
               {playing ? "Pause" : "Play"}
@@ -1138,6 +1141,12 @@ function Workbench({
               onClick={() => void mixer.stop().catch(error => setMixerError(String(error)))}>
               Stop
             </button>}
+            {canMixStems && <StemButtons value={mixer.stemMix} onChange={mixer.changeMix} disabled={locked || mixer.busy} />}
+          </div>
+          {canMixStems && <details><summary>Stem levels</summary>
+            <StemLevelControls value={mixer.stemMix} onChange={mixer.changeMix} disabled={locked || mixer.busy} />
+          </details>}
+          <div className="tw-tools">
             <button disabled={locked || mixer.busy} onClick={loopBar}>
               Loop this bar
             </button>

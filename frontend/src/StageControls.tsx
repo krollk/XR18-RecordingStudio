@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Ellipsis, Pause, Play, SkipBack, SkipForward, SlidersHorizontal, Square } from "lucide-react";
 import { Modal } from "./Modal";
-import { stemLabel, stemNames, type StemMix } from "./stem-mix";
+import { StemButtons } from "./StemControls";
+import { changeStem, stemLabel, stemNames, type StemMix } from "./stem-mix";
 
 type Action = () => void;
 type Mix = Required<StemMix>;
@@ -17,7 +18,6 @@ export function StageControls({ transport, mix, levels, more, browse, message, d
 }) {
   const [dialog, setDialog] = useState<"mix" | "more" | null>(null);
   const current = mix?.value;
-  const enabled = current && stemNames.filter(name => current.stems[name].enabled).length;
   const hasMix = Boolean(mix || levels);
   const close = () => setDialog(null);
   return <>
@@ -36,15 +36,6 @@ export function StageControls({ transport, mix, levels, more, browse, message, d
         <button type="button" aria-label="Next section" title="Next section" disabled={disabled || !transport.next}
           onClick={transport.next}><SkipForward aria-hidden="true" /></button>
       </div>}
-      {mix && current && <div className="stage-stems" role="group" aria-label="Stems">
-        {stemNames.map(name => <button type="button" key={name} aria-pressed={current.stems[name].enabled}
-          disabled={disabled || (enabled === 1 && current.stems[name].enabled)}
-          title={enabled === 1 && current.stems[name].enabled ? "Keep one stem enabled" : undefined}
-          onClick={() => mix.change({ reference_source: "stems", stems: { ...current.stems,
-            [name]: { ...current.stems[name], enabled: !current.stems[name].enabled } } })}>
-          {stemLabel(name)}
-        </button>)}
-      </div>}
       <div className="stage-actions">
         {hasMix && <button type="button" aria-haspopup="dialog" aria-label="Mix" title="Mix"
           onClick={event => { event.currentTarget.focus(); setDialog("mix"); }}>
@@ -55,25 +46,15 @@ export function StageControls({ transport, mix, levels, more, browse, message, d
           <Ellipsis aria-hidden="true" /><span>More</span>
         </button>
       </div>
+      {mix && current && <StemButtons value={current} onChange={mix.change} disabled={disabled} />}
     </div>
     {dialog === "mix" && hasMix && <Modal title="Mix" className="stage-dialog" onClose={close}>
       {message}
       <fieldset className="stage-settings" aria-label="Mix settings" aria-disabled={disabled}>
-        {mix && current && <>
-          <label className="stage-source">Source
-            <select aria-label="Reference source" value={current.reference_source}
-              onChange={event => {
-                if (!disabled) mix.change({ ...current, reference_source: event.target.value as Mix["reference_source"] });
-              }}>
-              <option value="master">Master</option><option value="stems">Stems</option>
-            </select>
-          </label>
-          {current.reference_source === "stems" && stemNames.map(name => <StageLevel key={name}
-            label={stemLabel(name)} accessibleLabel={`${name} stem volume`} value={current.stems[name].volume}
-            remote={mix.remote} disabled={!current.stems[name].enabled} blocked={disabled}
-            change={volume => mix.change({ ...current, stems: { ...current.stems,
-              [name]: { ...current.stems[name], volume } } })} />)}
-        </>}
+        {mix && current && stemNames.map(name => <StageLevel key={name}
+          label={stemLabel(name)} accessibleLabel={`${name} stem volume`} value={current.stems[name].volume}
+          remote={mix.remote} disabled={!current.stems[name].enabled} blocked={disabled}
+          change={volume => mix.change(changeStem(current, name, { volume }))} />)}
         {levels && Object.entries(levels.values).map(([name, value]) => <StageLevel key={name}
           label={name[0].toUpperCase() + name.slice(1)} accessibleLabel={name + " level"} value={value}
           remote={levels.remote} blocked={disabled} change={level => levels.change(name, level)} />)}
