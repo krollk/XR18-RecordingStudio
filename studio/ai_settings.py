@@ -1,18 +1,15 @@
-"""Private integration endpoints, isolated from unauthenticated mixer controls."""
+"""Song research over protected connections, with local key administration."""
 import asyncio
 from collections import deque
-import contextlib
-from dataclasses import dataclass, field
 import hashlib
 import ipaddress
 import json
-import secrets
 import time
 from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from .ai_credentials import CredentialStore, api_key, passphrase
+from .ai_credentials import CredentialStore, api_key
 from .song_lookup import (MODEL, MODEL_LABEL, MODELS, LookupFailure, lookup_options, lookup_song,
                           openai_request, research_options, selected_model)
 from .storage import StudioError
@@ -23,8 +20,6 @@ from .music_provider import reachable as music_reachable
 from .provider_credentials import ProviderStore,PROVIDERS,check_key,validate_key
 from .stem_jobs import StemJobs
 
-COOKIE = "xr18_openai_session"
-SESSION_SECONDS = 4 * 60 * 60
 STEM_JOBS = web.AppKey("stem_jobs", StemJobs)
 
 
@@ -42,11 +37,9 @@ def protected_connection(request):
     return request.secure or local_connection(request)
 
 
-@dataclass(repr=False)
-class Session:
-    key: str = field(repr=False)
-    expires: float
-    origin: str
+def require_key_admin(request):
+    if not local_connection(request):
+        raise StudioError("Change provider keys through a local browser or SSH tunnel to the Pi.", 403)
 
 
 class AISettings:
@@ -54,7 +47,6 @@ class AISettings:
         self.store = CredentialStore(config.routing_backup.parent, config.drive)
         self.providers = ProviderStore(config.routing_backup.parent, config.drive)
         self.provider_checks = {}
-        self.sessions = {}
         self.auth_attempts = deque()
         self.lookup_attempts = deque()
         self.last_test = 0.0
@@ -65,15 +57,15 @@ class AISettings:
         self.cloud_jobs = CloudAudioJobs(config.routing_backup.parent)
         self.research_connections = {}
 
-    async def research_ready(self, session, force=False):
-        fingerprint = hashlib.sha256(session.key.encode()).hexdigest()
+    async def research_ready(self, key, force=False):
+        fingerprint = hashlib.sha256(key.encode()).hexdigest()
         cached = self.research_connections.get(fingerprint)
         if not force and cached and cached['expires'] > time.monotonic(): return cached['result']
         try:
             async def alignment_ready():
                 return await check_key('elevenlabs',self.providers.load('elevenlabs')['key'])
-            checks = await asyncio.gather(agent_request(session.key, 'GET', '/agents/' + AGENT),
-                openai_request(session.key, 'GET', '/models/gpt-6.1-sol'),
+            checks = await asyncio.gather(agent_request(key, 'GET', '/agents/' + AGENT),
+                openai_request(key, 'GET', '/models/gpt-6.1-sol'),
                 music_reachable(), alignment_ready(), return_exceptions=True)
             failure = next((item for item in checks[:2] if isinstance(item, Exception)), None)
             if failure: raise failure
@@ -89,44 +81,36 @@ class AISettings:
 
     def purge(self):
         now = time.monotonic()
-        self.sessions = {token: session for token, session in self.sessions.items() if session.expires > now}
         while self.auth_attempts and self.auth_attempts[0] <= now - 60: self.auth_attempts.popleft()
         while self.lookup_attempts and self.lookup_attempts[0] <= now - 3600: self.lookup_attempts.popleft()
 
-    def session(self, request, required=True):
-        self.purge()
-        token = request.cookies.get(COOKIE, "")
-        identifier = hashlib.sha256(token.encode()).hexdigest() if len(token) <= 128 else ""
-        session = self.sessions.get(identifier)
-        if session and session.origin != request.scheme + "://" + request.host: session = None
-        if required and not session: raise StudioError("Unlock song lookup in Setup first.", 401)
-        return session
+    def lookup_key(self):
+        return self.store.load_managed(self.providers.master)
+
+    def check_current_key(self, key):
+        if self.lookup_key() != key:
+            raise StudioError("The saved OpenAI key changed during this request.", 409)
 
     def status(self, request):
-        return {"configured": self.store.configured(), "unlocked": bool(self.session(request, False)),
-                "protected_connection": protected_connection(request),
-                "local_setup": local_connection(request), "model": MODEL, "model_label": MODEL_LABEL,
-                "session_seconds": SESSION_SECONDS}
-
-    def grant(self, request, key):
-        # Each unlock replaces this browser's previous session. Limit retained
-        # secrets even when the caller intentionally discards returned cookies.
-        self.purge()
-        previous = request.cookies.get(COOKIE, "")
-        self.sessions.pop(hashlib.sha256(previous.encode()).hexdigest(), None)
-        while len(self.sessions) >= 8: self.sessions.pop(next(iter(self.sessions)))
-        token = secrets.token_urlsafe(32)
-        self.sessions[hashlib.sha256(token.encode()).hexdigest()] = Session(
-            key, time.monotonic() + SESSION_SECONDS, request.scheme + "://" + request.host)
-        response = web.json_response({**self.status(request), "unlocked": True})
-        response.set_cookie(COOKIE, token, httponly=True, secure=request.secure,
-                            samesite="Strict", path="/api/openai", max_age=SESSION_SECONDS)
-        return response
+        configured = self.store.configured()
+        protected = protected_connection(request)
+        version, ready, error = None, False, None
+        if protected and configured:
+            try:
+                version = self.store.version()
+                if version == 2:
+                    self.lookup_key()
+                    ready = True
+            except StudioError as failure:
+                error = str(failure)
+        return {"configured": configured, "ready": ready, "migration_required": version == 1,
+                "credential_error": error, "protected_connection": protected,
+                "local_setup": local_connection(request), "model": MODEL, "model_label": MODEL_LABEL}
 
     def auth_limit(self):
         self.purge()
         if len(self.auth_attempts) >= 5:
-            raise StudioError("Too many unlock attempts. Wait a minute before trying again.", 429)
+            raise StudioError("Too many migration attempts. Wait a minute before trying again.", 429)
         self.auth_attempts.append(time.monotonic())
 
     async def handle(self, request):
@@ -148,20 +132,22 @@ class AISettings:
         except (ValueError, UnicodeError): raise StudioError("Send a valid JSON object.", 400) from None
         if not isinstance(payload, dict): raise StudioError("Send a JSON object.", 400)
         if action=='connections':
-            current=self.session(request,False)
+            status = self.status(request)
+            key = self.lookup_key() if status['ready'] else None
             services=[{'id':'openai','name':'OpenAI','purpose':'Song discovery and review of cloud measurements',
-                'configured':self.store.configured(),'unlocked':bool(current),'label':'OpenAI project key',
-                'fingerprint':hashlib.sha256(current.key.encode()).hexdigest()[:12] if current else None,
-                'console_url':'https://platform.openai.com/api-keys','storage':'Passphrase-encrypted on the Pi'}]
+                'configured':status['configured'],'label':'OpenAI project key',
+                'fingerprint':hashlib.sha256(key.encode()).hexdigest()[:12] if key else None,
+                'error':status['credential_error'],
+                'console_url':'https://platform.openai.com/api-keys','storage':'Encrypted on the Pi'}]
             for provider in PROVIDERS:
                 try:services.append({**self.providers.status(provider),**self.provider_checks.get(provider,{})})
                 except StudioError as error:services.append({'id':provider,**PROVIDERS[provider],'configured':False,'error':str(error)})
             return web.json_response({'services':services,'public_sources':[
                 {'name':'LRCLIB','purpose':'Published lyrics and source timing candidates','credential_required':False},
                 {'name':'YouTube public album audio','purpose':'Reference retrieval on the Pi','credential_required':False}],
-                'rotation_available':bool(current),'session_seconds':SESSION_SECONDS})
+                'rotation_available':local_connection(request)})
         # A random job ID grants read-only access to that job, not use of the API key.
-        # Audio jobs remain visible after the four-hour credential session expires.
+        # Audio jobs remain visible if the OpenAI key is removed.
         if action == "agent-status":
             return web.json_response(self.agent_jobs.status(payload.get("job_id")))
         if action == "cloud-status":
@@ -169,60 +155,42 @@ class AISettings:
         if action == "research-log":
             return web.json_response(self.cloud_jobs.audit(payload.get("job_id")))
         # Local analysis uses no saved key or paid API. Keep the same trusted
-        # connection/origin checks, without requiring a credential unlock.
+        # connection/origin checks without requiring a provider key.
         if action == "local-options": return web.json_response({'available':False, 'scope':'Local model analysis has been retired.'})
         if action == "local-status": return web.json_response(self.local_jobs.status(payload.get("job_id")))
         if action in ("local-start", "local-resume"):
             raise StudioError('Local model analysis has been retired. Use Research song.', 410)
         if action == "local-cancel": return web.json_response(await self.local_jobs.cancel(payload.get("job_id")))
-        if action == "lock":
-            token = request.cookies.get(COOKIE, "")
-            self.sessions.pop(hashlib.sha256(token.encode()).hexdigest(), None)
-            response = web.json_response(self.status(request))
-            response.del_cookie(COOKIE, path="/api/openai", secure=request.secure, httponly=True, samesite="Strict")
-            return response
-        if action in ("save", "unlock", "remove"):
+        if action in ("save", "migrate", "remove"):
+            if action != "migrate":
+                require_key_admin(request)
             if self.credentials_lock.locked(): raise StudioError("Another credential change is in progress.", 409)
             async with self.credentials_lock:
                 if action == "remove":
-                    self.session(request)
                     if payload.get("confirm") is not True: raise StudioError("Confirm removal of the saved key.", 400)
                     await asyncio.to_thread(self.store.remove)
-                    self.sessions.clear()
-                    response = web.json_response(self.status(request))
-                    response.del_cookie(COOKIE, path="/api/openai", secure=request.secure, httponly=True, samesite="Strict")
-                    return response
-                self.auth_limit()
-                phrase = passphrase(payload.get("passphrase"))
-                configured = self.store.configured()
-                if action == "unlock":
-                    if not configured: raise StudioError("No API key has been saved.", 409)
-                    key = await asyncio.to_thread(self.store.unlock, phrase)
+                elif action == "migrate":
+                    if self.store.version() != 1:
+                        raise StudioError("There is no legacy OpenAI key to migrate.", 409)
+                    self.auth_limit()
+                    key = await asyncio.to_thread(self.store.unlock, payload.get("passphrase"))
+                    await asyncio.to_thread(self.store.save_managed, key, self.providers.master)
                 else:
                     key = api_key(payload.get("api_key"))
-                    if configured:
-                        self.session(request)
-                        # Replacement requires the current passphrase as well as
-                        # the session; it cannot silently change the owner secret.
-                        await asyncio.to_thread(self.store.unlock, phrase)
-                    elif not local_connection(request):
-                        raise StudioError("First-time setup requires a local browser or SSH tunnel to the Pi.", 403)
                     if payload.get("billing_acknowledged") is not True:
                         raise StudioError("Acknowledge separate OpenAI API billing before saving.", 400)
+                    self.providers.master()
                     # Validate a replacement before touching the working key.
-                    if configured:
+                    if self.store.configured():
                         await openai_request(key,'GET','/models/'+MODEL)
-                        self.session(request)
-                    await asyncio.to_thread(self.store.save, key, phrase)
-                    self.sessions.clear()
-                return self.grant(request, key)
-        session = self.session(request)
-        if action in ('stems-start', 'stems-retry', 'stems-cancel'):
-            jobs = request.app[STEM_JOBS]
-            result = (await jobs.cancel(payload.get('song_id')) if action == 'stems-cancel' else
-                      await jobs.start(payload.get('song_id'), retry=action == 'stems-retry'))
-            return web.json_response(result)
+                    await asyncio.to_thread(self.store.save_managed, key, self.providers.master)
+                self.research_connections.clear()
+                return web.json_response(self.status(request))
         if action in ('connection-test','connection-save','connection-remove'):
+            if action == 'connection-test':
+                self.lookup_key()
+            else:
+                require_key_admin(request)
             provider=payload.get('provider')
             if provider not in PROVIDERS:raise StudioError('Unknown cloud service.',400)
             if self.credentials_lock.locked():raise StudioError('Another credential change is in progress.',409)
@@ -231,8 +199,6 @@ class AISettings:
                     result=await check_key(provider,self.providers.load(provider)['key'])
                     self.provider_checks[provider]=result
                     return web.json_response(result)
-                self.auth_limit()
-                await asyncio.to_thread(self.store.unlock,passphrase(payload.get('passphrase')))
                 if any(not task.done() for task in self.cloud_jobs.tasks.values()):
                     raise StudioError('Wait for the current research job to finish before changing cloud keys.',409)
                 if action=='connection-remove':
@@ -242,23 +208,29 @@ class AISettings:
                     return web.json_response({'message':'Connection removed from this Pi. Revoke the old key separately at the provider.'})
                 key=validate_key(provider,payload.get('api_key'))
                 result=await check_key(provider,key)
-                self.session(request) # A lock or expiry during the check cancels replacement.
                 saved=await asyncio.to_thread(self.providers.save,provider,key,payload.get('label'))
                 self.provider_checks[provider]=result;self.research_connections.clear()
                 return web.json_response({'service':{**saved,**result},'message':'New key checked and saved encrypted. The Pi uses it for the next job. You can now revoke the old key at the provider.'})
-        if action == 'research-ready': return web.json_response(await self.research_ready(session))
+        key = self.lookup_key()
+        if action in ('stems-start', 'stems-retry', 'stems-cancel'):
+            jobs = request.app[STEM_JOBS]
+            result = (await jobs.cancel(payload.get('song_id')) if action == 'stems-cancel' else
+                      await jobs.start(payload.get('song_id'), retry=action == 'stems-retry'))
+            return web.json_response(result)
+        if action == 'research-ready': return web.json_response(await self.research_ready(key))
         if action == 'research-start':
-            ready = await self.research_ready(session, force=True)
+            ready = await self.research_ready(key, force=True)
             if not ready['available']: raise StudioError(ready['message'], 503)
-            return web.json_response(await self.cloud_jobs.start(session.key, {**payload, 'mode':'research'}))
+            self.check_current_key(key)
+            return web.json_response(await self.cloud_jobs.start(key, {**payload, 'mode':'research'}))
         if action == "cloud-start":
-            return web.json_response(await self.cloud_jobs.start(session.key, payload))
+            return web.json_response(await self.cloud_jobs.start(key, payload))
         if action == "agent-start":
-            return web.json_response(await self.agent_jobs.start(session.key, payload))
+            return web.json_response(await self.agent_jobs.start(key, payload))
         if action == "agent-resume":
-            return web.json_response(await self.agent_jobs.resume(session.key, payload.get("job_id")))
+            return web.json_response(await self.agent_jobs.resume(key, payload.get("job_id")))
         if action == "agent-cancel":
-            return web.json_response(await self.agent_jobs.cancel(session.key, payload.get("job_id")))
+            return web.json_response(await self.agent_jobs.cancel(key, payload.get("job_id")))
         if self.lookup_lock.locked(): raise StudioError("An OpenAI request is already running. Wait for it to finish.", 409)
         async with self.lookup_lock:
             if action == "test":
@@ -266,8 +238,8 @@ class AISettings:
                 now = time.monotonic()
                 if now - self.last_test < 3: raise StudioError("Wait a few seconds before testing again.", 429)
                 self.last_test = now
-                await openai_request(session.key, "GET", "/models/" + model)
-                self.session(request)
+                await openai_request(key, "GET", "/models/" + model)
+                self.check_current_key(key)
                 return web.json_response({"ok": True, "model": model, "message": f"Key accepted and {MODELS[model]} accessible. A song lookup separately checks billing and web-search access."})
             if action == "lookup":
                 from .song_map import research_input
@@ -278,12 +250,11 @@ class AISettings:
                     raise StudioError("Song lookup is limited to one request per 10 seconds and 20 per hour on this Pi.", 429)
                 self.lookup_attempts.append(now)
                 try:
-                    result = await lookup_song(session.key, query)
+                    result = await lookup_song(key, query)
                 except LookupFailure as error:
-                    # Lock/expiry during a request suppresses its diagnostics too.
-                    self.session(request)
+                    self.check_current_key(key)
                     return web.json_response({"error": str(error), "debug": error.trace}, status=error.status)
-                self.session(request)
+                self.check_current_key(key)
                 return web.json_response(result)
         raise StudioError("Unknown integration operation.", 404)
 
@@ -309,20 +280,12 @@ def register_ai(app, config, stem_jobs):
     app[SETTINGS] = manager
     app[STEM_JOBS] = stem_jobs
     app.router.add_get("/api/openai/{action:status|options}", handle_ai)
-    app.router.add_post("/api/openai/{action:save|unlock|lock|remove|test|lookup|agent-start|agent-status|agent-resume|agent-cancel|local-options|local-start|local-status|local-resume|local-cancel|cloud-start|cloud-status|research-ready|research-start|research-log|connections|connection-test|connection-save|connection-remove|stems-start|stems-retry|stems-cancel}", handle_ai)
+    app.router.add_post("/api/openai/{action:save|migrate|remove|test|lookup|agent-start|agent-status|agent-resume|agent-cancel|local-options|local-start|local-status|local-resume|local-cancel|cloud-start|cloud-status|research-ready|research-start|research-log|connections|connection-test|connection-save|connection-remove|stems-start|stems-retry|stems-cancel}", handle_ai)
 
     async def lifetime(app):
-        async def sweep():
-            while True:
-                await asyncio.sleep(15)
-                manager.purge()
-        task = asyncio.create_task(sweep())
         # Retired local neural analysis must never restart in the background.
         try: yield
         finally:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError): await task
-            manager.sessions.clear()
             await manager.agent_jobs.close()
             await manager.local_jobs.close()
             await manager.cloud_jobs.close()

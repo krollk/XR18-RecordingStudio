@@ -287,10 +287,11 @@ async def run(runner,audio):
         trace=getattr(error,'trace',None)
         if trace:audio.save(runner.folder/'discovery-trace.json',trace)
     finally:
-        budget=module.transport.ledger()
-        runner.job['shared_budget']={'limit_usd':budget['limit_usd'],'committed_guard_usd':module.transport.committed(budget),
-            'remaining_guard_usd':budget['limit_usd']-module.transport.committed(budget)}
         lock.close()
+        if runner.job.get('enforce_spend_cap', True):
+            budget=module.transport.ledger()
+            runner.job['shared_budget']={'limit_usd':budget['limit_usd'],'committed_guard_usd':module.transport.committed(budget),
+                'remaining_guard_usd':budget['limit_usd']-module.transport.committed(budget)}
     if song is None:
         audio.save(runner.folder/'quality-report.json',quality)
         runner.job.update(status='failed',quality=quality)

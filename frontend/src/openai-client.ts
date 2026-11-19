@@ -1,11 +1,12 @@
 export type Connection = {
   configured: boolean;
-  unlocked: boolean;
+  ready: boolean;
+  migration_required: boolean;
+  credential_error?: string | null;
   protected_connection: boolean;
   local_setup: boolean;
   model: string;
   model_label?: string;
-  session_seconds: number;
 };
 export type DebugEntry = {
   event: string;

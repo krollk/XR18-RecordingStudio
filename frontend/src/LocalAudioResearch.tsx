@@ -67,7 +67,7 @@ export function LocalAudioResearch({ title, artist, recording, initial, onResult
   return <section className="song-audio-research" aria-label="Pi audio timing verification">
     <h3>Check album audio on the Pi</h3>
     <p>Automatically retrieves the official digital Beggars Banquet recording and compares it with the saved lyrics and chart.
-      No upload, API credit, key unlock or PC is needed. The Pi may take several hours.</p>
+      No upload, API credit or PC is needed. The Pi may take several hours.</p>
     {!id && <button type="button" className="primary" disabled={busy || !available}
       onClick={() => void action("local-start")}>Analyse on Pi · no API credit</button>}
     {job && <>

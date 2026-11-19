@@ -93,6 +93,7 @@ const status = {
   routing: { mode: "recording" },
   soundcheck: { active: false },
   mixer: { channels: [] },
+  sharing: { enabled: false },
 };
 const reference = {
   asset: "retained",
@@ -114,6 +115,7 @@ const initialAlignment = { offset_seconds: .35, bpm: song.bpm };
 let savedAlignment = initialAlignment, workingAlignment = savedAlignment, referencePosition, referenceOptions;
 let rejectWaveform = true;
 let delayReferenceStopStatus = false;
+let songLookupReady = true;
 const sockets = new Set();
 let prepared,
   session,
@@ -568,7 +570,15 @@ try {
           : { id: "fixture-split", status: "running", message: "Separating reference audio in the cloud." };
         return json(stemJob);
       }
-      if (path === "/api/openai/status") return json({ unlocked: true });
+      const lookupStatus = () => ({ configured: true, ready: songLookupReady,
+        migration_required: !songLookupReady, protected_connection: true, local_setup: false });
+      if (path === "/api/openai/status") return json(lookupStatus());
+      if (path === "/api/openai/connections") return json({ services: [], public_sources: [] });
+      if (path === "/api/openai/migrate") {
+        assert.deepEqual(body, { passphrase: "Fixture passphrase for migration" });
+        songLookupReady = true;
+        return json(lookupStatus());
+      }
       if (path === "/api/openai/research-ready")
         return json({ available: true, message: "Ready" });
       if (path === "/api/openai/research-start") {
@@ -1820,6 +1830,20 @@ try {
   assert.equal(await lyricReview.getByLabel('Selected marker').inputValue(), 'lyric-0');
   await noOverflow(reviewPhone);
   await reviewPhone.close();
+
+  songLookupReady = false;
+  const lookup = await newClient();
+  await lookup.goto(new URL("#/setup?section=openai", url).href);
+  const settings = lookup.getByRole("region", { name: "OpenAI song lookup settings" });
+  await settings.getByLabel("Existing passphrase").fill("Fixture passphrase for migration");
+  await byButton(settings, "Migrate saved key").click();
+  await settings.getByLabel("Existing passphrase").waitFor({ state: "hidden" });
+  assert.equal(await byButton(settings, "Lock").count(), 0);
+  await settings.getByRole("link", { name: "Open Songs · research and arrange" }).click();
+  await byButton(lookup, "Research song").click();
+  await lookup.getByText("Provider charges apply.", { exact: false }).waitFor();
+  assert.equal(await lookup.getByText("shared trial limit", { exact: false }).count(), 0);
+  await lookup.close();
 
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);

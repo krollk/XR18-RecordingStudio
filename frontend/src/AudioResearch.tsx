@@ -115,10 +115,10 @@ export function AudioResearch({
         recording, analyse its audio, and check lyric and chord timing. No MP3
         upload or PC is needed. This uses API credit and may take a long time.
       </p>
-      {!connection?.unlocked && (
+      {!connection?.ready && (
         <p className="notice">
           <NavLink to="/setup?section=openai" onClick={onClose}>
-            Unlock song lookup
+            Connect Song lookup
           </NavLink>{" "}
           to start, resume or cancel analysis.
         </p>
@@ -128,7 +128,7 @@ export function AudioResearch({
           type="button"
           className="primary"
           disabled={
-            busy || !title.trim() || !artist.trim() || !connection?.unlocked
+            busy || !title.trim() || !artist.trim() || !connection?.ready
           }
           onClick={() => void action("agent-start")}
         >
@@ -169,7 +169,7 @@ export function AudioResearch({
           {job.status === "resume_required" && (
             <button
               type="button"
-              disabled={busy || !connection?.unlocked}
+              disabled={busy || !connection?.ready}
               onClick={() => void action("agent-resume")}
             >
               Resume existing analysis
@@ -178,7 +178,7 @@ export function AudioResearch({
           {!finished.has(job.status) && (
             <button
               type="button"
-              disabled={busy || !connection?.unlocked}
+              disabled={busy || !connection?.ready}
               onClick={() => void action("agent-cancel")}
             >
               Cancel analysis
@@ -212,8 +212,7 @@ export function AudioResearch({
         </button>
       )}
       <p className="hint">
-        The job continues when this dialog closes. A Pi restart requires an
-        unlock to resume monitoring the same hosted job.
+        The job continues when this dialog closes. Reopen the dialog to monitor it.
       </p>
     </section>
   );

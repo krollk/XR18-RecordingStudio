@@ -10,7 +10,6 @@ type Job = { id:string; status:string; message:string; song?:Song; started_at?:s
   activity?:{time:string;elapsed_seconds:number;message:string}[];
   query?:{ title:string; artist:string; recording:string; audio_reference_url?:string };
   results:{ usage_priced_usd?:number }[];
-  shared_budget?:{limit_usd:number;remaining_guard_usd:number};
   quality?:{ issues:string[]; all_timings_verified:boolean; research?:{missing:string[];text_rows:number;timed_lyric_rows:number;unplaced_lyric_rows?:number;sections:number;total_bars?:number|null;chord_events:number;bpm:number|null;key:string|null} } };
 const storage = 'xr18-song-research-job';
 const referenceKey=(value:string)=>{
@@ -145,9 +144,8 @@ export function ResearchSong({ initial, onClose, onResult }:{ initial:Song|null;
         </details>
         {job.quality?.issues.map((issue,i)=><p className="notice" key={i}>{issue}</p>)}
         {job.status !== 'running' && <p className="hint">API usage estimate: ${job.results.reduce((sum,r)=>sum+(r.usage_priced_usd||0),0).toFixed(3)}. Provider billing may differ.</p>}
-        {job.shared_budget && <p className="hint">Shared trial allowance remaining: ${job.shared_budget.remaining_guard_usd.toFixed(2)} of ${job.shared_budget.limit_usd.toFixed(2)}, after conservative reservations. Cached analysis is reused.</p>}
       </section>}
-      <p className="hint">Research saves partial results. Resume to reuse finished work and continue missing checks under the shared $5 trial limit.</p>
+      <p className="hint">Provider charges apply. Resume to reuse finished work and continue missing checks.</p>
       <div className="dialog-actions"><button type="button" onClick={onClose}>Close</button>
         {job?.song && sameQuery && !running && <button type="button" onClick={()=>onResult(job.song!)}>{job.status==='incomplete'?'Review partial draft':'Review researched song'}</button>}
         <button className="primary" disabled={running || !connection.available}><Search size={16}/>{running ? 'Researching…' : canResume ? 'Resume research' : job && sameQuery ? 'Run new research' : 'Research song'}</button>

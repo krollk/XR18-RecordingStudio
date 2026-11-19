@@ -108,7 +108,7 @@ export function ResearchSettings({
           </p>
           <button
             type="button"
-            disabled={testing || !connection?.unlocked}
+            disabled={testing || !connection?.ready}
             onClick={async () => {
               setTesting(true);
               try {
@@ -131,9 +131,9 @@ export function ResearchSettings({
           >
             {testing ? "Testing model…" : "Test selected model"}
           </button>
-          {!connection?.unlocked && (
+          {!connection?.ready && (
             <p className="hint">
-              Unlock the saved key above to test model access or research songs.
+              Connect Song lookup above to test model access or research songs.
             </p>
           )}
           <label>

@@ -84,8 +84,10 @@ class CueClient:
             result=json.loads(path.read_text());cached=True
         else:
             if self.calls>=48 or self.runner.remaining()<6:raise AlignmentLimit('Alignment request or time limit reached. Remaining cues need review.')
-            await self.allowance()
-            if self.t.committed(self.budget)+.05>self.budget['limit_usd']:raise AlignmentLimit('Shared budget blocks the alignment reserve; no request submitted.')
+            uncapped = self.budget.get('_uncapped', False)
+            if not uncapped:
+                await self.allowance()
+                if self.t.committed(self.budget)+.05>self.budget['limit_usd']:raise AlignmentLimit('Shared budget blocks the alignment reserve; no request submitted.')
             audio=folder/'audio.wav'
             proc=await asyncio.create_subprocess_exec('ffmpeg','-nostdin','-v','error','-y','-ss',str(start),'-i',str(self.reference),
                 '-t',str(end-start),'-ac','1','-ar','16000','-c:a','pcm_s16le',str(audio),stderr=asyncio.subprocess.PIPE)
@@ -106,7 +108,10 @@ class CueClient:
                     if response.status!=200:
                         error=AlignmentLimit if response.status in (401,403,429) else ValueError
                         raise error('ElevenLabs alignment returned HTTP '+str(response.status)+'. Response retained in the full log.')
-                entry.update(status='succeeded',cost_guard_usd=0,usage_estimate_usd=0,cost_basis='Included free credits; overages disabled. Per-request credit count is unavailable.')
+                if uncapped:
+                    entry.update(status='succeeded', cost_basis='Provider charges apply. Per-request credit count is unavailable.')
+                else:
+                    entry.update(status='succeeded',cost_guard_usd=0,usage_estimate_usd=0,cost_basis='Included free credits; overages disabled. Per-request credit count is unavailable.')
             except Exception as error:
                 entry.update(status='failed_or_uncertain',failure=str(error));raise
             finally:

@@ -50,6 +50,24 @@ async def test_refreshed_upload_reuses_prediction_id_for_the_same_fingerprinted_
         await t.predict(None,budget,'song','chords',{'audio':'refreshed','vocabulary':'different'},285,100)
 
 
+async def test_research_can_submit_above_trial_cap_and_reuses_saved_provider_id(tmp_path, monkeypatch):
+    transport = module(tmp_path).transport
+    path = transport.ROOT / 'budget.json'
+    transport.save(path, {'limit_usd': 5, 'prior_guard_usd': 5, 'results': []})
+    transport.save(transport.ROOT/'chords-model.json', {'latest_version': {'id': 'version'}})
+    request = AsyncMock(return_value={'id':'fixture','status':'aborted'})
+    monkeypatch.setattr(transport, 'request', request)
+    inputs = {'audio':'fixture'}
+    with pytest.raises(ValueError, match='Remaining shared budget'):
+        await transport.predict(None, transport.ledger(), 'song', 'chords', inputs, 285, 100)
+    await transport.predict(None, transport.ledger(uncapped=True), 'song', 'chords', inputs, 285, 100)
+    await transport.predict(None, transport.ledger(), 'song', 'chords', inputs, 285, 100)
+    assert [call.args[1] for call in request.await_args_list] == ['POST', 'GET']
+    saved = json.loads(path.read_text())
+    assert '_uncapped' not in saved
+    assert saved['results'][0]['prediction_id'] == 'fixture'
+
+
 async def test_retries_only_known_prestart_expiry_and_with_enough_time(tmp_path,monkeypatch):
     worker=module(tmp_path);t=worker.transport
     aborted={'status':'aborted','started_at':None}

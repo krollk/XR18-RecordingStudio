@@ -156,7 +156,7 @@ class Runner:
                 input_bound=len(prompt.encode('utf8'))+4096+(922000 if tools else 0)
                 reservation=(input_bound*rate_in+payload['max_output_tokens']*rate_out)/1_000_000
                 committed=sum(r.get('cost_guard_usd',0) for r in self.job['results'] if r.get('budget_id')==budget['id'])
-                if committed+budget['compute_reserve_usd']+reservation>budget['limit_usd']:
+                if self.job.get('enforce_spend_cap', True) and committed+budget['compute_reserve_usd']+reservation>budget['limit_usd']:
                     raise CloudFailure('The remaining $5 budget cannot safely cover another request. Nothing submitted.')
             row = {'model': model, 'stage': stage, 'status': 'running', 'request_sha256':fingerprint,
                    'started_unix':time.time()}

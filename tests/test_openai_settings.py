@@ -2,7 +2,6 @@ import asyncio
 from dataclasses import replace
 import json
 import os
-import time
 import importlib.util
 from pathlib import Path
 import ssl
@@ -13,7 +12,7 @@ from aiohttp import ClientSession, TCPConnector, web
 import pytest
 
 from studio.ai_credentials import CredentialStore
-from studio.ai_settings import COOKIE, SETTINGS, local_connection, protected_connection
+from studio.ai_settings import SETTINGS, local_connection, protected_connection, require_key_admin
 from studio.song_lookup import (MODEL, PROMPT, MAX_PROMPT_LENGTH, EFFORTS, MODES,
                                 LookupFailure, cited_answer, lookup_song, openai_request)
 from studio.storage import StudioError
@@ -24,6 +23,13 @@ from studio.config import Config
 KEY = "sk-proj-" + "test-only-not-a-real-key" * 3
 PHRASE = "test passphrase for the studio only"
 HEADERS = {"X-Studio-Client": "1"}
+
+@pytest.fixture(autouse=True)
+def private_vault(tmp_path, monkeypatch):
+    directory = tmp_path / "service-credentials"
+    directory.mkdir()
+    (directory / "provider-vault-key").write_bytes(b"test-only-vault-key".ljust(32, b"x"))
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(directory))
 
 
 def test_https_environment_defaults_preserve_legacy_config(tmp_path, monkeypatch):
@@ -48,7 +54,7 @@ def test_https_environment_defaults_preserve_legacy_config(tmp_path, monkeypatch
 
 
 def save_payload(key=KEY):
-    return {"api_key": key, "passphrase": PHRASE, "billing_acknowledged": True}
+    return {"api_key": key, "billing_acknowledged": True}
 
 
 async def test_stem_controls_use_the_launching_apps_jobs(config, fake_engine, monkeypatch):
@@ -103,7 +109,7 @@ def test_encryption_tampering_and_storage_boundaries(tmp_path):
 
 
 def test_numeric_loopback_and_forwarded_headers():
-    request = make_mocked_request("POST", "/api/openai/unlock", headers={"Host": "127.0.0.1:8080"})
+    request = make_mocked_request("POST", "/api/openai/migrate", headers={"Host": "127.0.0.1:8080"})
     request = request.clone(remote="127.0.0.1")
     assert local_connection(request) and protected_connection(request)
     assert not local_connection(request.clone(remote="192.168.1.2"))
@@ -111,39 +117,35 @@ def test_numeric_loopback_and_forwarded_headers():
     remote = request.clone(remote="192.168.1.2", headers={"Host": "xr18-soundengineer.local", "X-Forwarded-Proto": "https"})
     assert not protected_connection(remote)
     assert protected_connection(remote.clone(scheme="https"))
+    with pytest.raises(StudioError, match="SSH tunnel"):
+        require_key_admin(remote.clone(scheme="https"))
 
 
-async def test_save_unlock_replace_remove_and_never_disclose(config, fake_engine, caplog, monkeypatch):
+async def test_save_replace_remove_and_never_disclose(config, fake_engine, caplog, monkeypatch):
     monkeypatch.setattr('studio.ai_settings.openai_request',AsyncMock(return_value={'id':MODEL}))
     app = create_app(config, fake_engine)
     async with TestClient(TestServer(app)) as client:
         response = await client.post("/api/openai/save", json=save_payload(), headers=HEADERS)
         assert response.status == 200, await response.text()
-        assert (await response.json())["unlocked"]
-        cookie = response.cookies[COOKIE]
-        assert cookie["httponly"] and cookie["samesite"] == "Strict" and cookie["path"] == "/api/openai"
+        assert (await response.json())["ready"]
+        assert not response.cookies
         secret_file = app[SETTINGS].store.path
         assert KEY not in secret_file.read_text()
         for endpoint in ("/api/openai/status", "/api/status"):
             response = await client.get(endpoint)
             assert KEY not in await response.text()
             assert response.headers["Cache-Control"] == "no-store"
-        await client.post("/api/openai/lock", json={}, headers=HEADERS)
-        assert not app[SETTINGS].sessions
         response = await client.post("/api/openai/test", json={}, headers=HEADERS)
-        assert response.status == 401
-        response = await client.post("/api/openai/unlock", json={"passphrase": PHRASE}, headers=HEADERS)
         assert response.status == 200
         new_key = KEY + "changed"
         response = await client.post("/api/openai/save", json=save_payload(new_key), headers=HEADERS)
         assert response.status == 200
-        assert app[SETTINGS].store.unlock(PHRASE) == new_key
-        assert len(app[SETTINGS].sessions) == 1
+        assert app[SETTINGS].lookup_key() == new_key
         response = await client.post("/api/openai/remove", json={}, headers=HEADERS)
         assert response.status == 400
         response = await client.post("/api/openai/remove", json={"confirm": True}, headers=HEADERS)
         assert response.status == 200
-        assert not secret_file.exists() and not app[SETTINGS].sessions
+        assert not secret_file.exists()
     assert KEY not in caplog.text and PHRASE not in caplog.text
 
 
@@ -169,27 +171,42 @@ async def test_block_http_lan_cross_origin_and_plaintext_error(config, fake_engi
         assert response.status == 400
 
 
-async def test_unlock_throttle_expiry_and_restart(config, fake_engine):
+async def test_legacy_migration_throttle_and_restart(config, fake_engine, monkeypatch):
     app = create_app(config, fake_engine)
+    manager = app[SETTINGS]
+    manager.store.save(KEY, PHRASE)
+    original = manager.store.path.read_bytes()
+    monkeypatch.setattr("studio.ai_settings.openai_request", AsyncMock(return_value={"id": MODEL}))
     async with TestClient(TestServer(app)) as client:
-        await client.post("/api/openai/save", json=save_payload(), headers=HEADERS)
-        session = next(iter(app[SETTINGS].sessions.values()))
-        session.expires = time.monotonic() - 1
-        assert not (await (await client.get("/api/openai/status")).json())["unlocked"]
-        assert not app[SETTINGS].sessions
-        app[SETTINGS].auth_attempts.clear()
+        status = await (await client.get("/api/openai/status")).json()
+        assert status["configured"] and status["migration_required"] and not status["ready"]
+        response = await client.post("/api/openai/test", json={}, headers=HEADERS)
+        assert response.status == 401
         for _ in range(5):
-            response = await client.post("/api/openai/unlock", json={"passphrase": "wrong passphrase here"}, headers=HEADERS)
+            response = await client.post("/api/openai/migrate", json={"passphrase": "wrong passphrase here"}, headers=HEADERS)
             assert response.status == 401
-        response = await client.post("/api/openai/unlock", json={"passphrase": PHRASE}, headers=HEADERS)
+        response = await client.post("/api/openai/migrate", json={"passphrase": PHRASE}, headers=HEADERS)
         assert response.status == 429
+        assert manager.store.path.read_bytes() == original
+        manager.auth_attempts.clear()
+        with monkeypatch.context() as unavailable:
+            unavailable.delenv("CREDENTIALS_DIRECTORY")
+            response = await client.post("/api/openai/migrate", json={"passphrase": PHRASE}, headers=HEADERS)
+            assert response.status == 503
+            assert manager.store.path.read_bytes() == original
+        response = await client.post("/api/openai/migrate", json={"passphrase": PHRASE}, headers=HEADERS)
+        assert response.status == 200 and (await response.json())["ready"]
+        assert not response.cookies
+        assert manager.store.version() == 2
+        assert KEY.encode() not in manager.store.path.read_bytes()
     restarted = create_app(config, fake_engine)
     async with TestClient(TestServer(restarted)) as client:
         status = await (await client.get("/api/openai/status")).json()
-        assert status["configured"] and not status["unlocked"]
+        assert status["configured"] and status["ready"] and not status["migration_required"]
+        assert (await client.post("/api/openai/test", json={}, headers=HEADERS)).status == 200
 
 
-async def test_authenticated_bounded_lookup_and_concurrent_lock(config, fake_engine, monkeypatch):
+async def test_bounded_lookup_and_concurrent_key_removal(config, fake_engine, monkeypatch):
     app = create_app(config, fake_engine)
     calls = []
     started, finish = asyncio.Event(), asyncio.Event()
@@ -207,11 +224,11 @@ async def test_authenticated_bounded_lookup_and_concurrent_lock(config, fake_eng
         await asyncio.wait_for(started.wait(), 3)
         response = await client.post("/api/openai/lookup", json={"title": "Another song", "artist": "Example", "recording": "Studio"}, headers=HEADERS)
         assert response.status == 409
-        await client.post("/api/openai/lock", json={}, headers=HEADERS)
+        await client.post("/api/openai/remove", json={"confirm": True}, headers=HEADERS)
         finish.set()
         assert (await task).status == 401
         assert calls == [(KEY, {"title": "After the Rain", "artist": "Example", "recording": "Studio", "model": MODEL, "prompt": PROMPT, "effort": "low", "mode": "standard", "debug": False})]
-        await client.post("/api/openai/unlock", json={"passphrase": PHRASE}, headers=HEADERS)
+        await client.post("/api/openai/save", json=save_payload(), headers=HEADERS)
         response = await client.post("/api/openai/lookup", json={"title": "After the Rain", "artist": "Example", "recording": "Studio"}, headers=HEADERS)
         assert response.status == 429
         assert len(calls) == 1
@@ -300,7 +317,7 @@ async def test_research_options_selected_model_and_prompt_limits(config, fake_en
             for _ in range(34): yield b" " * 4096
         response = await client.post("/api/openai/lookup", data=oversized(), headers={**HEADERS, "Content-Type": "application/json"})
         assert response.status == 413
-        response = await client.post("/api/openai/unlock", json={"passphrase": PHRASE, "extra": "x" * 9000}, headers=HEADERS)
+        response = await client.post("/api/openai/migrate", json={"passphrase": PHRASE, "extra": "x" * 9000}, headers=HEADERS)
         assert response.status == 413
     for method, path in (("GET", "/models/../responses"), ("GET", "https://attacker.test"), ("POST", "/models/gpt-6.1-sol")):
         with pytest.raises(StudioError, match="Unsupported"):
@@ -341,11 +358,16 @@ async def test_https_and_http_share_one_engine_owner(config, fake_engine, tmp_pa
             assert response.status == 200
             response = await client.post(secure_url + "/api/openai/save", json=save_payload(), headers=HEADERS)
             assert response.status == 200
-            assert response.cookies[COOKIE]["secure"] and response.cookies[COOKIE]["httponly"]
+            assert not response.cookies and (await response.json())["ready"]
+            remote_host = {**HEADERS, "Host": "xr18-soundengineer.local"}
+            status = await (await client.get(secure_url + "/api/openai/status", headers=remote_host)).json()
+            assert status["ready"] and not status["local_setup"]
+            for action in ("save", "remove", "connection-save", "connection-remove"):
+                response = await client.post(secure_url + "/api/openai/" + action, json={}, headers=remote_host)
+                assert response.status == 403
             response = await client.get(f"http://127.0.0.1:{configuration.port}/api/status")
             assert response.status == 200
             async with client.ws_connect(secure_url + "/ws") as socket:
                 assert (await socket.receive_json())["engine_online"]
     finally:
         await runner.cleanup()
-    assert not app[SETTINGS].sessions

@@ -1,4 +1,4 @@
-"""Encrypted, owner-unlocked credentials. Never part of the recording library."""
+"""Pi-managed credentials and migration of the legacy passphrase envelope."""
 import base64
 import hashlib
 import json
@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from .storage import StudioError
 
 AAD = b"xr18-studio/openai-key/v1"
+MANAGED_AAD = b"xr18-studio/openai-key/v2"
 
 
 def passphrase(value):
@@ -69,6 +70,17 @@ class CredentialStore:
         encoded = lambda value: base64.b64encode(value).decode("ascii")
         record = {"version": 1, "salt": encoded(salt), "nonce": encoded(nonce),
                   "ciphertext": encoded(ciphertext)}
+        self._write(record)
+
+    def save_managed(self, key, master):
+        key = api_key(key)
+        nonce = os.urandom(12)
+        ciphertext = AESGCM(master()).encrypt(nonce, key.encode("ascii"), MANAGED_AAD)
+        self._write({"version": 2, "nonce": base64.b64encode(nonce).decode("ascii"),
+                     "ciphertext": base64.b64encode(ciphertext).decode("ascii")})
+
+    def _write(self, record):
+        self._check()
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._check()
         descriptor, temporary = tempfile.mkstemp(prefix=".openai-", dir=self.directory)
@@ -82,12 +94,42 @@ class CredentialStore:
         finally:
             Path(temporary).unlink(missing_ok=True)
 
+    def _record(self):
+        self._check()
+        try:
+            record = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(record, dict) or record.get("version") not in (1, 2):
+                raise ValueError()
+            return record
+        except FileNotFoundError:
+            return None
+        except (ValueError, UnicodeError):
+            raise StudioError("The encrypted OpenAI key file is invalid. Replace it in Setup.", 503) from None
+
+    def version(self):
+        record = self._record() if self.configured() else None
+        return record["version"] if record else None
+
+    def load_managed(self, master):
+        record = self._record()
+        if record is None:
+            raise StudioError("Connect an OpenAI project key in Setup → Song lookup.", 401)
+        if record["version"] == 1:
+            raise StudioError("Finish the one-time key migration in Setup → Song lookup.", 401)
+        try:
+            nonce, ciphertext = (base64.b64decode(record[field], validate=True) for field in ("nonce", "ciphertext"))
+            if len(nonce) != 12:
+                raise ValueError()
+            return api_key(AESGCM(master()).decrypt(nonce, ciphertext, MANAGED_AAD).decode("ascii"))
+        except (InvalidTag, ValueError, KeyError, TypeError, UnicodeError):
+            raise StudioError("The saved OpenAI key cannot be read. Replace it in Setup.", 503) from None
+
     def unlock(self, phrase):
         passphrase(phrase)
         self._check()
         try:
-            record = json.loads(self.path.read_text(encoding="utf-8"))
-            if record.get("version") != 1: raise ValueError()
+            record = self._record()
+            if not record or record["version"] != 1: raise ValueError()
             salt, nonce, ciphertext = (base64.b64decode(record[k], validate=True)
                                        for k in ("salt", "nonce", "ciphertext"))
             if len(salt) != 16 or len(nonce) != 12: raise ValueError()

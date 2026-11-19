@@ -34,7 +34,7 @@ async def native_request(runner, stage, model, reservation, path, payload=None, 
         raise ValueError('Native submission outcome is uncertain or failed; it will not be automatically repeated.')
     budget = runner.job['budget']
     committed = sum(row.get('cost_guard_usd', 0) for row in runner.job['results'])
-    if committed + budget['compute_reserve_usd'] + reservation > budget['limit_usd']:
+    if runner.job.get('enforce_spend_cap', True) and committed + budget['compute_reserve_usd'] + reservation > budget['limit_usd']:
         raise ValueError('Remaining budget cannot safely cover another native request.')
     row = dict(stage=stage, model=model, status='submitted', request_sha256=fingerprint,
                reserved_usd=reservation, cost_guard_usd=reservation, budget_id=budget['id'])
@@ -59,7 +59,6 @@ async def native_request(runner, stage, model, reservation, path, payload=None, 
             else:
                 row['cost_guard_usd'] = (prompt*32 + completion*10)/1_000_000
         elif path == '/responses' and all(type(usage.get(k)) == int for k in ('input_tokens','output_tokens')):
-            fee = .01 * sum(item.get('type') == 'web_search_call' for item in response.get('output', []))
             from studio.song_research_budget import response_cost
             estimate,guard=response_cost(model,usage,response.get('output',[]))
             row.update(cost_guard_usd=guard,usage_priced_usd=estimate)

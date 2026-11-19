@@ -27,7 +27,7 @@ class ProviderStore:
         directory=os.environ.get('CREDENTIALS_DIRECTORY')
         try:value=(Path(directory)/'provider-vault-key').read_bytes() if directory else b''
         except OSError:value=b''
-        if len(value)!=32:raise StudioError('Cloud key rotation is not installed on this Pi.',503)
+        if len(value)!=32:raise StudioError('The Pi credential vault is unavailable.',503)
         return value
     def path(self,provider):
         if provider not in PROVIDERS:raise StudioError('Unknown cloud service.',400)

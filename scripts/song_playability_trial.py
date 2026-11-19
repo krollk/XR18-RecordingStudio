@@ -40,13 +40,21 @@ REFERENCES={
   'evidence':'https://www.abkco.com/store/beggars-banquet/','duration':378}}
 
 def save(path,value):
+    if path == ROOT/'budget.json' and '_uncapped' in value:
+        value = {key: item for key, item in value.items() if key != '_uncapped'}
     path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     temp=path.with_suffix('.pending');temp.write_text(json.dumps(value,indent=2,ensure_ascii=False,allow_nan=False),encoding='utf8')
     temp.chmod(0o600);temp.replace(path)
 
-def ledger():
+def ledger(*, uncapped=False):
     path=ROOT/'budget.json'
-    if path.exists():return json.loads(path.read_text())
+    if path.exists():
+        value = json.loads(path.read_text())
+        if uncapped:
+            value['_uncapped'] = True
+        return value
+    if uncapped:
+        return {'limit_usd': 5, 'prior': [], 'prior_guard_usd': 0, 'results': [], '_uncapped': True}
     prior=[]
     for identity in PRIOR:
         j=json.loads((JOBS/identity/'job.json').read_text())
@@ -57,6 +65,9 @@ def ledger():
     save(path,value);return value
 
 def committed(budget):return budget['prior_guard_usd']+sum(r['cost_guard_usd'] for r in budget['results'])
+
+def spending_limit(budget):
+    return None if budget.get('_uncapped') else budget['limit_usd']
 
 class ProviderHTTPError(ValueError):
     def __init__(self, status):
@@ -186,7 +197,8 @@ async def predict(session,budget,song,kind,inputs,duration,deadline,*,attempt=0)
     else:
         cost=math.ceil(duration/60)*.003667 if kind.startswith('lyrics') else RATES[kind]*deadline
         reserved=cost*1.2+.01
-        if committed(budget)+reserved>budget['limit_usd']:raise ValueError('Remaining shared budget would be exceeded.')
+        limit = spending_limit(budget)
+        if limit is not None and committed(budget)+reserved>limit:raise ValueError('Remaining shared budget would be exceeded.')
         row={'stage':stage,'model':MODELS[kind],'version':version,'status':'submitting','request_sha256':fingerprint,
             'reserved_usd':reserved,'cost_guard_usd':reserved,'deadline_seconds':deadline,'started_unix':time.time()}
         budget['results'].append(row);save(ROOT/'budget.json',budget);save(request_path,payload)
@@ -212,8 +224,9 @@ async def predict(session,budget,song,kind,inputs,duration,deadline,*,attempt=0)
         row.update(cost_guard_usd=0,cost_basis='Public prediction aborted before starting; uncharged under Replicate deadline billing.')
     row['metrics']=metrics;row['wall_seconds']=round(time.monotonic()-started,3);save(ROOT/'budget.json',budget)
     if result['status']=='succeeded':await collect_output(result.get('output'),folder/kind)
+    limit = spending_limit(budget)
     print(json.dumps({'stage':stage,'status':result['status'],'seconds':row['wall_seconds'],'usage_estimate_usd':cost,
-        'output_type':type(result.get('output')).__name__,'remaining_guard_usd':budget['limit_usd']-committed(budget)}),flush=True)
+        'output_type':type(result.get('output')).__name__,'remaining_guard_usd':limit-committed(budget) if limit is not None else None}),flush=True)
     return result
 
 async def main():

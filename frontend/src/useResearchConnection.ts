@@ -9,9 +9,12 @@ export function useResearchConnection() {
       pending = true;
       try {
         const connection = await integration<Connection>('status');
-        const result = connection.unlocked
+        const result = connection.ready
           ? await integration<{ available:boolean; message:string; unavailable_providers?:string[] }>('research-ready', {})
-          : { available:false, message:'Unlock Song lookup in Setup to connect the research agent.' };
+          : { available:false, message: connection.credential_error ?? (!connection.protected_connection
+            ? 'Open Studio over HTTPS to use Song lookup.' : connection.migration_required
+            ? 'Migrate the saved key once in Setup → Song lookup.'
+            : 'Connect an OpenAI project key in Setup → Song lookup.') };
         if (active) setState(result);
       } catch (error) {
         if (active) setState({ available:false, message:error instanceof Error ? error.message : 'Research agent unavailable.' });

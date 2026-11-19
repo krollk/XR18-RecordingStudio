@@ -85,7 +85,7 @@ export function ReferenceStemSplit({ split, disabled }: {
         <progress className="stem-split-progress" aria-label="Stem split progress" max={1} value={ready ? 1 : undefined} />}
       {status?.error && !working && !ready && <p role="alert">{status.error}</p>}
       {error && !ready && <p role="alert">{error}</p>}
-      {!ready && <p className="hint">Cloud target US$0.25 per attempt. Unlock Song lookup in Setup to start.</p>}
+      {!ready && <p className="hint">Cloud target US$0.25 per attempt. Connect Song lookup in Setup to start.</p>}
       <div className="actions">
         {pending && <button type="button" disabled={busy} onClick={() => void action("cancel")}>Cancel split</button>}
         {!working && !ready &&

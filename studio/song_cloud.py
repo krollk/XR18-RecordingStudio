@@ -68,8 +68,7 @@ class CloudAudioJobs:
             from .song_audio_profiles import reference_for
             claim = self.root / 'budget-sympathy-5usd-20261112.json'
             if claim.exists() and reference_for(**query):
-                # Continue the user's existing $5 trial; a new button click must
-                # not silently create another $5 allowance for the same test.
+                # Keep the original job and its provider receipts for this recording.
                 identifier = json.loads(claim.read_text())['job_id']
                 payload = {**payload, 'resume':True}
                 pilot = True
@@ -92,11 +91,13 @@ class CloudAudioJobs:
         report = existing or {'id': identifier, 'mode': mode, 'created_at': utcnow(), 'results': []}
         if pilot:
             report.update(mode='research',query=query,use_saved_research=True,compare_models=True)
-            if not report.get('budget'): raise StudioError('Original trial budget is missing; nothing started.',409)
-        if mode == 'research' and not existing:
+        if mode == 'research':
             report['query'] = query
-            report['budget'] = {'id': identifier, 'limit_usd': 5, 'compute_reserve_usd': 0,
-                                'compute_basis':'Native APIs only; no containers.'}
+            # This policy comes from the controller, including for explicitly resumed jobs.
+            report['enforce_spend_cap'] = False
+            # Keep the ledger format readable by previous workers during rollback.
+            report.setdefault('budget', {'id': identifier, 'limit_usd': 5, 'compute_reserve_usd': 0})
+            report.pop('shared_budget', None)
         report.update(status='running', message='Resuming saved cloud work.' if existing else
                       'Starting song research.' if mode == 'research' else 'Starting cloud timing analysis.')
         if mode=='research':

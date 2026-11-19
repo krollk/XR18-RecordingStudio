@@ -4,31 +4,32 @@ Setup → Song lookup accepts an OpenAI **project API key**. Hosted requests use
 
 ## First setup
 
-First-time key entry is restricted to a local connection. From your computer, open an SSH tunnel using your Pi account:
+Adding, replacing and removing provider keys requires a local connection. From your computer, open an SSH tunnel using your Pi account:
 
 ```powershell
 ssh -N -L 127.0.0.1:8081:127.0.0.1:8080 xradmin@192.168.1.63
 ```
 
-Keep the tunnel running and open `http://127.0.0.1:8081/#/setup?section=openai`. Save the project key with a new unlock passphrase of at least 16 characters and acknowledge API billing. That first network hop is protected by SSH. Do not enter credentials at the plain LAN HTTP address; the server rejects it.
+Keep the tunnel running and open `http://127.0.0.1:8081/#/setup?section=openai`. Save the project key and acknowledge API billing. The Pi needs the systemd-delivered `provider-vault-key` credential used by the other provider keys.
 
-After setup, trusted HTTPS supports unlocking, testing, replacing and removing the key, and researching a song. Every lookup is explicitly requested. A connection test checks the key and model access without generating a response. A paid lookup separately tests API billing and web-search permissions.
+After setup, browsers with access to the Studio over trusted HTTPS can check the connection and research songs. A connection test checks model access. Every paid lookup is explicitly requested. Song research has no Studio dollar cap. Provider billing, quotas, and account spending controls apply. Studio keeps usage estimates, job deadlines, request-size limits and duplicate-submission safeguards.
+
+For a key saved by an earlier release, open **Setup → Song lookup → Migrate saved key** and enter the existing passphrase once. Migration rewrites the encrypted key atomically using the Pi vault. If the passphrase is unavailable, use the SSH tunnel to replace it with a project key. Before migrating on a Pi that may need an older release, preserve the original encrypted envelope in owner-only system storage. Older releases need that envelope or fresh key setup.
 
 ## Credential handling
 
 - The Pi stores only a versioned encrypted envelope at `<routing_backup parent>/private/openai-key.enc`, normally `/var/lib/xr18-studio/private/openai-key.enc`. It cannot be placed on the recording drive. That file is not in recording exports, JSON song data or recording backups.
-- AES-256-GCM uses a random nonce and a key derived from the passphrase using scrypt (N=32768, r=8, p=1, random 16-byte salt). The passphrase and decryption key are not persisted. On Linux the private directory is 0700 and file is 0600, owned by the service account.
+- AES-256-GCM uses a random nonce and the existing machine-bound vault key. The passphrase is used only to decrypt a legacy envelope during migration. On Linux the private directory is 0700 and file is 0600, owned by the service account.
 - The browser never retrieves a saved API key. Key entry is write-only and clears after submission. It is separate from the general command/draft machinery and is never written to localStorage/sessionStorage. No key suffix is returned in status.
-- Unlocking creates a random, HttpOnly, SameSite=Strict cookie scoped to `/api/openai`. HTTPS cookies also use Secure. Sessions are bound to their origin and expire after 15 minutes. Lock removes that browser's session; replacing/removing the key or restarting clears all sessions. Expired sessions are swept every 15 seconds. Python cannot guarantee secure erasure of all prior memory copies; an administrator with access to a running process can read its memory.
-- Unlock attempts are limited to five per minute on the Pi. Lookups run one at a time, at most one per ten seconds and twenty per hour. These in-memory limits reset when the service restarts; configure OpenAI project controls as well. This is a request cap, not a monetary budget guarantee.
-- Provider requests use only `https://api.openai.com/v1`, with certificate verification enabled, no redirects, no ambient HTTP proxy, bounded response sizes/timeouts and no automatic retries. Errors use generic messages by default. Opt-in Debug in the research dialog returns redacted request/response bodies, including errors, only to that still-unlocked session. Headers are never captured. Raw JSON is decoded for credential redaction, including escaped key values. The log is request-local, is not written to server logs/disk or status broadcasts, and is cleared from the UI when the dialog closes or Debug is turned off. Responses exceeding 1 MiB are rejected and their debug body is marked truncated.
+- Migration attempts are limited to five per minute. Direct lookups run one at a time, at most one per ten seconds and twenty per hour. The cloud research controller runs one job at a time.
+- OpenAI requests use certificate verification, bounded response sizes and timeouts. Opt-in Debug returns redacted request and response bodies to the requesting browser while the same key is still configured. Headers are excluded. Raw JSON is decoded for credential redaction, including escaped key values. The log is request-local and clears when the dialog closes or Debug is turned off. Responses exceeding 1 MiB are rejected and their debug body is marked truncated.
 - The entered title, artist, recording version and editable research prompt are sent. The Responses request sets `store: false`, caps output and web-search calls, and does not attach audio, saved lyrics, takes or the song library. `store: false` does not override OpenAI's account/data-retention policies.
 
-For a forgotten passphrase, an administrator can remove the encrypted credential file and restart the web service, then set up the key again through SSH. Removing it from the Pi does **not** revoke it at OpenAI.
+To revoke a key, use the provider console.
 
 ## HTTPS on the Pi
 
-The server can serve HTTP and HTTPS through one application/engine owner. On the installed Pi, network access uses HTTPS on port 8443. HTTP on port 8080 is blocked on every non-loopback interface and retained for internal appliance checks and SSH tunnels. Credential endpoints enforce their own protected-transport and unlock requirements. This does not add authentication to every mixer control; keep the appliance on a trusted private network and do not expose it to the internet.
+The server can serve HTTP and HTTPS through one application/engine owner. On the installed Pi, network access uses HTTPS on port 8443. HTTP on port 8080 is blocked on every non-loopback interface and retained for internal appliance checks and SSH tunnels. Anyone who can reach the Studio over HTTPS can start billable research once keys are configured. Keep the appliance on a trusted private network.
 
 The administrator prepares a dedicated local certificate authority and server certificate on the Pi:
 
@@ -69,7 +70,9 @@ Official references: [API key handling](https://developers.openai.com/api/docs/g
 
 ## Verification
 
-`tests/test_openai_settings.py` exercises encryption and tampering, storage placement, HTTP/origin restrictions, write-only credentials, cookies, replacement/removal, throttling, expiry/restart, lookup isolation, concurrent locking, citation filtering and shared HTTP/HTTPS lifecycle. Provider calls use test doubles; live API billing and search require a user-supplied key and explicit lookup.
+`tests/test_openai_settings.py` exercises encrypted storage, one-time migration, restart, write-only key handling, local key administration, HTTP/origin restrictions, request limits and shared HTTP/HTTPS lifecycle. Cloud worker tests exercise submission above the former Studio cap, usage records and reuse of cached provider receipts. Provider calls use test doubles.
+
+XRSM-58's production build, 146 focused Linux tests, 88 JavaScript tests and the Songs Chromium suite passed. The browser test migrated a fixture key in Setup, confirmed that the passphrase form disappeared, and opened Research song without an unlock. The checks use test keys and mocked providers. A Pi rollout needs the updated web and research-worker modules from the same release.
 
 ## Installed appliance — 9 November 2026
 

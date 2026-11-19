@@ -1,4 +1,4 @@
-"""Production cloud orchestration. Same providers and ledger as the bounded trial."""
+"""Production cloud orchestration with reusable provider receipts."""
 import asyncio
 import copy
 import fcntl
@@ -29,19 +29,20 @@ def acquire():
     transport.ROOT.mkdir(parents=True,exist_ok=True)
     lock=(transport.ROOT/'controller.lock').open('a')
     try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    except Exception:lock.close();raise ValueError('Another song analysis owns the shared budget.')
+    except Exception:lock.close();raise ValueError('Another song analysis is using these cloud services.')
     return lock
 
 
 def install_budget_guard(runner,audio):
+    uncapped = runner.job.get('enforce_spend_cap') is False
     original=audio.native_request
     async def guarded(runner,stage,model,reservation,path,payload=None,file=None,fields=None):
         runner.stage=stage
-        budget=transport.ledger()
+        budget = transport.ledger(uncapped=True) if uncapped else transport.ledger()
         identity=runner.job['id']+':'+stage
         row=next((r for r in budget['results'] if r['stage']==identity),None)
         if row is None:
-            if transport.committed(budget)+reservation>budget['limit_usd']:
+            if not uncapped and transport.committed(budget)+reservation>budget['limit_usd']:
                 from studio.storage import StudioError
                 remaining=budget['limit_usd']-transport.committed(budget)
                 runner.job['request_failure']={'stage':stage,'submitted':False,'reason':'shared_budget',
@@ -249,7 +250,7 @@ async def measure(runner,session,budget,slug,kind,inputs,duration):
                       retry_deadline >= previous_deadline + 20)
     if (expired_in_queue or short_deadline) and retry_deadline >= 45:
         reason = 'queue expiry' if expired_in_queue else 'terminal result from the previous shorter deadline'
-        runner.save(f'Cloud {kind}: retrying once after {reason} within the shared budget.')
+        runner.save(f'Cloud {kind}: retrying once after {reason}.')
         try:
             result=await transport.predict(session,budget,slug,kind,inputs,duration,retry_deadline,attempt=1)
         except (ValueError, TimeoutError, OSError) as error:
@@ -410,7 +411,8 @@ async def choose_chords(runner, reference, manifest, grid, primary):
 
 
 async def analyse(runner,reference,manifest,song):
-    budget=transport.ledger()
+    uncapped = runner.job.get('enforce_spend_cap') is False
+    budget = transport.ledger(uncapped=True) if uncapped else transport.ledger()
     digest=manifest['audio_sha256']
     slug=next((name for name,ref in transport.REFERENCES.items() if ref['url']==manifest['url']),digest[:24])
     folder=transport.ROOT/slug;folder.mkdir(parents=True,exist_ok=True)
@@ -426,8 +428,9 @@ async def analyse(runner,reference,manifest,song):
             from studio.songs import check_record,issues
             if issues(check_record(cached['song'])):raise ValueError('Cached repaired map failed playback validation.')
             song.clear();song.update(copy.deepcopy(cached['song']))
-            runner.job['shared_budget']={'limit_usd':budget['limit_usd'],'committed_guard_usd':transport.committed(budget),
-                'remaining_guard_usd':budget['limit_usd']-transport.committed(budget)}
+            if not uncapped:
+                runner.job['shared_budget']={'limit_usd':budget['limit_usd'],'committed_guard_usd':transport.committed(budget),
+                    'remaining_guard_usd':budget['limit_usd']-transport.committed(budget)}
             transport.save(runner.folder/'music-completed-cache.json',cached)
             runner.save('Reused the validated cloud map for this exact audio and sourced text; no cloud analysis charge.')
             return song['audio_quality']

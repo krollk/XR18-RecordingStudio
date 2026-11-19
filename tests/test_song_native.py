@@ -54,7 +54,7 @@ def test_shifted_crops_cannot_pass_with_inconsistent_or_missing_timings():
     assert not native.compare(a,b)['consistency_passed']
 
 async def test_research_requires_reachable_agent_and_audio_models(config, monkeypatch):
-    from studio.ai_settings import AISettings, Session
+    from studio.ai_settings import AISettings
     from studio.storage import StudioError
     agent = AsyncMock(return_value={})
     models = AsyncMock(side_effect=StudioError('Audio model unavailable', 502))
@@ -62,9 +62,9 @@ async def test_research_requires_reachable_agent_and_audio_models(config, monkey
     monkeypatch.setattr('studio.ai_settings.openai_request', models)
     monkeypatch.setattr('studio.ai_settings.music_reachable', AsyncMock(return_value=True))
     manager = AISettings(config)
-    result = await manager.research_ready(Session('test-key', 999999999, 'https://test'))
+    result = await manager.research_ready('test-key')
     assert result == {'available':False,'message':'Audio model unavailable'}
-    assert not (await manager.research_ready(Session('test-key',999999999,'https://test')))['available']
+    assert not (await manager.research_ready('test-key'))['available']
     assert agent.await_count == 1
 
 async def test_single_workflow_keeps_partial_research_when_cloud_lyrics_fail(tmp_path, monkeypatch):
@@ -107,7 +107,7 @@ def test_unmatched_lyrics_keep_text_and_matched_rows_clear_stale_playback_coordi
     assert rows[1]['text']=='Missing words' and rows[1]['start_seconds']==30
     assert [r['status'] for r in result]==['audio_estimate','needs_review']
 
-async def test_research_button_reuses_original_sympathy_budget(tmp_path,monkeypatch):
+async def test_research_button_reuses_original_job_without_spend_cap(tmp_path,monkeypatch):
     import asyncio
     from types import SimpleNamespace
     from studio.song_cloud import CloudAudioJobs
@@ -123,4 +123,19 @@ async def test_research_button_reuses_original_sympathy_budget(tmp_path,monkeypa
         'title':'Sympathy for the Devil','artist':'The Rolling Stones','recording':''})
     await asyncio.gather(*jobs.tasks.values())
     assert result['id']==old and result['budget']==budget and result['mode']=='research'
+    assert result['enforce_spend_cap'] is False
     assert result['use_saved_research'] and result['compare_models']
+
+
+async def test_uncapped_native_research_keeps_usage_and_uncertain_submission_guards(tmp_path):
+    job = runner(tmp_path)
+    job.job['enforce_spend_cap'] = False
+    response = {'usage':{'input_tokens':100, 'output_tokens':100}, 'output':[]}
+    job.request = AsyncMock(side_effect=[ValueError('timeout'), response])
+    with pytest.raises(ValueError, match='timeout'):
+        await native.native_request(job,'discovery','gpt-6-luna',6,'/responses',{})
+    with pytest.raises(ValueError, match='automatically repeated'):
+        await native.native_request(job,'discovery','gpt-6-luna',6,'/responses',{})
+    assert await native.native_request(job,'new-discovery','gpt-6-luna',6,'/responses',{}) == response
+    assert job.job['results'][-1]['usage_priced_usd'] > 0
+    assert job.request.await_count == 2
