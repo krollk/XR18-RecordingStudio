@@ -169,3 +169,10 @@ and reinstalled it. Both services were active and Studio was idle with live
 routing restored. All 10 served UI files matched the staged release. The other
 97 release files, saved song library and 822 protected timing records matched the
 baseline. Rollback is available under Setup → System & recovery → Updates & rollback.
+
+Studio then advanced to `studio-20261119-chord-countdown-r2` from
+`e0fa2e4`, a descendant of the Showtime fix. The installed tablet
+loaded the new bundle and showed no Practice packs button. It enabled Play
+on Pi for Hypersonic Missiles in Reference mode and opened the separate download
+manager from Settings. The check left Studio idle. The current rollback target
+is `studio-20261119-showtime-controls`.
