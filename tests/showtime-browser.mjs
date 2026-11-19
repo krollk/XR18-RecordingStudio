@@ -10,7 +10,7 @@ writeFileSync(
   fixture,
   `import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{Showtime}from'./src/Showtime';import './src/tokens.css';import './src/style.css';import './src/songs.css';
 const section={id:'verse',name:'Verse',bars:8,lyrics:[{text:'The current lyric is clear',repair_position:{start:.25,end:.5}},{text:'Here comes the next line',start_bar:2,start_beat:1},{text:'And another line follows',start_bar:3,start_beat:1},...['The fourth row','The fifth row','The final row'].map((text,index)=>({text,start_bar:4+index,start_beat:1}))],chords:[{chord:'Am',bar:1,beat:1,timing_basis:'estimated'},{chord:'C',bar:1,beat:2.5,timing_basis:'transcription'},{chord:'G',bar:2,beat:1,timing_basis:'transcription'}]};
-const solo={id:'solo',name:'Solo',bars:2,lyrics:[],chords:[{chord:'Em',bar:1,beat:1,timing_basis:'transcription'},{chord:'A',repair_position:{start:.5,end:null},timing_basis:'estimated'},{chord:'D',bar:2,beat:1,timing_basis:'transcription'},{chord:'E5',timing_basis:'estimated'}].map(chord=>({bar:null,beat:null,start_seconds:null,source_url:null,...chord}))};
+const solo={id:'solo',name:'Solo',bars:2,lyrics:[],chords:[{chord:'Em',bar:1,beat:1,timing_basis:'transcription'},{chord:'A',repair_position:{start:.5,end:.875},timing_basis:'estimated'},{chord:'D',bar:2,beat:1,timing_basis:'transcription'},{chord:'E5',timing_basis:'estimated'}].map(chord=>({bar:null,beat:null,start_seconds:null,source_url:null,...chord}))};
 const song={id:'fixture',title:'Showtime · performance check',bpm:120,meter:'4/4',pulse:'written',arrangement:{sections:[section,solo],cues:[]}};
 const firstPosition={phase:'song',song_bar:1,section_bar:1,section_id:'verse',section_name:'Verse',section_bars:8,beat:2,beats:4,bpm:120,total_bars:10,upcoming:'Solo'};
 let position=firstPosition;
@@ -278,10 +278,14 @@ try {
   const instrumental = page.getByRole("main", {
     name: "Instrumental progression",
   });
-  const sectionProgress = instrumental.getByRole("progressbar", {
-    name: "Instrumental section progress",
+  const chordCountdown = instrumental.getByRole("progressbar", {
+    name: "Current chord time remaining",
   });
-  await sectionProgress.waitFor();
+  const waitForCountdown = (value) => page.waitForFunction(
+    (expected) => document.querySelector(".showtime-instrumental progress")?.value === expected,
+    value,
+  );
+  await chordCountdown.waitFor();
   assert.ok(await bottomAligned());
   assert.equal(
     await instrumental.locator(".showtime-instrumental").evaluate((element) => {
@@ -296,29 +300,39 @@ try {
     ["Em", "A", "D", "E5"],
   );
   assert.equal(await currentChord.textContent(), "Em");
-  assert.equal(await sectionProgress.getAttribute("max"), "2");
+  await waitForCountdown(1);
+  // Advance within a beat. The countdown should move before the next whole beat.
+  await page.evaluate(() => window.advance(9, 1, 0.5));
+  await waitForCountdown(0.75);
+  await page.evaluate(() => window.stale());
+  await page.getByText("Timing updates lost — holding last position", { exact: true }).waitFor();
+  assert.equal(await chordCountdown.evaluate((bar) => bar.value), 0.75);
   await page.evaluate(() => window.advance(9, 3));
   await page.waitForFunction(
     () =>
       document.querySelector('.showtime-chord-chip[aria-current="true"] strong')
         ?.textContent === "A",
   );
-  assert.equal(await sectionProgress.getAttribute("value"), "0.5");
-  assert.equal(
-    await instrumental.getByText("Bar 1 · Beat 3", { exact: true }).count(),
-    1,
-  );
+  await waitForCountdown(1);
+  assert.doesNotMatch(await instrumental.locator(".showtime-chord-sequence").textContent(), /Bar|Beat/);
   assert.equal(
     await instrumental.getByText("Untimed", { exact: true }).count(),
     1,
   );
+  await page.evaluate(() => window.advance(9, 4, 0.5));
+  await waitForCountdown(0);
+  assert.equal(await currentChord.count(), 0);
+  // Seek past the gap into the last chord, then back to its start.
+  await page.evaluate(() => window.advance(10, 3));
+  await waitForCountdown(0.5);
+  assert.equal(await currentChord.textContent(), "D");
   await page.evaluate(() => window.advance(10));
   await page.waitForFunction(
     () =>
       document.querySelector('.showtime-chord-chip[aria-current="true"] strong')
         ?.textContent === "D",
   );
-  assert.equal(await sectionProgress.getAttribute("value"), "1");
+  await waitForCountdown(1);
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".showtime-stage").count(), 0);
   assert.equal(
@@ -388,7 +402,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "Showtime browser checks passed: inline chord changes, instrumental progress, untimed chords, four viewports, fullscreen, lyric cues and gaps, overflow, browse/resume, and stale hold.",
+    "Showtime browser checks passed: inline chord changes, instrumental countdown, untimed chords, four viewports, fullscreen, lyric cues and gaps, overflow, browse/resume, and stale hold.",
   );
 } finally {
   await browser?.close();

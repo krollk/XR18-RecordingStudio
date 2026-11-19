@@ -218,6 +218,13 @@ export function chordAt(
   timeline: LyricTimeline,
   position: SongPosition & { beat_fraction?: number },
 ) {
+  return chordCueAt(timeline, position)?.id ?? null;
+}
+
+export function chordCueAt(
+  timeline: LyricTimeline,
+  position: SongPosition & { beat_fraction?: number },
+) {
   if (position.phase !== "song") return null;
   const bar =
     position.song_bar -
@@ -231,7 +238,12 @@ export function chordAt(
     else hi = mid;
   }
   const chord = timeline.timedChords[lo - 1];
-  return chord && bar < chord.end! ? chord.id : null;
+  if (!chord || !(bar < chord.end!)) return null;
+  return {
+    id: chord.id,
+    sectionId: chord.sectionId,
+    remaining: (chord.end! - bar) / (chord.end! - chord.start!),
+  };
 }
 
 // Show the sounding chord plus changes within the line's playback interval.
