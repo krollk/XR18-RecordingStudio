@@ -142,6 +142,8 @@ def issues(song):
 def check_record(song):
     """Validate container shape, retaining unknown/invalid musical values for review."""
     if not isinstance(song, dict): raise StudioError("Each song must be an object.", 400)
+    from .reference_stems import validate_binding
+    validate_binding(song.get('_reference_stems'))
     offset = song.get('lyric_offset_ms', 0)
     if type(offset) is not int or not -10000 <= offset <= 10000:
         raise StudioError('Lyric offset must be whole milliseconds between -10000 and 10000.', 400)
@@ -342,6 +344,8 @@ class Songs:
         self.timing_repair = TimingRepair(self)
         from .song_versions import SongVersions
         self.versions = SongVersions(self)
+        from .stem_jobs import StemJobs
+        self.stems = StemJobs(self)
 
     def read(self):
         with self._read_lock:
@@ -463,6 +467,15 @@ class Songs:
                 raise StudioError('Load the full song library before saving.', 409)
             for song in songs:
                 check_record(song)
+                # Stem bindings are server-owned. A browser opened before a
+                # split completed must not erase it with its next chart save.
+                old = previous.get(song['id'], {})
+                old_sha = (old.get('audio_quality') or {}).get('source_manifest', {}).get('audio_sha256')
+                new_sha = (song.get('audio_quality') or {}).get('source_manifest', {}).get('audio_sha256')
+                if old_sha == new_sha and old.get('_reference_stems'):
+                    song['_reference_stems'] = copy.deepcopy(old['_reference_stems'])
+                else:
+                    song.pop('_reference_stems', None)
                 workspace = previous.get(song['id'], {}).get('_reference_workspace')
                 if workspace:
                     song['_reference_workspace'] = workspace
@@ -506,12 +519,12 @@ class Songs:
         if sync_session: self.sync_lyric_offset(result)
         return result
 
-    async def command(self, payload):
+    async def command(self, payload, *, showtime_guard=None):
         action = payload.get("action", "read")
         if isinstance(action, str) and action.startswith('timing-repair-'):
             return await self.timing_repair.command(payload)
         if isinstance(action, str) and action.startswith('reference-'):
-            return await self.reference.command(payload)
+            return await self.reference.command(payload, showtime_guard=showtime_guard)
         if action in ('version-list', 'version-preview', 'version-major', 'version-restore'):
             async with self.studio.lock:
                 if self.studio.state in ('backing-up', 'maintenance'):
@@ -584,6 +597,10 @@ class Songs:
             try: return await self.prepare(payload)
             finally: self.preparing = False
         async with self.studio.lock:
+            if showtime_guard:
+                showtime_guard()
+            if action in ("start", "record-start", "stop", "jump-section", "nudge", "live-gains"):
+                self.transport_revision = getattr(self, 'transport_revision', 0) + 1
             if action in ("start", "record-start"):
                 self.studio._require_idle()
                 prepared = self.prepared.pop(payload.get("token"), None)
@@ -630,6 +647,7 @@ class Songs:
                                 "capture": timeline["capture"], "preview": timeline['preview'], "warnings": prepared["warnings"]}
                 self.session.update(click_enabled=timeline['click_volume'] > 0,
                                     voice_enabled=bool(timeline['clips']) and timeline['voice_volume'] > 0)
+                self.session['gains'] = {key: timeline[key + '_volume'] for key in ('click', 'voice')}
                 self.session.update(bypass_section_bpm=timeline['bypass_section_bpm'], stop_at_end=timeline['stop_at_end'], record_tail_seconds=timeline['record_tail_seconds'])
                 self.capture = {"run_id": run_id, "boundaries": [1], "capture_key": uuid4().hex} if timeline["capture"] else None
                 self.studio.engine_status = result
@@ -653,6 +671,19 @@ class Songs:
                 result = await self.studio.engine.call('song-jump', run_id=self.session['run_id'], section=index)
                 self.studio.engine_status = result
                 return result
+            if action == "live-gains":
+                if self.studio.state != 'songs' or any(self.session.get(flag) for flag in ('capture', 'preview', 'reference')):
+                    raise StudioError('Live levels require standalone song playback.', 409)
+                gains = payload.get('gains')
+                if not isinstance(gains, dict) or not gains or gains.keys() - {'click', 'voice'} or any(
+                    type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1 for value in gains.values()
+                ):
+                    raise StudioError('Choose levels between zero and one.', 400)
+                result = await self.studio.engine.call('song-gains', run_id=self.session['run_id'], **gains)
+                if result.get('error'):
+                    raise StudioError(result['error'], 409)
+                self.session['gains'].update(gains)
+                return {"gains": self.session['gains'].copy()}
             if action == "nudge":
                 if self.capture: raise StudioError("Rehearsal capture uses a steady base tempo.")
                 if payload.get("delta") not in (-1, 1): raise StudioError("Use a one BPM adjustment.", 400)
@@ -726,7 +757,7 @@ class Songs:
             timeline["cues"] = []
             timeline["count_in"] = bars = 1
         warnings = []
-        if options.get("voice", True) and arrangement and not capturing:
+        if (options.get("voice", True) or payload.get('prepare_muted_voice') is True) and arrangement and not capturing:
             phrases = [s["label"] for s in timeline["sections"]] + [c["text"] for c in timeline["cues"]]
             clips, warnings = await asyncio.to_thread(self.speech.prepare, phrases, self.studio.config.sample_rate)
             timeline["clips"] = {text: c["path"] for text, c in clips.items()}
@@ -737,6 +768,8 @@ class Songs:
                 if i or bars: check_phrase(section["label"], timeline["sections"][max(0, i-1)])
             by_id = {s["id"]: s for s in timeline["sections"]}
             for cue in timeline["cues"]: check_phrase(cue["text"], by_id[cue["section_id"]])
+        if not options.get("voice", True):
+            timeline['voice_volume'] = 0
         if len(json.dumps(timeline).encode()) > 1000000:
             raise StudioError("This playback timeline is too large. Shorten labels or reduce the number of custom cues.", 400)
         token = uuid4().hex

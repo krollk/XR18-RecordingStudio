@@ -27,6 +27,7 @@ export function TimingRepair({
   onOpenReference,
   initialLane = "chords",
   mixerOptions,
+  mixerStemsReady,
   mixerPreview = false,
 }: {
   song: Song;
@@ -40,6 +41,7 @@ export function TimingRepair({
   onOpenReference?: () => void;
   initialLane?: "chords" | "lyrics";
   mixerOptions?: SongOptions;
+  mixerStemsReady?: boolean;
   mixerPreview?: boolean;
 }) {
   const [job, setJob] = useState<(Job & { openedFor?: string }) | null>(null),
@@ -311,6 +313,7 @@ export function TimingRepair({
             onDraftChange={onDraftChange}
             renderResearch={renderResearch}
             mixerOptions={mixerOptions}
+            mixerStemsReady={mixerStemsReady ?? !!song._reference_stems}
           />
         )}
       {error && (

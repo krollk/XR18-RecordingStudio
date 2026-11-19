@@ -224,20 +224,32 @@ export function Showtime({
   offsetMs,
   bypassSectionBpm,
   reference,
+  referenceAtFrame,
+  timingStatus,
+  staleTimingStatus,
   connectionError,
   completed,
   controls,
+  trailingControls,
+  tabletControls,
+  transportPaused,
   onExit,
 }: {
   song: Song;
-  feed: SongClockFeed;
+  feed: Pick<SongClockFeed, "read" | "readDelayed">;
   runId?: string;
   offsetMs: number;
   bypassSectionBpm: boolean;
   reference?: ReferenceInfo | null;
+  referenceAtFrame?: () => ReferenceInfo | null;
+  timingStatus?: string;
+  staleTimingStatus?: string;
   connectionError: boolean;
   completed: boolean;
-  controls: ReactNode;
+  controls?: ReactNode;
+  trailingControls?: ReactNode;
+  tabletControls?: (sectionId: string | undefined, browseAction: { label: string; toggle: () => void }) => ReactNode;
+  transportPaused?: boolean;
   onExit: () => void;
 }) {
   const timeline = useMemo(
@@ -254,8 +266,8 @@ export function Showtime({
     stale: boolean;
   }>({ position: null, lyricCue: null, chord: null, stale: false });
   const root = useRef<HTMLDivElement>(null);
-  const latest = useRef({ reference, connectionError });
-  latest.current = { reference, connectionError };
+  const latest = useRef({ reference, referenceAtFrame, connectionError });
+  latest.current = { reference, referenceAtFrame, connectionError };
   useEffect(() => {
     const syncFullscreen = () => {
       setFullscreen(document.fullscreenElement === root.current);
@@ -297,7 +309,7 @@ export function Showtime({
     setBrowse(false);
     setSample({ position: null, lyricCue: null, chord: null, stale: false });
     const tick = () => {
-      const ref = latest.current.reference;
+      const ref = latest.current.referenceAtFrame ? latest.current.referenceAtFrame() : latest.current.reference;
       const audible = !runId
         ? null
         : reference !== undefined
@@ -313,7 +325,8 @@ export function Showtime({
         reference !== undefined
           ? referenceLyricPosition(song, ref ?? null)
           : audible;
-      const stale = !!runId && (latest.current.connectionError || !audible);
+      const mappedClockRequired = !latest.current.referenceAtFrame || !ref?.position || ref.position.pending;
+      const stale = !!runId && (latest.current.connectionError || (!audible && mappedClockRequired));
       setSample((old) => {
         const next = !runId
           ? { position: null, lyricCue: null, chord: null, stale: false }
@@ -418,13 +431,14 @@ export function Showtime({
     ? "Completed"
     : !runId
       ? "Ready"
-      : reference?.position?.paused
+      : (transportPaused ?? reference?.position?.paused)
         ? "Paused"
         : p?.phase === "count-in"
           ? "Count-in"
           : p?.phase === "completed"
             ? "Completed"
             : "Playing";
+  const browseAction = { label: browse ? "Resume following" : "Browse lyrics", toggle: () => setBrowse(!browse) };
   return createPortal(
     <div
       ref={root}
@@ -432,8 +446,9 @@ export function Showtime({
       role="dialog"
       aria-modal="true"
       aria-label="Showtime"
-      className="showtime-stage"
+      className={`showtime-stage${tabletControls ? " showtime-stage-tablet" : ""}`}
       onKeyDown={(e) => {
+        if (e.defaultPrevented || (e.target instanceof Element && e.target.closest("dialog"))) return;
         if (e.key === "Escape") {
           e.preventDefault();
           if (document.fullscreenElement === root.current)
@@ -442,7 +457,7 @@ export function Showtime({
         }
         if (e.key === "Tab") {
           const nodes = root.current?.querySelectorAll<HTMLElement>(
-            'button:not(:disabled), [tabindex="0"]',
+            'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]',
           );
           if (!nodes?.length) return;
           const first = nodes[0],
@@ -493,6 +508,7 @@ export function Showtime({
           {p?.beat || "—"} / {p?.beats || "—"}
         </span>
         <span>Next: {p?.upcoming || "—"}</span>
+        {p?.bpm ? <span>{Number(p.bpm.toFixed(1))} BPM · {p.meter}</span> : null}
         <progress
           aria-label="Song progress"
           max={p?.total_bars || 1}
@@ -510,12 +526,12 @@ export function Showtime({
       </div>
       <div className="showtime-notice" role="status">
         {sample.stale
-          ? "Timing updates lost — holding last position"
+          ? staleTimingStatus || "Timing updates lost — holding last position"
           : connectionError
             ? "Connection unavailable"
             : fullscreenError
               ? "Could not change fullscreen mode"
-              : p?.cue || " "}
+              : p?.cue || timingStatus || " "}
       </div>
       {browse ? (
         <div className="showtime-browse">
@@ -572,16 +588,15 @@ export function Showtime({
             ? `${chord.chord.timing_basis === "estimated" ? "Estimated alignment" : "Chart timing"}${chord.chord.timing_review?.status === "unresolved" ? " · needs review" : ""}`
             : "No current timed chord"}
         </small>
+        {!browse && lyricNote && <small className="showtime-lyric-note">{lyricNote}</small>}
       </div>
       <footer className="showtime-controls">
-        {controls}
-        <button onClick={() => setBrowse(!browse)}>
-          {browse ? "Resume following" : "Browse lyrics"}
-        </button>
-        <button onClick={onExit}>Exit Showtime</button>
-        {!browse && lyricNote && (
-          <small className="showtime-lyric-note">{lyricNote}</small>
-        )}
+        {tabletControls ? tabletControls(p?.section_id, browseAction) : <>
+          {controls}
+          <button type="button" onClick={browseAction.toggle}>{browseAction.label}</button>
+          <button onClick={onExit}>Exit Showtime</button>
+          {trailingControls}
+        </>}
       </footer>
     </div>,
     document.body,

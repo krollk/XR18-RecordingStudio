@@ -151,4 +151,18 @@ public:
                 {"nearest_bar",nearest},{"audible_frame",audible},{"cue",b.phrase},
                 {"beat_frame",b.frame},{"bar_frame",b.bar_frame},{"beat_frames",b.beat_frames}};
     }
+    J next_beats(uint64_t audible, int pending_delta, size_t limit) const {
+        J result = J::array();
+        for (const auto& event : history) {
+            if (event.frame > audible && result.size() < limit) result.push_back(position(event.frame));
+        }
+        auto future = *this;
+        while (result.size() < limit) {
+            const bool next_bar = future.next_is_bar();
+            future.advance(next_bar ? pending_delta : 0);
+            if (next_bar) pending_delta = 0;
+            result.push_back(future.position(future.current.frame));
+        }
+        return result;
+    }
 };

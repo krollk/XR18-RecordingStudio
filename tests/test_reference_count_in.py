@@ -22,6 +22,10 @@ def test_four_bars_end_at_opening_with_saved_offset_without_changing_source(tmp_
         assert w.readframes(padding)==bytes(padding*4)
         assert w.readframes(48000)==b'\x01\0\x02\0'*48000
     assert source.read_bytes()==original and (value,mapping,plan,saved)==old
+    path.unlink()
+    virtual = prepare(source,48000,mapping,plan,value,saved,48000,'4',{},virtual=True)
+    assert virtual == (source, frames, result, padding, count)
+    assert list(tmp_path.iterdir()) == [source]
 
 def test_count_in_off_reuses_original(tmp_path):
     source=tmp_path/'reference.wav'

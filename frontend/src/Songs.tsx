@@ -12,11 +12,8 @@ import {
   Disc3,
   LocateFixed,
   Music2,
-  Play,
   Plus,
   Search,
-  SkipBack,
-  SkipForward,
   Square,
   RotateCcw,
   Trash2,
@@ -35,12 +32,15 @@ import { useResearchConnection } from "./useResearchConnection";
 import { Modal } from "./Modal";
 import { SongProgress, useSongPosition } from "./SongClock";
 import { Showtime } from "./Showtime";
-import { SongLyrics } from "./SongLyrics";
+import { PlaybackButtons, TransportIconButton } from "./PlaybackButtons";
 import { TimingRepair } from './TimingRepair';
 import { TimelineDialog } from './TimelineDialog';
 import { sectionTimingWarnings, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
 import { ReferenceAlignment } from './ReferenceAlignment';
 import { ReferencePlayback } from './ReferencePlayback';
+import { ReferenceStemSplit, useReferenceStems } from './ReferenceStems';
+import { StemButtons, StemLevelControls } from './StemControls';
+import { restoreStemMix, type StemMix } from './stem-mix';
 import { useReferencePlayback, referenceSongPosition } from './useReferencePlayback';
 import {
   id,
@@ -108,11 +108,12 @@ function readOptions(): SongOptions {
     return {
       ...defaults,
       ...saved,
+      ...restoreStemMix(saved),
       bypass_section_bpm: saved?.bypass_section_bpm === true && !saved?.reference,
       announcement_style: "one-bar",
     };
   } catch {
-    return defaults;
+    return { ...defaults, ...restoreStemMix() };
   }
 }
 function download(value: unknown, filename: string) {
@@ -183,7 +184,7 @@ export function Songs() {
     x: number;
     y: number;
   } | null>(null);
-  const [tab, setTab] = useState<"sections" | "lyrics" | "capture">("sections");
+  const [captureOpen, setCaptureOpen] = useState(false);
   const [detailsSongId, setDetailsSongId] = useState<string>();
   const detailsButton = useRef<HTMLButtonElement>(null);
   const songDetailsOpen = view === "detail" && !!draft && draft.id === detailsSongId;
@@ -232,6 +233,12 @@ export function Songs() {
   const viewingRun = !!draft && running && draft.id === playingSongId;
   const awaitingArrangement = viewingRun && !playingSession;
   const activeSong = viewingRun ? playingSession?.song ?? null : draft;
+  const savedStemSong = view === "detail" ? library?.songs.find(song => song.id === draft?.id) : undefined;
+  const split = useReferenceStems(savedStemSong?.id);
+  const sourceHash = draft?.audio_quality?.source_manifest?.audio_sha256;
+  const stemsReady = split.status
+    ? split.status.available && (!split.status.generation || split.status.generation.audio_sha256 === sourceHash)
+    : !!sourceHash && savedStemSong?._reference_stems?.audio_sha256 === sourceHash;
   const reference = useReferencePlayback(view === "detail" ? activeSong : null,
     status?.state === "songs" && !mixerPreview ? "songs" : "idle", setSavedInVisit);
   const referenceBusy = reference.busy;
@@ -241,9 +248,12 @@ export function Songs() {
     const liveOptions = reference.info?.live_options;
     if (id && id !== restoredReferenceRun.current && liveOptions) {
       restoredReferenceRun.current = id;
-      setOptions((previous) => ({ ...previous, ...liveOptions }));
+      const { reference_source, stems, ...transportOptions } = liveOptions;
+      setOptions((previous) => ({ ...previous, ...transportOptions,
+        ...(reference_source === "stems" || activeSong?._reference_stems ? restoreStemMix({ reference_source, stems }) : {}),
+      }));
     }
-  }, [reference.position?.run_id, reference.info?.live_options]);
+  }, [reference.position?.run_id, reference.info?.live_options, activeSong?._reference_stems]);
   const tailing =
     viewingRun && status?.state === "recording" && !!status.engine.song_ending;
   const autoFinished =
@@ -312,7 +322,7 @@ export function Songs() {
   );
   const first = entries[0]?.section;
   const activeSection = entries[Math.max(0, activeIndex)]?.section;
-  const sectionWorkspace = view === "detail" && tab === "sections" && !showtime;
+  const sectionWorkspace = view === "detail" && !captureOpen && !showtime;
   const workspaceControls = useSongWorkspace(
     view === "detail",
     sectionWorkspace && connected && viewingRun && position?.phase === "song" &&
@@ -576,12 +586,12 @@ export function Songs() {
     edit(song);
     setPrepared(null);
     setError("");
-    setTab("sections");
+    openSections();
     openDetail(song);
     return true;
   }
-  function openDestination(destination: "sections" | "lyrics") {
-    setTab(destination);
+  function openSections() {
+    setCaptureOpen(false);
     setAlignmentSongId(undefined);
   }
   async function fullLibrary() {
@@ -601,11 +611,11 @@ export function Songs() {
       return {...base, songs: base.songs.map(song => song.id === detail.song.id ? detail.song : song)};
     });
   }
-  function choose(song: Song, destination: "sections" | "lyrics" = "sections") {
+  function choose(song: Song) {
     if (editingLocked) return;
     if (draft?.id === song.id && (dirty || !song._catalog)) {
       if (!dirty) setDraft(structuredClone(song));
-      openDestination(destination);
+      openSections();
       openDetail(song);
       return;
     }
@@ -615,26 +625,26 @@ export function Songs() {
       void perform("Opening song", async () => {
         const detail = await readSong(song.id, revision);
         rememberDetail(detail, revision);
-        loadSavedSong(detail.song, destination);
+        loadSavedSong(detail.song);
         openDetail(detail.song);
       });
       return;
     }
     const saved = library?.songs.find((entry) => entry.id === song.id);
     if (!saved) {
-      if (openDraft(song)) openDestination(destination);
+      openDraft(song);
       return;
     }
     if (!canReplaceDraft()) return;
-    loadSavedSong(saved, destination);
+    loadSavedSong(saved);
     openDetail(saved);
   }
-  function loadSavedSong(saved: Song, destination: "sections" | "lyrics" = "sections") {
+  function loadSavedSong(saved: Song) {
     discardUnsavedSongOffset();
     draftBase.current = saved;
     setDraft(structuredClone(saved));
     setDirty(false);
-    openDestination(destination);
+    openSections();
     setError("");
     setMessage("");
     setPrepared(null);
@@ -881,7 +891,7 @@ export function Songs() {
     if (value.capture) {
       setCaptureSong(structuredClone(value.song));
       setCaptureReview(null);
-      setTab("capture");
+      setCaptureOpen(true);
     }
   }
   async function play(
@@ -911,7 +921,8 @@ export function Songs() {
     setPrepared(null);
     await transportCommand({ operation: "start", reference_request_id: requestId }, () =>
       send({ action: "reference-start", request_id: requestId, song: draft,
-        options: { ...options, reference: true, bypass_section_bpm: false },
+        options: { ...options, reference: true, bypass_section_bpm: false,
+          reference_source: stemsReady ? options.reference_source : "master" },
         accept_unverified: true, use_bpm_grid: reference.info?.timing === "missing" }));
   }
   async function stop() {
@@ -941,6 +952,13 @@ export function Songs() {
     if(reference.position && ['reference','click','voice','reference_volume','click_volume','voice_volume','route'].includes(key))
       reference.mix({[key]:value});
   }
+  function stemMix(value: Required<StemMix>) {
+    setOptions(previous => ({ ...previous, ...value }));
+    if (reference.position) reference.mix(value);
+  }
+  const stemButtons = stemsReady && (!running || referenceMode) && (
+    <StemButtons value={options} onChange={stemMix} disabled={blocked || referenceBusy || !!reference.position?.pending} />
+  );
 
   function jumpTo(sectionId?: string) {
     if (!sectionNavigation || !sectionId || !canJumpTo(sectionId)) return;
@@ -953,25 +971,25 @@ export function Songs() {
     });
   }
 
-  const sectionNavigationControls = sectionNavigation && (
-    <div className="song-section-navigation" role="group" aria-label="Section playback navigation">
-      <button aria-label="Previous section" title="Previous section"
-        disabled={activeIndex <= 0 || !canJumpTo(entries[activeIndex - 1]?.section.id)}
-        onClick={() => jumpTo(entries[activeIndex - 1]?.section.id)}>
-        <SkipBack size={17} aria-hidden="true" /><span>Previous</span>
-      </button>
-      <button aria-label="Restart section" title="Restart section"
-        disabled={!canJumpTo(entries[activeIndex]?.section.id)}
-        onClick={() => jumpTo(entries[activeIndex]?.section.id)}>
-        <RotateCcw size={17} aria-hidden="true" /><span>Restart</span>
-      </button>
-      <button aria-label="Next section" title="Next section"
-        disabled={activeIndex < 0 || !canJumpTo(entries[activeIndex + 1]?.section.id)}
-        onClick={() => jumpTo(entries[activeIndex + 1]?.section.id)}>
-        <span>Next</span><SkipForward size={17} aria-hidden="true" />
-      </button>
-    </div>
-  );
+  function sectionAction(sectionId?: string) {
+    return sectionNavigation && canJumpTo(sectionId) ? () => jumpTo(sectionId) : undefined;
+  }
+  const referencePlaying = !!reference.position && !reference.position.paused;
+  const referenceToggle = reference.position && !blocked && !referenceBusy && !reference.position.pending
+    ? () => void perform(referencePlaying ? "Pausing song" : "Resuming song",
+        () => reference.send(referencePlaying ? "pause" : "resume")) : undefined;
+  const transport = {
+    previous: sectionAction(entries[activeIndex - 1]?.section.id),
+    next: activeIndex >= 0 ? sectionAction(entries[activeIndex + 1]?.section.id) : undefined,
+    playPause: reference.position ? referenceToggle : canPlay ? () => void perform("Preparing song", () => play()) : undefined,
+    playLabel: reference.position ? referencePlaying ? "Pause" : "Resume" : playLabel,
+    playing: referencePlaying,
+    stop: canStop ? () => void perform("Stopping song", stop) : undefined,
+    stopLabel,
+    primaryPlay: !running && !reference.position,
+  };
+  const restartSection = sectionNavigation && <TransportIconButton icon={RotateCcw}
+    label="Restart section" action={sectionAction(entries[activeIndex]?.section.id)} />;
 
   const latestConflictSong = conflict?.songs.find((song) => song.id === draft?.id);
   const conflictingOffset = draft ? offsetDrafts[draft.id]?.value : undefined;
@@ -1018,7 +1036,7 @@ export function Songs() {
   }, [draft?.id]);
 
   function focusReviewField(id: string, section?: boolean) {
-    if (section) setTab("sections");
+    if (section) setCaptureOpen(false);
     else setDetailsSongId(draft?.id);
     requestAnimationFrame(() => {
       const field = document.getElementById(id);
@@ -1086,6 +1104,7 @@ export function Songs() {
             initialLane={sectionReview.kind}
             disabled={blocked || (running && !mixerPreview) || dirty}
             mixerOptions={options}
+            mixerStemsReady={stemsReady}
             mixerPreview={mixerPreview}
             referenceIssue={timingReferenceIssue}
             referenceChecking={checkingTimingReference}
@@ -1102,11 +1121,10 @@ export function Songs() {
         runId={referenceMode ? reference.position?.run_id : viewingRun ? runId : undefined}
         offsetMs={offsetMs} bypassSectionBpm={bypassSectionBpm} reference={referenceMode?reference.info:undefined}
         connectionError={!connected || (referenceMode && !!reference.error)} completed={autoFinished} onExit={()=>setShowtime(false)}
+        trailingControls={stemButtons}
         controls={<>{error && <span role="alert">{error}</span>}
-          {!viewingRun && !reference.position && <button disabled={!canPlay} onClick={()=>void perform('Preparing song',()=>play())}>{playLabel}</button>}
-          {reference.position && <button disabled={blocked||referenceBusy||reference.position.pending} onClick={()=>void perform(reference.position?.paused?'Resuming song':'Pausing song',()=>reference.send(reference.position?.paused?'resume':'pause'))}>{reference.position.paused?'Resume':'Pause'}</button>}
-          <button disabled={blocked||referenceBusy||status?.state==="finalising"||(!viewingRun&&!reference.position)} onClick={()=>void perform('Stopping song',stop)}>{stopLabel}</button>
-          {sectionNavigationControls}
+          <PlaybackButtons {...transport} />
+          {restartSection}
         </>} />}
 
       <header className="songs-heading page-heading">
@@ -1116,6 +1134,7 @@ export function Songs() {
           <p>A shared library. One clock on your Pi.</p>
         </div>
         <div className="actions">
+          <a className="button" href="/showtime">Shared Showtime</a>
           {localStorage.getItem('xr18-song-research-job') && <button onClick={()=>{setResearchLog(true);setResearch(true);}}>
             Research activity
           </button>}
@@ -1386,7 +1405,7 @@ export function Songs() {
                         <td><div className="song-status-cell">
                           <SongListStatus
                             bookStatus={bookStatuses.get(song.id)}
-                            onLyrics={() => choose(song, "lyrics")}
+                            onOpenSections={() => choose(song)}
                             playing={playingSongId === song.id}
                             unsaved={
                               (draft?.id === song.id && dirty) ||
@@ -1424,7 +1443,7 @@ export function Songs() {
                     </button>
                     <SongListStatus
                       bookStatus={bookStatuses.get(song.id)}
-                      onLyrics={() => choose(song, "lyrics")}
+                      onOpenSections={() => choose(song)}
                       playing={playingSongId === song.id}
                       unsaved={
                         (draft?.id === song.id && dirty) ||
@@ -1442,8 +1461,16 @@ export function Songs() {
           <section className="song-workspace" ref={workspaceControls.workspace}>
             <div className="song-back">
               <button onClick={() => backToSongs()}>
-                <ArrowLeft size={17} /> Back to songs
+                <ArrowLeft size={17} aria-hidden="true" /> Back to songs
               </button>
+              <div className="song-save-actions">
+                <span className="song-save-state" role="status">{saveState}</span>
+                <button className="primary" aria-disabled={!canSave}
+                  onClick={() => { if (canSave) void perform("Saving song", () => save()); }}>
+                  Save song
+                  {pendingOffset ? " and lyric offset" : draft.source_map ? " · accept reviewed map" : ""}
+                </button>
+              </div>
             </div>
             <>
               <header className="song-titlebar">
@@ -1480,7 +1507,7 @@ export function Songs() {
                     <button
                       onClick={() => {
                         setShowtime(true);
-                        if (tab !== "lyrics") setTab("sections");
+                        setCaptureOpen(false);
                       }}
                     >
                       Showtime
@@ -1504,73 +1531,32 @@ export function Songs() {
                   role="group"
                   aria-label="Playback controls"
                 >
-                  <button
-                    className="primary"
-                    aria-disabled={!canSave}
-                    onClick={() => { if (canSave) void perform("Saving song", () => save()); }}
-                  >
-                    Save song
-                    {pendingOffset
-                      ? " and lyric offset"
-                      : draft.source_map
-                        ? " · accept reviewed map"
-                        : ""}
-                  </button>
-                  <span className="song-save-state" role="status">{saveState}</span>
-                  <button
-                    className="primary"
-                    aria-disabled={!canPlay}
-                    onClick={() => { if (canPlay) void perform("Preparing song", () => play()); }}
-                  >
-                    <Play size={18} /> {playLabel}
-                  </button>
-                  {reference.position && (
-                    <button
-                      disabled={
-                        blocked || referenceBusy || reference.position.pending
-                      }
-                      onClick={() =>
-                        void perform(
-                          reference.position?.paused
-                            ? "Resuming song"
-                            : "Pausing song",
-                          () =>
-                            reference.send(
-                              reference.position?.paused ? "resume" : "pause",
-                            ),
-                        )
-                      }
-                    >
-                      {reference.position.paused ? "Resume" : "Pause"}
-                    </button>
-                  )}
-                  {!running && (
-                    <button
-                      className="record-button"
-                      aria-label="Record song from beginning"
-                      disabled={!canStart || !recording || referenceMode}
-                      title={
-                        referenceMode
-                          ? "Recording with reference audio is not yet supported."
-                          : undefined
-                      }
-                      onClick={() =>
-                        void perform("Preparing recording and song", () =>
-                          play(false, false, recording),
-                        )
-                      }
-                    >
-                      <Disc3 size={18} /> <span className="song-record-label">Record song from beginning</span>
-                      <span className="song-record-short" aria-hidden="true">Record</span>
-                    </button>
-                  )}
-                  <button
-                    aria-disabled={!canStop}
-                    onClick={() => { if (canStop) void perform("Stopping song", stop); }}
-                  >
-                    <Square size={17} /> {stopLabel}
-                  </button>
-                  {sectionNavigationControls}
+                  <PlaybackButtons {...transport} keepFocus />
+                  {restartSection}
+                  <div className="song-record-stems">
+                    {!running && (
+                      <button
+                        type="button"
+                        className="record-button transport-icon"
+                        aria-label="Record song from beginning"
+                        disabled={!canStart || !recording || referenceMode}
+                        title={
+                          referenceMode
+                            ? "Recording with reference audio is not yet supported."
+                            : "Record song from beginning"
+                        }
+                        onClick={() =>
+                          void perform("Preparing recording and song", () =>
+                            play(false, false, recording),
+                          )
+                        }
+                      >
+                        <Disc3 size={18} aria-hidden="true" />
+                      </button>
+                    )}
+                    <ReferenceStemSplit key={draft.id} split={split}
+                      disabled={blocked || referenceBusy || (running && !reference.position)} />
+                  </div>
                   {sectionWorkspace && viewingRun && position?.phase === "song" && !awaitingArrangement && (
                     <button className="song-follow" aria-label="Jump to playing section" title="Jump to playing section" onClick={workspaceControls.jumpToSection}>
                       <LocateFixed className="song-follow-icon" size={17} aria-hidden="true" />
@@ -1579,6 +1565,7 @@ export function Songs() {
                     </button>
                   )}
                   {busy && <span className="song-save-state" role="status">{busy}…</span>}
+                  {stemButtons}
                 </div>
               </div>
                 <div
@@ -1712,18 +1699,6 @@ export function Songs() {
                   section tracking continue.
                 </p>
               ) : null}
-              <nav className="song-tabs" aria-label="Song workspace">
-                {(["sections", "lyrics"] as const).map((view) => (
-                  <button
-                    key={view}
-                    className={tab === view ? "selected" : ""}
-                    aria-pressed={tab === view}
-                    onClick={() => setTab(view)}
-                  >
-                    {view === "sections" ? "Sections" : "Lyrics"}
-                  </button>
-                ))}
-              </nav>
               <div className="song-workspace-tools">
                 <details className="song-tool">
                   <summary>Playback settings</summary>
@@ -1872,6 +1847,78 @@ export function Songs() {
                       <Volume2 size={16} /> Preview cue
                     </button>
                   </div>
+                  {stemsReady && <div className="song-tool-body">
+                    <StemLevelControls value={options} onChange={stemMix}
+                      disabled={referenceBusy || (running && !reference.position)} />
+                  </div>}
+                  {(!!storedOffset || activeSong?.arrangement?.sections.some(section => section.lyrics?.length)) && (
+                    <div className="song-tool-body">
+                      <div
+                        className="song-lyric-offset"
+                        role="group"
+                        aria-label="Lyric timing offset"
+                      >
+                        <div>
+                          <strong>Lyric timing</strong>
+                          <small>Only highlighting and scrolling</small>
+                        </div>
+                        <div className="song-offset-nudges">
+                          <button
+                            disabled={editingLocked || offsetMs <= -10000}
+                            onClick={() => adjustLyricOffset(offsetMs - 100)}
+                          >
+                            Earlier −0.1 s
+                          </button>
+                          <output aria-label="Lyric offset">
+                            {offsetMs > 0 ? "+" : ""}
+                            {(offsetMs / 1000).toFixed(1)} s
+                          </output>
+                          <button
+                            disabled={editingLocked || offsetMs >= 10000}
+                            onClick={() => adjustLyricOffset(offsetMs + 100)}
+                          >
+                            Later +0.1 s
+                          </button>
+                        </div>
+                        <div className="actions">
+                          <button
+                            disabled={editingLocked || offsetMs === 0}
+                            onClick={() => adjustLyricOffset(0)}
+                          >
+                            Reset
+                          </button>
+                          <button
+                            className="primary"
+                            disabled={
+                              blocked || !pendingOffset || !savedOffsetSong
+                            }
+                            onClick={() =>
+                              void perform("Saving lyric offset", saveLyricOffset)
+                            }
+                          >
+                            Save offset
+                          </button>
+                          {pendingOffset && (
+                            <button disabled={editingLocked} onClick={discardLyricOffset}>
+                              Use saved offset
+                            </button>
+                          )}
+                        </div>
+                        <small>
+                          {pendingOffset
+                            ? "Preview · not saved"
+                            : "Saved for this song"}{" "}
+                          ·{" "}
+                          {offsetMs < 0
+                            ? "Lyrics appear earlier"
+                            : offsetMs > 0
+                              ? "Lyrics appear later"
+                              : "No adjustment"}
+                          {!savedOffsetSong ? " · Save the song first" : ""}
+                        </small>
+                      </div>
+                    </div>
+                  )}
                 </details>
               </div>
               {songDetailsOpen && (
@@ -2013,7 +2060,7 @@ export function Songs() {
                       </label>
                     </fieldset>
                     <div className="actions">
-                      <button onClick={() => { setTab("capture"); closeSongDetails(); }}>
+                      <button onClick={() => { setCaptureOpen(true); closeSongDetails(); }}>
                         Record structure
                       </button>
                       <button
@@ -2135,6 +2182,7 @@ export function Songs() {
                         library={library}
                         disabled={blocked || (running && !mixerPreview) || dirty}
                         mixerOptions={options}
+                        mixerStemsReady={stemsReady}
                         mixerPreview={mixerPreview}
                         referenceIssue={timingReferenceIssue}
                         referenceChecking={checkingTimingReference}
@@ -2161,7 +2209,7 @@ export function Songs() {
                   </div>
                 </Modal>
               )}
-              <div className="song-performance" hidden={tab === "capture"}>
+              <div className="song-performance" hidden={captureOpen}>
                 <section className="song-stage">
                   <div className="song-stage-top">
                     <span className="eyebrow">ON STAGE</span>
@@ -2387,7 +2435,7 @@ export function Songs() {
                     </p>
                   )}
                 </section>
-                <section className="song-sections" ref={workspaceControls.sections} hidden={tab !== "sections"}
+                <section className="song-sections" ref={workspaceControls.sections} hidden={captureOpen}
                   onFocusCapture={(e) => {
                     if ((e.target as HTMLElement).closest(".song-section-card"))
                       workspaceControls.pauseFollowing();
@@ -2438,96 +2486,14 @@ export function Songs() {
                         : "Click continues until you stop it."}
                   </p>
                 </section>
-                {tab === "lyrics" && activeSong && (
-                  <div className="song-lyrics-with-offset">
-                    <div
-                      className="song-lyric-offset"
-                      role="group"
-                      aria-label="Lyric timing offset"
-                    >
-                      <div>
-                        <strong>Lyric timing</strong>
-                        <small>Only highlighting and scrolling</small>
-                      </div>
-                      <div className="song-offset-nudges">
-                        <button
-                          disabled={editingLocked || offsetMs <= -10000}
-                          onClick={() => adjustLyricOffset(offsetMs - 100)}
-                        >
-                          Earlier −0.1 s
-                        </button>
-                        <output aria-label="Lyric offset">
-                          {offsetMs > 0 ? "+" : ""}
-                          {(offsetMs / 1000).toFixed(1)} s
-                        </output>
-                        <button
-                          disabled={editingLocked || offsetMs >= 10000}
-                          onClick={() => adjustLyricOffset(offsetMs + 100)}
-                        >
-                          Later +0.1 s
-                        </button>
-                      </div>
-                      <div className="actions">
-                        <button
-                          disabled={editingLocked || offsetMs === 0}
-                          onClick={() => adjustLyricOffset(0)}
-                        >
-                          Reset
-                        </button>
-                        <button
-                          className="primary"
-                          disabled={
-                            blocked || !pendingOffset || !savedOffsetSong
-                          }
-                          onClick={() =>
-                            void perform("Saving lyric offset", saveLyricOffset)
-                          }
-                        >
-                          Save offset
-                        </button>
-                        {pendingOffset && (
-                          <button disabled={editingLocked} onClick={discardLyricOffset}>
-                            Use saved offset
-                          </button>
-                        )}
-                      </div>
-                      <small>
-                        {pendingOffset
-                          ? "Preview · not saved"
-                          : "Saved for this song"}{" "}
-                        ·{" "}
-                        {offsetMs < 0
-                          ? "Lyrics appear earlier"
-                          : offsetMs > 0
-                            ? "Lyrics appear later"
-                            : "No adjustment"}
-                        {!savedOffsetSong ? " · Save the song first" : ""}
-                      </small>
-                    </div>
-                    <SongLyrics
-                      bypassSectionBpm={bypassSectionBpm}
-                      key={`${activeSong.id}:${viewingRun ? runId : "stopped"}`}
-                      song={activeSong}
-                      feed={songClock}
-                      offsetMs={offsetMs}
-                      reference={referenceMode ? reference.info : undefined}
-                      runId={
-                        referenceMode
-                          ? reference.position?.run_id
-                          : viewingRun &&
-                              !captureRunning &&
-                              session?.run_id === runId
-                            ? runId
-                            : undefined
-                      }
-                    />
-                  </div>
-                )}
               </div>
-              {tab === "capture" && (
+              {captureOpen && (
                 <section className="song-capture">
                   <span className="eyebrow">REHEARSAL CAPTURE</span>
-                  <h3>Play through. Mark each change.</h3>
+                  <div className="section-heading">
+                    <h3>Play through. Mark each change.</h3>
+                    <button type="button" onClick={() => setCaptureOpen(false)}>Back to sections</button>
+                  </div>
                   <p>
                     The first section starts at song bar 1. Marks snap to the
                     nearest audible bar start; ties go forward. Capture uses{" "}
@@ -2930,31 +2896,19 @@ export function Songs() {
           title="Edit alignment"
           className="song-alignment-dialog"
           onClose={() => setAlignmentSongId(undefined)}
-          restoreFocusFallback={() => tab === "sections" ? alignmentButton.current : detailsButton.current}
+          restoreFocusFallback={() => !captureOpen ? alignmentButton.current : detailsButton.current}
         >
           {transportRecoveryNotice}
           {saveRecoveryNotice}
           <section className="song-alignment-panel" aria-label="Reference controls">
             <div className="song-alignment-transport" role="group" aria-label="Reference playback controls">
-              {reference.position ? (
-                <>
-                  <button disabled={blocked || referenceBusy || reference.position.pending}
-                    onClick={() => {
-                      const paused = reference.position?.paused;
-                      void perform(paused ? "Resuming song" : "Pausing song", () => reference.send(paused ? "resume" : "pause"));
-                    }}>
-                    {reference.position.paused ? "Resume" : "Pause"}
-                  </button>
-                  <button disabled={!canStop} onClick={() => void perform("Stopping song", stop)}>Stop</button>
-                  <span>{reference.position.seconds.toFixed(1)} s</span>
-                </>
-              ) : (
-                <button className="primary" disabled={!canPlayReference}
-                  onClick={() => void perform("Preparing reference playback", playReference)}>
-                  <Play size={16} /> Play reference
-                </button>
-              )}
+              <PlaybackButtons {...transport} stop={reference.position ? transport.stop : undefined} stopLabel="Stop"
+                playLabel={reference.position ? transport.playLabel : "Play reference"}
+                playPause={reference.position ? referenceToggle : canPlayReference
+                  ? () => void perform("Preparing reference playback", playReference) : undefined} />
+              {reference.position && <span>{reference.position.seconds.toFixed(1)} s</span>}
               {busy && <span role="status">{busy}…</span>}
+              {stemButtons}
             </div>
             <p role="status">
               {reference.info?.timing === "unverified"
@@ -3014,13 +2968,13 @@ export function Songs() {
 
 function SongListStatus({
   bookStatus = "neutral",
-  onLyrics,
+  onOpenSections,
   playing,
   unsaved,
   needsReview,
 }: {
   bookStatus?: "neutral" | "warning" | "clear";
-  onLyrics: () => void;
+  onOpenSections: () => void;
   playing: boolean;
   unsaved: boolean;
   needsReview: boolean;
@@ -3038,8 +2992,8 @@ function SongListStatus({
       {!playing && !unsaved && !needsReview && (
         <span className="badge">Saved</span>
       )}
-      <button type="button" className={`song-indicator ${bookStatus}`} aria-label={`Open lyrics: ${bookText}`}
-        onClick={event => { event.stopPropagation(); onLyrics(); }}>
+      <button type="button" className={`song-indicator ${bookStatus}`} aria-label={`Open sections: ${bookText}`}
+        onClick={event => { event.stopPropagation(); onOpenSections(); }}>
         <BookOpen size={17} aria-hidden="true" />
         <span className="song-indicator-tip" aria-hidden="true">{bookText}</span>
       </button>

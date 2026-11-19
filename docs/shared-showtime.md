@@ -1,0 +1,147 @@
+# Shared Showtime and practice packs
+
+[XRSM-41](https://kelvinkroll.atlassian.net/browse/XRSM-41)
+
+Open **Songs → Shared Showtime** or go to `/showtime` on the Pi's HTTPS address. In the Android dev app, **Showtime** sits beside **Mix**, **MORE ME** and **Mixes**. A paired device opens the stage directly. On an unpaired Android device, **Connect Showtime** opens the camera. Scan the QR from **Room Control → Member profiles → Paired phones → Pair a phone** to connect and open the stage automatically. **Enter manually** uses the address and six-digit code from the same dialog. **Settings → Open Showtime** remains available. The browser screen pairs using the six-digit code.
+
+The Pi owns song playback. A viewer joins the active song at its current position or waits for a song to start. **Exit Showtime** closes the viewer and leaves the song playing. Reopening follows the current run. If updates become stale or the chart changes, the display holds its last confirmed position while it resynchronises.
+
+In **Paired phones**, enable **Can control Showtime** for each device that operates playback. **Mobile Showtime defaults** stores separate Live band and Reference count-in, audio levels and routing on the Pi. Controllers can start saved songs, stop, jump to or restart sections, adjust levels, nudge Live band BPM and pause or resume Reference. Mobile can also display song recordings in progress.
+
+## Offline practice
+
+Open **Practice packs** while connected and download the songs you want on that device. Packs store the chart, timing, prepared cue audio and retained reference audio where available. The browser or Android WebView stores verified assets with their song revision and refreshes the download while Studio is reachable. The last complete copy remains usable if an update fails.
+
+Live band practice generates clicks and plays prepared cues against the chart. Reference practice plays click and downloaded announcements against the saved, adjusted beat map while the recording or stems play. Unmapped parts play audio without a guessed click. Section names are announced during the preceding bar when the bar is mapped and the recording has room for the clip. A custom cue takes precedence. **Mix** has local **Click** and **Announcements** levels and a **Reference** level when playing the recording. A level of zero mutes that source.
+
+A pack with retained reference audio shows **Reference audio downloaded** and opens practice in Reference mode by default. Packs without a retained recording show **Reference audio unavailable** and default to Live band. Browser storage can be cleared by the operating system, so check downloaded songs before going offline.
+
+[XRSM-45](https://kelvinkroll.atlassian.net/browse/XRSM-45) restored click and
+speech in Reference practice. The stem player renders both against its existing
+worklet playhead, so pauses, seeks and buffer stalls affect all audio together.
+Older master-only packs use the same Web Audio start time for the recording
+and the guides. Existing downloads and level settings are stored locally.
+
+The UI-only Pi release `studio-20261119-practice-cues` passed rollback to
+`studio-20261118-tablet-controls` and reinstallation. The existing
+*Hypersonic Missiles* pack on the Samsung SM-X526B passed a forced offline
+reload. Output samples independently confirmed an audible click and a
+downloaded announcement at the mapped downbeat at 25.297 s, with one worklet
+and the same epoch through live level changes. The saved library, all 516 beat
+anchors, master alignment and stem generation matched before and after. The
+production build, both Chromium regressions, four worklet tests and 21 focused
+Python/native tests passed. The output check measured signal and clock position.
+
+## Tablet playback controls
+
+Practice and paired live Showtime use a bottom bar in portrait and landscape.
+Lyrics are left aligned and scroll independently above it.
+Previous and Next select adjacent playable sections. Practice keeps the playing
+or paused state on a jump and Stop returns to the first audio frame. An opening
+downbeat before the recording starts uses the first available frame in Practice.
+Live Reference section jumps keep the Pi's two-bar lead-in. Live Band has Stop
+and section navigation. Its BPM nudges and other secondary actions are in **More**.
+
+Use the right-aligned instrument buttons to mute and unmute stems during
+playback. On narrow screens they wrap onto a second row in the same bar. The
+original recording plays when all five groups are enabled at full level. Any
+mute or level change uses the synchronised stems. At least one group stays
+enabled. **Mix** holds per-stem levels and the applicable live click, voice and
+reference levels. Follow-only devices have the full lyrics width and can browse,
+open Practice packs, or exit.
+
+[XRSM-50](https://kelvinkroll.atlassian.net/browse/XRSM-50) shipped as the web-only
+Pi release `studio-20261119-bottom-transport`. The guarded update, rollback to
+`studio-20261119-playback-startup`, and reinstallation passed. The installer
+verified the served files and the saved library and timing. Chromium checks
+covered the Songs header, icon order and keyboard controls, and bottom placement
+on desktop, tablet and phone layouts with long lyrics, instrumental sections
+and Browse lyrics. The production build and four PCM worklet tests passed.
+
+On the Samsung SM-X526B, Hypersonic Missiles reopened offline. The controls sat
+at the bottom in portrait and landscape, and browsing lyrics kept the same
+position for the bar. Stem changes and rotation kept one worklet and an advancing
+playhead. Live Reference stayed on the same run and cursor through rotation and
+kept the toolbar at the bottom during the two-bar section lead-in. Follow-only
+access, reconnect, pause and resume, and live Band navigation passed. The saved
+chart, 516 anchors, and master alignment matched before and after the checks.
+
+[XRSM-48](https://kelvinkroll.atlassian.net/browse/XRSM-48) shipped as the UI-only
+Pi release `studio-20261119-stem-icons`. The guarded updater verified the served
+files, exercised rollback to `studio-20261119-stem-upload`, and restored the new
+release. On the Samsung SM-X526B, Hypersonic Missiles reopened offline from the
+existing download. Muting and restoring vocals, opening Mix and rotating the
+screen kept one worklet and an advancing cursor. Landscape put all five buttons
+to the right of Stop with at least 44 × 44 CSS pixels per target. The paired
+live Reference run kept its cursor through the same controls and rotation.
+Follow-only access, reconnect, section lead-in and live Band navigation passed.
+The complete saved song library and the song's 516 anchors, alignment, reviewed
+timing and stem generation matched before and after.
+
+The production build, Songs, Showtime and Practice Chromium regressions, 23
+focused Python/native tests and four PCM worklet tests passed. Phone layout was
+checked in Chromium. Physical phone and iPad Safari were outside this run.
+
+A follow-up used Chrome on the physical Samsung phone (SM-S942B) with the same
+release and the downloaded Hypersonic Missiles pack. All five icons had
+44 × 44 CSS pixel touch targets and were visible and tappable. They wrapped
+into a right-aligned second row at 360 × 636 and sat to the right of Stop at
+695 × 273. With Chrome offline before opening Practice, each instrument was
+muted and restored in both orientations. The same worklet reported 104 cursor
+positions, each 1,280 frames apart at 48 kHz, through the 20 taps and rotation.
+The mix selected the expected streams, audio output stayed active, and Stop
+rewound to frame zero. This qualifies the Chrome playback path. Reloading while
+already offline returned `ERR_INTERNET_DISCONNECTED` under Chrome's test
+network settings. The phone's installed Android app build predates Showtime.
+
+[XRSM-44](https://kelvinkroll.atlassian.net/browse/XRSM-44) installed the UI-only
+Pi release `studio-20261118-tablet-controls`. The guarded update, rollback to
+`studio-20261118-practice-opus`, and reinstallation passed. The matching
+Android dev app update keeps the Showtime WebView alive during rotation.
+[Android WebView state guidance](https://developer.android.com/develop/adaptive-apps/cookbook/webview-state)
+
+On the Samsung SM-X526B, *Hypersonic Missiles* passed physical portrait and
+landscape layout, offline reload, Master-to-Stems switching and rotation on one
+AudioWorklet, paused and running section jumps, and Stop. Live Reference passed
+rotation on the same run and epoch, mix controls, pause/resume, two-bar lead-in,
+reconnection, and Stop. A temporary follow-only pairing saw the lyrics and
+received HTTP 403 for a control request. Live Band passed adjacent jumps and
+Stop. The full saved song library, 516 anchors, and master alignment matched
+before and after. Physical phone and iPad Safari checks were outside this
+qualification.
+
+The TypeScript production build, responsive Practice and standard Showtime
+Chromium checks, three worklet tests, 21 focused Python/native tests, and Android
+dev build, unit test and lint tasks passed.
+
+## API and timing
+
+The existing personal mix capabilities response advertises `showtime: 1`. Paired clients use `/api/showtime/v1/` to read the catalog, current run and frozen chart, clock samples, event stream and practice assets. Commands carry the run ID, service instance, transport revision and a request ID. Audio asset responses are limited to hashes listed by a saved song pack. The engineer interface manages device access and mobile presets.
+
+The Pi publishes timing from its native audible-frame estimates. The Live band engine includes upcoming beat anchors, and Reference uses the adjusted recording map. The Android stage runs in WebView and the iPad path is the HTTPS browser screen. Both use browser frame scheduling. Starts and jumps use the existing Studio transport timing. The planned 300 ms advance scheduling and native Android frame presentation integration are pending.
+
+The under-10 ms visible beat requirement remains open. Acceptance requires simultaneous observation of physical display transitions and XR18 output on a common clock. Qualify the actual tablets and intended WLAN with up to ten viewers.
+
+## Installed candidate
+
+On 18 November 2026, installed `studio-20261118-shared-showtime-r2` as a test candidate. The build applies the Showtime changes to the previously installed release source. The guarded updater passed install, rollback and reinstall for both iterations. The song library and packaged research worker matched the pre-install snapshots. The previous production release `studio-20261117-resumable-research` is still available.
+
+The installed r2 Chromium check passed late join, Exit Showtime while the Pi kept playing, reentry and mid-song reconnection. It reloaded a downloaded pack with network access disabled and started both Live band and Reference practice. Paired control of both playback modes passed on the installed Pi, with ten simultaneous authenticated streams and zero reported native audio overruns. These used one test host. The under-10 ms requirement needs physical screen and audio measurements across the performance devices.
+
+The production web build, four-viewport browser regression, 32 JavaScript timing tests, focused Linux Python regression and Android dev build and unit-test tasks passed. Some Linux tests were skipped by their fixture requirements. The dev APK installed on the connected Samsung tablet. Its locked display prevented in-app playback verification. iPad Safari has no fresh device result.
+
+## Samsung pairing and playback follow-up
+
+Later on 18 November 2026, the connected SM-X526B was tested on Dexie's unlocked Android profile. The dev app now bundles the verified public Pi CA, scoped to `xr18-soundengineer.local`, `192.168.1.63` and `192.168.0.163`. Native HTTPS and WebView retain hostname validation. This avoids Dexie's blocked system certificate installation. The EE WLAN uses `https://192.168.1.63:8443`; the recording WLAN uses `https://192.168.0.163:8443`. This provisioned CA covers this Pi; other installations need their own trusted certificate provisioning. No private key is bundled.
+
+The stage applies Android system-bar and display-cutout insets so its buttons stay above the tablet taskbar. A native ready handshake supplies the saved pairing after the web screen installs its listeners, including on reload. Clock probes record receipt before JSON body parsing. A fresh clock sample can follow the Pi even when its network round trip exceeds the previous 20 ms cutoff; the stage reports **network timing unverified** in that case. Missing or stale timing still holds the last confirmed position and resynchronises. A small round trip alone does not qualify physical display timing.
+
+The Pi now runs `studio-20261118-shared-showtime-r5`. Its guarded update, rollback to r4 and reinstall passed. Served assets, the saved library and the bundled research worker matched the deployment checks. The original production release remains available for rollback. The web changes were applied to that installed source baseline, preserving its research worker.
+
+Fresh Samsung checks passed the main-menu shortcut, unpaired wizard, code pairing with automatic stage launch, and replacement of the old tablet binding. Live band beat changes, 150→180 BPM, 4/4→3/4, section changes, exit without stopping and rejoining the same run passed. Stage buttons were within the WebView and hit-testable above the Android taskbar. Native audio reported zero overruns and the Pi finished idle with the saved song library unchanged.
+
+The retained **Whiskey In The Jar** reference advanced through beats at 133 BPM on the tablet. With WebView network access disabled, its downloaded pack survived reload and defaulted to Reference mode. The decoded recording had nonzero samples and a running Web Audio context after Play, with advancing practice timing. This verifies the playback path, not independent musical accuracy or listening acceptance. Live Showtime audio stays on the Pi; offline practice audio plays on the device.
+
+The final production web build, seven song-clock tests, four-viewport Showtime browser regression, Android dev assembly, Android unit-test task and shared engine JVM tests passed. Android lint passed with zero errors and 23 warnings after making each trust domain explicitly exclude subdomains. The installed APK matched SHA-256 `2a5c87d56ff36f22b4b55a1f2dc601df1a09280235bc5dd6f5063d1c3723cae5`. The under-10 ms physical screen/audio gate, intended-WLAN device qualification, 300 ms transport scheduling, native frame integration and iPad Safari test remain open under XRSM-41.
+
+[Android implementation and device record](https://github.com/krollk/XR-18-Personal-Mixer/commit/4b7cff07e386b8334e8f014100bc8359f0dd00fc). Local device reports and screenshots are retained under ignored `artifacts/xrsm-41/`; pairing credentials and recordings are excluded from Git.

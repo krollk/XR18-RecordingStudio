@@ -40,6 +40,10 @@ def adjusted(mapping,alignment,base):
             {**r,'start':time(r['start']),'end':time(r['end'])} for r in mapping.get('review',{}).get('unmapped_ranges',[])]}}
 
 def settings(options,alignment,base):
+    from .reference_stems import STEMS
     return {'offset_seconds':alignment['offset_seconds'],'tempo_scale':base/alignment['bpm'],
+        'stem_mode': options.get('reference_source', 'master') == 'stems',
+        'stem_gains': [options.get('stems', {}).get(k, {}).get('volume', 1.) if
+                       options.get('stems', {}).get(k, {}).get('enabled', True) else 0 for k in STEMS],
         **{k+'_gain':options[k+'_volume'] if options[k] else 0 for k in ('reference','click','voice')},
         'route':{'mono':0,'left':1,'right':2}[options['route']]}

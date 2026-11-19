@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import contextlib
+import ipaddress
 import io
 import json
 import logging
@@ -10,30 +11,38 @@ import ssl
 import signal
 from pathlib import Path
 import queue
+import re
 import tarfile
 import threading
 from urllib.parse import urlsplit, quote
 
 from aiohttp import web, WSMsgType
+from cryptography import x509
 from .config import Config
 from .engine import Engine
 from .service import Studio
 from .storage import StudioError, track_filename
 from .edits import EditConflict
 from .ai_settings import register_ai
+from .showtime import Showtime, now_ms
 
 STATIC = Path(__file__).parent / "static"
 LOG = logging.getLogger(__name__)
 STUDIO = web.AppKey("studio", Studio)
 SOCKETS = web.AppKey("sockets", set)
 READ_LIMIT = web.AppKey("read_limit", asyncio.Semaphore)
+PAIRING_ORIGINS = web.AppKey("pairing_origins", tuple)
+SHOWTIME = web.AppKey("showtime", Showtime)
+SHOWTIME_API = "/api/showtime/v1/"
 
 
 @web.middleware
 async def boundaries(request, handler):
     try:
-        if request.headers.get("Authorization") and request.path != "/api/personal-mix/v1/member":
-            raise StudioError("Member credentials are restricted to personal mixes", 403)
+        if request.headers.get("Authorization") and request.path != "/api/personal-mix/v1/member" and not (
+            request.path.startswith(SHOWTIME_API) and request.path != SHOWTIME_API + "presets"
+        ):
+            raise StudioError("Member credentials are restricted to personal mixes and Showtime", 403)
         # Browser writes require same-origin JSON and a custom header, including
         # requests with a missing Origin (e.g. direct CLI calls). No CORS enabled.
         origin = request.headers.get("Origin")
@@ -51,7 +60,7 @@ async def boundaries(request, handler):
         response = web.json_response({"error": str(error)}, status=503)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "same-origin"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"
     if request.path.startswith("/api/") or request.path in ("/", "/static/ui/index.html"):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -74,6 +83,41 @@ async def timing_review_audio(request):
     return web.FileResponse(path, headers={'Content-Type':'audio/wav'})
 
 
+def pairing_origin(authority):
+    try:
+        url = urlsplit(f"https://{authority}")
+        host, port = url.hostname, url.port
+        if not host or url.username is not None or url.path or url.query or url.fragment:
+            return None
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            if host == "localhost" or host.endswith(".localhost") or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", host):
+                return None
+        else:
+            if address.is_loopback or address.is_unspecified or address.is_multicast or "%" in host:
+                return None
+            host = f"[{address}]" if address.version == 6 else str(address)
+        if port == 0:
+            return None
+        return f"https://{host}" + (f":{port}" if port not in (None, 443) else "")
+    except ValueError:
+        return None
+
+
+def certificate_pairing_origins(config):
+    if not (config.tls_cert and config.tls_key):
+        return ()
+    try:
+        leaf = x509.load_pem_x509_certificates(Path(config.tls_cert).read_bytes())[0]
+        names = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except x509.ExtensionNotFound:
+        return ()
+    addresses = [f"[{ip}]" if ip.version == 6 else str(ip) for ip in names.get_values_for_type(x509.IPAddress)]
+    hosts = addresses + names.get_values_for_type(x509.DNSName)
+    return tuple(origin for host in hosts if (origin := pairing_origin(f"{host}:{config.tls_port}")))
+
+
 async def personal_mix(request):
     manager = request.app[STUDIO].personal_mixes
     action = request.match_info["action"]
@@ -83,6 +127,10 @@ async def personal_mix(request):
     if not isinstance(payload, dict): raise StudioError("Send a JSON object", 400)
     if action == "manage":
         result = await manager.manage(payload)
+        if payload.get("action") == "pair-code":
+            current = pairing_origin(request.host) if request.secure else None
+            origins = list(dict.fromkeys(filter(None, (current, *request.app[PAIRING_ORIGINS]))))[:3]
+            result = {**result, "studio_id": manager.capabilities()["studio_id"], "origins": origins}
     elif action == "pair":
         result = await manager.pair(payload, request.remote or "unknown")
     elif action == "member":
@@ -93,6 +141,51 @@ async def personal_mix(request):
     else:
         raise StudioError("Unknown personal mix endpoint", 404)
     return web.json_response(result)
+
+
+async def showtime_request(request):
+    received = now_ms()
+    showtime = request.app[SHOWTIME]
+    action = request.match_info['action']
+    if action == 'presets':
+        if request.method == 'POST':
+            payload = await request.json()
+            return web.json_response(showtime.save_settings(payload.get('mode'), payload.get('options')))
+        return web.json_response({mode: showtime.settings(mode) for mode in ('band', 'reference')})
+    auth = request.headers.get('Authorization', '')
+    token = auth[7:] if auth.startswith('Bearer ') else ''
+    pairing = showtime.studio.personal_mixes.pairing(token, check_profile=True)
+    if action == 'events':
+        return await showtime.events(request, token)
+    if action == 'state':
+        return web.json_response({**showtime.snapshot(), 'controller': pairing.get('showtime_control') is True})
+    if action == 'clock':
+        return web.json_response({'instance': showtime.instance, 'received_ms': received, 'sent_ms': now_ms()})
+    if action == 'chart':
+        return web.json_response(showtime.running_chart(request.match_info['run_id']))
+    if action == 'catalog':
+        return web.json_response(await asyncio.to_thread(showtime.catalogue))
+    if action in ('pack', 'asset'):
+        from .practice_opus import FORMAT as OPUS_FORMAT
+        audio_format = OPUS_FORMAT if request.query.get('practice_audio') == OPUS_FORMAT else None
+        manifest, paths = await showtime.pack(request.match_info['song_id'], audio_format)
+        if action == 'pack':
+            return web.json_response(manifest)
+        sha = request.match_info['sha']
+        if sha not in paths:
+            raise StudioError('This practice asset has changed. Refresh the song pack.', 409)
+        return web.FileResponse(paths[sha], headers={'Content-Type': manifest['assets'][sha]['type']})
+    if action == 'command':
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise StudioError('Send a Showtime command object.', 400)
+        worker = asyncio.create_task(showtime.control(payload, token))
+        try:
+            return web.json_response(await asyncio.shield(worker))
+        except asyncio.CancelledError:
+            await worker
+            raise
+    raise StudioError('Unknown Showtime resource.', 404)
 
 
 async def sessions(request):
@@ -327,17 +420,26 @@ async def archive(request):
 def create_app(config, engine=None):
     app = web.Application(middlewares=[boundaries], client_max_size=1024*1024)
     studio = Studio(config, engine or Engine(config.socket))
+    showtime = Showtime(studio)
+    app[SHOWTIME] = showtime
     app[STUDIO] = studio
+    app[PAIRING_ORIGINS] = certificate_pairing_origins(config)
     app[SOCKETS] = set()
     app[READ_LIMIT] = asyncio.Semaphore(2)
-    register_ai(app, config)
+    register_ai(app, config, studio.songs.stems)
     async def close_browsers(app):
+        showtime.closing = True
         await asyncio.gather(*(ws.close(code=1001, message=b"Studio restarting") for ws in tuple(app[SOCKETS])))
     app.on_shutdown.append(close_browsers)
     app.router.add_get("/api/status", status)
     app.router.add_get('/api/timing-review-audio/{identifier}/{clip}', timing_review_audio)
     app.router.add_get("/api/personal-mix/v1/{action:capabilities}", personal_mix)
     app.router.add_post("/api/personal-mix/v1/{action:manage|pair|member}", personal_mix)
+    app.router.add_get(SHOWTIME_API + "{action:state|clock|events|catalog|presets}", showtime_request)
+    app.router.add_get(SHOWTIME_API + "{action:chart}/{run_id}", showtime_request)
+    app.router.add_get(SHOWTIME_API + "{action:pack}/{song_id}", showtime_request)
+    app.router.add_get(SHOWTIME_API + "{action:asset}/{song_id}/{sha}", showtime_request)
+    app.router.add_post(SHOWTIME_API + "{action:command|presets}", showtime_request)
     app.router.add_get("/api/sessions", sessions)
     app.router.add_get("/api/sessions/{session}/takes", takes)
     app.router.add_get("/api/takes/{session}/{take}", take)
@@ -349,6 +451,10 @@ def create_app(config, engine=None):
     async def index(request):
         return web.FileResponse(STATIC / "ui" / "index.html" if (STATIC / "ui" / "index.html").exists() else STATIC / "index.html")
     app.router.add_get("/", index)
+    app.router.add_get("/showtime", index)
+    async def practice_worker(request):
+        return web.FileResponse(STATIC / "ui" / "practice-worker.js", headers={"Cache-Control": "no-cache"})
+    app.router.add_get("/practice-worker.js", practice_worker)
     app.router.add_static("/static", STATIC)
     async def lifetime(app):
         lock = None
@@ -360,10 +466,16 @@ def create_app(config, engine=None):
             except OSError:
                 lock.close()
                 raise RuntimeError("Another web service owns the audio engine") from None
+        publisher = None
         try:
             await studio.startup()
+            publisher = asyncio.create_task(showtime.publish())
             yield
         finally:
+            if publisher:
+                publisher.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await publisher
             await studio.close()
             if lock:
                 lock.close()

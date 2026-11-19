@@ -11,6 +11,7 @@ type Frame = {
     bar_frame: number;
     beat_frames: number;
   };
+  planned?: Frame["position"][];
 };
 export type DisplayPosition = SongPosition & { beat_fraction: number };
 
@@ -30,6 +31,13 @@ export class SongClockFeed {
     if (this.pings.size >= 4) this.pings.clear();
     this.pings.add(client_ms);
     return { type: "song-clock-ping", client_ms };
+  }
+
+  observeOffset(offset: number, rtt: number) {
+    if (Number.isFinite(offset) && rtt >= 0 && rtt < 1000) {
+      this.samples.push({ rtt, offset });
+      this.samples = this.samples.slice(-8);
+    }
   }
 
   receive(message: unknown): boolean {
@@ -122,15 +130,17 @@ export class SongClockFeed {
     );
     const age = now - (best ? f.sampled_ms + best.offset : this.received);
     if (age > 250 || now - this.received > 250 || age < -50) return null;
-    const p = f.position;
+    let p = f.position;
+    const projected = Math.max(this.projected, p.audible_frame + (Math.max(0, age) * f.sample_rate) / 1000);
+    for (const next of f.planned ?? []) {
+      if (next.audible_frame > projected) break;
+      p = next;
+    }
     const end = p.bar_frame + p.beat_frames * p.beats;
-    // Never guess the incoming section, tempo, meter or a queued tempo nudge.
+    // Cross a bar boundary only when the Pi has sent the next beat.
     const frame = Math.min(
       end - 0.001,
-      Math.max(
-        this.projected,
-        p.audible_frame + (Math.max(0, age) * f.sample_rate) / 1000,
-      ),
+      projected,
     );
     this.projected = frame;
     const beat = Math.max(0, (frame - p.bar_frame) / p.beat_frames);

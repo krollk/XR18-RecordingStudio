@@ -43,7 +43,7 @@ dialog.timeline-dialog > .modal-body {
 }
 .timing-workbench {
   margin: .5rem 0;
-  color: #e5edf1;
+  color: var(--text);
 }
 .tw-heading,
 .tw-tools,
@@ -80,7 +80,7 @@ dialog.timeline-dialog > .modal-body {
   display: block;
   font-size: 0.85rem;
   font-weight: 400;
-  color: #aec2ca;
+  color: var(--muted);
 }
 .tw-seek .tw-tools { margin-top: .5rem; }
 .tw-seek input { width: 5rem; }
@@ -241,7 +241,7 @@ dialog.timeline-dialog > .modal-body {
 .tw-panel {
   min-width: 0;
   padding: 0.75rem;
-  background: #1c2b33;
+  background: var(--raised);
   border-radius: 8px;
   overflow-wrap: anywhere;
 }
@@ -285,7 +285,7 @@ dialog.timeline-dialog > .modal-body {
 }
 .tw-lyric-text {
   font-size: 1.05rem;
-  color: #ffe3bc;
+  color: var(--amber);
 }
 .tw-accept {
   display: grid;
@@ -303,7 +303,7 @@ dialog.timeline-dialog > .modal-body {
   margin: 0;
 }
 .tw-save-feedback .hint {
-  color: #e9b573;
+  color: var(--amber);
 }
 .timeline-header-actions .tw-accept {
   margin: 0;

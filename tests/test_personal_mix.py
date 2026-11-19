@@ -1,17 +1,26 @@
 import copy
 import json
+import ssl
 import time
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from ipaddress import ip_address
 from pathlib import Path
 
 import pytest
+from aiohttp import TCPConnector
 from aiohttp.test_utils import TestClient, TestServer
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 
 from studio.edits import EditConflict
 from studio.personal_mix import PersonalMixes, validate_mix
 from studio.room import level_paths, master_path
 from studio.room_math import wire
 from studio.storage import StudioError
-from studio.web import STUDIO, create_app
+from studio.web import STUDIO, certificate_pairing_origins, create_app, pairing_origin
 from test_room_control import room  # Shared loopback OSC simulator fixture.
 
 
@@ -178,7 +187,12 @@ async def test_http_member_isolation_origin_and_capabilities(config, fake_engine
         other = await manager.manage({"action": "create", "name": "Other"})
         headers = {"X-Studio-Client": "1", "Authorization": "Bearer " + paired["token"]}
         response = await client.get("/api/personal-mix/v1/capabilities")
-        assert (await response.json())["version"] == 1
+        capabilities = await response.json()
+        assert capabilities["version"] == 1
+        response = await client.post("/api/personal-mix/v1/manage", json={"action": "pair-code", "profile": other["id"]},
+                                     headers={"X-Studio-Client": "1"})
+        invite = await response.json()
+        assert invite["origins"] == [] and invite["studio_id"] == capabilities["studio_id"]
         response = await client.post("/api/personal-mix/v1/member", json={"profile": other["id"]}, headers=headers)
         assert (await response.json())["id"] == profile["id"]
         response = await client.post("/api/personal-mix/v1/manage", json={"action": "create", "name": "Forbidden"}, headers=headers)
@@ -189,6 +203,57 @@ async def test_http_member_isolation_origin_and_capabilities(config, fake_engine
         assert response.status == 403
         await manager.manage({"action": "revoke", "profile": profile["id"]})
         response = await client.post("/api/personal-mix/v1/member", json={}, headers=headers)
+        assert response.status == 401
+
+
+async def test_https_pairing_invite_uses_current_origin_and_certificate_addresses(config, fake_engine, tmp_path, monkeypatch):
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "studio.local")])
+    now = datetime.now(timezone.utc)
+    certificate = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                   .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                   .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(days=1))
+                   .add_extension(x509.SubjectAlternativeName([
+                       x509.DNSName("studio.local"), x509.DNSName("*.other.local"),
+                       *(x509.IPAddress(ip_address(ip)) for ip in ("127.0.0.1", "192.168.1.63", "192.168.0.163")),
+                   ]), critical=False).sign(key, hashes.SHA256()))
+    cert_path = tmp_path / "server.crt"
+    key_path = tmp_path / "server.key"
+    cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption()))
+    config = replace(config, tls_cert=str(cert_path), tls_key=str(key_path))
+    assert certificate_pairing_origins(config) == (
+        "https://192.168.1.63:8443", "https://192.168.0.163:8443", "https://studio.local:8443",
+    )
+    assert pairing_origin("[fd00::1]:8443") == "https://[fd00::1]:8443"
+    assert pairing_origin("user@studio.local:8443") is None
+    server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_tls.load_cert_chain(cert_path, key_path)
+    client_tls = ssl.create_default_context(cafile=str(cert_path))
+    server = TestServer(create_app(config, fake_engine))
+    await server.start_server(ssl=server_tls)
+    headers = {"X-Studio-Client": "1", "Host": "studio.local:8443"}
+    async with TestClient(server, connector=TCPConnector(ssl=client_tls)) as client:
+        manager = server.app[STUDIO].personal_mixes
+        profile = await manager.manage({"action": "create", "name": "Scan test"})
+        random_codes = iter([12345, 12345, 67890])
+        monkeypatch.setattr("studio.personal_mix.secrets.randbelow", lambda _: next(random_codes))
+        create_invite = {"action": "pair-code", "profile": profile["id"]}
+        response = await client.post("/api/personal-mix/v1/manage", headers=headers, json=create_invite)
+        assert response.status == 200
+        invite = await response.json()
+        assert invite["origins"] == ["https://studio.local:8443", "https://192.168.1.63:8443", "https://192.168.0.163:8443"]
+        assert invite["studio_id"] == manager.capabilities()["studio_id"]
+        assert invite["code"] == "012345"
+        response = await client.post("/api/personal-mix/v1/manage", headers=headers, json=create_invite)
+        replacement = await response.json()
+        assert replacement["code"] == "067890"
+        response = await client.post("/api/personal-mix/v1/pair", headers=headers, json={"code": invite["code"]})
+        assert response.status == 401
+        response = await client.post("/api/personal-mix/v1/pair", headers=headers, json={"code": replacement["code"]})
+        assert response.status == 200 and (await response.json())["profile"]["id"] == profile["id"]
+        response = await client.post("/api/personal-mix/v1/pair", headers=headers, json={"code": replacement["code"]})
         assert response.status == 401
 
 

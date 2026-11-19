@@ -7,6 +7,24 @@ def mix_options(options=None,allow_silent=False):
     supplied={} if options is None else options
     if not isinstance(supplied,dict): raise StudioError('Invalid reference mix options.',400)
     result={}
+    from .reference_stems import STEMS
+    mode = supplied.get('reference_source', 'master')
+    if mode not in ('master', 'stems'):
+        raise StudioError('Choose Master or Stems.', 400)
+    result['reference_source'] = mode
+    stems = supplied.get('stems', {})
+    if not isinstance(stems, dict) or stems.keys() - set(STEMS):
+        raise StudioError('Invalid reference stems.', 400)
+    result['stems'] = {}
+    for name in STEMS:
+        entry = stems.get(name, {'enabled': True, 'volume': 1.})
+        if (not isinstance(entry, dict) or type(entry.get('enabled')) is not bool
+                or type(entry.get('volume')) not in (int, float) or not math.isfinite(entry['volume'])
+                or not 0 <= entry['volume'] <= 1):
+            raise StudioError('Stem levels must be between zero and one.', 400)
+        result['stems'][name] = dict(entry)
+    if not any(s['enabled'] for s in result['stems'].values()):
+        raise StudioError('Keep at least one stem enabled.', 400)
     for name,default in (('reference',True),('click',True),('voice',False)):
         value=supplied.get(name,default)
         if type(value) is not bool: raise StudioError('Audio selections must be on or off.',400)

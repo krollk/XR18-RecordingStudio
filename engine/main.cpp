@@ -118,7 +118,8 @@ struct Pcm {
     }
 };
 
-struct Block { std::array<int32_t, PERIOD * CHANNELS> data{}; size_t frames = 0; uint64_t position = 0; };
+struct Block { std::array<int32_t, PERIOD * CHANNELS> data{};
+    std::array<float, PERIOD * 12> reference{}; size_t frames = 0; uint64_t position = 0; };
 // One producer and one consumer; no file operations, allocation, or mutex on
 // the capture path. A full queue is an explicit failure, never a silent drop.
 struct Ring {
@@ -150,6 +151,7 @@ class Engine {
     std::atomic<int64_t> seek_frame{-1};
     std::atomic<bool> reference_playback{false}, reference_pending{false};
     std::atomic<uint64_t> reference_frame{0}, reference_epoch{0}, reference_request_epoch{0};
+    std::chrono::steady_clock::time_point reference_position_at;
     std::atomic<uint64_t> frames{0}, xruns{0};
     std::atomic<size_t> capture_queue_high_water{0};
     std::atomic<double> capture_sync_max_ms{0};
@@ -168,15 +170,23 @@ class Engine {
         ReferenceTimeline::Settings s;
         s.offset=value.at("offset_seconds");s.scale=value.at("tempo_scale");
         s.reference=value.at("reference_gain");s.click=value.at("click_gain");s.voice=value.at("voice_gain");s.route=value.at("route");
+        s.stem_mode=value.value("stem_mode",false);
+        if(value.contains("stem_gains")) {
+            require(value.at("stem_gains").is_array()&&value.at("stem_gains").size()==5,"Invalid stem gains");
+            for(size_t i=0;i<5;++i) {s.stems[i]=value.at("stem_gains")[i];
+                require(std::isfinite(s.stems[i])&&s.stems[i]>=0&&s.stems[i]<=1,"Invalid stem gain");}
+        }
         require(std::isfinite(s.offset)&&std::abs(s.offset)<=120&&std::isfinite(s.scale)&&s.scale>=.5&&s.scale<=2,"Invalid reference alignment");
         for(double g:{s.reference,s.click,s.voice})require(std::isfinite(g)&&g>=0&&g<=1,"Invalid reference level");
         require(s.route>=0&&s.route<=2,"Invalid reference output");return s;
     }
     json song_position = nullptr;
+    json song_planned = json::array();
     std::chrono::steady_clock::time_point song_position_at;
     bool song_clock_ready = false;
     std::string song_run;
     std::atomic<int> song_delta{0};
+    std::atomic<double> song_click_gain{0}, song_voice_gain{0};
     std::atomic<int> song_jump{-1};
     std::atomic<bool> song_jump_pending{false};
     int song_section_count = 0;
@@ -315,7 +325,7 @@ class Engine {
         else finished();
     }
     void song_playback(std::unique_ptr<Pcm> pcm, SongTimeline clock, SpeechClips clips,
-                       std::string route, double click_volume, double voice_volume, int missing, bool stop_at_end, int tail_seconds) {
+                       std::string route, int missing, bool stop_at_end, int tail_seconds) {
         try {
             std::array<int32_t, PERIOD * CHANNELS> data{};
             uint64_t generated = 0, submitted = 0, click_start = 0;
@@ -326,6 +336,8 @@ class Engine {
             bool preview_done = false;
             uint64_t end_frame = UINT64_MAX;
             uint64_t jump_frame = UINT64_MAX;
+            uint64_t forecast_frame = UINT64_MAX;
+            int forecast_delta = 0;
             bool auto_done = false;
             auto beat = [&] {
                 const auto& event = clock.current;
@@ -356,6 +368,7 @@ class Engine {
                     beat();
                 }
                 data.fill(0);
+                const double click_volume = song_click_gain.load(), voice_volume = song_voice_gain.load();
                 for (size_t i=0; i<PERIOD; ++i, ++generated) {
                     if (generated == clock.next_frame()) {
                         clock.advance(clock.next_is_bar() ? song_delta.exchange(0) : 0); beat();
@@ -391,8 +404,17 @@ class Engine {
                     frames = audible;
                     auto position = clock.position(audible);
                     position["omitted_cues"] = omitted;
+                    const uint64_t audible_beat = position["beat_frame"];
+                    const int pending_delta = song_delta.load();
+                    json forecast;
+                    if (audible_beat != forecast_frame || pending_delta != forecast_delta || jump_frame != UINT64_MAX) {
+                        forecast_frame = audible_beat;
+                        forecast_delta = pending_delta;
+                        forecast = clock.next_beats(audible, pending_delta, 4);
+                    }
                     { std::lock_guard<std::mutex> guard(mutex);
                       song_position = std::move(position);
+                      if (!forecast.is_null()) song_planned = std::move(forecast);
                       song_position_at = std::chrono::steady_clock::now();
                       song_clock_ready = true;
                       if (audible >= jump_frame) {
@@ -427,7 +449,7 @@ class Engine {
         finished();
     }
 
-    void playback(std::unique_ptr<Pcm> pcm, json tracks, uint64_t total, uint64_t finish) {
+    void playback(std::unique_ptr<Pcm> pcm, json tracks, uint64_t total, uint64_t finish, uint64_t padding) {
         auto ring = std::make_unique<Ring>();
         std::atomic<bool> reader_stop{false}, reader_done{false};
         std::thread reader;
@@ -440,20 +462,26 @@ class Engine {
                     for (auto& track : tracks) {
                         auto file = std::make_unique<Sound>(track.at("path").get<std::string>(), SFM_READ);
                         require(file->info.samplerate == rate && file->info.channels == static_cast<int>(track.at("outputs").size()) &&
-                                static_cast<uint64_t>(file->info.frames) == total, "Playback tracks have mismatched formats or lengths");
-                        require(sf_seek(file->file, start, SEEK_SET) == static_cast<sf_count_t>(start), "Seek failed");
+                                static_cast<uint64_t>(file->info.frames) == total - padding, "Playback tracks have mismatched formats or lengths");
                         auto mapping = track.at("outputs").get<std::vector<int>>();
                         for (auto& output : mapping) --output;
                         outputs.push_back(std::move(mapping));
                         files.push_back(std::move(file));
                     }
+                    auto seek_sources = [&](uint64_t position) {
+                        const auto source = static_cast<sf_count_t>(position > padding ? position - padding : 0);
+                        for (auto& file : files) require(sf_seek(file->file, source, SEEK_SET) == source, "Playback seek failed");
+                    };
+                    seek_sources(start);
                     std::array<int32_t, PERIOD * CHANNELS> data{};
+                    std::array<float, PERIOD * 2> stereo{};
+                    const bool stem_sources = reference_live && reference_timeline.stem_sources;
                     for (uint64_t position = start; !reader_stop; ) {
                         uint64_t first, end; bool repeat;
                         { std::lock_guard<std::mutex> guard(mutex); first = loop_start; end = loop_end; repeat = loop_enabled; }
                         if (repeat && position >= end) {
                             position = first;
-                            for (auto& file : files) require(sf_seek(file->file, position, SEEK_SET) == static_cast<sf_count_t>(position), "Loop seek failed");
+                            seek_sources(position);
                         }
                         if (position >= finish) break;
                         auto block = ring->write();
@@ -461,12 +489,28 @@ class Engine {
                         block->data.fill(0);
                         block->frames = std::min<uint64_t>(PERIOD, (repeat ? end : finish)-position);
                         block->position = position;
-                        for (size_t t = 0; t < files.size(); ++t) {
+                        const size_t silence = position < padding ? std::min<uint64_t>(block->frames, padding - position) : 0;
+                        const auto audio_frames = static_cast<sf_count_t>(block->frames - silence);
+                        if (stem_sources && silence) std::fill_n(block->reference.begin(), silence * 12, 0.f);
+                        for (size_t t = 0; audio_frames && t < files.size(); ++t) {
                             auto& file = files[t];
-                            require(sf_readf_int(file->file, data.data(), block->frames) == static_cast<sf_count_t>(block->frames), "Playback disk read failed");
-                            for (size_t i = 0; i < block->frames; ++i)
+                            if (stem_sources) {
+                                if (files.size() == 1) {
+                                    require(sf_readf_float(file->file, block->reference.data() + silence * 12, audio_frames)
+                                            == audio_frames, "Stem disk read failed");
+                                } else {
+                                    require(sf_readf_float(file->file, stereo.data(), audio_frames) == audio_frames, "Stem disk read failed");
+                                    for (size_t i = 0; i < static_cast<size_t>(audio_frames); ++i) {
+                                        block->reference[(i + silence) * 12 + t * 2] = stereo[i * 2];
+                                        block->reference[(i + silence) * 12 + t * 2 + 1] = stereo[i * 2 + 1];
+                                    }
+                                }
+                                continue;
+                            }
+                            require(sf_readf_int(file->file, data.data(), audio_frames) == audio_frames, "Playback disk read failed");
+                            for (size_t i = 0; i < static_cast<size_t>(audio_frames); ++i)
                                 for (int c = 0; c < file->info.channels; ++c) {
-                                    block->data[i*CHANNELS+outputs[t][c]] = data[i*file->info.channels+c];
+                                    block->data[(i + silence)*CHANNELS+outputs[t][c]] = data[i*file->info.channels+c];
                                 }
                         }
                         // Equal timing on every channel preserves multitrack phase.
@@ -578,7 +622,8 @@ class Engine {
                     if (block && reference_playback && block->position < frames.load())
                         reference_base = block->position;
                     if (block && audition) live_mix.process(block->data.data(), block->frames, rate);
-                    if (block && reference_live) reference_timeline.process(block->data.data(),block->frames,block->position,rate);
+                    if (block && reference_live) reference_timeline.process(block->data.data(),block->frames,block->position,rate,
+                        reference_timeline.stem_sources?block->reference.data():nullptr);
                     if (block && transition_left) {
                         for (size_t i = 0; i < block->frames && transition_left; ++i, --transition_left) {
                             double gain = 1.0 - double(transition_left) / transition_length;
@@ -607,7 +652,11 @@ class Engine {
                         snd_pcm_sframes_t delay=0;
                         if (pcm->handle) alsa_ok(snd_pcm_delay(pcm->handle,&delay));
                         auto submitted=frames.load();
-                        reference_frame=std::max(reference_base,submitted-std::min<uint64_t>(submitted,std::max<snd_pcm_sframes_t>(0,delay)));
+                        {
+                            std::lock_guard<std::mutex> guard(mutex);
+                            reference_frame=std::max(reference_base,submitted-std::min<uint64_t>(submitted,std::max<snd_pcm_sframes_t>(0,delay)));
+                            reference_position_at=std::chrono::steady_clock::now();
+                        }
                         if (reference_timeline.isolated_count_in &&
                             reference_frame.load() >= static_cast<uint64_t>(std::llround(reference_timeline.count_in_end*rate))) {
                             reference_timeline.count_in_finished=true;
@@ -652,8 +701,9 @@ public:
         const auto tail_end=capture_stop_frame.load(), captured=captured_frames.load();
         return {{"ok", true}, {"mode", mode}, {"error", error}, {"frames", shown_frames},
                 {"reference_frame",reference_frame.load()}, {"reference_epoch",reference_epoch.load()},
+                {"reference_position_age_ms", reference_playback && !paused ? std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-reference_position_at).count() : 0.},
                 {"reference_playback",reference_playback.load()},{"reference_live",reference_live},
-                {"reference_ranges",true},
+                {"reference_ranges",true}, {"reference_stems",true}, {"reference_direct_audio",true},
                 {"reference_pending",reference_pending.load() || reference_request_epoch.load()!=reference_epoch.load()},
                 {"seconds", double(shown_frames) / rate}, {"sample_rate", rate}, {"xruns", xruns.load()},
                 {"capture_queue_high_water_blocks", capture_queue_high_water.load()},
@@ -665,7 +715,7 @@ public:
                 {"meters", meters}, {"mix_meters", mix_peaks}, {"audition", audition},
                 {"gain_reduction_db", audition ? live_mix.reduction.load() : 0},
                 {"peak_hold", holds}, {"clipped_samples", clips}, {"transition_ms", transition_ms.load()}, {"simulated", simulate},
-                {"song_position", song_position}, {"song_run_id", song_run}, {"song_pending_delta", song_delta.load()},
+                {"song_position", song_position}, {"song_planned", song_planned}, {"song_run_id", song_run}, {"song_pending_delta", song_delta.load()},
                 {"song_jump_pending", song_jump_pending.load()},
                 {"song_clock_ready", song_clock_ready},
                 {"song_position_age_ms", song_clock_ready ? std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-song_position_at).count() : 0.}};
@@ -693,6 +743,15 @@ public:
                 song_jump = destination;
             }
             return status();
+        }
+        if (action == "song-gains") {
+            std::lock_guard<std::mutex> guard(mutex);
+            require(mode=="songs" && cmd.at("run_id")==song_run && !song_preview && !song_ending,"No standalone song playback is active");
+            double click=cmd.value("click",song_click_gain.load()), voice=cmd.value("voice",song_voice_gain.load());
+            require(std::isfinite(click) && std::isfinite(voice) && click>=0 && click<=1 && voice>=0 && voice<=1,"Invalid song volumes");
+            song_click_gain=click;
+            song_voice_gain=voice;
+            return {{"ok",true}};
         }
         if (action == "reference-update") {
             auto state=status();
@@ -838,9 +897,10 @@ public:
             auto pcm=std::make_unique<Pcm>(device,false,requested,simulate);
             auto input=recording ? std::make_unique<Pcm>(device,true,requested,simulate) : nullptr;
             reset(recording ? "recording" : "songs",requested); audition=false; song_delta=0;
+            song_click_gain=click; song_voice_gain=voice;
             song_preview=clock.preview;
             song_section_count = int(clock.sections.size());
-            { std::lock_guard<std::mutex> guard(mutex); song_run=run; song_position=clock.position(0); song_clock_ready=false; }
+            { std::lock_guard<std::mutex> guard(mutex); song_run=run; song_position=clock.position(0); song_planned=json::array(); song_clock_ready=false; }
             try {
                 if (recording) {
                     song_recording=true;
@@ -854,7 +914,7 @@ public:
                     const std::string problem=state["error"];
                     require(capture_ready && !stopping && problem.empty(), problem.empty() ? "Recording did not become ready; song was not started" : problem);
                 }
-                worker=std::thread(&Engine::song_playback,this,std::move(pcm),std::move(clock),std::move(clips),route,click,voice,missing,stop_at_end,tail_seconds);
+                worker=std::thread(&Engine::song_playback,this,std::move(pcm),std::move(clock),std::move(clips),route,missing,stop_at_end,tail_seconds);
             } catch (...) { stop(); throw; }
             return status();
         }
@@ -873,9 +933,12 @@ public:
             require(tracks.is_array() && !tracks.empty() && tracks.size() <= CHANNELS, "Invalid playback tracks");
             std::array<bool, CHANNELS> used{};
             uint64_t total = cmd.at("frames");
+            const auto padding = cmd.value("reference_padding_frames", uint64_t{0});
+            require(total > padding && (!padding || (cmd.value("reference", false) && cmd.contains("reference_plan"))),
+                    "Invalid reference padding");
             for (auto& track : tracks) {
                 Sound file(track.at("path").get<std::string>(), SFM_READ);
-                require(file.info.samplerate == requested && file.info.frames == static_cast<sf_count_t>(total) &&
+                require(file.info.samplerate == requested && file.info.frames == static_cast<sf_count_t>(total - padding) &&
                         file.info.channels == static_cast<int>(track.at("outputs").size()), "Invalid playback file");
                 for (int output : track.at("outputs")) {
                     require(output >= 1 && output <= 18 && !used[output-1], "Invalid or duplicate playback output");
@@ -906,6 +969,16 @@ public:
             if(reference_live) {
                 require(cmd.value("reference",false)&&!next_audition,"Invalid live reference mode");
                 const auto& plan=cmd.at("reference_plan");
+                reference_timeline.stem_sources=plan.value("stem_sources",false);
+                if (reference_timeline.stem_sources) {
+                    if (tracks.size() == 1) {
+                        require(tracks[0].at("outputs") == json::array({1,2,3,4,5,6,7,8,9,10,11,12}), "Invalid stem source layout");
+                    } else {
+                        require(tracks.size() == 6, "Invalid stem source layout");
+                        for (size_t index = 0; index < tracks.size(); ++index)
+                            require(tracks[index].at("outputs") == json::array({index * 2 + 1, index * 2 + 2}), "Invalid stem source order");
+                    }
+                }
                 require(plan.at("anchors").is_array()&&plan.at("anchors").size()>=2&&plan.at("anchors").size()<=20000,"Invalid reference anchors");
                 reference_timeline.beats.clear();reference_timeline.downbeats.clear();reference_timeline.cues.clear();
                 reference_timeline.duration=double(total)/requested;
@@ -952,7 +1025,7 @@ public:
             transition_ms = fade;
             play_end = finish; loop_start = a*rate; loop_end = b*rate; loop_enabled = enabled;
             frames = enabled && start >= b ? loop_start : first_frame;
-            worker = std::thread(&Engine::playback, this, std::move(pcm), tracks, total, finish);
+            worker = std::thread(&Engine::playback, this, std::move(pcm), tracks, total, finish, padding);
         } else {
             std::vector<int> channels;
             json filenames = json::object();

@@ -3,7 +3,7 @@ import copy,math,os,tempfile,wave
 from pathlib import Path
 from .storage import StudioError
 
-def prepare(path,frames,mapping,plan,song,saved,rate,bars,clips,section_id=None):
+def prepare(path,frames,mapping,plan,song,saved,rate,bars,clips,section_id=None,*,virtual=False):
     if bars not in ('off','1','2','4'):raise StudioError('Choose off, 1, 2 or 4 count-in bars.',400)
     if bars=='off':return path,frames,plan,0,None
     from .songs import beats
@@ -31,17 +31,21 @@ def prepare(path,frames,mapping,plan,song,saved,rate,bars,clips,section_id=None)
     padding=max(0,math.ceil((duration-first_seconds)*rate));shift=padding/rate
     end=first_seconds+shift;start=end-duration
     output=path
-    if padding:
+    if padding and not virtual:
         output=path.with_name(f'count-in-{rate}-{padding}.wav')
         if not output.exists():
             fd,name=tempfile.mkstemp(dir=path.parent,suffix='.wav');os.close(fd)
             try:
-                with wave.open(str(path),'rb') as src,wave.open(name,'wb') as dst:
-                    dst.setparams(src.getparams())
-                    remaining=padding
-                    while remaining:
-                        n=min(remaining,rate);dst.writeframes(bytes(n*4));remaining-=n
-                    while data:=src.readframes(rate):dst.writeframes(data)
+                if plan.get('stem_sources'):
+                    from .reference_stems import ffmpeg
+                    ffmpeg('-i', path, '-af', f'adelay={padding}S:all=1', '-c:a', 'pcm_f32le', name)
+                else:
+                    with wave.open(str(path),'rb') as src,wave.open(name,'wb') as dst:
+                        dst.setparams(src.getparams())
+                        remaining=padding
+                        while remaining:
+                            n=min(remaining,rate);dst.writeframes(bytes(n*4));remaining-=n
+                        while data:=src.readframes(rate):dst.writeframes(data)
                 Path(name).replace(output)
             finally:
                 if Path(name).exists():Path(name).unlink()

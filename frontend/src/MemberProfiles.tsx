@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import {
   ArrowLeft,
   AudioLines,
@@ -16,6 +17,7 @@ import { Modal } from "./Modal";
 import { dbText } from "./DeskControls";
 import { balanceText, type SavedPersonalMix } from "./personal-mix";
 import { SavedPersonalMixDetails } from "./SavedPersonalMix";
+import { ShowtimePresets } from "./ShowtimePresets";
 
 type Profile = {
   id: string;
@@ -23,8 +25,9 @@ type Profile = {
   revision: string;
   mixes: SavedPersonalMix[];
 };
-type Pairing = { id: string; profile: string; device: string; at: string };
+type Pairing = { id: string; profile: string; device: string; at: string; showtime_control?: boolean };
 type Listing = { profiles: Profile[]; pairings: Pairing[] };
+type PairCode = { code: string; expires_in: number; studio_id?: string; origins?: string[] };
 const phoneCount = (count: number) =>
   `${count} ${count === 1 ? "phone" : "phones"}`;
 type Target = { profile: string; revision: string };
@@ -77,7 +80,11 @@ export function MemberProfiles({
     code: string;
     expires: number;
     name: string;
+    origins: string[];
+    qr: string;
   } | null>(null);
+  const [addressIndex, setAddressIndex] = useState(0);
+  const [copyStatus, setCopyStatus] = useState("");
   const [preview, setPreview] = useState<
     (Preview & { profile: string }) | null
   >(null);
@@ -171,15 +178,31 @@ export function MemberProfiles({
     setMessage("");
   }
   async function pairPhone() {
-    const r = await run<{ code: string; expires_in: number }>({
+    const r = await run<PairCode>({
       action: "pair-code",
     });
-    if (r)
-      setCode({
-        code: r.code,
-        expires: Date.now() + r.expires_in * 1000,
-        name: profile?.name ?? "",
-      });
+    if (!r) return;
+    const origins = r.origins ?? [];
+    setAddressIndex(0);
+    setCopyStatus("");
+    setCode({
+      code: r.code,
+      expires: Date.now() + r.expires_in * 1000,
+      name: profile?.name ?? "",
+      origins,
+      qr: r.studio_id && origins.length ? JSON.stringify({
+        type: "xr18-studio-pair", version: 1, studio_id: r.studio_id, origins, code: r.code,
+      }) : "",
+    });
+  }
+  const pairingAddress = code?.origins[addressIndex] ?? location.origin;
+  async function copyPairingAddress() {
+    try {
+      await navigator.clipboard.writeText(pairingAddress);
+      setCopyStatus("Address copied.");
+    } catch {
+      setCopyStatus("Select the address to copy it.");
+    }
   }
   const errorNotice = error && (
     <p className="error-text" role="alert">
@@ -491,6 +514,11 @@ export function MemberProfiles({
                                   : new Date(p.at).toLocaleDateString()}
                               </td>
                               <td>
+                                <label>
+                                  <input type="checkbox" checked={p.showtime_control === true} disabled={busy}
+                                    onChange={(event) => void run({action: "showtime-access", pairing: p.id, allowed: event.target.checked})} />
+                                  Can control Showtime
+                                </label>
                                 <button
                                   disabled={busy}
                                   onClick={() => {
@@ -510,6 +538,7 @@ export function MemberProfiles({
                           ))}
                         </tbody>
                       </table>
+                      <ShowtimePresets />
                     </div>
                   ) : (
                     <div className="member-empty">
@@ -666,25 +695,37 @@ export function MemberProfiles({
       {code && (
         <Modal
           title={`Pair a phone for ${code.name}`}
-          onClose={() => setCode(null)}
+          onClose={() => { if (!busy) setCode(null); }}
         >
-          <p>
-            In XR Personal Mix, open <strong>Mixes → Studio</strong> and enter:
-          </p>
-          <label>
-            Studio address
-            <input readOnly value={location.origin} />
-          </label>
-          <div className="member-pair-code">
-            <span className="eyebrow">PAIRING CODE</span>
-            <strong>{code.code}</strong>
+          {code.qr && <p>Scan this code in XR Personal Mix when you open <strong>Showtime</strong> or choose <strong>Pair with Studio</strong>.</p>}
+          <div className="member-pair-options">
+            {code.qr && <QRCodeSVG className="member-pair-qr" value={code.qr} size={236}
+              level="M" marginSize={4} title="Scan to pair with Studio" />}
+            <div className="member-pair-manual">
+              {code.qr && <strong>Manual entry</strong>}
+              <label>
+                Studio address
+                <input readOnly value={pairingAddress} onFocus={(event) => event.currentTarget.select()} />
+              </label>
+              {code.origins.length > 1 && <select aria-label="Choose a Studio address" value={addressIndex}
+                onChange={(event) => { setAddressIndex(Number(event.target.value)); setCopyStatus(""); }}>
+                {code.origins.map((origin, index) => <option value={index} key={origin}>{origin}</option>)}
+              </select>}
+              <button type="button" onClick={() => void copyPairingAddress()}>Copy address</button>
+              {copyStatus && <small role="status">{copyStatus}</small>}
+              <div className="member-pair-code">
+                <span className="eyebrow">PAIRING CODE</span>
+                <strong>{code.code}</strong>
+              </div>
+            </div>
           </div>
           <p className="hint">
             Single use. Expires five minutes after generation. The phone will
             have access to {code.name}’s saved mixes.
           </p>
           <div className="dialog-actions">
-            <button className="primary" onClick={() => setCode(null)}>
+            <button disabled={busy} onClick={() => void pairPhone()}>Generate new code</button>
+            <button className="primary" disabled={busy} onClick={() => setCode(null)}>
               Done
             </button>
           </div>

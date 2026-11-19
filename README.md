@@ -27,9 +27,11 @@ the physical input. See [the installed release and verification](docs/input-gain
 
 ## React interface and virtual soundcheck
 
+Afterhours is the default studio appearance. To use Daylight Console, use the appearance button in the desktop header, the phone’s screen menu, or **Setup → Appearance**. Each browser remembers its own choice. [Theme design, code review and verification](docs/design/studio-themes/production.md)
+
 The [studio improvements release](docs/improvements-release.md) adds section pads and shortcuts, waveform zoom and draggable boundaries, optional transition fades, live microphones during soundcheck, recording health, Library search/playlists, Trash/recovery, and local appliance update/rollback controls.
 
-The application has Record, Soundcheck, Room Control, Library, Shows and Setup workspaces. **Room Control → Export Main LR** replaces the separate Mix & Export workspace. The transport and Return Live control stay visible while navigating. React/TypeScript assets are built with `npm ci && npm run build` in `frontend/` and served locally by aiohttp; no Node server or internet connection is needed on the Pi. Builds must be made before packaging/installing the Python application. The [workflow release](docs/workflow-release.md) documents section dialogs, revision-protected undo, show checklists and opt-in verified backups.
+The application has Record, Soundcheck, Room Control, Library, Shows, Songs and Setup workspaces. **Room Control → Export Main LR** replaces the separate Mix & Export workspace. The transport and Return Live control stay visible while navigating. React/TypeScript assets are built with `npm ci && npm run build` in `frontend/` and served locally by aiohttp; no Node server or internet connection is needed on the Pi. Builds must be made before packaging/installing the Python application. The [workflow release](docs/workflow-release.md) documents section dialogs, revision-protected undo, show checklists and opt-in verified backups.
 
 For offline recording on a Pi without a battery-backed clock, open **Setup → System & recovery → Date & time** after each power-on. Check your phone/tablet's date and time, then choose **Set time from this device** and confirm. The device only needs a connection to the recording LAN; internet access is not required. Stop/disarm transport and Return Live first. The app also blocks clock changes during rendering, downloads and backups. This sets the Pi's system clock for subsequent recordings, leaves existing recording timestamps unchanged, and keeps automatic network time synchronization enabled. The displayed time uses the Pi's configured time zone (Europe/London on this rig). It does not preserve time while the Pi is powered off; a battery-backed RTC is needed for that.
 
@@ -312,3 +314,5 @@ Sources for the underlying interfaces: [Behringer XR18](https://www.behringer.co
 ## Songs and rehearsal click
 
 The **Songs** screen provides a saved song library, structured research with GPT-6.1 Terra and Light reasoning, arrangement/lyric editing, rehearsal capture and Showtime. Click and prepared offline spoken cues share the native audio timeline and leave on XR18 USB 17/18. Console routing remains under your control. Read [Songs setup, timing and verification](docs/songs.md) before stage use.
+
+Reference stems add on-demand Replicate separation, synchronised Master/Stems controls and automatically updated offline practice packs. Stem generation preserves approved chord/lyric timing and the saved master alignment. See [reference stems, validation and deployment state](docs/xrsm-42-reference-stems.md).

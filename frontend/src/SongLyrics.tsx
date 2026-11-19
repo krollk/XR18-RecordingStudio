@@ -20,7 +20,7 @@ export const SongLyrics = memo(function SongLyrics({
   initialFollow = true,
 }: {
   song: Song;
-  feed: SongClockFeed;
+  feed: Pick<SongClockFeed, "read" | "readDelayed">;
   runId?: string;
   offsetMs?: number;
   bypassSectionBpm?: boolean;

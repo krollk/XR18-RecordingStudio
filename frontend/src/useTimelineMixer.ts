@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { SongOptions } from "./song-types";
+import { restoreStemMix, type StemMix } from "./stem-mix";
 
 export type ListeningRange = { start: number; end: number; loop: boolean };
 type MixerRun = ListeningRange & { id: string };
 type MixerPosition = { seconds: number; paused: boolean; pending: boolean };
-type Reply = { position: MixerPosition | null; warnings?: string[] };
+type Reply = { position: MixerPosition | null; warnings?: string[]; stems_available?: boolean };
 
 export function useTimelineMixer(
   jobId: string,
   sectionId: string,
   revision: string,
   options: SongOptions | undefined,
+  availableBeforePlay: boolean,
   setPosition: (value: number) => void,
   setError: (value: string) => void,
 ) {
@@ -23,6 +25,25 @@ export function useTimelineMixer(
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [stemsAvailable, setStemsAvailable] = useState(false);
+  const [stemMix, setStemMix] = useState(() => {
+    try { return restoreStemMix(JSON.parse(localStorage.getItem("xr-timeline-stems") || "null") ?? options); }
+    catch { return restoreStemMix(options); }
+  });
+  const mixPending = useRef<Required<StemMix> | null>(null), sendingMix = useRef(false);
+  function changeMix(value: Required<StemMix>) {
+    setStemMix(value); localStorage.setItem("xr-timeline-stems", JSON.stringify(value));
+    mixPending.current = value;
+    if (sendingMix.current || !run.current) return;
+    sendingMix.current = true;
+    void (async () => {
+      try { while (mixPending.current && run.current) {
+        const next = mixPending.current; mixPending.current = null;
+        await api("songs", { action: "reference-timeline-mix", request_id: run.current.id, options: next });
+      }} catch (error) { setError(String(error)); }
+      finally { sendingMix.current = false; }
+    })();
+  }
 
   useEffect(() => {
     mounted.current = true;
@@ -51,6 +72,7 @@ export function useTimelineMixer(
   }, []);
 
   function readPosition(reply: Reply) {
+    if (reply.stems_available !== undefined) setStemsAvailable(reply.stems_available);
     if (!reply.position) {
       run.current = null;
       setActive(false);
@@ -108,7 +130,8 @@ export function useTimelineMixer(
         id: jobId, section_id: sectionId, revision,
         seconds, start_seconds: range.start, end_seconds: range.end, loop: range.loop,
         accept_unverified: true,
-        options: { ...options, reference: true },
+        options: { ...options, ...stemMix, reference: true,
+          reference_source: availableBeforePlay ? stemMix.reference_source : "master" },
       });
       if (run.current !== current) return;
       setActive(!!reply.position);
@@ -172,5 +195,5 @@ export function useTimelineMixer(
     if (run.current) await transport(() => stopRun(true), true);
   }
 
-  return { active, playing, busy, warnings, listen, toggle, move, stop };
+  return { active, playing, busy, warnings, listen, toggle, move, stop, stemMix, changeMix, stemsAvailable };
 }
