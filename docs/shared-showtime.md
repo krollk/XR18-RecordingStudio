@@ -66,6 +66,18 @@ The production build, Songs, Showtime and Practice Chromium regressions, 23
 focused Python/native tests and four PCM worklet tests passed. Phone layout was
 checked in Chromium. Physical phone and iPad Safari were outside this run.
 
+A follow-up used Chrome on the physical Samsung phone (SM-S942B) with the same
+release and the downloaded Hypersonic Missiles pack. All five icons had
+44 × 44 CSS pixel touch targets and were visible and tappable. They wrapped
+into a right-aligned second row at 360 × 636 and sat to the right of Stop at
+695 × 273. With Chrome offline before opening Practice, each instrument was
+muted and restored in both orientations. The same worklet reported 104 cursor
+positions, each 1,280 frames apart at 48 kHz, through the 20 taps and rotation.
+The mix selected the expected streams, audio output stayed active, and Stop
+rewound to frame zero. This qualifies the Chrome playback path. Reloading while
+already offline returned `ERR_INTERNET_DISCONNECTED` under Chrome's test
+network settings. The phone's installed Android app build predates Showtime.
+
 [XRSM-44](https://kelvinkroll.atlassian.net/browse/XRSM-44) installed the UI-only
 Pi release `studio-20261118-tablet-controls`. The guarded update, rollback to
 `studio-20261118-practice-opus`, and reinstallation passed. The matching
