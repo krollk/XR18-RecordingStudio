@@ -15,7 +15,7 @@ import type { SongClockFeed } from "./song-clock";
 import {
   lyricTimeline,
   lyricCueAt,
-  chordAt,
+  chordCueAt,
   chordsForLine,
   type ChordEntry,
   type LyricEntry,
@@ -44,20 +44,26 @@ function revealCurrentCue(viewport: HTMLElement) {
   }
 }
 
-type ShowtimeChord = { entry: ChordEntry; position: string };
 type ShowtimeLyricRow = {
   line: LyricEntry;
   chords: { entry: ChordEntry; fraction: number }[];
 };
+const idleSample = {
+  position: null,
+  lyricCue: null,
+  chord: null,
+  chordRemaining: 0,
+  stale: false,
+};
 
 function ShowtimeChordChip({
   entry,
-  position,
   current,
+  showUntimed = false,
 }: {
   entry: ChordEntry;
-  position?: string;
   current: boolean;
+  showUntimed?: boolean;
 }) {
   const basis =
     entry.chord.timing_basis === "estimated"
@@ -70,7 +76,7 @@ function ShowtimeChordChip({
       title={entry.start === null ? "Chord timing unavailable" : basis}
     >
       <strong>{entry.chord.chord}</strong>
-      {position && <small>{position}</small>}
+      {showUntimed && entry.start === null && <small>Untimed</small>}
     </span>
   );
 }
@@ -80,13 +86,13 @@ function ShowtimeSectionChart({
   sectionChords,
   activeLine,
   activeChord,
-  position,
+  chordRemaining,
 }: {
   rows: ShowtimeLyricRow[];
-  sectionChords: ShowtimeChord[];
+  sectionChords: ChordEntry[];
   activeLine?: string;
   activeChord: string | null;
-  position: SongPosition | null;
+  chordRemaining: number;
 }) {
   const reading = useRef<HTMLElement>(null);
   const lyrics = useRef<HTMLDivElement>(null);
@@ -134,13 +140,6 @@ function ShowtimeSectionChart({
   }, [activeLine, activeChord]);
 
   const instrumental = rows.length === 0;
-  const sectionProgress =
-    instrumental &&
-    position?.phase === "song" &&
-    position.section_bars > 0 &&
-    position.beats > 0
-      ? position.section_bar - 1 + (position.beat - 1) / position.beats
-      : null;
 
   return (
     <main
@@ -193,20 +192,19 @@ function ShowtimeSectionChart({
         {instrumental && sectionChords.length > 0 && (
           <section className="showtime-instrumental">
             <h2>Instrumental chords</h2>
-            {sectionProgress !== null && position && (
+            {sectionChords.some((entry) => entry.start !== null) && (
               <progress
-                aria-label="Instrumental section progress"
-                value={sectionProgress}
-                max={position.section_bars}
+                aria-label="Current chord time remaining"
+                value={chordRemaining}
               />
             )}
             <div className="showtime-chord-sequence">
-              {sectionChords.map(({ entry, position }) => (
+              {sectionChords.map((entry) => (
                 <ShowtimeChordChip
                   key={entry.id}
                   entry={entry}
-                  position={position}
                   current={entry.id === activeChord}
+                  showUntimed
                 />
               ))}
             </div>
@@ -261,8 +259,9 @@ export function Showtime({
     position: SongPosition | null;
     lyricCue: ReturnType<typeof lyricCueAt>;
     chord: string | null;
+    chordRemaining: number;
     stale: boolean;
-  }>({ position: null, lyricCue: null, chord: null, stale: false });
+  }>(idleSample);
   const root = useRef<HTMLDivElement>(null);
   const latest = useRef({ reference, referenceAtFrame, connectionError });
   latest.current = { reference, referenceAtFrame, connectionError };
@@ -302,8 +301,13 @@ export function Showtime({
   }, []);
   useEffect(() => {
     let frame = 0;
+    const instrumentalSections = new Set(
+      timeline.sections
+        .filter(({ section }) => !section.lyrics.some((line) => line.text?.trim()))
+        .map(({ section }) => section.id),
+    );
     setBrowse(false);
-    setSample({ position: null, lyricCue: null, chord: null, stale: false });
+    setSample(idleSample);
     const tick = () => {
       const ref = latest.current.referenceAtFrame ? latest.current.referenceAtFrame() : latest.current.reference;
       const audible = !runId
@@ -315,11 +319,12 @@ export function Showtime({
         reference !== undefined
           ? referenceLyricPosition(song, ref ?? null)
           : audible;
+      const chordCue = mappedPosition && chordCueAt(timeline, mappedPosition);
       const mappedClockRequired = !latest.current.referenceAtFrame || !ref?.position || ref.position.pending;
       const stale = !!runId && (latest.current.connectionError || (!audible && mappedClockRequired));
       setSample((old) => {
         const next = !runId
-          ? { position: null, lyricCue: null, chord: null, stale: false }
+          ? idleSample
           : stale
             ? { ...old, stale: true }
             : {
@@ -327,7 +332,11 @@ export function Showtime({
                   ? { ...audible, beat_fraction: undefined }
                   : null,
                 lyricCue: mappedPosition ? lyricCueAt(timeline, mappedPosition) : null,
-                chord: mappedPosition ? chordAt(timeline, mappedPosition) : null,
+                chord: chordCue?.id ?? null,
+                chordRemaining:
+                  chordCue && instrumentalSections.has(chordCue.sectionId)
+                    ? chordCue.remaining
+                    : 0,
                 stale: false,
               };
         return JSON.stringify(old) === JSON.stringify(next) ? old : next;
@@ -384,20 +393,9 @@ export function Showtime({
       return { line, chords };
     });
     if (rows.length) return { rows, sectionChords: [] };
-    const span = timeline.sections.find(
-      (item) => item.section.id === sectionId,
-    );
     const sectionChords = timeline.chords
       .filter((chord) => chord.sectionId === sectionId)
-      .sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity))
-      .map((entry) => {
-        if (!span || entry.start === null)
-          return { entry, position: "Untimed" };
-        const offset = entry.start - span.start;
-        const bar = Math.floor(offset);
-        const beat = Number(((offset - bar) * span.pulses + 1).toFixed(2));
-        return { entry, position: `Bar ${bar + 1} · Beat ${beat}` };
-      });
+      .sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity));
     return { rows, sectionChords };
   }, [timeline, sectionId, sectionLines]);
   const hasUntimed = sectionLines.some((l) => l.start === null);
@@ -539,7 +537,7 @@ export function Showtime({
           sectionChords={sectionChords}
           activeLine={cue?.active ? cue.id : undefined}
           activeChord={sample.chord}
-          position={p}
+          chordRemaining={sample.chordRemaining}
         />
       ) : (
         <main className="showtime-reading">
