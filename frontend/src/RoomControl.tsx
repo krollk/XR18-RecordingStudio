@@ -5,7 +5,7 @@ import { groupColor } from "./InstrumentIcon";
 import { Strip, instruments, picture, dbText } from "./DeskControls";
 import { InputHardware } from "./InputHardware";
 import { MixingDesk } from "./MixingDesk";
-import { RoomMeter } from "./RoomMeter";
+import { InputMeterBridge, RoomMeter } from "./RoomMeter";
 import { RoomScenes } from "./RoomScenes";
 import { MemberProfiles } from "./MemberProfiles";
 import { RoomExport } from "./RoomExport";
@@ -461,6 +461,9 @@ export function RoomControl() {
               </p>
             </details>
           </div>
+          {view === "groups" && (
+            <InputMeterBridge feed={roomMeters} identity={room.identity} epoch={room.epoch} />
+          )}
           {view === "saved mixes" ? (
             <div className="mixing-desk">
               <RoomScenes

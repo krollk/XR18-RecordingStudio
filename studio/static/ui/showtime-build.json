@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "file": "assets/index-dywyf6jX.js",
+    "file": "assets/index-BfsV1Rab.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -8,15 +8,15 @@
       "src/Songs.tsx"
     ],
     "css": [
-      "assets/index-C1FnOhtl.css"
+      "assets/index-CnLtGjd4.css"
     ],
     "assets": [
-      "assets/stem-pcm-worklet-B9J4aSFl.js",
+      "assets/stem-pcm-worklet-9lou8DTr.js",
       "assets/InterVariable-DiVDrmQJ.woff2"
     ]
   },
   "src/Songs.tsx": {
-    "file": "assets/Songs-CN0ZZdDD.js",
+    "file": "assets/Songs-qvp4tZib.js",
     "name": "Songs",
     "src": "src/Songs.tsx",
     "isDynamicEntry": true,
@@ -24,7 +24,7 @@
       "index.html"
     ],
     "css": [
-      "assets/Songs-BVLq7aex.css"
+      "assets/Songs-DacPOsqx.css"
     ]
   },
   "src/assets/InterVariable.woff2": {
@@ -32,7 +32,7 @@
     "src": "src/assets/InterVariable.woff2"
   },
   "src/stem-pcm-worklet.js": {
-    "file": "assets/stem-pcm-worklet-B9J4aSFl.js",
+    "file": "assets/stem-pcm-worklet-9lou8DTr.js",
     "src": "src/stem-pcm-worklet.js"
   }
 }

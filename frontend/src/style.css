@@ -1553,7 +1553,7 @@ dd {
   margin: 0;
 }
 .error-text {
-  color: #f1ab8c;
+  color: var(--danger);
 }
 audio {
   width: 100%;
@@ -1892,7 +1892,7 @@ dialog h2 {
   height: 28px;
 }
 .marker-rail text {
-  fill: #c5e5ff;
+  fill: var(--text);
   font:
     11px Segoe UI,
     sans-serif;
@@ -2675,7 +2675,7 @@ main {
 }
 .inline-details summary {
   font-size: 12px;
-  color: #bdcbd9;
+  color: var(--muted);
   padding: 5px 0;
 }
 .inline-details[open] summary {

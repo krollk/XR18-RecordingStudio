@@ -11,8 +11,13 @@ const declarations=ast.statements.filter(s =>
   (ts.isFunctionDeclaration(s) && s.name?.text==='readOptions') ||
   (ts.isVariableStatement(s) && s.declarationList.declarations.some(d=>d.name.getText(ast)==='defaults')));
 const js=ts.transpileModule(declarations.map(s=>s.getText(ast)).join('\n'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+const stemSource = readFileSync(new URL('../frontend/src/stem-mix.ts', import.meta.url), 'utf8');
+const stemModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(stemSource, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText, stemModule);
 function read(saved) {
-  const context={localStorage:{getItem:()=>saved}};
+  const context={restoreStemMix:stemModule.exports.restoreStemMix,localStorage:{getItem:()=>saved}};
   return JSON.parse(JSON.stringify(vm.runInNewContext(js+';readOptions()',context)));
 }
 for (const style of ['combined','two-bar','one-bar']) {

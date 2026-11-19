@@ -11,6 +11,7 @@ import {
 import type { ReferenceInfo } from "./useReferencePlayback";
 import "./songs.css";
 import "./shared-showtime.css";
+import { AppearanceSelect } from "./Appearance";
 
 const PAIRING = "xr-showtime-pairing";
 function readBinding(): Binding | null {
@@ -428,6 +429,7 @@ export function SharedShowtime() {
   return <main className="shared-showtime">
     <header>
       <h1>{view === "live" ? "Showtime" : "Showtime & practice"}</h1>
+      <AppearanceSelect />
       <button onClick={view === "live" ? exit : () => {
         const bridge = (window as Window & { XRPersonalMix?: { exit: () => void } }).XRPersonalMix;
         if (bridge) bridge.exit(); else location.assign("/");

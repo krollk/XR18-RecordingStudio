@@ -241,54 +241,16 @@
         Math.min(100, ((60 + gain - 9 - (index % 3) * 2 + wave) / 60) * 100),
       );
     }
-    function gauge(side) {
-      const marks = Array.from({ length: 13 }, (_, i) => {
-        const a = ((-139 + i * 8) * Math.PI) / 180,
-          r = 48;
-        return (
-          '<line x1="' +
-          (75 + Math.cos(a) * r) +
-          '" y1="' +
-          (85 + Math.sin(a) * r) +
-          '" x2="' +
-          (75 + Math.cos(a) * (r + 5)) +
-          '" y2="' +
-          (85 + Math.sin(a) * (r + 5)) +
-          '" stroke="currentColor"/>'
-        );
-      }).join("");
-      return (
-        '<svg viewBox="0 0 150 72" role="img" aria-label="' +
-        side +
-        ' simulated output meter">' +
-        '<path d="M28 51 Q75 7 122 51" fill="none" stroke="currentColor" stroke-width="1.1"/>' +
-        marks +
-        '<text x="10" y="15">' +
-        side +
-        '</text><text x="75" y="15" text-anchor="middle">dBFS</text>' +
-        '<text x="20" y="56">−60</text><text x="75" y="29" text-anchor="middle">−30</text><text x="125" y="56">0</text>' +
-        '<line data-needle="' +
-        side +
-        '" x1="75" y1="85" x2="75" y2="30" stroke="#973b2a" stroke-width="2.4"/></svg>'
-      );
-    }
     function meterBridge() {
-      return root.dataset.theme === "afterhours"
-        ? '<div class="gauge-pair">' + gauge("L") + gauge("R") + "</div>"
-        : '<div class="gauges-flat"><span class="micro">Stereo out · dBFS</span>' +
-            ["L", "R"]
-              .map(
-                (side) =>
-                  '<div class="gauge-row" data-output="' +
-                  side +
-                  '"><b>' +
-                  side +
-                  "</b>" +
-                  well() +
-                  "<span></span></div>",
-              )
-              .join("") +
-            "</div>";
+      if (root.dataset.theme === "afterhours") {
+        return '<div class="night-monitor"><span class="micro">Post-fader inputs · dBFS</span>' +
+          '<div class="night-spectrum" aria-hidden="true">' +
+          tracks.map((_, i) => '<i data-signal="' + i + '"></i>').join("") +
+          '</div><output data-loudest></output></div>';
+      }
+      return '<div class="gauges-flat"><span class="micro">Stereo out · dBFS</span>' +
+        ["L", "R"].map(side => '<div class="gauge-row" data-output="' + side +
+          '"><b>' + side + '</b>' + well() + '<span></span></div>').join("") + '</div>';
     }
     function strip(ch) {
       const value = level(ch.key),
@@ -830,15 +792,19 @@
             : 0;
         strip.querySelector(".well").style.setProperty("--level", meter + "%");
       });
+      const loudest = root.querySelector("[data-loudest]");
+      if (loudest) {
+        const peak = Math.max(...inputPower);
+        const index = inputPower.indexOf(peak);
+        loudest.textContent = peak ? tracks[index] + " · " + (10 * Math.log10(peak)).toFixed(1) + " dBFS" : "No signal";
+        root.querySelectorAll("[data-signal]").forEach((column, i) => {
+          const level = inputPower[i] ? Math.max(0, Math.min(1, (60 + 10 * Math.log10(inputPower[i])) / 60)) : 0;
+          column.style.setProperty("--amplitude", level);
+        });
+      }
       ["L", "R"].forEach((side, i) => {
         const value = Math.max(-60, dbL - i * 1.8),
           strength = (60 + value) / 60;
-        const needle = root.querySelector('[data-needle="' + side + '"]');
-        if (needle)
-          needle.setAttribute(
-            "transform",
-            "rotate(" + (-48 + strength * 96) + " 75 85)",
-          );
         const output = root.querySelector('[data-output="' + side + '"]');
         if (output) {
           output

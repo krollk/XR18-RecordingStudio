@@ -1843,7 +1843,7 @@ input.db-entry {
   display: block;
   width: 100%;
   margin: 16px 0;
-  accent-color: #66d9c3;
+  accent-color: var(--accent);
 }
 .export-capture-progress small {
   display: block;

@@ -798,13 +798,25 @@ try {
     .getByRole("button", { name: `Open lyrics: ${status}`, exact: true });
   const clearBook = bookFor(page.getByRole("row"), "Fixture copy 0", "No section timing warnings");
   const warningBook = bookFor(page.getByRole("row"), "Fixture copy 1", "Sections have timing warnings");
-  assert.equal(await clearBook.evaluate(el => getComputedStyle(el).color), "rgb(102, 217, 195)");
-  assert.equal(await warningBook.evaluate(el => getComputedStyle(el).color), "rgb(233, 187, 105)");
+  const palette = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    document.body.append(probe);
+    const color = token => {
+      probe.style.color = `var(--${token})`;
+      return getComputedStyle(probe).color;
+    };
+    const result = { clear: color("accent"), warning: color("amber") };
+    probe.remove();
+    return result;
+  });
+  assert.notEqual(palette.clear, palette.warning);
+  assert.equal(await clearBook.evaluate(el => getComputedStyle(el).color), palette.clear);
+  assert.equal(await warningBook.evaluate(el => getComputedStyle(el).color), palette.warning);
   assert.equal(await page.getByRole("button", { name: /Open reference alignment/ }).count(), 0);
   assert.equal(commands.slice(beforeList).filter(cmd=>cmd.action === "reference-summaries").length, 0);
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileBook = bookFor(page.locator(".song-card"), "Fixture copy 0", "No section timing warnings");
-  assert.equal(await mobileBook.evaluate(el => getComputedStyle(el).color), "rgb(102, 217, 195)");
+  assert.equal(await mobileBook.evaluate(el => getComputedStyle(el).color), palette.clear);
   await mobileBook.click();
   await page.getByRole("heading", { name: "Fixture copy 0", exact: true }).waitFor();
   await page.getByText("Accepted without an onset", { exact: true }).waitFor();

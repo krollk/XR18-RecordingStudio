@@ -1,18 +1,17 @@
 # XR18 Studio theme workups
 
-Open [the interactive desk](index.html) in a browser. The theme selector keeps your place in the current workflow. [Afterhours](index.html?theme=afterhours) opens the warm console and [Daylight Console](index.html?theme=daylight) opens the light one. The three preview files run together from disk. All actions use in-memory fixtures, including recording, playback, routing and saved mixes. Reloading starts a new rehearsal.
+Open [the interactive desk](index.html) in a browser. The theme selector keeps your place in the current workflow. [Afterhours](index.html?theme=afterhours) opens the late-night console and [Daylight Console](index.html?theme=daylight) opens the light one. The three preview files run together from disk. All actions use in-memory fixtures, including recording, playback, routing and saved mixes. Reloading starts a new rehearsal.
 
-This design review covers the React UI at `f934a3a`. It uses the seven studio workspaces as the basis for the proposed themes. Shared Showtime has a separate entry point and is covered in the integration notes. The prototype models the local stage view.
+These workups began with a review of the React UI at `f934a3a`. Afterhours reflects the owner's subsequent choice of a fresh late-night studio. Both appearances now also run across the real React application, including Shared Showtime. The original design notes below describe the fixtures. [Production implementation and verification](production.md)
 
 ## Afterhours
 
-The main reference is a desk lit by its meter bridge in a dim control room. The operator should find the output, the fader cap and the active transport by shape before reading their labels. Keep the large surfaces nearly matte. Put the warmth into the things the operator touches or reads.
+Afterhours is a digital desk for a dim rehearsal room. The deepest navy is reserved for meter wells. Cyan identifies live levels and editable gains. Violet identifies the section musicians are playing and the next cue.
 
-- **Chassis.** A charcoal canvas surrounds a brown-black rail and a slightly lighter channel bank. Navigation sits down the left side on a wide screen. The active workspace has a solid indicator and an inset copper tab.
-- **Output.** Two cream meter faces make the stereo destination easy to find. Their needles represent simulated dBFS. An actual VU instrument would require its own calibration and ballistics. The adjacent Main LR or Aux label identifies which mix the faders address.
-- **Channels.** Put family color on the scribble-strip edge and the cap index line. A recessed number window shows signed gain or Off. The Off action becomes Restore so the operator can recover the previous setting.
-- **Capture and cues.** Use an amber-on-dark take clock and two banks of nine input tiles at wide sizes. Reserve red for recording actions and faults. In Songs, the current section and bar occupy a warm, low-glare cue panel. Keep the next section visible during playback.
-- **Type and material.** Use the project's bundled Inter for navigation, instrument names and headings. Use tabular numerals for gain and time. The prototype uses a local monospace stack for instrument markings. Apply gradients to meter faces, caps and shallow recesses. Keep long-form lyrics and settings flat.
+- **Desk.** A midnight-blue navigation rail surrounds indigo panels and matte fader caps. Instrument names and channel colors stay together at the head of each strip.
+- **Signal.** An 18-column display shows the simulated post-fader levels and names the loudest input in the workup. The production Room Control bridge uses the console's input feed, with 16 mono inputs and a single linked Aux 17/18 reading. Stereo output requires a separate verified source.
+- **Capture and performance.** The recording clock reads cyan against a recessed face. Recording actions keep their red treatment. A violet cue field keeps the current section, next section and bar together.
+- **Typography.** Use bundled Inter for names and instructions and tabular digits for gain, time and bar position. Signals are driven by data. Reduced-motion mode freezes the workup's simulated meter movement.
 
 ## Daylight Console
 
@@ -42,17 +41,17 @@ These are design values for the sampled states. The production mapping uses the 
 
 | Role | Afterhours | Daylight Console | Production use |
 | --- | --- | --- | --- |
-| Canvas / panel / raised | `#1B1919 / #292322 / #362D29` | `#E9E8E0 / #F8F6EF / #FFFDF7` | `--canvas`, `--panel`, `--raised` |
-| Chrome / well | `#201C1B / #151312` | `#233C4C / #DCE3E3` | `--chrome`, `--inset`. Light mode also needs a dedicated dark instrument window. |
-| Text / secondary | `#FFF3E8 / #C4B3A7` | `#193544 / #48616B` | `--text`, `--muted` |
-| Primary action / its text | `#F2AD76 / #28180D` | `#155879 / #FFFDFA` | `--accent`, `--accent-ink`. Give pressed and keyboard-focus states distinct shapes. |
-| Selected surface / structural line | `#493326 / #53443B` | `#D6E9F0 / #B4BFC0` | `--accent-surface`, `--line` |
-| Editable control boundary | `#836E5E` | `#748995` | `--control-line` |
-| Ready / warning / danger text | `#A5CFAB / #F2C47D / #FFAAA9` | `#24643E / #774E05 / #95333B` | Routing status, warnings, errors. Display a word alongside the indicator. |
-| Record button | `#852F3B` | `#90333E` | `--danger-solid` with white text |
-| Normal / warm / hot meter segments | `#76C38E / #F2C26C / #ED7E76` | `#78BDAD / #EFC864 / #FA9084` | `--signal-good`, `--signal-warm`, `--signal-hot` on a dark rail |
+| Canvas / panel / raised | `#0B101D / #151C30 / #202A43` | `#E9E8E0 / #F8F6EF / #FFFDF7` | `--canvas`, `--panel`, `--raised` |
+| Chrome / well | `#101627 / #080D19` | `#233C4C / #DCE3E3` | `--chrome`, `--inset`. Light mode also needs a dedicated dark instrument window. |
+| Text / secondary | `#EDF3FF / #AFBDD3` | `#193544 / #48616B` | `--text`, `--muted` |
+| Primary action / its text | `#75E5EB / #092329` | `#155879 / #FFFDFA` | `--accent`, `--accent-ink`. Give pressed and keyboard-focus states distinct shapes. |
+| Selected surface / structural line | `#163943 / #313D58` | `#D6E9F0 / #B4BFC0` | `--accent-surface`, `--line` |
+| Editable control boundary | `#70849E` | `#748995` | `--control-line` |
+| Ready / warning / danger text | `#6AD9CF / #F7C77F / #FFB0BB` | `#24643E / #774E05 / #95333B` | Routing status, warnings, errors. Display a word alongside the indicator. |
+| Record button | `#97354E` | `#90333E` | `--danger-solid` with white text |
+| Normal / warm / hot meter segments | `#6AD9CF / #F5C276 / #FF8296` | `#78BDAD / #EFC864 / #FA9084` | `--signal-good`, `--signal-warm`, `--signal-hot` on a dark rail |
 
-Calculated from the prototype's solid sRGB colors, text on panel is **14.17∶1** for Afterhours and **11.88∶1** for Daylight. Secondary text on panel is **7.63∶1** and **6.07∶1** respectively. Primary-button text on its fill is **8.98∶1** and **7.65∶1**. Those values cover the named pairs. Disabled opacity, native menus, overlays and textured surfaces need checks on their rendered backgrounds.
+Calculated from the prototype's solid sRGB colors, text on panel is **15.21∶1** for Afterhours and **11.88∶1** for Daylight. Secondary text on panel is **8.90∶1** and **6.07∶1** respectively. Primary-button text on its fill is **11.03∶1** and **7.65∶1**. Those values cover the named pairs. Disabled opacity, native menus, overlays and textured surfaces need checks on their rendered backgrounds.
 
 Use 4–8 px within strips, 10–16 px between functional groups and larger separation between workspaces and navigation. Use a visible focus ring, label destructive actions, and retain the app's 44 px touch controls. In the workups, narrow screens wrap navigation, bank inputs and move secondary panels below the primary action. In a production mix desk, retain the existing horizontal bank and mobile master behavior so a player can reach the output while editing another channel.
 

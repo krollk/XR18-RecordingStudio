@@ -47,6 +47,7 @@ import { ErrorNotice } from "./Feedback";
 import { api, enc, file, time } from "./api";
 import { InputHardware } from "./InputHardware";
 import { SoundcheckDesk } from "./SoundcheckDesk";
+import { AppearanceSelect, AppearanceSwitch } from "./Appearance";
 import { HealthPanel } from "./HealthPanel";
 import { UsbAudioCheck } from "./UsbAudioCheck";
 import { LibraryTools } from "./LibraryTools";
@@ -219,6 +220,7 @@ export function App() {
                 ? "LIVE INPUTS"
                 : "ROUTING " + (s?.routing.mode || "UNKNOWN").toUpperCase()}
           </div>
+          <AppearanceSwitch />
           <button
             className={`system-status ${systemAttention ? "status-warning" : ""}`}
             aria-label={`System status: ${systemLabel}`}
@@ -301,6 +303,7 @@ export function App() {
               </NavLink>
             ))}
           </nav>
+          <AppearanceSelect />
         </Modal>
       )}
       {statusOpen && (
@@ -1503,7 +1506,7 @@ function Setup() {
       : "connection";
   return (
     <>
-      <Title eyebrow="SYSTEM & CONNECTIONS" title="Setup" />
+      <Title eyebrow="SYSTEM & CONNECTIONS" title="Setup"><AppearanceSelect /></Title>
       <div className="setup-readiness" role="status">
         <span>
           Audio engine:{" "}

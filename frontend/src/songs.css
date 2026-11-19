@@ -1352,10 +1352,10 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 .reference-wave-audio { stroke: var(--accent); opacity: .8; }
 .reference-wave-grid line { stroke: var(--muted); opacity: .55; }
 .reference-wave-beat line { opacity: .25; }
-.reference-wave-section line { stroke: #e9bb69; opacity: .88; }
+.reference-wave-section line { stroke: var(--amber); opacity: .88; }
 .reference-wave-grid text { fill: var(--text); font-size: 11px; }
-.reference-wave-section text:first-of-type { fill: #e9bb69; }
-.reference-wave-playhead { stroke: #fff; stroke-width: 2px; }
+.reference-wave-section text:first-of-type { fill: var(--amber); }
+.reference-wave-playhead { stroke: var(--text); stroke-width: 2px; }
 .reference-wave-pan { display: flex; align-items: center; gap: 8px; }
 .reference-wave-pan input { flex: 1; min-width: 0; }
 .reference-seek {
@@ -1379,7 +1379,7 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 .song-status-cell { display:flex; align-items:center; gap:12px; }
 .songs-page .song-list-status .song-indicator { position:relative; display:inline-flex; justify-content:center; width:auto; margin-left:auto; padding:6px; border:1px solid currentColor; border-radius:6px; }
 .song-indicator.neutral { color:var(--muted); }
-.song-indicator.warning { color:#e9bb69; }
+.song-indicator.warning { color:var(--amber); }
 .song-indicator.clear { color:var(--accent); }
 .song-indicator-tip { display:none; position:absolute; right:0; bottom:100%; z-index:10; width:210px; white-space:normal; padding:8px; border:1px solid var(--line); background:var(--panel); color:var(--text); font-size:12px; line-height:1.5; }
 .song-indicator:hover .song-indicator-tip,.song-indicator:focus .song-indicator-tip { display:block; }
