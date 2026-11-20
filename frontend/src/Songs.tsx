@@ -1020,6 +1020,7 @@ export function Songs() {
         </div>
         <div className="actions">
           <a className="button" href="/showtime">Shared Showtime</a>
+          <a className="button" href="/showtime?view=practice">Practice downloads</a>
           {localStorage.getItem('xr18-song-research-job') && <button onClick={()=>{setResearchLog(true);setResearch(true);}}>
             Research activity
           </button>}
