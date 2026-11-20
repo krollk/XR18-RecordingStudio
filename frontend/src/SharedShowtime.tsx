@@ -1,4 +1,6 @@
 import { useToast, useToastNotice } from "./Feedback";
+import { LogOut, Wifi, WifiOff } from "lucide-react";
+import { ShowtimeSongPicker, type SongSelection } from "./ShowtimeSongPicker";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Showtime } from "./Showtime";
 import { Practice } from "./Practice";
@@ -228,14 +230,12 @@ export function SharedShowtime() {
   const [binding, setBinding] = useState(readBinding);
   const downloadsPage = new URLSearchParams(location.search).get("view") === "practice";
   const [code, setCode] = useState("");
-  const [catalog, setCatalog] = useState<SongListing[]>([]);
+  const [catalog, setCatalog] = useState<SongListing[] | null>(null);
   const [downloadsExpired, setDownloadsExpired] = useState(false);
   const [packs, setPacks] = useState<Pack[]>([]);
   const [practice, setPractice] = useState<Pack | null>(null);
   const [search, setSearch] = useState("");
-  const [songId, setSongId] = useState("");
-  const [mode, setMode] = useState<"band" | "reference">("band");
-  const [accepted, setAccepted] = useState(false);
+  const [selection, setSelection] = useState<SongSelection>({ query: "", sort: "title", id: "" });
   const { show } = useToast();
   const setError = (message: string) => show(message, "error");
   const [busy, setBusy] = useState(false);
@@ -407,8 +407,9 @@ export function SharedShowtime() {
       reference={referenceMode ? shown.reference ?? null : undefined}
       referenceAtFrame={referenceMode ? live.referenceAtFrame : undefined}
       timingStatus={live.timingUncertain ? "Following the Pi · network timing unverified" : "Following the Pi"}
-      staleTimingStatus={live.connected ? "Resyncing · holding last confirmed position" : "Connection to the Pi lost. Reconnecting…"}
+      staleTimingStatus={live.connected ? "Resyncing · holding last confirmed position" : ""}
       connectionError={!!frozen} completed={false} onExit={exit}
+      headerActions={<ShowtimeActions connected={live.connected} onExit={exit} />}
       transportPaused={referenceMode ? state.cursor?.paused : undefined}
       tabletControls={(sectionId, browseAction) => {
         const section = state.cursor?.count_in?.section_id || state.cursor?.anchor?.section_id || sectionId;
@@ -449,17 +450,21 @@ export function SharedShowtime() {
               </div>}
             </>}
 
-            <button onClick={exit}>Exit Showtime</button>
           </>} />;
       }} />;
   }
-  const available = catalog.filter(song => (song.title + " " + song.artist).toLowerCase().includes(search.trim().toLowerCase()));
+  const available = (catalog ?? []).filter(song => (song.title + " " + (song.artist || "")).toLowerCase().includes(search.trim().toLowerCase()));
   const missing = available.filter(song => !packs.some(pack => pack.manifest.song.id === song.id));
-  return <main className="shared-showtime">
+  return <main className={downloadsPage ? "shared-showtime" : "shared-showtime shared-showtime-menu"}>
     <header>
       <h1>{downloadsPage ? "Practice downloads" : "Showtime"}</h1>
-      <AppearanceSelect />
-      <button onClick={exit}>{downloadsPage ? "Back to mixer" : "Exit Showtime"}</button>
+      {downloadsPage ? <>
+        <AppearanceSelect />
+        <button onClick={exit}>Back to mixer</button>
+      </> : <div className="showtime-header-tools">
+        <AppearanceSelect />
+        <ShowtimeActions connected={live.connected} onExit={exit} />
+      </div>}
     </header>
     {live.issue && live.expired && <p>{live.issue}</p>}
     {(!binding || live.expired || downloadsExpired) && <form onSubmit={pair}>
@@ -467,29 +472,13 @@ export function SharedShowtime() {
       <button disabled={busy || !/^\d{6}$/.test(code)}>Pair this device</button>
     </form>}
     {binding && !downloadsPage && !live.expired && <>
-      <p role="status">
-        {!live.connected ? "Connecting to the Pi…" :
-          state?.run_id ? "Loading the current song…" :
-          !controller ? "Following only. Enable Can control Showtime in Studio’s Paired phones to use transport." :
-          !state?.available ? "Studio must be idle and its audio engine online to start playback." :
-          "Waiting for song"}
-      </p>
-      {controller && !state?.run_id && <section aria-label="Choose a song">
-        <label>Search saved songs <input value={search} onChange={event => setSearch(event.target.value)} /></label>
-        <label>Song <select aria-label="Song" value={songId} onChange={event => { setSongId(event.target.value); setAccepted(false); }}>
-          <option value="">Choose a saved song</option>
-          {available.map(song => <option key={song.id} value={song.id}>{song.title}{song.artist ? " · " + song.artist : ""}</option>)}
-        </select></label>
-        <label>Playback <select aria-label="Playback" value={mode} onChange={event => { setMode(event.target.value as typeof mode); setAccepted(false); }}>
-          <option value="band">Live band</option><option value="reference">Reference</option>
-        </select></label>
-        {mode === "reference" && <label><input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} /> Use the retained reference timing map</label>}
-        <button disabled={commandBusy || !available.some(song => song.id === songId) || !state?.available ||
-            !live.connected || (mode === "reference" && !accepted)}
-          onClick={() => void control("play", { mode, song_id: songId, accept_unverified: accepted })}>
-          {busy ? "Preparing…" : "Play on Pi"}
-        </button>
-      </section>}
+      {live.connected && (state?.run_id ? <p role="status">Loading the current song…</p> :
+        !controller ? <p role="status">Following only. Enable Can control Showtime in Studio’s Paired phones to use transport.</p> :
+          !state?.available && <p role="status">Studio must be idle and its audio engine online to start playback.</p>)}
+      {controller && !state?.run_id && <ShowtimeSongPicker songs={catalog} selection={selection}
+        onChange={setSelection} blocked={commandBusy || !state?.available || !live.connected}
+        preparing={busy}
+        onPlay={(mode, id) => void control("play", { mode, song_id: id, accept_unverified: mode === "reference" })} />}
     </>}
     {binding && downloadsPage && <>
       <section aria-label="Download songs">
@@ -512,4 +501,18 @@ export function SharedShowtime() {
       </section>
     </>}
   </main>;
+}
+
+function ShowtimeActions({ connected, onExit }: { connected: boolean; onExit: () => void }) {
+  const Signal = connected ? Wifi : WifiOff;
+  const status = connected ? "Studio connected" : "Studio not connected";
+  return <div className="showtime-header-actions">
+    <div className={connected ? "showtime-signal is-connected" : "showtime-signal"}
+      role="status" aria-label={status} title={status}>
+      <Signal size={20} aria-hidden="true" />
+    </div>
+    <button type="button" className="showtime-exit" aria-label="Exit Showtime" title="Exit Showtime" onClick={onExit}>
+      <LogOut size={21} aria-hidden="true" />
+    </button>
+  </div>;
 }

@@ -228,6 +228,7 @@ export function Showtime({
   completed,
   controls,
   trailingControls,
+  headerActions,
   tabletControls,
   transportPaused,
   onExit,
@@ -244,6 +245,7 @@ export function Showtime({
   completed: boolean;
   controls?: ReactNode;
   trailingControls?: ReactNode;
+  headerActions?: ReactNode;
   tabletControls?: (sectionId: string | undefined, browseAction: { label: string; toggle: () => void }) => ReactNode;
   transportPaused?: boolean;
   onExit: () => void;
@@ -484,6 +486,7 @@ export function Showtime({
             )}
           </button>
         )}
+        {headerActions}
       </header>
       <div className="showtime-timing">
         <strong>
@@ -514,9 +517,9 @@ export function Showtime({
       </div>
       <div className="showtime-notice" role="status">
         {sample.stale
-          ? staleTimingStatus || "Timing updates lost — holding last position"
+          ? staleTimingStatus ?? "Timing updates lost — holding last position"
           : connectionError
-            ? "Connection unavailable"
+            ? staleTimingStatus ?? "Connection unavailable"
             : p?.cue || timingStatus || " "}
       </div>
       {browse ? (
