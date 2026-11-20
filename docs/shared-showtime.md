@@ -207,3 +207,28 @@ protected timing files matched the baseline.
 Physical Samsung screenshots and hit tests confirmed the whole picker in portrait
 and landscape. A simulated interruption in the tablet's state request showed red
 and recovery restored green. The physical check left the Pi idle.
+
+## Tablet Reference output check — 20 November 2026
+
+On `studio-20261120-showtime-viewport`, the Samsung SM-X526B started, paused and
+stopped Hypersonic Missiles from Showtime. The XR18V2 identified itself over OSC
+and confirmed Main L/R was routed to the unmuted physical Main outputs. Click
+and voice were disabled only for the running test. The recording played at its
+saved Reference level of 0.65.
+
+| XR18 meter | Reference peak (dBFS) | Paused peak (dBFS) |
+| --- | ---: | ---: |
+| USB 17/18 inputs | −14.4 each | −100.7 each |
+| Main L/R physical outputs | −24.8 each | −104.9 each |
+| Physical Aux 5 output | −36.5 | −117.9 |
+
+Reference frames advanced, with zero reported engine overruns. The XR18
+readback and the saved presets matched the pre-test snapshots after Stop.
+Studio returned to idle. The analog microphone meters showed no correlated
+rise above their background levels, so this confirms the signal at the XR18
+output stage. Speaker audibility was not independently established.
+
+The successful test accounted for Studio's transient routing state and its
+retained song metadata after Stop. Earlier tablet starts and stops succeeded
+but the probe did not complete their meter reports. [X AIR OSC meter
+reference](https://cdn.mediavalet.com/aunsw/musictribe/hmivS7F05kKSJlWDYPGLpA/agTKkSIWS0y1bJl97YZEjg/Original/X%20AIR%20Remote%20Control%20Protocol.pdf)
