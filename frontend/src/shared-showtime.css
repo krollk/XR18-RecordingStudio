@@ -31,8 +31,7 @@
 .shared-showtime.shared-showtime-menu {
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  height: 100dvh;
+  height: var(--showtime-pane-height, auto);
   min-height: 0;
   max-width: 66rem;
   padding: clamp(.7rem, 2.5vw, 1.5rem);
@@ -60,9 +59,9 @@
   width: 32px;
   height: 44px;
   place-items: center;
-  color: var(--muted);
+  color: #528c36;
 }
-.showtime-signal.is-connected { color: var(--accent); }
+.showtime-signal.is-failed { color: var(--danger); }
 
 .shared-showtime .showtime-picker {
   display: flex;
@@ -98,7 +97,6 @@
 .showtime-picker-search input { width: 100%; }
 .showtime-picker-list {
   min-height: 5rem;
-  max-height: 60vh;
   overflow: auto;
   border-block: 1px solid var(--line);
   scrollbar-gutter: stable;

@@ -1,7 +1,7 @@
 import { useToast, useToastNotice } from "./Feedback";
 import { LogOut, Wifi, WifiOff } from "lucide-react";
 import { ShowtimeSongPicker, type SongSelection } from "./ShowtimeSongPicker";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Showtime } from "./Showtime";
 import { Practice } from "./Practice";
 import { StageControls } from "./StageControls";
@@ -17,6 +17,7 @@ import "./shared-showtime.css";
 import { AppearanceSelect } from "./Appearance";
 
 const PAIRING = "xr-showtime-pairing";
+type ConnectionStatus = "connecting" | "connected" | "failed";
 function readBinding(): Binding | null {
   try { return JSON.parse(localStorage.getItem(PAIRING) || "null"); }
   catch { return null; }
@@ -40,7 +41,7 @@ async function warmOffline() {
 function useLive(binding: Binding | null, open: boolean) {
   const [state, setState] = useState<LiveState | null>(null);
   const [chart, setChart] = useState<LiveChart | null>(null);
-  const [connected, setConnected] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connecting");
   const [reconnecting, setReconnecting] = useState(true);
   const [issue, setIssue] = useState("");
   const [expired, setExpired] = useState(false);
@@ -63,9 +64,10 @@ function useLive(binding: Binding | null, open: boolean) {
     let syncing = false;
     let streamHealthy = false;
     let connectingSince = performance.now();
+    const resume = Symbol("resume");
     setIssue("");
     setExpired(false);
-    setConnected(false);
+    setConnectionStatus("connecting");
     setState(null);
     setChart(null);
     setReconnecting(true);
@@ -118,7 +120,7 @@ function useLive(binding: Binding | null, open: boolean) {
       latest.current = next;
       received.current = performance.now();
       streamHealthy = true;
-      setConnected(true);
+      setConnectionStatus("connected");
       if (next.clock && !next.jump_pending) feed.receive(next.clock);
       setState(next);
       if (!next.run_id) {
@@ -150,14 +152,17 @@ function useLive(binding: Binding | null, open: boolean) {
     }
 
     async function connect() {
-      connection = new AbortController();
+      const attempt = new AbortController();
+      connection = attempt;
       connectingSince = performance.now();
       try {
-        await watch(binding!, AbortSignal.any([lifetime.signal, connection.signal]), receive);
+        await watch(binding!, AbortSignal.any([lifetime.signal, attempt.signal]), next => {
+          if (!attempt.signal.aborted) receive(next);
+        });
       } catch (problem) {
         if (lifetime.signal.aborted) return;
         streamHealthy = false;
-        setConnected(false);
+        if (attempt.signal.reason !== resume) setConnectionStatus("failed");
         setReconnecting(true);
         if (problem instanceof ShowtimeHttpError && problem.status === 401) {
           setExpired(true);
@@ -173,12 +178,17 @@ function useLive(binding: Binding | null, open: boolean) {
       const live = latest.current;
       const age = now - received.current;
       // Playback commands use a fresh revision. Only stage position needs the clock offset.
-      setConnected(streamHealthy && age <= 2000);
+      if (streamHealthy && age > 2000) {
+        streamHealthy = false;
+        setConnectionStatus("failed");
+      }
       const fresh = streamHealthy && age <= (live?.run_id ? 250 : 2000);
       const ready = !!clock.current && now - clock.current.measured < 10000;
       setTimingUncertain(!ready || clock.current!.rtt >= 20);
       setReconnecting(!live || !fresh || !ready);
-      if (now - Math.max(received.current, connectingSince) > 3000) connection?.abort();
+      if (connection && !connection.signal.aborted && now - Math.max(received.current, connectingSince) > 3000) {
+        connection.abort();
+      }
     }, 40);
     const pings = window.setInterval(ping, 500);
     const onResume = () => {
@@ -187,9 +197,9 @@ function useLive(binding: Binding | null, open: boolean) {
         offsets.current = [];
         feed.reset();
         streamHealthy = false;
-        setConnected(false);
+        setConnectionStatus(current => current === "failed" ? current : "connecting");
         setReconnecting(true);
-        connection?.abort();
+        connection?.abort(resume);
         void ping();
       }
     };
@@ -223,12 +233,27 @@ function useLive(binding: Binding | null, open: boolean) {
     return { ...map, position: { ...cursor, seconds, count_in: null, anchor: gap ? null : anchorAt(map.anchors, seconds) } };
   }
   const matching = chart?.revision === state?.chart_revision && chart?.map_revision === state?.map_revision;
-  return { state, chart, matching, connected, reconnecting, timingUncertain, feed, referenceAtFrame, issue, expired };
+  return { state, chart, matching, connectionStatus, connected: connectionStatus === "connected",
+    reconnecting, timingUncertain, feed, referenceAtFrame, issue, expired };
 }
 
 export function SharedShowtime() {
   const [binding, setBinding] = useState(readBinding);
   const downloadsPage = new URLSearchParams(location.search).get("view") === "practice";
+  useLayoutEffect(() => {
+    if (downloadsPage) return;
+    // An embedded Android WebView can resolve viewport units to zero despite a nonzero innerHeight.
+    const style = document.documentElement.style;
+    const updateHeight = () => {
+      if (window.innerHeight > 0) style.setProperty("--showtime-pane-height", window.innerHeight + "px");
+    };
+    updateHeight();
+    window.addEventListener("resize", updateHeight);
+    return () => {
+      window.removeEventListener("resize", updateHeight);
+      style.removeProperty("--showtime-pane-height");
+    };
+  }, [downloadsPage]);
   const [code, setCode] = useState("");
   const [catalog, setCatalog] = useState<SongListing[] | null>(null);
   const [downloadsExpired, setDownloadsExpired] = useState(false);
@@ -409,7 +434,7 @@ export function SharedShowtime() {
       timingStatus={live.timingUncertain ? "Following the Pi · network timing unverified" : "Following the Pi"}
       staleTimingStatus={live.connected ? "Resyncing · holding last confirmed position" : ""}
       connectionError={!!frozen} completed={false} onExit={exit}
-      headerActions={<ShowtimeActions connected={live.connected} onExit={exit} />}
+      headerActions={<ShowtimeActions connection={live.connectionStatus} onExit={exit} />}
       transportPaused={referenceMode ? state.cursor?.paused : undefined}
       tabletControls={(sectionId, browseAction) => {
         const section = state.cursor?.count_in?.section_id || state.cursor?.anchor?.section_id || sectionId;
@@ -463,7 +488,7 @@ export function SharedShowtime() {
         <button onClick={exit}>Back to mixer</button>
       </> : <div className="showtime-header-tools">
         <AppearanceSelect />
-        <ShowtimeActions connected={live.connected} onExit={exit} />
+        <ShowtimeActions connection={live.connectionStatus} onExit={exit} />
       </div>}
     </header>
     {live.issue && live.expired && <p>{live.issue}</p>}
@@ -503,11 +528,12 @@ export function SharedShowtime() {
   </main>;
 }
 
-function ShowtimeActions({ connected, onExit }: { connected: boolean; onExit: () => void }) {
-  const Signal = connected ? Wifi : WifiOff;
-  const status = connected ? "Studio connected" : "Studio not connected";
+function ShowtimeActions({ connection, onExit }: { connection: ConnectionStatus; onExit: () => void }) {
+  const failed = connection === "failed";
+  const Signal = failed ? WifiOff : Wifi;
+  const status = failed ? "Studio connection failed" : connection === "connected" ? "Studio connected" : "Studio connection starting";
   return <div className="showtime-header-actions">
-    <div className={connected ? "showtime-signal is-connected" : "showtime-signal"}
+    <div className={failed ? "showtime-signal is-failed" : "showtime-signal"}
       role="status" aria-label={status} title={status}>
       <Signal size={20} aria-hidden="true" />
     </div>

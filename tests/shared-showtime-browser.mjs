@@ -20,7 +20,8 @@ const chart = {
   reference: { anchors: [anchor, { ...anchor, seconds: .5, beat: 2 }] },
 };
 const state = { instance: "pi", revision: 1, run_id: null, controller: false, available: true };
-let broadcasting = true;
+let broadcasting = false;
+let rejectEvents = false;
 let clockRequests = 0;
 const json = (response, value, status = 200) =>
   response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
@@ -31,6 +32,7 @@ const server = createServer(async (request, response) => {
   const path = new URL(request.url, "http://localhost").pathname;
   if (path === "/") return response.writeHead(200).end("Studio fixture");
   if (path === api + "events") {
+    if (rejectEvents) return json(response, { error: "Stream fixture unavailable" }, 503);
     response.writeHead(200, { "Content-Type": "text/event-stream" }).flushHeaders();
     clients.add(response);
     response.on("close", () => clients.delete(response));
@@ -97,6 +99,13 @@ try {
     } };
   });
   await page.goto(origin + "/showtime");
+  const color = locator => locator.evaluate(element => getComputedStyle(element).color.match(/\d+/g).map(Number));
+  const starting = page.getByRole("status", { name: "Studio connection starting", exact: true });
+  await starting.waitFor();
+  const startingColor = await color(starting);
+  assert.ok(startingColor[1] > startingColor[0], "The signal starts green");
+  broadcasting = true;
+  publish();
   const button = name => page.getByRole("button", { name, exact: true });
   await page.getByText(/Following only/).waitFor();
   assert.equal(await button("Practice packs").count(), 0);
@@ -106,6 +115,7 @@ try {
   assert.equal(await reference.count(), 0);
   assert.equal(await band.count(), 0);
   assert.equal(await exit.textContent(), "");
+  assert.deepEqual(await color(connected), startingColor);
   const signalRect = await connected.boundingBox();
   const exitRect = await exit.boundingBox();
   assert.ok(signalRect.x < exitRect.x && exitRect.x > 1000, "Signal sits beside the top-right exit");
@@ -123,9 +133,21 @@ try {
   assert.equal(await picker.getByRole("radio").first().getAttribute("aria-label"), "Zulu · Alpha");
   for (const [width, height] of [[1240, 780], [844, 390], [390, 760]]) {
     await page.setViewportSize({ width, height });
+    await page.waitForFunction(expected =>
+      document.documentElement.style.getPropertyValue("--showtime-pane-height") === expected + "px", height);
     const list = picker.locator(".showtime-picker-list");
     await list.evaluate(element => { element.scrollTop = element.scrollHeight; });
-    assert.ok((await reference.boundingBox()).y + 44 <= height, "Playback footer remains visible");
+    const layout = await reference.evaluate(button => {
+      const pane = button.closest(".shared-showtime-menu");
+      const rect = button.getBoundingClientRect();
+      return { height: pane.clientHeight,
+        measured: document.documentElement.style.getPropertyValue("--showtime-pane-height"),
+        footerFits: rect.bottom <= pane.getBoundingClientRect().bottom,
+        hitTestable: button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) };
+    });
+    assert.equal(layout.measured, height + "px");
+    assert.equal(layout.height, height);
+    assert.ok(layout.footerFits && layout.hitTestable, "The pane does not clip its playback controls");
     assert.ok(await list.evaluate(element => element.scrollTop > 0));
   }
   await search.fill("reference fixture band");
@@ -143,12 +165,17 @@ try {
 
   // A stale state stream disables transport and updates the icon without a connection banner.
   broadcasting = false;
-  await page.getByRole("status", { name: "Studio not connected", exact: true }).waitFor();
+  const failed = page.getByRole("status", { name: "Studio connection failed", exact: true });
+  await failed.waitFor();
+  const failedColor = await color(failed);
+  assert.ok(failedColor[0] > failedColor[1], "A failed stream turns the signal red");
   assert.equal(await reference.isDisabled(), true);
   assert.equal(await band.isDisabled(), true);
   assert.equal(await page.getByText(/Connecting to the Pi/).count(), 0);
   broadcasting = true;
   publish();
+  await connected.waitFor();
+  assert.deepEqual(await color(connected), startingColor);
   await reference.click();
   await button("Pause").click();
   assert.equal(await exit.count(), 1);
@@ -175,6 +202,13 @@ try {
   assert.equal(requests[4].mode, "band");
   assert.equal(requests[4].accept_unverified, false);
   assert.ok(clockRequests > 0);
+  rejectEvents = true;
+  await page.reload();
+  await failed.waitFor();
+  assert.deepEqual(await color(failed), failedColor);
+  rejectEvents = false;
+  await connected.waitFor();
+  assert.deepEqual(await color(connected), startingColor);
 
   await page.goto(origin + "/showtime?view=practice");
   await page.getByRole("heading", { name: "Practice downloads" }).waitFor();
