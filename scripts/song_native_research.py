@@ -80,6 +80,15 @@ def json_answer(response):
 async def discover(runner, audio):
     from studio.song_lookup import LookupFailure, lookup_song
     from studio.song_map import recording_label
+    historical = runner.folder/'discovery-result.json'
+    if historical.is_file():
+        try:
+            saved=json.loads(historical.read_text(encoding='utf8'))
+        except (OSError,ValueError):
+            saved={}
+        if isinstance(saved.get('song',{}).get('arrangement',{}).get('sections'),list):
+            runner.save('Reusing this job’s saved discovery results.')
+            return saved
     cached=runner.playability.cached_source(runner.job['query'])
     if cached:
         cached["recording"] = recording_label(cached["recording"])
@@ -335,8 +344,29 @@ def apply_lyric_evidence(song, transcript, observations, duration):
     return report
 
 
-async def cloud_lyrics(runner,reference,manifest,song):
-    return await runner.playability.analyse(runner,reference,manifest,song)
+async def cloud_lyrics(runner,reference,manifest,song,*,enrich=None):
+    return await runner.playability.analyse(runner,reference,manifest,song,enrich=enrich)
+
+
+def reference_draft(query, manifest):
+    from studio.song_map import to_song
+    return to_song({'song':{'title':query['title'],'artist':query['artist'],
+        'recording':query['recording'],'duration_seconds':manifest['decoded_duration_seconds'],
+        'bpm':None,'key':None,'time_signature':None,'first_downbeat_seconds':None},
+        'sections':[{'name':'Unverified form','start_seconds':None,'end_seconds':None,
+                     'start_bar':None,'end_bar':None,'bar_count':None,'lyrics':[],'chords':[]}],
+        'timing_changes':[],'sources':[],'verification_notes':[]})
+
+
+def uploaded_reference(runner):
+    from studio.song_reference_store import digest
+    folder = runner.folder/'reference'
+    reference = folder/'reference.webm'
+    manifest = json.loads((folder/'reference-manifest.json').read_text(encoding='utf8'))
+    if (manifest.get('upload_id') != runner.job['query']['upload_id'] or
+            digest(reference) != manifest.get('audio_sha256')):
+        raise ValueError('The selected audio file no longer matches its fingerprint.')
+    return reference, manifest
 
 
 async def recover_score_bars(runner, audio, song):
@@ -396,8 +426,60 @@ def load_playability():
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
 
+def resume_bar_check(runner, module, song, quality):
+    """Recover a missed cross-check while keeping the validated projection."""
+    from studio.song_evidence_review import review_bars
+    from studio.song_reference_store import digest
+    path = runner.folder/'music-playability-evidence.json'
+    if (not song or not quality.get('playback_valid') or not path.is_file()
+            or (quality.get('independent_bar_check') or {}).get('status')!='unavailable'):
+        return False
+    evidence = json.loads(path.read_text(encoding='utf8'))
+    manifest = evidence['manifest']
+    fingerprint = manifest['audio_sha256']
+    cached_manifest = quality.get('source_manifest') or {}
+    reference = runner.folder/'reference/reference.webm'
+    if cached_manifest.get('audio_sha256')!=fingerprint or not reference.is_file() or digest(reference)!=fingerprint:
+        return False
+    transport = module.transport
+    slug = next((name for name,ref in transport.REFERENCES.items() if ref['url']==manifest.get('url')),fingerprint[:24])
+    inputs = {**transport.INPUTS['beatcheck'],'audio':None}
+    recovered = transport.cached_measurement(transport.job_budget(runner),slug,'beatcheck',inputs)
+    if recovered is None:
+        return False
+    check = review_bars(evidence['structure'], recovered['measurement'], song.get('meter'))
+    if check['status']=='unavailable':
+        return False
+    check.update(prediction_id=recovered['id'],selected_attempt=recovered['selected_attempt'],cached_recovery=True)
+    quality['independent_bar_check']=check
+    quality['issues']=[note for note in quality.get('issues',[]) if not note.startswith('Cloud beatcheck ')]
+    song['verification_notes']=[note for note in song.get('verification_notes',[]) if not note.startswith('Cloud beatcheck ')]
+    if check['status']=='disputed':
+        quality['issues'].append('Beat detectors disagree on some counts or downbeats. Review the affected intervals before treating the bar grid as verified.')
+    transport.save(runner.folder/'music-independent-bars.json',check)
+    transport.save(runner.folder/'music-cached-beatcheck-recovery.json',{
+        'audio_sha256':fingerprint,'measurement':recovered,'check':check})
+    runner.save('Recovered the saved beat cross-check without another provider prediction.')
+    return True
+
+
+def finish_research(runner, audio, song, quality):
+    from studio.song_research_quality import assessment,completion_issues,detection_summary
+    quality['research']=assessment(song)
+    quality['routines']=detection_summary(song,quality)
+    quality['issues']=list(dict.fromkeys(quality['research']['issues']+quality['issues']))
+    song['verification_notes']=list(dict.fromkeys(list(song.get('verification_notes',[]))+quality['issues']))
+    song['audio_quality']=copy.deepcopy(quality)
+    audio.save(runner.folder/'draft.json',song)
+    audio.save(runner.folder/'quality-report.json',quality)
+    missing=completion_issues(song,quality)
+    runner.job.update(status='incomplete' if missing else 'ready',song=song,quality=quality)
+    runner.save('Research incomplete: '+', '.join(missing)+'. Available information is preserved.'
+        if missing else 'Research draft ready. Review the sourced information and audio timing limitations.')
+
+
 async def run(runner,audio):
-    from studio.song_research_quality import assessment,completion_issues
+    from studio.song_research_quality import assessment
     module=load_playability()
     runner.playability=module
     runner.audio=audio
@@ -405,15 +487,30 @@ async def run(runner,audio):
     module.install_budget_guard(runner,audio)
     runner.job.update(status='running',execution='cloud-song-research-v6',local_models=False,model_weight_uploads=False)
     quality={'all_timings_verified':False,'status':'partial','issues':[], 'methods':[], 'calibrated':False}
-    runner.job['quality']=quality
+    previous = runner.job.get('quality') or {}
     song=runner.job.get('song')
+    query = runner.job.get('query',{})
+    local_only = bool(query.get('upload_id')) and not query.get('allow_cloud_audio')
     failure=None
     runner.stage='discovery'
     try:
+        if not local_only:
+            try:
+                recovered = resume_bar_check(runner,module,song,previous)
+            except (OSError,ValueError,TypeError,KeyError):
+                recovered = False
+            if recovered:
+                return finish_research(runner,audio,song,previous)
+        runner.job['quality']=quality
         try:
             async with asyncio.timeout(runner.remaining()):
                 pinned=None
-                if runner.job.get('query',{}).get('audio_reference_url'):
+                if query.get('upload_id'):
+                    runner.stage='uploaded reference validation'
+                    pinned = uploaded_reference(runner)
+                    runner.reference_manifest = pinned[1]
+                    quality['source_manifest'] = pinned[1]
+                elif query.get('audio_reference_url'):
                     runner.stage='supplied reference retrieval'
                     if module.seed_reference(runner.job['query'],runner.folder/'reference'):
                         runner.save('Reusing the exact reference downloaded in the last 24 hours; URL, song identity and audio checksum match.')
@@ -421,9 +518,25 @@ async def run(runner,audio):
                     runner.reference_manifest=pinned[1]
                     quality['source_manifest']=pinned[1]
                 runner.stage='discovery'
-                result=await discover(runner,audio)
+                if local_only:
+                    result = {'song':reference_draft(query, pinned[1])}
+                else:
+                    try:
+                        result = await discover(runner,audio)
+                    except Exception as error:
+                        if pinned is None:
+                            raise
+                        quality['issues'].append('Source discovery unavailable: '+runner.safe(str(error)))
+                        result = {'song':reference_draft(query, pinned[1])}
                 identifier=song['id'] if song else uuid4().hex
-                song=result['song'];song['id']=identifier;runner.job['song']=song
+                song=result['song']
+                if pinned:
+                    from studio.song_sources import normalized, same_artist
+                    if (normalized(song['title']) != normalized(query['title']) or
+                            not same_artist(song['artist'],query['artist'])):
+                        quality['issues'].append('Source discovery returned a different song. Analysing the selected recording with provisional metadata.')
+                        song=reference_draft(query,pinned[1])
+                song['id']=identifier;runner.job['song']=song
                 quality['source_assessment']=result.get('assessment')
                 quality['research']=assessment(song)
                 runner.save('Song research received. '+str(quality['research']['text_rows'])+' lyric rows retained; checking the selected audio reference.')
@@ -431,15 +544,20 @@ async def run(runner,audio):
                 reference,manifest=pinned or await find_audio(runner,audio,song)
                 runner.reference_audio=reference
                 quality['source_manifest']=manifest
-                from studio.song_reconcile_metadata import run as reconcile
-                await reconcile(runner,audio,song,manifest)
-                runner.playability.save_source(runner.job['query'],song)
-                quality['methods']=['Cloud structure, chord and lyric analysis attempted; completed measurements are recorded separately.']
-                runner.stage='cloud audio and review'
-                quality.update(await cloud_lyrics(runner,reference,manifest,song))
+                if local_only:
+                    runner.stage = 'Pi-only audio analysis'
+                    quality['issues'].append('Cloud audio analysis is disabled for this uploaded recording.')
+                    quality.update(await module.analyse_private(runner,reference,manifest))
+                else:
+                    async def enrich():
+                        from studio.song_reconcile_metadata import run as reconcile
+                        await reconcile(runner,audio,song,manifest)
+                        runner.playability.save_source(query,song)
+                    runner.stage='cloud audio and review'
+                    result = await cloud_lyrics(runner,reference,manifest,song,enrich=enrich)
+                    issues = quality['issues'] + result.get('issues',[])
+                    quality.update(result, issues=issues)
                 quality['source_manifest']=manifest
-                accepted=sum(r['status']=='audio_estimate' for r in quality['lyrics'])
-                quality['issues'].append(f'{accepted}/{len(quality["lyrics"])} lyric rows matched cloud audio timestamps. These are estimates, not independently calibrated accuracy measurements.')
         except Exception as error:
             message='The research deadline was reached. Resume to continue from saved evidence.' if isinstance(error,TimeoutError) else str(error)
             failure=runner.safe({'stage':runner.stage,'exception_type':type(error).__name__,'message':message,
@@ -454,7 +572,7 @@ async def run(runner,audio):
                                 for row in runner.job.get("results", []))
         missing = assessment(song)["missing"] if song else []
         if (song and song.get("source_map", {}).get("song") and runner.remaining() > 15 and not uncertain_request
-                and not runner.job.get("query", {}).get("audio_reference_url")
+                and not (query.get('audio_reference_url') or query.get('upload_id'))
                 and "section bar counts" in missing and "song structure" not in missing):
             runner.save("Checking a published score for missing section bar counts.")
             try:
@@ -480,13 +598,4 @@ async def run(runner,audio):
         runner.job.update(status='failed',quality=quality)
         runner.save('Research failed during '+failure['stage']+': '+failure['message'] if failure else 'Research returned no draft.')
         return
-    quality['research']=assessment(song)
-    quality['issues']=list(dict.fromkeys(quality['research']['issues']+quality['issues']))
-    song['verification_notes']=list(dict.fromkeys(list(song.get('verification_notes',[]))+quality['issues']))
-    song['audio_quality']=copy.deepcopy(quality)
-    audio.save(runner.folder/'draft.json',song)
-    audio.save(runner.folder/'quality-report.json',quality)
-    missing=completion_issues(song,quality)
-    runner.job.update(status='incomplete' if missing else 'ready',song=song,quality=quality)
-    runner.save('Research incomplete: '+', '.join(missing)+'. Available information is preserved.'
-        if missing else 'Research draft ready. Review the sourced information and audio timing limitations.')
+    finish_research(runner,audio,song,quality)

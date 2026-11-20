@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { integration, type Connection } from './openai-client';
 export function useResearchConnection() {
-  const [state, setState] = useState<{ available:boolean; message:string; unavailable_providers?:string[] }>({ available:false, message:'Checking agent connection…' });
+  const [state, setState] = useState<{ available:boolean; keyReady?:boolean; message:string; unavailable_providers?:string[] }>({ available:false, message:'Checking research connection…' });
   useEffect(() => {
     let active = true, pending = false;
     async function check() {
@@ -15,7 +15,7 @@ export function useResearchConnection() {
             ? 'Open Studio over HTTPS to use Song lookup.' : connection.migration_required
             ? 'Migrate the saved key once in Setup → Song lookup.'
             : 'Connect an OpenAI project key in Setup → Song lookup.') };
-        if (active) setState(result);
+        if (active) setState({ ...result, keyReady:connection.ready });
       } catch (error) {
         if (active) setState({ available:false, message:error instanceof Error ? error.message : 'Research agent unavailable.' });
       } finally { pending = false; }

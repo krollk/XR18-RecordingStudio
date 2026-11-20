@@ -79,7 +79,9 @@ class Runner:
         return max(0,self.deadline-time.monotonic()) if self.deadline else 180
 
     def safe(self, value):
-        raw = json.dumps(value, ensure_ascii=False).replace(self.key, '[REDACTED]')
+        raw = json.dumps(value, ensure_ascii=False)
+        if self.key:
+            raw = raw.replace(self.key, '[REDACTED]')
         return json.loads(re.sub(r'(?:sk-|r8_)[A-Za-z0-9_-]{12,}', '[REDACTED]', raw))
 
     async def request(self, method, path, payload=None, file=None, fields=None):

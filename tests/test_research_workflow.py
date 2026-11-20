@@ -48,12 +48,12 @@ def test_named_sections_without_bar_counts_are_not_complete():
     value=song();value['arrangement']['sections'][0]['bars']=None
     assert 'section bar counts' in assessment(value)['missing']
 
-def test_complete_metadata_cannot_mask_failed_cloud_analysis_or_review():
+def test_complete_metadata_cannot_mask_failed_playback_and_model_review_is_advisory():
     value=song()
     assert not assessment(value)['missing']
-    assert completion_issues(value,{})==['cloud playback validation','agent review']
+    assert completion_issues(value,{})==['cloud playback validation']
     assert completion_issues(value,{'playback_valid':True,'agent_review':{
-        'acceptable_for_estimated_playback':False,'issues':['Boundary conflicts with vocal onset.']}})==['accepted agent review']
+        'acceptable_for_estimated_playback':False,'issues':['Boundary conflicts with vocal onset.']}})==[]
     assert completion_issues(value,{'playback_valid':True,'agent_review':{
         'acceptable_for_estimated_playback':True,'issues':['Ending bars are estimated.']}})==[]
 
@@ -179,9 +179,8 @@ async def test_verified_album_can_continue_when_its_lyric_source_is_missing(monk
 async def test_research_can_start_with_an_optional_provider_outage(config,monkeypatch):
     from studio.ai_settings import AISettings
     from studio.storage import StudioError
-    monkeypatch.setattr('studio.ai_settings.agent_request',AsyncMock(return_value={}))
     models=AsyncMock(return_value={});monkeypatch.setattr('studio.ai_settings.openai_request',models)
     monkeypatch.setattr('studio.ai_settings.music_reachable',AsyncMock(side_effect=StudioError('Cloud service down',503)))
     result=await AISettings(config).research_ready('test')
     assert result['available'] and 'Replicate music analysis' in result['unavailable_providers']
-    assert models.await_args.args[2]=='/models/gpt-6.1-sol'
+    assert [call.args[2] for call in models.await_args_list]==['/models/gpt-6-luna','/models/gpt-6.1-sol']

@@ -11,6 +11,7 @@ import uuid
 from .storage import StudioError, atomic_json, utcnow
 from .song_map import research_input
 from .song_research_quality import RESEARCH_TIMEOUT_SECONDS
+from .song_reference_upload import ReferenceUploads
 
 RUNNER = Path('/opt/xr18-studio/cloud-analysis/runner.py')
 RELEASE_RUNNER = Path(__file__).resolve().parent / 'cloud-analysis' / 'runner.py'
@@ -25,6 +26,7 @@ def runner_path(mode):
 class CloudAudioJobs:
     def __init__(self, state):
         self.root = Path(state) / 'song-cloud-jobs'
+        self.uploads = ReferenceUploads(Path(state) / 'song-reference-uploads')
         self.tasks = {}
 
     def folder(self, identifier):
@@ -39,9 +41,11 @@ class CloudAudioJobs:
         if not path.exists(): raise StudioError('Cloud analysis job not found.', 404)
         result = json.loads(path.read_text(encoding='utf8'))
         if result.get('song'):
-            from .song_research_quality import assessment
+            from .song_research_quality import assessment, detection_summary
             completeness=assessment(result['song'])
             result.setdefault('quality',{})['research']=completeness
+            if result.get('mode')=='research' and result['status']!='running':
+                result['quality'].setdefault('routines',detection_summary(result['song'],result['quality']))
             if completeness['missing'] and result['status']=='ready':
                 result.update(status='incomplete',message='Research incomplete: '+', '.join(completeness['missing'])+'. Available information is preserved.')
                 result['quality']['issues']=list(dict.fromkeys(completeness['issues']+result['quality'].get('issues',[])))
@@ -56,15 +60,13 @@ class CloudAudioJobs:
         except ValueError as error:raise StudioError(str(error),413) from None
 
     async def start(self, key, payload):
-        if any(not task.done() for task in self.tasks.values()):
-            raise StudioError('A cloud audio test is already running.', 409)
         mode = payload.get('mode', 'preflight')
         if mode not in ('preflight', 'cloud-timing', 'research'):
             raise StudioError('Choose a supported cloud operation.', 400)
         identifier = payload.get('job_id') or str(uuid.uuid4())
         query = research_input(payload) if mode == 'research' else None
         pilot = False
-        if query:
+        if query and not query.get('upload_id'):
             from .song_audio_profiles import reference_for
             claim = self.root / 'budget-sympathy-5usd-20261112.json'
             if claim.exists() and reference_for(**query):
@@ -73,7 +75,7 @@ class CloudAudioJobs:
                 payload = {**payload, 'resume':True}
                 pilot = True
         folder = self.folder(identifier)
-        existing = self.status(identifier) if folder.exists() else None
+        existing = self.status(identifier) if (folder/'job.json').is_file() else None
         if existing is None and payload.get('resume') is True:
             raise StudioError('The previous research job is unavailable.', 404)
         if existing and not pilot and payload.get('resume') is True and (existing.get('mode') != mode or
@@ -81,6 +83,8 @@ class CloudAudioJobs:
             raise StudioError('Resume requires the original research inputs. Start a new job for a different recording.', 409)
         if existing and (payload.get('resume') is not True or existing['status'] in ('complete','running','ready')):
             return existing  # Idempotent browser retry; resumption must be explicit.
+        if any(not task.done() for task in self.tasks.values()):
+            raise StudioError('A song research job is already running.', 409)
         worker = runner_path(mode)
         if not worker.is_file(): raise StudioError('Cloud analysis worker is not installed.', 503)
         stat = worker.stat()
@@ -88,6 +92,8 @@ class CloudAudioJobs:
             raise StudioError('Cloud analysis worker permissions need repair.', 503)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         folder.mkdir(mode=0o700, exist_ok=True)
+        if query and query.get('upload_id'):
+            self.uploads.claim(query['upload_id'], folder)
         report = existing or {'id': identifier, 'mode': mode, 'created_at': utcnow(), 'results': []}
         if pilot:
             report.update(mode='research',query=query,use_saved_research=True,compare_models=True)

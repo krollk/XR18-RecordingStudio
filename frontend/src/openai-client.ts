@@ -23,6 +23,18 @@ export class IntegrationError extends Error {
     super(message);
   }
 }
+
+export async function uploadResearchAudio(file: File): Promise<{ upload_id: string }> {
+  if (file.size > 128 * 1024 * 1024) throw new Error('Audio files can be up to 128 MiB.');
+  const response = await fetch('/api/openai/research-upload', {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-Studio-Client': '1' },
+    body: file, signal: AbortSignal.timeout(320_000),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new IntegrationError(result.error || 'Audio upload failed.');
+  return result;
+}
 // Deliberately separate from the general command/draft machinery: credentials
 // must never reach saved drafts, app preferences, history or status broadcasts.
 export async function integration<T>(

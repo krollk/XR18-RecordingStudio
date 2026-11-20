@@ -9,6 +9,7 @@ from .storage import StudioError
 
 DEFAULT_RECORDING = "Original album release"
 REFERENCE_RECORDING = "Supplied audio reference"
+FILE_RECORDING = "Supplied audio file"
 MAX_SONG_LABEL_LENGTH = 240
 
 
@@ -69,15 +70,25 @@ SCHEMA = obj(
 def research_input(payload):
     from .song_reference import canonical_audio_url
     reference=canonical_audio_url(payload.get('audio_reference_url',''))
+    uploaded = payload.get('upload_id')
+    if uploaded is not None:
+        from .song_reference_upload import upload_id
+        upload_id(uploaded)
+        if reference:
+            raise StudioError('Choose an audio file or a reference URL.', 400)
+        if type(payload.get('allow_cloud_audio', False)) is not bool:
+            raise StudioError('Choose whether to send the file for cloud analysis.', 400)
     result = {}
     for field in ("title", "artist", "recording"):
         value = payload.get(field, "" if field == "recording" else None)
         if field == "recording" and isinstance(value, str) and not value.strip():
-            value = REFERENCE_RECORDING if reference else DEFAULT_RECORDING
+            value = FILE_RECORDING if uploaded else REFERENCE_RECORDING if reference else DEFAULT_RECORDING
         if not isinstance(value, str) or not 1 <= len(value.strip()) <= MAX_SONG_LABEL_LENGTH or any(ord(c) < 32 for c in value):
             raise StudioError("Enter a title and artist (1–240 characters each). Recording detail is optional, up to 240 characters.", 400)
         result[field] = value.strip()
     if reference:result['audio_reference_url']=reference
+    if uploaded:
+        result.update(upload_id=uploaded,allow_cloud_audio=payload.get('allow_cloud_audio',False))
     return result
 
 

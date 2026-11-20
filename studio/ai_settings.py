@@ -13,12 +13,13 @@ from .ai_credentials import CredentialStore, api_key
 from .song_lookup import (MODEL, MODEL_LABEL, MODELS, LookupFailure, lookup_options, lookup_song,
                           openai_request, research_options, selected_model)
 from .storage import StudioError
-from .song_agent import SongAgentJobs, request as agent_request, AGENT
+from .song_agent import SongAgentJobs
 from .song_local import LocalAudioJobs
 from .song_cloud import CloudAudioJobs
 from .music_provider import reachable as music_reachable
 from .provider_credentials import ProviderStore,PROVIDERS,check_key,validate_key
 from .stem_jobs import StemJobs
+from .song_research_budget import WEB_MODEL
 
 STEM_JOBS = web.AppKey("stem_jobs", StemJobs)
 
@@ -64,12 +65,11 @@ class AISettings:
         try:
             async def alignment_ready():
                 return await check_key('elevenlabs',self.providers.load('elevenlabs')['key'])
-            checks = await asyncio.gather(agent_request(key, 'GET', '/agents/' + AGENT),
+            checks = await asyncio.gather(openai_request(key, 'GET', '/models/' + WEB_MODEL),
                 openai_request(key, 'GET', '/models/gpt-6.1-sol'),
                 music_reachable(), alignment_ready(), return_exceptions=True)
-            failure = next((item for item in checks[:2] if isinstance(item, Exception)), None)
-            if failure: raise failure
-            unavailable = [label for label, check in zip(('Replicate music analysis','ElevenLabs alignment'),checks[2:])
+            if isinstance(checks[0], Exception): raise checks[0]
+            unavailable = [label for label, check in zip(('OpenAI evidence review','Replicate music analysis','ElevenLabs alignment'),checks[1:])
                            if isinstance(check, Exception)]
             message = ('Research can start. '+ ' and '.join(unavailable)+' unavailable. Fallbacks will be attempted.'
                        if unavailable else 'OpenAI research, Replicate music analysis and ElevenLabs alignment are reachable.')
@@ -122,6 +122,8 @@ class AISettings:
         origin = request.headers.get("Origin")
         if origin and origin != request.scheme + "://" + request.host:
             raise StudioError("The integration request must come from this studio origin.", 403)
+        if action == 'research-upload':
+            return web.json_response(await self.cloud_jobs.uploads.receive(request))
         # Limit both fixed-length and chunked bodies before decoding secrets.
         raw = bytearray()
         body_limit = 300 * 1024 if action in ("agent-start", "local-start") else 128 * 1024 if action == "lookup" else 8192
@@ -211,6 +213,8 @@ class AISettings:
                 saved=await asyncio.to_thread(self.providers.save,provider,key,payload.get('label'))
                 self.provider_checks[provider]=result;self.research_connections.clear()
                 return web.json_response({'service':{**saved,**result},'message':'New key checked and saved encrypted. The Pi uses it for the next job. You can now revoke the old key at the provider.'})
+        if action == 'research-start' and payload.get('upload_id') and payload.get('allow_cloud_audio', False) is False:
+            return web.json_response(await self.cloud_jobs.start('', {**payload,'mode':'research'}))
         key = self.lookup_key()
         if action in ('stems-start', 'stems-retry', 'stems-cancel'):
             jobs = request.app[STEM_JOBS]
@@ -225,7 +229,8 @@ class AISettings:
         if action == 'research-ready': return web.json_response(await self.research_ready(key))
         if action == 'research-start':
             ready = await self.research_ready(key, force=True)
-            if not ready['available']: raise StudioError(ready['message'], 503)
+            if not ready['available'] and not (payload.get('audio_reference_url') or payload.get('upload_id')):
+                raise StudioError(ready['message'], 503)
             self.check_current_key(key)
             return web.json_response(await self.cloud_jobs.start(key, {**payload, 'mode':'research'}))
         if action == "cloud-start":
@@ -286,11 +291,23 @@ def register_ai(app, config, stem_jobs):
     app[STEM_JOBS] = stem_jobs
     app.router.add_get("/api/openai/{action:status|options}", handle_ai)
     app.router.add_post("/api/openai/{action:save|migrate|remove|test|lookup|agent-start|agent-status|agent-resume|agent-cancel|local-options|local-start|local-status|local-resume|local-cancel|cloud-start|cloud-status|research-ready|research-start|research-log|connections|connection-test|connection-save|connection-remove|stems-start|stems-retry|stems-cancel}", handle_ai)
+    app.router.add_post('/api/openai/{action:research-upload}', handle_ai)
 
     async def lifetime(app):
         # Retired local neural analysis must never restart in the background.
+        async def expire_uploads():
+            while True:
+                try:
+                    manager.cloud_jobs.uploads.purge()
+                except OSError:
+                    pass
+                await asyncio.sleep(3600)
+
+        expiry = asyncio.create_task(expire_uploads())
         try: yield
         finally:
+            expiry.cancel()
+            await asyncio.gather(expiry,return_exceptions=True)
             await manager.agent_jobs.close()
             await manager.local_jobs.close()
             await manager.cloud_jobs.close()
