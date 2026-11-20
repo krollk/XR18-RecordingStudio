@@ -8,6 +8,7 @@ import aiohttp
 
 from .storage import StudioError
 from .song_map import DEFAULT_RECORDING, PROMPT, SCHEMA, research_input, to_song
+from .song_research_budget import WEB_MODEL
 from .song_sources import search_lyrics, evidence, attach_lyrics, assess, is_remix_edition
 
 MODEL = "gpt-6.1-terra"
@@ -101,7 +102,11 @@ def trace_entry(trace, key, event, body, **metadata):
 async def openai_request(key, method, path, payload=None, *, trace=None):
     # The caller cannot choose a destination or headers. Redirects and ambient
     # proxy credentials are deliberately disabled for this secret-bearing client.
-    allowed = {("GET", "/models/" + model) for model in (*MODELS, 'gpt-audio-1.5', 'whisper-1')} | {("POST", "/responses")}
+    # Full research has a discovery model outside the interactive lookup choices.
+    allowed = {
+        ("GET", "/models/" + model)
+        for model in (*MODELS, WEB_MODEL, "gpt-audio-1.5", "whisper-1")
+    } | {("POST", "/responses")}
     if (method, path) not in allowed:
         raise StudioError("Unsupported OpenAI operation.", 400)
     try:

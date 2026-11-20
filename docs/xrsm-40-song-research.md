@@ -140,3 +140,11 @@ The Pi decoded the retained *Origin of Symmetry* reference with SHA-256 `ab2a36e
 - **Harmony.** The 81 reported gaps merge into 57 spans. Spectral samples covered the 21 spans lasting at least 200 ms, which account for about 33.72 of the 35.49 unresolved seconds. D dominates the low spectrum in several G-to-D transition disputes, including around 33.29, 43.87 and 96.80 s. The outro has strong A and E peaks around 205.80–206.25 s, followed later by decaying G and D peaks around 216.52–217.18 s. The opening riff contains changing pitches even where the cloud returned `N`. These findings support pitched content and candidate transitions. They leave the chord voicings, major/minor quality and exact change boundaries unresolved.
 
 The portable regression tests use timing and label excerpts from the reviewed outro. They require both beat disputes to stay visible with the primary grid intact. They also preserve the bounded G-major model agreement, report conflicting harmony as unknown, and distinguish the final coverage gap from uncertain harmony. The focused research, playback and evidence suite passed 50 tests. Independent musical verification remains open.
+
+### Research connection hotfix
+
+In `studio-20261120-research-detection`, Setup's connection check and title-and-artist research failed with "Unsupported OpenAI operation." The preflight requested metadata for the discovery model, GPT-6 Luna, which Studio's OpenAI client rejected before sending the request. The client now allows an exact model-metadata GET using the same discovery model setting as preflight. The interactive lookup still uses its existing model choices.
+
+An HTTP regression test reproduced the error and then passed for both Setup's check and the Songs start route. It used the real Studio client with a loopback model server and a simulated job queue. The focused Ubuntu suite passed all 106 tests with the retained local research fixture. Validation used no billable research jobs.
+
+A Pi staging copy based on `studio-20261120-research-detection` differs only in `studio/song_lookup.py` and uses the same engine binary. Administrator registration and a guarded activation are required before live provider verification. The detection release is the rollback candidate.

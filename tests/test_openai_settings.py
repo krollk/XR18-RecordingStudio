@@ -12,9 +12,10 @@ from aiohttp import ClientSession, TCPConnector, web
 import pytest
 
 from studio.ai_credentials import CredentialStore
-from studio.ai_settings import SETTINGS, local_connection, protected_connection, require_key_admin
+from studio.ai_settings import SETTINGS, local_connection, protected_connection, register_ai, require_key_admin
 from studio.song_lookup import (MODEL, PROMPT, MAX_PROMPT_LENGTH, EFFORTS, MODES,
                                 LookupFailure, cited_answer, lookup_song, openai_request)
+from studio.song_research_budget import WEB_MODEL
 from studio.storage import StudioError
 from studio.web import create_app
 from studio.web import start_web_sites
@@ -91,6 +92,40 @@ async def test_stem_controls_use_the_launching_apps_jobs(config, fake_engine, mo
         assert response.status == 503
         assert "Replicate split" in (await response.json())["error"]
         assert "private failure detail" not in await response.text()
+
+
+async def test_research_preflight_allows_the_discovery_model(config, monkeypatch):
+    checked_models = []
+
+    async def model_metadata(request):
+        model = request.match_info["model"]
+        checked_models.append(model)
+        return web.json_response({"id": model})
+
+    upstream = web.Application()
+    upstream.router.add_get("/models/{model}", model_metadata)
+    app = web.Application()
+    register_ai(app, config, None)
+    jobs = AsyncMock(return_value={"status": "queued"})
+    monkeypatch.setattr(app[SETTINGS].cloud_jobs, "start", jobs)
+    monkeypatch.setattr("studio.ai_settings.music_reachable", AsyncMock())
+    query = {"title": "Fixture song", "artist": "Fixture artist"}
+
+    async with TestServer(upstream) as provider, TestClient(TestServer(app)) as client:
+        monkeypatch.setattr("studio.song_lookup.API_ORIGIN", str(provider.make_url("/")).rstrip("/"))
+        saved = await client.post("/api/openai/save", json=save_payload(), headers=HEADERS)
+        assert saved.status == 200
+
+        ready = await client.post("/api/openai/research-ready", json={}, headers=HEADERS)
+        assert ready.status == 200
+        readiness = await ready.json()
+        assert readiness["available"], readiness
+
+        started = await client.post("/api/openai/research-start", json=query, headers=HEADERS)
+        assert started.status == 200, await started.text()
+        assert await started.json() == {"status": "queued"}
+        assert checked_models.count(WEB_MODEL) == 2
+        jobs.assert_awaited_once_with(KEY, {**query, "mode": "research"})
 
 
 def test_encryption_tampering_and_storage_boundaries(tmp_path):
