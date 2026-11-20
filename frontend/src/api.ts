@@ -9,10 +9,11 @@ export class ApiError extends Error {
 }
 export async function api<T>(path: string, payload?: unknown): Promise<T> {
   const controller = new AbortController();
-  const referencePreparation = path === "songs" && !!payload && typeof payload === "object" && "action" in payload &&
-    (payload.action === "reference-start" || payload.action === "reference-prepare" || payload.action === "reference-timeline-start");
+  const songAction = path === "songs" && !!payload && typeof payload === "object" && "action" in payload ? payload.action : undefined;
+  const referencePreparation = songAction === "reference-start" || songAction === "reference-prepare" || songAction === "reference-timeline-start";
   const timer = setTimeout(
     () => controller.abort(),
+    songAction === "reference-stems-status" ? 10000 :
     referencePreparation || path === "recover-take" || path === "edit-take-audio" ? 600000 : path === "waveform" ? 120000 : path === "songs" ? 200000 : 30000,
   );
   try {
@@ -35,10 +36,13 @@ export async function api<T>(path: string, payload?: unknown): Promise<T> {
       throw new ApiError(result.error || "Request failed", result.code, response.status);
     return result;
   } catch (error) {
-    if (controller.signal.aborted)
+    if (controller.signal.aborted) {
+      if (songAction === "reference-stems-status")
+        throw new Error("Studio did not reply with split progress. Checking again…");
       throw new Error(
         "The recorder did not reply in time. Check its current state before retrying.",
       );
+    }
     throw error;
   } finally {
     clearTimeout(timer);

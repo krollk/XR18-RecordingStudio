@@ -22,6 +22,7 @@ from .timing_cache import file_stamp, read_cache, write_cache
 
 STEMS = ('vocals', 'guitar', 'bass', 'drums', 'other')
 SOURCES = ('master', *STEMS)
+CLOUD_SOURCES = ('vocals', 'guitar', 'bass', 'drums', 'piano', 'other')
 MODEL = 'cjwbw/demucs'
 VERSION = '25a173108cff36ef9f80f854c162d01df9e6528be175794b81158fa03836d953'
 SETTINGS = {'model_name': 'htdemucs_6s', 'output_format': 'wav', 'float32': True,
@@ -175,7 +176,7 @@ def prepare_upload(reference, stage, checkpoint=None):
     return compressed
 
 
-def assemble(stage, source_sha, checkpoint=lambda: None):
+def assemble(stage, source_sha, checkpoint=lambda: None, report=lambda *_: None):
     """Validate provider frames/reconstruction before publishing anything.
 
     input.wav is the exact reference decoded to 44.1 kHz at 1/8 gain.
@@ -184,7 +185,7 @@ def assemble(stage, source_sha, checkpoint=lambda: None):
     stage = Path(stage)
     def convert(*args):
         ffmpeg(*args, checkpoint=checkpoint)
-    names = ('vocals', 'guitar', 'bass', 'drums', 'piano', 'other')
+    names = CLOUD_SOURCES
     checkpoint()
     convert('-i', stage / 'input.wav', '-f', 'f32le', '-c:a', 'pcm_f32le', stage / 'original.raw')
     expected = (stage / 'original.raw').stat().st_size
@@ -197,6 +198,7 @@ def assemble(stage, source_sha, checkpoint=lambda: None):
         if (stage / (name + '.raw')).stat().st_size != expected:
             raise StudioError('Separation changed the audio frame count. No stems were published.', 422)
     streams = {n: (stage / (n + '.raw')).open('rb') for n in names}
+    report('Checking stem alignment against the reference.')
     energy = cross = rebuilt_energy = 0.
     peak = 0.
     try:
@@ -225,6 +227,7 @@ def assemble(stage, source_sha, checkpoint=lambda: None):
         raise StudioError('Stem clipping or unexplained timing/reconstruction disagreement. No stems were published.', 422)
     output = stage / 'generation'
     output.mkdir(exist_ok=True)
+    report('Preparing studio playback audio.')
     # Restore the ONE common input gain, including on the master; never normalise
     # individual stems. Native playback reads float PCM before final mixing.
     for name in SOURCES:
@@ -255,11 +258,14 @@ def assemble(stage, source_sha, checkpoint=lambda: None):
         raise StudioError('Converted stem lengths differ.', 422)
     frames = sizes.pop() // 8
     manifest.update(frames=frames, pcm_gain=max(1., peak / .98))
+    chunk_frames = RATE * CHUNK_SECONDS
+    chunks = range(0, frames, chunk_frames)
+    report('Preparing offline playback audio.', {'completed': 0, 'total': len(chunks), 'unit': 'blocks'})
     streams = [(stage / (name + '-48.raw')).open('rb') for name in SOURCES]
     try:
-        for start in range(0, frames, RATE * CHUNK_SECONDS):
+        for start in chunks:
             checkpoint()
-            count = min(RATE * CHUNK_SECONDS, frames - start)
+            count = min(chunk_frames, frames - start)
             samples = array('h', [0]) * (count * 12)
             for channel, stream in enumerate(streams):
                 values = floats(stream, count * 2)
@@ -271,6 +277,8 @@ def assemble(stage, source_sha, checkpoint=lambda: None):
             path = output / f'pcm-{len(manifest["chunks"]):04d}.pcm'
             path.write_bytes(samples.tobytes())
             manifest['chunks'].append(item(path, start_frame=start, frames=count))
+            report('Preparing offline playback audio.', {
+                'completed': len(manifest['chunks']), 'total': len(chunks), 'unit': 'blocks'})
     finally:
         for stream in streams:
             stream.close()
