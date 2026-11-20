@@ -13,3 +13,5 @@ Build a structured song map for the title, artist and optional recording detail 
 All timestamps are seconds from the start of the recording. Section starts are inclusive and ends are exclusive. Bar and beat numbers begin at 1. State whether the audio was checked.
 
 For every charted count, cite the chart and the page or measure landmarks that establish the performed range. A listing or preview with missing pages may identify a score. Count only the measures you can establish, including played repeats and endings. Keep remix timestamps separate from the original recording. Derive a navigation time only after establishing the bar count and the tempo.
+
+For audio, prefer official public uploads that name the requested album edition. An album listing establishes identity. The downloader must still verify that the video is public and supplies usable audio. Reject a same-length compilation, alternate mix, or edited introduction unless it was requested. For bar evidence, compare the chart's opening, played repeats and ending with the named release. A shorter practice arrangement cannot establish the album's full bar map.

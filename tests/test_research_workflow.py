@@ -132,7 +132,7 @@ async def test_score_recovery_runs_after_reference_failure(tmp_path, monkeypatch
     audio = SimpleNamespace(save=lambda path, value: path.write_text(json.dumps(value)), native_request=request)
     await research.run(runner, audio)
     request.assert_awaited_once()
-    assert request.await_args.args[1] == "music-score-bars"
+    assert request.await_args.args[1] == "music-score-bars-v2"
     assert runner.job["status"] == "incomplete"
     assert runner.job["failure"]["stage"] == "reference retrieval"
     quality = runner.job["quality"]

@@ -104,6 +104,20 @@ def test_completed_cache_requires_identical_reference_and_source_text(tmp_path):
     song['arrangement']['sections'][0]['lyrics'][0]['text']='Edited lyric'
     assert worker.completed_fingerprint(song,manifest)!=first
 
+def test_invalid_chords_cannot_discard_a_valid_measured_section_grid(tmp_path):
+    worker = module(tmp_path)
+    song = {"id": "fixture", "title": "Fixture", "artist": "Fixture", "recording": "Fixture", "meter": "4/4",
+            "arrangement": {"sections": [{"id": "intro", "name": "Intro", "lyrics": [], "chords": []}], "cues": []}}
+    structure = {"downbeats": list(range(0, 18, 2))}
+    chords = {"chord_segments": [{"chord": "C:maj", "start_time": 2, "end_time": 1}]}
+    plan = {"sections": [{"id": "intro", "start_index": 0}]}
+    updated, quality = worker.project_playback(song, structure, chords, {}, {"decoded_duration_seconds": 18}, plan)
+    section = updated["arrangement"]["sections"][0]
+    assert section["bars"] == 9 and not section["chords"]
+    assert quality["chord_gaps_need_review"] and any("Chord projection" in issue for issue in quality["issues"])
+    assert song["arrangement"]["sections"][0].get("bars") is None
+
+
 def test_reference_cache_never_substitutes_a_different_song_or_audio(tmp_path):
     import hashlib
     worker=module(tmp_path);root=tmp_path/'jobs';prior=root/'first/reference';prior.mkdir(parents=True)

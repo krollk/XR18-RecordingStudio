@@ -190,6 +190,8 @@ async def lookup_song(key, query, request=openai_request, *, reference=None):
             "Establish album, year and duration before choosing timing sources; reject incompatible edits or performances. "
             "Use a short song.recording label starting with the target album name and year in parentheses if known. "
             "Keep reference and lyric edition comparisons in verification_notes. "
+            "When an official distributor or publisher identifies the record label for that exact edition, include its source "
+            "with a description formatted as Record label: followed by the name. This helps find alternate official album uploads. "
             "Remixes, including editions called RemiXX, use a separate timing clock. Do not use remix onsets or "
             "section times for the original album even if the underlying take and duration are similar. "
             "When retrieved synced-lyrics evidence is appended, choose exactly one matching record and include its exact URL in sources. "

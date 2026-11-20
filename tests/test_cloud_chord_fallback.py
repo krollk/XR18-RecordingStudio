@@ -45,6 +45,21 @@ def test_seconds_map_to_the_same_clock_used_for_playback():
     assert (c['bar']-1+(c['beat']-1)/4)*2.1==pytest.approx(3.2)
 
 
+def test_chord_and_lyric_start_on_the_next_sections_first_beat():
+    module = load("song_form_recovery.py")
+    boundary = 31.78
+    intro = {"bars": 18, "start_bar": 1, "start_seconds": 0, "end_seconds": boundary,
+             "lyrics": [], "chords": []}
+    lyric = {"start_seconds": boundary}
+    chord = {"start_seconds": boundary, "end_seconds": 33}
+    verse = {"bars": 17, "start_bar": 19, "start_seconds": boundary, "end_seconds": 61.76,
+             "lyrics": [lyric], "chords": [chord]}
+    module.clock_coordinates({"arrangement": {"sections": [intro, verse]}})
+    assert (chord["bar"], chord["beat"]) == (1, 1)
+    assert (lyric["start_bar"], lyric["start_beat"]) == (19, 1)
+    assert chord["duration_beats"] > 0
+
+
 def test_missing_downbeat_requires_supporting_beats():
     from studio.song_playability import grid_from
     structure={'downbeats':[0,2,4,8,10,12,14,16],

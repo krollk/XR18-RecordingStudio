@@ -327,6 +327,32 @@ def reference_limitations(song,quality,manifest):
         song.setdefault('verification_notes',[]).append(note)
 
 
+def project_playback(candidate, structure, chords, lyrics, manifest, plan):
+    from studio.songs import check_record, issues
+    from studio.storage import StudioError
+
+    def checked_projection(harmony):
+        updated, projected = apply_plan(candidate, structure, harmony, lyrics, manifest, plan)
+        helper("song_form_recovery").clock_coordinates(updated)
+        for section in updated["arrangement"]["sections"]:
+            for event in section["chords"]:
+                event["source_url"] = harmony.get("source_url", event["source_url"])
+        problems = issues(check_record(updated))
+        if problems:
+            raise ValueError("Playback validation failed: " + "; ".join(problems))
+        return updated, projected
+
+    try:
+        return checked_projection(chords)
+    except (TypeError, ValueError, KeyError, StudioError) as error:
+        if not chords.get("chord_segments"):
+            raise
+        updated, projected = checked_projection({"chord_segments": []})
+        projected["chord_gaps_need_review"] = True
+        projected["issues"].append(f"Chord projection needs review: {error} The section grid passed validation.")
+        return updated, projected
+
+
 def provider_measurement(result, folder, field):
     if not isinstance(result, dict) or result.get('status') != 'succeeded':
         return None
@@ -613,22 +639,14 @@ async def analyse(runner,reference,manifest,song):
             plan = helper('song_form_recovery').form(candidate,structure,lyric_output,manifest)
         else:
             plan = infer_plan(candidate,structure,lyric_output,manifest)
-        updated, projected = apply_plan(candidate,structure,chords,lyric_output,manifest,plan)
-        helper('song_form_recovery').clock_coordinates(updated)
+        runner.stage = 'playback validation'
+        updated, projected = project_playback(candidate,structure,chords,lyric_output,manifest,plan)
         quality.update({key:value for key,value in projected.items() if key not in ('issues','status')})
         quality['issues'].extend(projected['issues'])
         quality['methods'].append('Alternate audio downbeats' if alternate_plan else 'Hosted structure and downbeats')
         reference_limitations(updated,quality,manifest)
         if updated.get('unplaced_lyrics'):
             quality['lyric_candidate_accepted'] = False
-        for section in updated['arrangement']['sections']:
-            for event in section['chords']:
-                event['source_url'] = chords.get('source_url',event['source_url'])
-        runner.stage = 'playback validation'
-        from studio.songs import check_record,issues
-        problems = issues(check_record(updated))
-        if problems:
-            raise ValueError('Playback validation failed: '+'; '.join(problems))
     except (TypeError,ValueError,KeyError,StudioError) as error:
         quality['issues'].append('Arrangement projection needs review: '+str(error))
         return quality

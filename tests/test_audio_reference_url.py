@@ -1,6 +1,7 @@
 import copy
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -126,6 +127,111 @@ async def test_lookup_export_preserves_request_when_provider_times_out(tmp_path,
     assert trace['request']['url'] == CANONICAL
     assert trace['stage'] == 'metadata_lookup' and trace['error_type'] == 'TimeoutError'
     assert 'response' not in trace
+
+
+async def test_downloader_distinguishes_missing_runtime_warning_from_video_failure():
+    script = ("import sys; sys.stderr.write('No supported JavaScript runtime could be found.\\n"
+              "Video unavailable. This video is not available\\n'); print('null'); sys.exit(1)")
+    diagnostics = {}
+    with pytest.raises(reference.ReferenceCommandError, match="unavailable to the Pi") as error:
+        await reference.command([sys.executable, "-c", script], diagnostics=diagnostics)
+    assert error.value.reason == "video_unavailable"
+    assert diagnostics == {"exit_code": 1, "missing_js_runtime": True}
+
+
+async def test_automatic_lookup_exports_provider_reason_without_raw_stderr(tmp_path, monkeypatch):
+    downloader = tmp_path / "downloader"
+    downloader.touch()
+    monkeypatch.setattr(reference, "DOWNLOADER", downloader)
+    monkeypatch.setattr(reference, "command", AsyncMock(side_effect=reference.ReferenceCommandError(
+        "video_unavailable", "YouTube reports this video is unavailable to the Pi.")))
+    spec = {"url": CANONICAL, "title": "Whiskey In The Jar", "artist": "Metallica", "album": "Garage Inc.",
+            "channel_id": METADATA["channel_id"]}
+    with pytest.raises(StudioError, match="unavailable to the Pi"):
+        await reference.retrieve(spec, tmp_path / "reference", expected_duration=285)
+    trace = export_job(tmp_path)["files"]["reference/provider-lookup.json"]
+    assert trace["failure_reason"] == "video_unavailable"
+    assert trace["stage"] == "metadata_lookup"
+    assert trace["request"]["album"] == "Garage Inc."
+    assert "response" not in trace and "stderr" not in trace
+
+
+async def test_automatic_lookup_skips_failed_video_and_rejects_compilation(tmp_path, monkeypatch):
+    module = script("song_native_research")
+    artist = "Example Artist"
+    title = "Example Song"
+    album = "Example Album"
+    first = {"url": CANONICAL, "title": title, "artist": artist, "album": album, "channel_id": "official"}
+    compilation = {**first, "album": "Compilation", "url": "https://www.youtube.com/watch?v=aaaaaaaaaaa"}
+    second = {**first, "url": "https://www.youtube.com/watch?v=bbbbbbbbbbb"}
+    monkeypatch.setattr(module, "provider_candidates", AsyncMock(return_value=[first]))
+    fake_retrieve = AsyncMock(side_effect=[reference.ReferenceCommandError(
+        "video_unavailable", "YouTube reports this video is unavailable to the Pi."), ("fixture audio", second)])
+    monkeypatch.setattr(reference, "retrieve", fake_retrieve)
+    query = {"title": title, "artist": artist, "recording": "Original album release"}
+    runner = SimpleNamespace(job={"query": query}, folder=tmp_path, save=lambda line: None,
+                             playability=SimpleNamespace(transport=SimpleNamespace(JOBS=tmp_path)))
+    response = {"status": "completed", "output": [{"type": "message", "content": [
+        {"type": "output_text", "text": json.dumps({"references": [compilation, second]})}]}]}
+    request = AsyncMock(return_value=response)
+    audio = SimpleNamespace(save=lambda path, value: path.write_text(json.dumps(value)), native_request=request)
+    song = {"recording": album + " (2001)", "duration_seconds": 219, "source_map": {"song": {}}}
+    assert await module.find_audio(runner, audio, song) == ("fixture audio", second)
+    assert [call.args[0] for call in fake_retrieve.await_args_list] == [first, second]
+    prompt_data = json.loads(request.await_args.args[5]["input"])
+    assert prompt_data["failed_downloads"] == [first["url"]]
+    verdicts = export_job(tmp_path)["files"]["music-reference-attempts.json"]
+    assert verdicts[compilation["url"]]["status"] == "edition_or_identity_mismatch"
+
+
+async def test_provider_search_expands_album_query_after_compilation_hit(monkeypatch):
+    module = script("song_native_research")
+    title = "Example Song"
+    artist = "Example Artist"
+    album = "Example Album"
+    compilation_id = "aaaaaaaaaaa"
+    album_id = "bbbbbbbbbbb"
+    def entry(key):
+        return {"id": key, "title": title, "duration": 218}
+    def available(name):
+        return {"track": title, "artist": artist, "album": name, "duration": 218,
+                "channel_id": "official", "channel_is_verified": True, "availability": "public"}
+    responses = [{"entries": [entry(compilation_id)]}, available("Compilation"),
+                 {"entries": [entry(compilation_id), entry(album_id)]}, available(album)]
+    downloader = AsyncMock(side_effect=[json.dumps(x).encode() for x in responses])
+    monkeypatch.setattr(reference, "command", downloader)
+    runner = SimpleNamespace(job={"query": {"title": title, "artist": artist}})
+    matches = await module.provider_candidates(runner, {"recording": album + " (2001)", "duration_seconds": 219})
+    assert [item["album"] for item in matches] == ["Compilation", album]
+    commands = [call.args[0][-1] for call in downloader.await_args_list]
+    assert commands[2] == f"ytsearch14:{artist} {title} {album} 2001 provided to YouTube"
+    assert len(commands) == 4
+
+
+async def test_previous_pinned_official_album_upload_is_rechecked_for_automatic_lookup(tmp_path, monkeypatch):
+    module = script("song_native_research")
+    query = {"title": "Fixture", "artist": "Artist", "recording": "Original album release"}
+    manifest = {"url": CANONICAL, "title": "Fixture", "artist": "Artist", "album": "Album", "channel_id": "channel",
+                "selection": "user_url", "identity_basis": "provider_music_metadata", "decoded_duration_seconds": 218}
+    prior = tmp_path / "prior" / "reference"
+    prior.mkdir(parents=True)
+    (prior.parent / "job.json").write_text(json.dumps({"query": {**query, "audio_reference_url": CANONICAL}}))
+    (prior / "reference-manifest.json").write_text(json.dumps(manifest))
+    job = tmp_path / "new"
+    job.mkdir()
+    runner = SimpleNamespace(job={"query": query}, folder=job, save=lambda line: None,
+                             playability=SimpleNamespace(transport=SimpleNamespace(JOBS=tmp_path)))
+    audio = SimpleNamespace(save=lambda path, data: path.write_text(json.dumps(data)), native_request=AsyncMock())
+    retrieve = AsyncMock(return_value=("fixture audio", manifest))
+    monkeypatch.setattr(reference, "retrieve", retrieve)
+    discover = AsyncMock()
+    monkeypatch.setattr(module, "provider_candidates", discover)
+    assert await module.find_audio(runner, audio, {"recording": "Album (2001)", "duration_seconds": 219}) == (
+        "fixture audio", manifest)
+    assert retrieve.await_args.args[0]["channel_id"] is None
+    assert retrieve.await_args.kwargs == {"resolve_channel": True, "expected_duration": 219}
+    discover.assert_not_awaited()
+    audio.native_request.assert_not_awaited()
 
 
 async def test_video_uses_sourced_text_but_discards_album_timestamps(tmp_path,monkeypatch):
