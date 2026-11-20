@@ -148,3 +148,7 @@ In `studio-20261120-research-detection`, Setup's connection check and title-and-
 An HTTP regression test reproduced the error and then passed for both Setup's check and the Songs start route. It used the real Studio client with a loopback model server and a simulated job queue. The focused Ubuntu suite passed all 106 tests with the retained local research fixture. Validation used no billable research jobs.
 
 A Pi staging copy based on `studio-20261120-research-detection` differs only in `studio/song_lookup.py` and uses the same engine binary. Administrator registration and a guarded activation are required before live provider verification. The detection release is the rollback candidate.
+
+The administrator registered the package, and Studio's guarded updater activated `studio-20261120-research-connection` while the recorder was idle in Live routing. The updater finished, both services returned active, and the audio engine reported healthy. Both 111-file release manifests verified, with only `studio/song_lookup.py` differing. Studio retained `studio-20261120-research-detection` as its rollback release.
+
+The normal trusted HTTPS entry point and Setup's live readiness check both returned HTTP 200. OpenAI, Replicate and ElevenLabs were reachable. The live Songs start route passed preflight and returned its expected title-and-artist validation response for an empty request. A valid request reached the simulated queue in the regression test. These checks started no billable research job.
