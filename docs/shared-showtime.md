@@ -8,9 +8,10 @@ The Pi owns song playback. A viewer joins the active song at its current positio
 
 In **Paired phones**, enable **Can control Showtime** for each device that operates playback. **Mobile Showtime defaults** stores separate Live band and Reference count-in, audio levels and routing on the Pi. Controllers can start saved songs, stop, jump to or restart sections, adjust levels, nudge Live band BPM and pause or resume Reference. Mobile can also display song recordings in progress.
 
-Authorized devices get a saved-song picker with search and title or artist sorting.
-Select a row, then tap **Live band** or **Reference** to start on the Pi.
-Reference uses the retained timing map. The connection indicator beside the
+Authorized devices get a saved-song picker with the same toolbar, row sizing,
+and scrolling layout as tablet Practice. Search or sort by title or artist,
+select a row, then tap **Live band** or **Backing Track** to start on the Pi.
+Backing Track uses the retained reference timing map. The signal beside the
 door icon stays green during normal startup and while connected. It turns red
 if the Pi state stream fails or goes stale. Clock synchronisation still drives
 the chart position. The Pi checks the current revision and the device's

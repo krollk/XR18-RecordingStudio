@@ -109,7 +109,7 @@ try {
   const button = name => page.getByRole("button", { name, exact: true });
   await page.getByText(/Following only/).waitFor();
   assert.equal(await button("Practice packs").count(), 0);
-  const band = button("Live band"), reference = button("Reference");
+  const band = button("Live band"), reference = button("Backing Track");
   const exit = button("Exit Showtime");
   const connected = page.getByRole("status", { name: "Studio connected", exact: true });
   assert.equal(await reference.count(), 0);
@@ -131,11 +131,34 @@ try {
   assert.equal(await picker.getByRole("radio").first().getAttribute("aria-label"), "Fixture reference · Fixture band");
   await sort.selectOption("artist");
   assert.equal(await picker.getByRole("radio").first().getAttribute("aria-label"), "Zulu · Alpha");
-  for (const [width, height] of [[1240, 780], [844, 390], [390, 760]]) {
+  for (const [width, height] of [[1240, 780], [916, 650], [844, 390], [390, 760]]) {
     await page.setViewportSize({ width, height });
     await page.waitForFunction(expected =>
       document.documentElement.style.getPropertyValue("--showtime-pane-height") === expected + "px", height);
     const list = picker.locator(".showtime-picker-list");
+    const row = list.locator(".showtime-picker-song").first();
+    const name = row.locator(".showtime-picker-name");
+    const [searchIcon, searchField, sortLabel, sortField, rowRect, songIcon, title, footer] = await Promise.all([
+      picker.locator(".showtime-picker-search svg").boundingBox(), search.boundingBox(),
+      picker.locator(".showtime-picker-sort span").boundingBox(), sort.boundingBox(), row.boundingBox(),
+      name.locator("svg").boundingBox(), name.locator("strong").boundingBox(),
+      picker.locator(".showtime-picker-footer").boundingBox(),
+    ]);
+    const centerY = rect => rect.y + rect.height / 2;
+    assert.ok(searchIcon.x < searchField.x && Math.abs(centerY(searchIcon) - centerY(searchField)) < 1);
+    assert.ok(sortLabel.x < sortField.x && Math.abs(centerY(sortLabel) - centerY(sortField)) < 1);
+    if (width === 390) {
+      assert.ok(sortField.y >= searchField.y + searchField.height, "Sort wraps below search on a narrow phone");
+      assert.ok(rowRect.height >= 54);
+      assert.equal(songIcon.x - rowRect.x, 16);
+    } else {
+      assert.ok(Math.abs(centerY(searchField) - centerY(sortField)) < 1, "Search and sort share a line");
+      assert.equal(rowRect.height, 54);
+      assert.equal(songIcon.x - rowRect.x, 14);
+    }
+    assert.ok(songIcon.x < title.x && title.y < centerY(songIcon), "Song icon sits beside the title and artist");
+    assert.equal(await list.locator(".showtime-picker-column").isVisible(), width !== 390);
+    assert.ok(footer.y + footer.height <= height, "The whole playback footer remains visible");
     await list.evaluate(element => { element.scrollTop = element.scrollHeight; });
     const layout = await reference.evaluate(button => {
       const pane = button.closest(".shared-showtime-menu");
@@ -149,6 +172,7 @@ try {
     assert.equal(layout.height, height);
     assert.ok(layout.footerFits && layout.hitTestable, "The pane does not clip its playback controls");
     assert.ok(await list.evaluate(element => element.scrollTop > 0));
+    await list.evaluate(element => { element.scrollTop = 0; });
   }
   await search.fill("reference fixture band");
   assert.equal(await picker.getByRole("radio").count(), 1);
@@ -219,7 +243,7 @@ try {
   await browserShowtime.getByRole("button", { name: "Exit Showtime" }).click();
   await browserShowtime.waitForURL(origin + "/");
   assert.deepEqual(errors, []);
-  console.log("Showtime search, sorting, persistent selection, responsive footer, connection icon, role gating, direct Live band and Reference start, and the downloads page passed.");
+  console.log("Showtime search, sorting, persistent selection, responsive layout, connection icon, role gating, direct Live band and Backing Track start, and the downloads page passed.");
 } finally {
   clearInterval(heartbeats);
   await browser?.close();
