@@ -255,5 +255,25 @@ cost of individual local operations or measure listening quality.
 The TypeScript/Vite production build, Songs browser fixture and 35 focused
 Linux tests passed. The recovery fixture simulated an interrupted transfer and
 verified that Resume reused the prediction and skipped the completed file.
-The fix has not been deployed to the Pi. No additional prediction or rollback
-was performed.
+
+### Pi rollout on 20 November 2026
+
+The Pi runs `studio-20261120-stem-progress` from [5ef6737](https://github.com/krollk/XR18-RecordingStudio/commit/5ef6737a26aa3e54ec9910738641fee03304c31d).
+The integration used the installed `studio-20261120-showtime-viewport` baseline
+to retain the current Showtime and Song lookup changes. The production build,
+Songs and Showtime browser fixtures, and all 35 focused Linux tests passed on
+that integration.
+
+The release was staged while a research job was active. The idle guard activated
+it after the job finished. The Pi returned to idle with the hardware engine
+online. The recorder status and UI entry point also passed trusted HTTPS
+checks. Verification covered 10 served UI files, four updated backend files,
+and 93 other runtime files that matched the baseline. The saved song library
+and all 837 protected timing records matched their pre-deployment snapshots.
+**Whiskey In The Jar** remained ready, and the live Resume route rejected a
+malformed request before any cloud submission.
+
+`studio-20261120-showtime-viewport` was verified before activation and remains
+the rollback target. The rollout used the existing stems and did not exercise
+rollback or submit a new paid split. The FFmpeg packing benchmark is separate
+from this release.
