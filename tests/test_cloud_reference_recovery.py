@@ -93,7 +93,7 @@ async def test_verified_retry_wins_over_aborted_primary_even_at_deadline(tmp_pat
     transport.save(transport.ROOT/'song'/'measurement-identity.json', {'audio_sha256':'fixture'})
     budget = {'limit_usd':5, 'prior_guard_usd':0, 'results':[]}
     request = AsyncMock(side_effect=[{'id':'original','status':'aborted'},
-                                    {'id':'retry','status':'succeeded','output':{'beats':[1,2]}}])
+                                    {'id':'retry','status':'succeeded','output':'1\t1\n2\t2\n3\t1\n'}])
     monkeypatch.setattr(transport, 'request', request)
     inputs = {'audio':'original upload'}
     for attempt in (0, 1):
@@ -102,8 +102,14 @@ async def test_verified_retry_wins_over_aborted_primary_even_at_deadline(tmp_pat
     runner = SimpleNamespace(remaining=lambda:3, save=lambda _: None)
     recovered = await worker.measure(runner,None,budget,'song','beatcheck',{'audio':None},218)
     assert recovered['id']=='retry' and recovered['selected_attempt']==1
-    assert recovered['measurement']=={'beats':[1,2]}
+    assert recovered['measurement']=={'beats':[1,2,3],'downbeats':[1,3],'beat_positions':[1,2,1]}
     request.assert_not_awaited()
+
+
+@pytest.mark.parametrize('text', ['NaN\t1\n2\t2','2\t1\n1\t2','1\t0\n2\t1','1\t1\t0\n2\t2'])
+def test_malformed_beat_tsv_is_not_accepted(tmp_path, text):
+    worker = module(tmp_path)
+    assert worker.transport.beat_tsv(text) is None
 
 
 async def test_legacy_delivery_requires_unambiguous_receipt(tmp_path, monkeypatch):

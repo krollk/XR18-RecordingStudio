@@ -227,6 +227,29 @@ def stage_request(folder, kind, inputs, row, name):
     return payload, fingerprint, version
 
 
+def beat_tsv(text):
+    if not isinstance(text,str) or len(text)>4*1024*1024:
+        return None
+    beats, labels = [], []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        fields=line.split()
+        if len(fields)!=2:
+            return None
+        try:
+            seconds, position = float(fields[0]), int(fields[1])
+        except ValueError:
+            return None
+        if not math.isfinite(seconds) or seconds<0 or beats and seconds<=beats[-1] or not 1<=position<=32:
+            return None
+        beats.append(seconds)
+        labels.append(position)
+    if len(beats)<2:
+        return None
+    return {'beats':beats,'beat_positions':labels,'downbeats':[t for t,p in zip(beats,labels) if p==1]}
+
+
 def measurement_output(result, folder, field):
     def valid(value):
         if not isinstance(value,dict) or not isinstance(value.get(field),list):
@@ -240,15 +263,18 @@ def measurement_output(result, folder, field):
     inline = result.get('output')
     if valid(inline):
         return inline
+    if field=='beats' and (decoded := beat_tsv(inline)):
+        return decoded
     matches = []
     for name, _ in output_files(inline):
         path = folder/name
-        if path.suffix.lower() != '.json':
+        if path.suffix.lower() != '.json' and (field!='beats' or path.suffix.lower() not in ('.tsv','.txt')):
             continue
         try:
             if not 0 < path.stat().st_size <= 4*1024*1024:
                 continue
-            data = json.loads(path.read_text(encoding='utf8'))
+            text = path.read_text(encoding='utf8')
+            data = json.loads(text) if path.suffix.lower()=='.json' else beat_tsv(text)
         except (OSError, ValueError):
             continue
         if valid(data):
