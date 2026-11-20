@@ -112,6 +112,63 @@ def test_malformed_beat_tsv_is_not_accepted(tmp_path, text):
     assert worker.transport.beat_tsv(text) is None
 
 
+def test_plug_in_baby_outro_keeps_both_beat_disagreements_open(tmp_path):
+    from studio.song_evidence_review import review_bars
+
+    # Cached Beat This positions and All-In-One boundaries from the pinned Pi job.
+    # The waveform supports a missed onset around 206.88 s. Incomplete coverage
+    # in the second interval leaves both disputes visible alongside the grid.
+    pairs = (
+        (204.66, 1), (205.12, 2), (205.56, 3), (206.00, 4),
+        (206.58, 1), (207.44, 1), (207.88, 2), (208.32, 1),
+        (208.78, 2), (209.24, 1), (209.70, 1), (210.12, 1), (210.62, 1),
+    )
+    alternate = module(tmp_path).transport.beat_tsv('\n'.join(f'{seconds}\t{position}' for seconds, position in pairs))
+    primary = {'downbeats':[204.71, 206.50, 208.30, 210.14, 212.32]}
+    report = review_bars(primary, alternate, '4/4')
+
+    assert report['status'] == 'disputed' and report['verified'] is False
+    assert report['four_beat_intervals'] == 2
+    assert report['disputed_intervals'] == [
+        {'start':206.50, 'end':208.30, 'independent_beat_count':3},
+        {'start':210.14, 'end':212.32, 'independent_beat_count':2},
+    ]
+    assert primary['downbeats'] == [204.71, 206.50, 208.30, 210.14, 212.32]
+
+
+def test_plug_in_baby_outro_keeps_harmony_disputes_and_coverage_separate(tmp_path):
+    from studio.song_evidence_review import reconcile_chords
+
+    # Small excerpt from the two saved pitch-label streams on the checked audio.
+    # The waveform has pitched content in both disputed spans, with unresolved quality.
+    recording = 'ab2a36eebac3b45253c9e597c336c6116cc6fca1c2a044a566588bfdb502fa5f'
+    first_gap = 205.4269387755102
+    agreed_again = 207.51673469387757
+    fade = 216.34031746031746
+
+    def evidence(segments):
+        return {'reference_sha256': recording, 'chord_segments':[
+            {'start_time':start, 'end_time':end, 'chord':label} for start, end, label in segments]}
+
+    cloud = evidence([(first_gap, agreed_again, 'N'), (agreed_again, fade, 'G:maj'),
+                      (fade, 218.01215419501133, 'N')])
+    local = evidence([(first_gap, 205.605, 'G:maj'), (205.605, 207.40, 'A5'),
+                      (207.40, 218.0, 'G:maj')])
+    reconciled = reconcile_chords(cloud, local)
+    assert [(row['start_time'],row['end_time'],row['chord'],row['supported'])
+            for row in reconciled['chord_segments']] == [
+        (first_gap, 205.605, 'X', False), (205.605, 207.40, 'X', False),
+        (207.40, agreed_again, 'X', False), (agreed_again, fade, 'G:maj', True),
+        (fade, 218.0, 'X', False),
+    ]
+    assert reconciled['independently_verified'] is False
+    gaps = module(tmp_path).chord_gaps(reconciled, 218.021)
+    assert gaps[-2:] == [
+        {'start_seconds':fade, 'end_seconds':218.0, 'reason':'uncertain harmony'},
+        {'start_seconds':218.0, 'end_seconds':218.021, 'reason':'no measurement'},
+    ]
+
+
 async def test_legacy_delivery_requires_unambiguous_receipt(tmp_path, monkeypatch):
     transport = module(tmp_path).transport
     transport.save(transport.ROOT/'beatcheck-model.json', {'latest_version': {'id':'version'}})
