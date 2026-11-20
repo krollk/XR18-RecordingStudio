@@ -12,6 +12,8 @@ const song = {
   id: "fixture", title: "Fixture reference", artist: "Fixture band", bpm: 120, meter: "4/4",
   arrangement: { sections: [{ id: "intro", name: "Intro", bars: 8, lyrics: [] }], cues: [] },
 };
+const songs = [song, { id: "zulu", title: "Zulu", artist: "Alpha", meter: "4/4", bpm: 95 },
+  ...Array.from({ length: 16 }, (_, i) => ({ id: "other-" + i, title: "Other song " + i, artist: "Other band" }))];
 const anchor = { seconds: 0, bar: 1, beat: 1, section_id: "intro" };
 const chart = {
   revision: "chart", map_revision: "map", song,
@@ -39,8 +41,8 @@ const server = createServer(async (request, response) => {
     clockRequests++;
     return json(response, { error: "Clock fixture unavailable" }, 503);
   }
-  if (path === api + "catalog") return json(response, { songs: [song] });
-  if (path === api + "chart/playing") return json(response, chart);
+  if (path === api + "catalog") return json(response, { songs });
+  if (path === api + "chart/playing") return json(response, state.mode === "reference" ? chart : { revision: chart.revision, song });
   if (path === api + "command") {
     const buffers = [];
     for await (const chunk of request) buffers.push(chunk);
@@ -52,9 +54,9 @@ const server = createServer(async (request, response) => {
     }
     state.revision++;
     if (command.action === "play") {
-      Object.assign(state, { run_id: "playing", mode: "reference", available: false, controllable: true,
-        chart_revision: chart.revision, map_revision: chart.map_revision,
-        cursor: { song_id: song.id, seconds: 0, anchor, paused: false, pending: false },
+      Object.assign(state, { run_id: "playing", mode: command.mode, available: false, controllable: true,
+        chart_revision: chart.revision, map_revision: command.mode === "reference" ? chart.map_revision : undefined,
+        cursor: command.mode === "reference" ? { song_id: song.id, seconds: 0, anchor, paused: false, pending: false } : undefined,
         gains: { reference: .65 } });
     } else if (command.action === "pause" || command.action === "resume") {
       state.cursor.paused = command.action === "pause";
@@ -98,59 +100,92 @@ try {
   const button = name => page.getByRole("button", { name, exact: true });
   await page.getByText(/Following only/).waitFor();
   assert.equal(await button("Practice packs").count(), 0);
-  assert.equal(await button("Play on Pi").count(), 0);
+  const band = button("Live band"), reference = button("Reference");
+  const exit = button("Exit Showtime");
+  const connected = page.getByRole("status", { name: "Studio connected", exact: true });
+  assert.equal(await reference.count(), 0);
+  assert.equal(await band.count(), 0);
+  assert.equal(await exit.textContent(), "");
+  const signalRect = await connected.boundingBox();
+  const exitRect = await exit.boundingBox();
+  assert.ok(signalRect.x < exitRect.x && exitRect.x > 1000, "Signal sits beside the top-right exit");
 
   state.controller = true;
   state.available = false;
   publish();
-  const songPicker = page.getByLabel("Song", { exact: true });
-  await songPicker.selectOption(song.id);
-  await page.getByLabel("Playback", { exact: true }).selectOption("reference");
-  const playOnPi = button("Play on Pi");
-  const confirmMap = page.getByRole("checkbox", { name: "Use the retained reference timing map" });
+  const picker = page.getByRole("region", { name: "Saved songs" });
+  const search = picker.getByRole("searchbox");
+  const sort = picker.getByRole("combobox", { name: "Sort by" });
+  const songOption = picker.getByRole("radio", { name: "Fixture reference · Fixture band" });
+  await picker.getByRole("radio", { name: "Zulu · Alpha" }).waitFor();
+  assert.equal(await picker.getByRole("radio").first().getAttribute("aria-label"), "Fixture reference · Fixture band");
+  await sort.selectOption("artist");
+  assert.equal(await picker.getByRole("radio").first().getAttribute("aria-label"), "Zulu · Alpha");
+  for (const [width, height] of [[1240, 780], [844, 390], [390, 760]]) {
+    await page.setViewportSize({ width, height });
+    const list = picker.locator(".showtime-picker-list");
+    await list.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    assert.ok((await reference.boundingBox()).y + 44 <= height, "Playback footer remains visible");
+    assert.ok(await list.evaluate(element => element.scrollTop > 0));
+  }
+  await search.fill("reference fixture band");
+  assert.equal(await picker.getByRole("radio").count(), 1);
   await page.getByText(/Studio must be idle/).waitFor();
-  await confirmMap.check();
-  assert.equal(await playOnPi.isDisabled(), true);
-  await confirmMap.uncheck();
+  await songOption.focus();
+  await page.keyboard.press("Space");
+  assert.equal(await songOption.isChecked(), true);
+  assert.equal(await reference.isDisabled(), true);
+  assert.equal(await picker.getByRole("checkbox").count(), 0);
   state.available = true;
   publish();
-  await page.getByText("Waiting for song", { exact: true }).waitFor();
-  assert.equal(await playOnPi.isDisabled(), true);
+  await page.getByText(/Studio must be idle/).waitFor({ state: "hidden" });
+  assert.equal(await band.isEnabled(), true);
 
-  // Once the state stream goes stale, an old available revision must not open transport.
+  // A stale state stream disables transport and updates the icon without a connection banner.
   broadcasting = false;
-  await confirmMap.check();
-  await page.getByText("Connecting to the Pi…", { exact: true }).waitFor();
-  assert.equal(await playOnPi.isDisabled(), true);
+  await page.getByRole("status", { name: "Studio not connected", exact: true }).waitFor();
+  assert.equal(await reference.isDisabled(), true);
+  assert.equal(await band.isDisabled(), true);
+  assert.equal(await page.getByText(/Connecting to the Pi/).count(), 0);
   broadcasting = true;
   publish();
-  await playOnPi.click();
+  await reference.click();
   await button("Pause").click();
+  assert.equal(await exit.count(), 1);
   await button("Play").click();
   await button("More").click();
   await page.getByRole("dialog", { name: "More" }).waitFor();
   assert.equal(await button("Practice packs").count(), 0);
   await page.keyboard.press("Escape");
   await button("Stop").click();
-  await page.getByText("Waiting for song", { exact: true }).waitFor();
+  await picker.waitFor();
+  assert.equal(await search.inputValue(), "reference fixture band");
+  assert.equal(await sort.inputValue(), "artist");
+  assert.equal(await songOption.isChecked(), true);
 
-  assert.deepEqual(requests.map(command => command.action), ["play", "pause", "resume", "stop"]);
-  assert.deepEqual(requests.map(command => command.revision), [1, 2, 3, 4]);
+  await band.click();
+  await button("Stop").click();
+  await picker.waitFor();
+  assert.deepEqual(requests.map(command => command.action), ["play", "pause", "resume", "stop", "play", "stop"]);
+  assert.deepEqual(requests.map(command => command.revision), [1, 2, 3, 4, 5, 6]);
   assert.equal(requests[0].song_id, song.id);
   assert.equal(requests[0].mode, "reference");
   assert.equal(requests[0].accept_unverified, true);
+  assert.equal(requests[4].song_id, song.id);
+  assert.equal(requests[4].mode, "band");
+  assert.equal(requests[4].accept_unverified, false);
   assert.ok(clockRequests > 0);
 
   await page.goto(origin + "/showtime?view=practice");
   await page.getByRole("heading", { name: "Practice downloads" }).waitFor();
-  await button("Download").waitFor();
-  assert.equal(await playOnPi.count(), 0);
+  await button("Download").first().waitFor();
+  assert.equal(await band.count(), 0);
   const browserShowtime = await browser.newPage();
   await browserShowtime.goto(origin + "/showtime");
   await browserShowtime.getByRole("button", { name: "Exit Showtime" }).click();
   await browserShowtime.waitForURL(origin + "/");
   assert.deepEqual(errors, []);
-  console.log("Shared Showtime Reference start, pause, resume and stop passed with the clock unavailable. Stale state, permissions and the separate download page passed.");
+  console.log("Showtime search, sorting, persistent selection, responsive footer, connection icon, role gating, direct Live band and Reference start, and the downloads page passed.");
 } finally {
   clearInterval(heartbeats);
   await browser?.close();
