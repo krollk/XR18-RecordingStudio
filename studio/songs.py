@@ -143,10 +143,11 @@ def check_record(song):
     """Validate container shape, retaining unknown/invalid musical values for review."""
     if not isinstance(song, dict): raise StudioError("Each song must be an object.", 400)
     from .reference_stems import validate_binding
+    from .song_map import MAX_SONG_LABEL_LENGTH
     validate_binding(song.get('_reference_stems'))
     song.setdefault("pulse", "dotted")
     for field in ("id", "title", "artist", "recording"):
-        if not isinstance(song.get(field), str) or len(song[field]) > 240:
+        if not isinstance(song.get(field), str) or len(song[field]) > MAX_SONG_LABEL_LENGTH:
             raise StudioError("Songs need an ID, title, artist and recording version.", 400)
     if not song["id"] or not song["title"].strip(): raise StudioError("Give the song a title.", 400)
     if song.get("pulse", "dotted") not in ("dotted", "written"): raise StudioError("Invalid click pulse.", 400)

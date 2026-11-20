@@ -1,8 +1,8 @@
 """One bounded source reconciliation after observing the official audio identity."""
 import json
 import copy
-from studio.song_map import obj,array,TEXT,NUMBER
-from studio.song_sources import search_lyrics
+from studio.song_map import DEFAULT_RECORDING, obj,array,TEXT,NUMBER
+from studio.song_sources import is_remix_edition, normalized, same_artist, search_lyrics
 from studio.song_source_reconcile import candidate_for_audio,reconcile_map
 from studio.song_research_budget import WEB_MODEL,web_reservation
 
@@ -11,6 +11,8 @@ async def run(runner,audio,song,manifest):
     if manifest.get('selection')=='user_url':
         await reconcile_explicit(runner,audio,song,manifest)
         return
+    if runner.job["query"].get("recording") == DEFAULT_RECORDING and is_remix_edition(manifest["album"]):
+        raise ValueError("The public audio is a remix. The original album recording is still needed.")
     from studio.song_research_quality import assessment
     check=assessment(song)
     expected=song.get('duration_seconds')
@@ -18,7 +20,19 @@ async def run(runner,audio,song,manifest):
         and not any(v in check['missing'] for v in ('lyrics','musical key','time signature'))):return
     runner.save('Reconciling source metadata with the retrieved official album; importing every source lyric cue directly.')
     candidates=await search_lyrics(runner.job['query'])
-    candidate=candidate_for_audio(candidates,manifest)
+    try:
+        candidate = candidate_for_audio(candidates, manifest)
+    except ValueError:
+        album = " " + normalized(manifest["album"]) + " "
+        recording = " " + normalized(song["recording"]) + " "
+        if (album.strip() and album in recording and normalized(manifest["title"]) == normalized(song["title"])
+                and same_artist(manifest["artist"], song["artist"]) and type(expected) in (int, float)
+                and abs(expected - manifest["decoded_duration_seconds"]) <= 2):
+            note = "No matching synced lyric source. Continuing with audio structure and transcription."
+            song.setdefault("verification_notes", []).append(note)
+            runner.save(note)
+            return
+        raise
     schema=obj(album_recording_confirmed={'type':'boolean'},recording=TEXT,duration_seconds=NUMBER,bpm=NUMBER,
         key={'type':['string','null']},meter={'type':['string','null']},sources=array(obj(description=TEXT,url=TEXT)),issues=array(TEXT))
     prompt=('Resolve a recording mismatch using public primary album evidence. The Pi verified provider track/artist/album metadata and decoded the audio. '

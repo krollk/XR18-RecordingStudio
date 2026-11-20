@@ -99,6 +99,24 @@ async def test_lookup_attaches_all_source_lines_without_sending_words_to_ai(monk
     assert result["assessment"]["audio_verified"] is False
 
 
+async def test_original_album_excludes_remix_onsets_even_if_a_matching_duration_is_cited(monkeypatch):
+    candidates = candidates_from_records([record(albumName="First Album (Anniversary RemiXX)")], QUERY)
+    monkeypatch.setattr("studio.song_lookup.search_lyrics", AsyncMock(return_value=candidates))
+    source = matched_map()
+    description = "First Album (2001); " + "Extended recording evidence. " * 20
+    source["song"]["recording"] = description
+    source["sections"][0].update(start_seconds=0, end_seconds=20)
+    provider = AsyncMock(return_value={"status": "completed", "output": [{"type": "message", "content": [
+        {"type": "output_text", "text": json.dumps(source)}]}]})
+    result = await lookup_song("unused-fixture-key", QUERY, provider)
+    assert "onset_groups" not in provider.await_args.args[3]["input"]
+    assert result["song"]["recording"] == "First Album (2001)"
+    assert result["source_map"]["song"]["recording"] == description
+    section = result["song"]["arrangement"]["sections"][0]
+    assert section["start_seconds"] is section["end_seconds"] is None
+    assert all(row["text"] is row["start_seconds"] is None for row in section["lyrics"])
+
+
 async def test_public_fetch_is_bounded_cached_and_sends_no_credentials(monkeypatch):
     import studio.song_sources as sources
     sources._cache.clear()
