@@ -163,3 +163,23 @@ fresh while the clock endpoint returned an error. Reference start, pause, resume
 and stop reached the fixture with the expected run and revision. A stale stream
 disabled transport until updates returned. Viewer permissions and the separate
 practice download page passed. The fixture issued no commands to physical hardware.
+
+## Showtime song picker and tablet navigation — 20 November 2026
+
+The production web build, 83 JavaScript unit tests, four-viewport stage test and
+shared Showtime browser regression passed. The fixture covered sorting, search,
+retained selection, a scrollable list, both start buttons, role enforcement,
+stale connection and the separate practice download page.
+
+The Pi serves `studio-20261120-showtime-picker` from `0eaaadd`. The guarded updater
+installed it, rolled back to `studio-20261119-chord-countdown-r2`, and reinstalled it.
+Both services were healthy. Ten served UI files matched the staged checksums.
+The other 97 release files, saved song library and 836 protected timing files
+matched the baseline.
+
+On the Samsung SM-X526B, the left rail, connection icon and door-and-arrow exit
+passed in portrait and landscape. The tablet started and stopped Hypersonic Missiles
+in Live band and Reference with effectively muted levels. Reference paused and
+resumed. The original presets matched byte-for-byte after the test and Studio
+returned to idle. All nine Practice downloads remained visible. Audible mix
+quality and physical screen-to-audio timing were outside the check.
