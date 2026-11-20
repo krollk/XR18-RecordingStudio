@@ -181,7 +181,7 @@ def test_unmapped_gap_clears_musical_position(config,fake_engine):
 async def test_prepare_builds_cache_without_playing(config,fake_engine,monkeypatch):
     studio=Studio(config,fake_engine);value,mapping,_=fixture(studio)
     studio.songs.reference.store.import_map(value,mapping);studio.console.ip='127.0.0.1'
-    monkeypatch.setattr(studio.songs.reference.store,'prepare_live',lambda *args:(Path('reference.wav'),96000,mapping,{'anchors':mapping['anchors'],'cues':[]}))
+    monkeypatch.setattr(studio.songs.reference.store,'prepare_live',lambda *args,source=None:(Path('reference.wav'),96000,mapping,{'anchors':mapping['anchors'],'cues':[]}))
     result=await studio.songs.command({'action':'reference-prepare','song':value,'accept_unverified':True})
     assert result['prepared'] and studio.state=='idle'
     assert not any(command=='play' for command,_ in fake_engine.calls)
@@ -203,7 +203,7 @@ async def test_reference_transport_excludes_recording_and_controls_frozen_map(co
     studio.console.ip='127.0.0.1'
     monkeypatch.setattr(studio,'_click_operation',AsyncMock())
     monkeypatch.setattr(studio,'_restore_returns',AsyncMock())
-    monkeypatch.setattr(studio.songs.reference.store,'prepare_live',lambda *args:(Path('reference.wav'),96000,mapping,{'anchors':mapping['anchors'],'cues':[]}))
+    monkeypatch.setattr(studio.songs.reference.store,'prepare_live',lambda *args,source=None:(Path('reference.wav'),96000,mapping,{'anchors':mapping['anchors'],'cues':[]}))
     original=fake_engine.call
     async def capable(command,**values):
         result=await original(command,**values)

@@ -165,7 +165,7 @@ def compare(first, second):
     return report
 
 
-async def run(runner):
+async def configure_legacy_agent(runner):
     instructions_path = Path(__file__).with_name('instructions.md')
     instructions = instructions_path.read_text(encoding='utf-8-sig')
     digest = hashlib.sha256(instructions.encode()).hexdigest()
@@ -174,6 +174,9 @@ async def run(runner):
         if result.get('instructions') != instructions: raise ValueError('Saved agent instructions update was not confirmed.')
         runner.job['native_agent_instructions_sha256'] = digest
         runner.save()
+
+
+async def run(runner):
     import importlib.util
     path = Path(__file__).with_name('native_research.py')
     stat = path.stat()
@@ -183,6 +186,7 @@ async def run(runner):
     if runner.job.get('mode') != 'research':
         if runner.job['id'] != BUDGET_JOB:
             raise ValueError('Resume the existing budgeted research job; no duplicate trial is permitted.')
+        await configure_legacy_agent(runner)
         runner.job.update(mode='research',use_saved_research=True,compare_models=True,
             query={'title':'Sympathy for the Devil','artist':'The Rolling Stones','recording':'Original album release'})
     return await module.run(runner,SimpleNamespace(**globals()))

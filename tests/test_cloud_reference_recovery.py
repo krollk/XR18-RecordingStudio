@@ -86,6 +86,49 @@ async def test_retries_only_known_prestart_expiry_and_with_enough_time(tmp_path,
     assert predict.await_count==1
 
 
+async def test_verified_retry_wins_over_aborted_primary_even_at_deadline(tmp_path, monkeypatch):
+    worker = module(tmp_path)
+    transport = worker.transport
+    transport.save(transport.ROOT/'beatcheck-model.json', {'latest_version': {'id':'version'}})
+    transport.save(transport.ROOT/'song'/'measurement-identity.json', {'audio_sha256':'fixture'})
+    budget = {'limit_usd':5, 'prior_guard_usd':0, 'results':[]}
+    request = AsyncMock(side_effect=[{'id':'original','status':'aborted'},
+                                    {'id':'retry','status':'succeeded','output':{'beats':[1,2]}}])
+    monkeypatch.setattr(transport, 'request', request)
+    inputs = {'audio':'original upload'}
+    for attempt in (0, 1):
+        await transport.predict(None,budget,'song','beatcheck',inputs,218,100,attempt=attempt)
+    request.reset_mock(side_effect=True)
+    runner = SimpleNamespace(remaining=lambda:3, save=lambda _: None)
+    recovered = await worker.measure(runner,None,budget,'song','beatcheck',{'audio':None},218)
+    assert recovered['id']=='retry' and recovered['selected_attempt']==1
+    assert recovered['measurement']=={'beats':[1,2]}
+    request.assert_not_awaited()
+
+
+async def test_legacy_delivery_requires_unambiguous_receipt(tmp_path, monkeypatch):
+    transport = module(tmp_path).transport
+    transport.save(transport.ROOT/'beatcheck-model.json', {'latest_version': {'id':'version'}})
+    budget = {'limit_usd':5, 'prior_guard_usd':0, 'results':[]}
+    url = 'https://replicate.delivery/example/measure.json'
+    request = AsyncMock(side_effect=[{'id':'first','status':'aborted'},
+                                    {'id':'second','status':'succeeded','output':{'file':url}}])
+    monkeypatch.setattr(transport, 'request', request)
+    monkeypatch.setattr(transport, 'collect_output', AsyncMock())
+    inputs = {'audio':'fixture'}
+    await transport.predict(None,budget,'song','beatcheck',inputs,218,100)
+    with pytest.raises(ValueError, match='output unavailable'):
+        await transport.predict(None,budget,'song','beatcheck',inputs,218,100,attempt=1)
+    folder = transport.ROOT/'song'
+    transport.save(folder/'beatcheck'/'file-0.json', {'beats':[1,2]})
+    assert transport.cached_measurement(budget,'song','beatcheck',inputs)['id']=='second'
+    budget['results'][0]['status']='processing'
+    assert transport.cached_measurement(budget,'song','beatcheck',inputs) is None
+    transport.save(folder/'beatcheck-retry1-artifacts'/'file-0.json', {'beats':[3,4]})
+    assert transport.cached_measurement(budget,'song','beatcheck',inputs)['measurement']=={'beats':[3,4]}
+    assert transport.cached_measurement(budget,'song','beatcheck',{'audio':'different'}) is None
+
+
 def test_unaccepted_cloud_cue_is_labelled_and_never_promoted(tmp_path):
     worker=module(tmp_path)
     song={'arrangement':{'sections':[{'lyrics':[{'line_number':1,'text':'Fixture','start_seconds':None}]}]}}

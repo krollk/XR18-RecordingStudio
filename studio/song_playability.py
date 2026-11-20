@@ -275,11 +275,32 @@ def restore_detected_repeats(song,output,duration):
 def review_evidence(song, structure, grid):
     return {'song':{k:song.get(k) for k in ('title','artist','recording','bpm','meter')},
         'bar_boundaries':[{'index':i,'seconds':t} for i,t in enumerate(grid)],
+        'recording_end_seconds':grid[-1] if grid else None,
         'detected_segments':structure['segments'],
         'source_sections':[{'id':s['id'],'name':s['name'],'source_bars':s.get('bars'),
+            'start_seconds':s.get('start_seconds'),'end_seconds':s.get('end_seconds'),
             'lyric_onsets':[r.get('start_seconds') for r in s.get('lyrics',[])],
             'lyric_endings':[r.get('end_seconds') for r in s.get('lyrics',[])],
-            'chart_chord_bars':[c.get('bar') for c in s.get('chords',[])]} for s in song['arrangement']['sections']]}
+            'chords':[{k:c.get(k) for k in ('chord','bar','beat','start_seconds','end_seconds','duration_beats','timing_basis')}
+                       for c in s.get('chords',[])]} for s in song['arrangement']['sections']]}
+
+
+def beat_anchors(structure, grid):
+    beats = structure.get('beats',[])
+    labels = structure.get('beat_positions',[])
+    if (not isinstance(beats,list) or not isinstance(labels,list) or len(beats) != len(labels)
+            or any(not finite(t) for t in beats) or any(b<=a for a,b in zip(beats,beats[1:]))):
+        return []
+    downbeats = set(structure['downbeats'])
+    result = []
+    for start,end in zip(grid,grid[1:]):
+        first = bisect.bisect_left(beats,start-.02)
+        limit = bisect.bisect_left(beats,end-.02)
+        times = [start,*beats[first+1:limit]]
+        valid = (start in downbeats and end in downbeats and labels[first:limit] == [1,2,3,4]
+                 and abs(beats[first]-start) <= .02 and all(a < b for a,b in zip(times,[*times[1:],end])))
+        result.append(times if valid else None)
+    return result if any(result) else []
 
 
 def infer_plan(song, structure, lyrics, manifest):
@@ -398,6 +419,8 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan):
              'source_manifest':manifest,'grid':grid_report,'lyrics':lyric_report,
              'source_chords':original_chords,'issues':notes+list(plan.get('limitations',[])),
              'section_plan':plan,'cloud_chord_events':len(chords.get('chord_segments',[]))}
+    if anchors := beat_anchors(structure,grid):
+        quality['beat_anchors']={'boundaries':grid,'bars':anchors}
     quality['source_clock']=source_clock_fit
     song['audio_quality']=quality
     return song,quality

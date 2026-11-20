@@ -80,7 +80,7 @@ async def analyse(runner,transport,reference,manifest,grid):
     if not getattr(runner,'key',None):raise ValueError('OpenAI chord fallback requires Song lookup to be configured.')
     if runner.remaining()<45:raise ValueError('Not enough time remains for the cloud chord fallback; retry reuses saved measurements.')
     uncapped = runner.job.get('enforce_spend_cap') is False
-    budget = transport.ledger(uncapped=True) if uncapped else transport.ledger()
+    budget = transport.job_budget(runner)
     reserve=.03
     # Reserve both container and the maximum documented Luna input/output guard.
     token_reserve=(922000*.25+1800*.75)/1e6

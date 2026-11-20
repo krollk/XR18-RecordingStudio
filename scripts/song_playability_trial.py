@@ -6,6 +6,9 @@ import json
 import math
 import os
 from pathlib import Path
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import random
 import re
 import sys
 import time
@@ -66,24 +69,44 @@ def ledger(*, uncapped=False):
 
 def committed(budget):return budget['prior_guard_usd']+sum(r['cost_guard_usd'] for r in budget['results'])
 
+
+def job_budget(runner):
+    if not hasattr(runner, 'research_budget'):
+        runner.research_budget = ledger(uncapped=True) if runner.job.get('enforce_spend_cap') is False else ledger()
+    return runner.research_budget
+
 def spending_limit(budget):
     return None if budget.get('_uncapped') else budget['limit_usd']
 
 class ProviderHTTPError(ValueError):
-    def __init__(self, status):
+    def __init__(self, status, retry_after=None):
         self.status = status
-        super().__init__('Replicate HTTP '+str(status))
+        self.retry_after = retry_after
+        action = {401: 'Check the saved token.', 403: 'Check the token permissions.',
+                  402: 'Check the account quota or billing.'}.get(status, '')
+        super().__init__(f'Replicate HTTP {status}. {action}'.strip())
 
 
 async def request(session,method,path,payload=None,form=None,deadline=None):
     attempts = 3 if method == 'GET' else 1
+    retry_until = time.monotonic() + 20
     for attempt in range(attempts):
         try:
             return await request_once(session, method, path, payload, form, deadline)
         except (aiohttp.ClientError, TimeoutError, ProviderHTTPError) as error:
             if attempt+1 == attempts or isinstance(error, ProviderHTTPError) and error.status not in (408, 429, 500, 502, 503, 504):
                 raise
-            await asyncio.sleep(2**attempt)
+            delay = 2**attempt + random.uniform(0, .25)
+            if isinstance(error, ProviderHTTPError) and error.retry_after:
+                value = error.retry_after
+                try:
+                    seconds = int(value) if value.isdigit() else (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()
+                    delay = max(delay, seconds)
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            if delay >= retry_until - time.monotonic():
+                raise
+            await asyncio.sleep(delay)
 
 
 async def request_once(session,method,path,payload=None,form=None,deadline=None):
@@ -95,7 +118,7 @@ async def request_once(session,method,path,payload=None,form=None,deadline=None)
         async for chunk in response.content.iter_chunked(65536):
             raw.extend(chunk)
             if len(raw)>8*1024*1024:raise ValueError('Cloud response exceeds limit.')
-        if response.status>=300:raise ProviderHTTPError(response.status)
+        if response.status>=300:raise ProviderHTTPError(response.status, response.headers.get('Retry-After'))
         return json.loads(raw)
 
 async def preflight(session):
@@ -117,9 +140,7 @@ async def upload(session,path,folder):
     form=aiohttp.FormData();form.add_field('content',path.read_bytes(),filename=path.name,content_type='application/octet-stream')
     result=await request(session,'POST','/files',form=form);save(cached,result);return result
 
-async def collect_output(value,folder):
-    # Result JSON/text only. Never send account credentials to output URLs.
-    folder.mkdir(parents=True,exist_ok=True)
+def output_files(value):
     urls=[]
     def walk(item):
         if isinstance(item,dict):
@@ -130,12 +151,19 @@ async def collect_output(value,folder):
             for entry in item:walk(entry)
         elif isinstance(item,str) and item.startswith('https://'):urls.append(('result',item))
     walk(value)
+    for i,(key,url) in enumerate(urls):
+        parsed=urlsplit(url)
+        if not parsed.hostname or not (parsed.hostname=='replicate.delivery' or parsed.hostname.endswith('.replicate.delivery')):continue
+        if not re.search(r'\.(json|txt|tsv|csv)$',parsed.path,re.I):continue
+        yield re.sub('[^a-zA-Z0-9_-]','_',key)+f'-{i}'+Path(parsed.path).suffix, url
+
+
+async def collect_output(value,folder):
+    # Never send account credentials to delivery URLs.
+    folder.mkdir(parents=True,exist_ok=True)
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25),trust_env=False) as client:
-        for i,(key,url) in enumerate(urls):
-            parsed=urlsplit(url)
-            if not parsed.hostname or not (parsed.hostname=='replicate.delivery' or parsed.hostname.endswith('.replicate.delivery')):continue
-            if not re.search(r'\.(json|txt|tsv|csv)$',parsed.path,re.I):continue
-            destination=folder/(re.sub('[^a-zA-Z0-9_-]','_',key)+f'-{i}'+Path(parsed.path).suffix)
+        for name, url in output_files(value):
+            destination=folder/name
             # The enclosing prediction cache checks the request fingerprint.
             # Provider delivery URLs expire; retain already downloaded evidence.
             if destination.is_file() and 0<destination.stat().st_size<=4*1024*1024:
@@ -149,8 +177,9 @@ async def collect_output(value,folder):
                 async for chunk in response.content.iter_chunked(65536):
                     data.extend(chunk)
                     if len(data)>4*1024*1024:raise ValueError('Cloud result too large.')
-                destination=folder/(re.sub('[^a-zA-Z0-9_-]','_',key)+f'-{i}'+Path(parsed.path).suffix)
-                destination.write_bytes(data)
+                pending=destination.with_suffix('.pending')
+                pending.write_bytes(data)
+                pending.replace(destination)
 
 def aborted_before_start(result):
     # Replicate can omit started_at entirely for never-started predictions.
@@ -169,23 +198,103 @@ def same_recording_request(previous, current, folder):
     return {**previous,'input':before} == {**current,'input':after}
 
 
+MEASUREMENT_FIELDS = {'structure':'downbeats', 'beatcheck':'beats', 'chords':'chord_segments', 'lyrics':'words'}
+
+
+def attempt_name(kind, attempt):
+    return kind + ('-retry1' if attempt else '')
+
+
+def attempt_row(budget, song, kind, attempt):
+    stage = song+'-'+attempt_name(kind, attempt)
+    return next((row for row in budget.get('results', []) if row['stage'] == stage), None)
+
+
+def stage_request(folder, kind, inputs, row, name):
+    version = json.loads((ROOT/(kind+'-model.json')).read_text())['latest_version']['id']
+    payload = {'input':inputs} if kind.startswith('lyrics') else {'version':version,'input':inputs}
+    fingerprint = hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
+    if row and row['request_sha256'] != fingerprint:
+        try:
+            old=json.loads((folder/(name+'-request.json')).read_text())
+        except (OSError, ValueError):
+            old=None
+        if (not old or hashlib.sha256(json.dumps(old,sort_keys=True).encode()).hexdigest()!=row['request_sha256']
+                or not same_recording_request(old,payload,folder)):
+            raise ValueError('Saved stage input changed.')
+    if row and (row.get('version') != version or row.get('model') != MODELS[kind]):
+        raise ValueError('Saved stage model changed.')
+    return payload, fingerprint, version
+
+
+def measurement_output(result, folder, field):
+    def valid(value):
+        if not isinstance(value,dict) or not isinstance(value.get(field),list):
+            return False
+        events = value[field]
+        if field in ('downbeats','beats'):
+            return (len(events)>=2 and all(type(t) in (int,float) and math.isfinite(t) and t>=0 for t in events)
+                    and all(a < b for a,b in zip(events,events[1:])))
+        return all(isinstance(event,dict) for event in events)
+
+    inline = result.get('output')
+    if valid(inline):
+        return inline
+    matches = []
+    for name, _ in output_files(inline):
+        path = folder/name
+        if path.suffix.lower() != '.json':
+            continue
+        try:
+            if not 0 < path.stat().st_size <= 4*1024*1024:
+                continue
+            data = json.loads(path.read_text(encoding='utf8'))
+        except (OSError, ValueError):
+            continue
+        if valid(data):
+            matches.append(data)
+    return matches[0] if len(matches) == 1 else None
+
+
+def cached_measurement(budget, song, kind, inputs):
+    folder = ROOT/song
+    receipts = [(attempt, attempt_row(budget, song, kind, attempt)) for attempt in (0, 1)]
+    successes = [(attempt, row) for attempt, row in receipts if row and row['status'] == 'succeeded']
+    for attempt, row in successes:
+        name = attempt_name(kind, attempt)
+        try:
+            stage_request(folder, kind, inputs, row, name)
+            result = json.loads((folder/(name+'-response.json')).read_text(encoding='utf8'))
+        except (OSError, ValueError, KeyError):
+            continue
+        if result.get('status') != 'succeeded' or not result.get('id') or result['id'] != row.get('prediction_id'):
+            continue
+        output = measurement_output(result, folder/(name+'-artifacts'), MEASUREMENT_FIELDS[kind])
+        # Older attempts used the same output directory. Reuse it only when every
+        # other receipt is conclusively terminal and there is a single success.
+        if output is None and len(successes) == 1 and all(other is row or not other or
+                other['status'] in ('aborted','canceled','failed') for _, other in receipts):
+            output = measurement_output(result, folder/kind, MEASUREMENT_FIELDS[kind])
+        if output is not None:
+            return {**result, 'measurement':output, 'selected_attempt':attempt}
+    return None
+
+
 async def predict(session,budget,song,kind,inputs,duration,deadline,*,attempt=0):
     if attempt not in (0,1):raise ValueError('Only one bounded retry is allowed.')
-    suffix='-retry1' if attempt else ''
-    stage=song+'-'+kind+suffix;folder=ROOT/song;path=folder/(kind+suffix+'-response.json')
-    model=json.loads((ROOT/(kind+'-model.json')).read_text());version=model['latest_version']['id']
-    payload={'input':inputs} if kind.startswith('lyrics') else {'version':version,'input':inputs}
-    fingerprint=hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
-    row=next((r for r in budget['results'] if r['stage']==stage),None)
-    request_path=folder/(kind+suffix+'-request.json')
+    name=attempt_name(kind,attempt)
+    stage=song+'-'+name;folder=ROOT/song;path=folder/(name+'-response.json')
+    row=attempt_row(budget,song,kind,attempt)
+    request_path=folder/(name+'-request.json')
+    artifacts=folder/(name+'-artifacts')
+    payload,fingerprint,version=stage_request(folder,kind,inputs,row,name)
     if row:
-        if row['request_sha256']!=fingerprint:
-            old=json.loads(request_path.read_text()) if request_path.exists() else None
-            if (not old or hashlib.sha256(json.dumps(old,sort_keys=True).encode()).hexdigest()!=row['request_sha256']
-                    or not same_recording_request(old,payload,folder)):
-                raise ValueError('Saved stage input changed.')
         if row['status']=='succeeded' and path.exists():
-            result=json.loads(path.read_text());await collect_output(result.get('output'),folder/kind);return result
+            result=json.loads(path.read_text())
+            if result.get('id') != row.get('prediction_id') or result.get('status') != 'succeeded':
+                raise ValueError('Saved prediction does not match its receipt.')
+            await collect_output(result.get('output'),artifacts)
+            return measured_result(result,kind,artifacts,attempt)
         if not row.get('prediction_id') and path.exists():
             saved = json.loads(path.read_text())
             if re.fullmatch(r'[a-z0-9]+', saved.get('id', '')):
@@ -223,11 +332,20 @@ async def predict(session,budget,song,kind,inputs,duration,deadline,*,attempt=0)
     if aborted_before_start(result):
         row.update(cost_guard_usd=0,cost_basis='Public prediction aborted before starting; uncharged under Replicate deadline billing.')
     row['metrics']=metrics;row['wall_seconds']=round(time.monotonic()-started,3);save(ROOT/'budget.json',budget)
-    if result['status']=='succeeded':await collect_output(result.get('output'),folder/kind)
+    if result['status']=='succeeded':await collect_output(result.get('output'),artifacts)
     limit = spending_limit(budget)
     print(json.dumps({'stage':stage,'status':result['status'],'seconds':row['wall_seconds'],'usage_estimate_usd':cost,
         'output_type':type(result.get('output')).__name__,'remaining_guard_usd':limit-committed(budget) if limit is not None else None}),flush=True)
-    return result
+    return measured_result(result,kind,artifacts,attempt)
+
+
+def measured_result(result, kind, artifacts, attempt):
+    if result['status'] != 'succeeded' or kind not in MEASUREMENT_FIELDS:
+        return result
+    measurement = measurement_output(result, artifacts, MEASUREMENT_FIELDS[kind])
+    if measurement is None:
+        raise ValueError('Successful prediction output unavailable or invalid.')
+    return {**result,'measurement':measurement,'selected_attempt':attempt}
 
 async def main():
     from replicate_connection import read_token
