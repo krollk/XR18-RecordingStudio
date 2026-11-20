@@ -1,5 +1,6 @@
 import asyncio
 from array import array
+from contextlib import nullcontext
 import copy
 import json
 import math
@@ -265,6 +266,77 @@ async def test_completed_download_recovery_never_queries_expired_provider_output
     monkeypatch.setattr(jobs, 'client', lambda: pytest.fail('Completed downloads must not require cloud access'))
     await jobs.run(job)
     assert jobs.status(song['id'])['status'] == 'ready'
+
+
+async def test_interrupted_download_reports_progress_and_resumes_existing_prediction(config, fake_engine, monkeypatch):
+    studio = Studio(config, fake_engine)
+    song, _, _ = fixture(studio)
+    studio.songs.save({'songs': [song], 'revision': studio.songs.read()['revision']})
+    folder = studio.songs.reference.store.retain(song)
+    jobs = studio.songs.stems
+    job = {'id': 'b'*32, 'song_id': song['id'], 'status': 'running', 'prediction_id': 'existing-prediction',
+           'generation': 'a'*64, 'audio_sha256': studio.songs.reference.store.asset(song)[1]['audio_sha256']}
+    jobs.save(job)
+    stage = folder / ('stem-work-' + job['id'])
+    stage.mkdir()
+    (stage / 'input.wav').write_bytes(b'prepared reference')
+    downloads = []
+    predictions = []
+
+    class Response:
+        status = 200
+
+        def __init__(self, source):
+            self.source = source
+            self.content = self
+
+        async def iter_chunked(self, _):
+            yield b'wave data'
+            if self.source == 'guitar' and downloads.count('guitar') == 1:
+                raise TimeoutError()
+
+    class DownloadSession:
+        def get(self, url, *, allow_redirects):
+            source = url.rsplit('/', 1)[1]
+            assert not allow_redirects
+            progress = jobs.status(song['id'])['progress']
+            assert progress['source'] == source
+            assert progress['completed'] == stems.CLOUD_SOURCES.index(source)
+            downloads.append(source)
+            return nullcontext(Response(source))
+
+    def download_client(*, timeout, trust_env):
+        assert not trust_env and timeout.sock_read == 30
+        return nullcontext(DownloadSession())
+
+    async def request(_, method, path):
+        assert method == 'GET' and path == '/predictions/existing-prediction'
+        predictions.append(path)
+        return {'status': 'succeeded', 'metrics': {'predict_time': None}, 'output': {
+            name: 'https://replicate.delivery/' + name for name in stems.CLOUD_SOURCES}}
+
+    async def finish(job, *_):
+        assert all((stage / (name + '.wav')).read_bytes() == b'wave data' for name in stems.CLOUD_SOURCES)
+        jobs.save(job, status='ready')
+
+    monkeypatch.setattr(jobs, 'client', nullcontext)
+    monkeypatch.setattr(jobs, 'request', request)
+    monkeypatch.setattr('studio.stem_jobs.aiohttp.ClientSession', download_client)
+    monkeypatch.setattr(jobs, 'finish', finish)
+    await jobs.run(job)
+    failed = jobs.status(song['id'])
+    assert failed['status'] == 'failed' and failed['resume_available']
+    assert failed['progress']['completed'] == 1 and 'timed out' in failed['message']
+    with pytest.raises(StudioError, match='Resume the existing'):
+        await jobs.start(song['id'], retry=True)
+    with pytest.raises(StudioError, match='no longer matches'):
+        await jobs.start(song['id'], retry=True, resume_id='c'*32)
+    resumed = await jobs.start(song['id'], retry=True, resume_id=job['id'])
+    assert resumed['id'] == job['id'] and resumed['prediction_id'] == job['prediction_id']
+    await jobs.tasks[song['id']]
+    assert jobs.status(song['id'])['status'] == 'ready'
+    assert downloads == ['vocals', 'guitar', *stems.CLOUD_SOURCES[1:]]
+    assert len(predictions) == 2
 
 
 async def test_publication_uses_actual_generation_without_overwriting_history(config, fake_engine, monkeypatch, tmp_path):

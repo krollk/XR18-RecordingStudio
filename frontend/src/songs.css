@@ -1708,7 +1708,16 @@ button.transport-icon { width: 44px; min-height: 44px; padding: 0; }
   border-color: var(--accent);
 }
 .stem-controls { min-width: 0; margin-inline: 0; border: 1px solid var(--border, #45505b); border-radius: 8px; padding: 10px; }
-.stem-split-progress { display: block; inline-size: 100%; accent-color: var(--accent); }
+.stem-split-progress {
+  inline-size: 100%; block-size: 8px; overflow: hidden;
+  border-radius: 999px; background: var(--inset);
+}
+.stem-split-progress > span { display: block; block-size: 100%; background: var(--accent); }
+.stem-split-progress:not([aria-valuenow]) > span { inline-size: 28%; animation: stem-split-moving 1.35s ease-in-out infinite alternate; }
+@keyframes stem-split-moving { from { transform: translateX(0); } to { transform: translateX(257%); } }
+@media (prefers-reduced-motion: reduce) {
+  .stem-split-progress:not([aria-valuenow]) > span { animation: none; margin-inline: auto; }
+}
 .stem-levels { display: grid; gap: 10px; }
 .stem-levels label.stem-level { display: grid; grid-template-columns: minmax(60px, 1fr) minmax(0, 2fr) 3em; gap: 8px; align-items: center; }
 .stem-level input[type="range"] { width: 100%; min-width: 0; }

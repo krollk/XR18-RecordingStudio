@@ -5,13 +5,18 @@
 ## Use
 
 Save a song with its retained reference recording. In Songs, choose **Split into
-stems** beside the record icon. The dialog shows the current step and an
-indeterminate progress bar while the server works. Hide it and reopen it with
+stems** beside the record icon. The dialog shows the current step. While saving
+the cloud output, it shows how many of the six files are saved and how much data
+has arrived for the current file. It also counts the blocks prepared for offline
+playback and tells you if local conversion is waiting for the recorder to be idle.
+Hide it and reopen it with
 **View split progress**, including after a reload. When the saved reference has
 valid stems, the toolbar shows a disabled **Stems ready** button. Starting or
 cancelling cloud work uses the existing unlocked Song lookup connection.
 Cancellation preserves the original recording and any previous completed
-generation. A failed or uncertain attempt requires an explicit retry.
+generation. **Resume split** reconnects to the existing prediction after an
+interrupted download. After a terminal failure or an uncertain submission,
+**Retry split** starts a new paid attempt.
 
 The five playback groups are **Vocals, Guitars, Bass, Drums and Other**. Other
 includes the model's piano output. The transport toolbar has one icon button
@@ -73,6 +78,9 @@ never attached to output-file downloads. Downloads accept only the documented
 Replicate delivery destinations. Persisted prediction IDs support polling and
 download recovery; completed local downloads can finish after cloud URLs expire.
 A lost submission reply is marked uncertain and is never automatically resubmitted.
+An output transfer that stops delivering data times out after 30 seconds. Resume
+keeps completed files, restarts the incomplete file and uses the saved prediction
+ID. Expired cloud output may require a new paid attempt.
 
 The spending target is US$0.25 per explicit attempt, with a provider deadline of
 900 seconds. The estimate uses the T4 rate checked on 18 November 2026 and leaves
@@ -228,3 +236,24 @@ and the retained checksums passed. The saved chart, master alignment and
 all 664 beat anchors were preserved. Replicate reported about 34.8 seconds
 of compute, an estimated US$0.0078 at the configured rate. Listening quality
 and actual billing were outside this check.
+
+## Split progress and download recovery
+
+[XRSM-60](https://kelvinkroll.atlassian.net/browse/XRSM-60) adds progress during
+cloud output download and local playback preparation. The previous dialog
+displayed the same indeterminate track for both stages and continued to show
+Song lookup setup guidance after the job had started.
+
+On 20 November 2026, the original **Whiskey In The Jar** job finished on the
+Pi and the Songs API reported all five groups ready at 48 kHz. Its job
+timestamps show about 12 minutes from queue to ready, including about nine
+minutes in local preparation. Replicate reported about 27 seconds of compute.
+Studio uses the Pi's CPU to prepare the upload, verify stem alignment, merge
+piano with Other and build playback assets. The stage times do not identify the
+cost of individual local operations or measure listening quality.
+
+The TypeScript/Vite production build, Songs browser fixture and 35 focused
+Linux tests passed. The recovery fixture simulated an interrupted transfer and
+verified that Resume reused the prediction and skipped the completed file.
+The fix has not been deployed to the Pi. No additional prediction or rollback
+was performed.

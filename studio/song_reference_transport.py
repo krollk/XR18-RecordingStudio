@@ -164,8 +164,10 @@ class ReferenceTransport:
                 issue = ''
             except StudioError as error:
                 available, issue = False, str(error)
+            job = self.songs.stems.status(song['id'])
             return {'available': available, 'generation': song.get('_reference_stems'),
-                    'job': self.songs.stems.status(song['id']), 'error': issue}
+                    'job': job, 'error': issue,
+                    'waiting_for_idle': bool(job and job['status'] == 'converting' and self.studio.state != 'idle')}
         if action == 'summaries':
             identifiers = payload.get('song_ids')
             if not isinstance(identifiers, list) or len(identifiers) > 500 or any(not isinstance(i, str) for i in identifiers):

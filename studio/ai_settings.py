@@ -219,8 +219,13 @@ class AISettings:
         session = self.session(request)
         if action in ('stems-start', 'stems-retry', 'stems-cancel'):
             jobs = request.app[STEM_JOBS]
+            resume_id = None
+            if action == 'stems-retry' and 'resume_job_id' in payload:
+                resume_id = payload['resume_job_id']
+                if not isinstance(resume_id, str) or len(resume_id) != 32:
+                    raise StudioError('Choose a split to resume.', 400)
             result = (await jobs.cancel(payload.get('song_id')) if action == 'stems-cancel' else
-                      await jobs.start(payload.get('song_id'), retry=action == 'stems-retry'))
+                      await jobs.start(payload.get('song_id'), retry=action == 'stems-retry', resume_id=resume_id))
             return web.json_response(result)
         if action in ('connection-test','connection-save','connection-remove'):
             provider=payload.get('provider')

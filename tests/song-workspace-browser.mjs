@@ -563,7 +563,11 @@ try {
       if (["stems-start", "stems-cancel", "stems-retry"].some(action => path === "/api/openai/" + action)) {
         assert.equal(body.song_id, song.id);
         const action = path.split("/").at(-1);
-        stemActions.push(action);
+        if (body.resume_job_id !== undefined) {
+          assert.equal(action, "stems-retry");
+          assert.equal(body.resume_job_id, "fixture-split");
+        }
+        stemActions.push(body.resume_job_id ? "stems-resume" : action);
         stemJob = action === "stems-cancel"
           ? { id: "fixture-split", status: "cancelled", message: "Split cancelled." }
           : { id: "fixture-split", status: "running", message: "Separating reference audio in the cloud." };
@@ -1120,9 +1124,23 @@ try {
   const splitProgress = splitDialog.getByRole("progressbar", { name: "Stem split progress" });
   await splitDialog.getByText("Separating reference audio in the cloud.").waitFor();
   await splitProgress.waitFor();
-  assert.equal(await splitProgress.getAttribute("value"), null, "The provider reports no percentage");
+  assert.equal(await splitProgress.getAttribute("aria-valuenow"), null, "The provider reports no percentage");
+  assert.ok(await splitProgress.locator("span").evaluate(el => el.getBoundingClientRect().width > 0));
+  assert.equal(await splitDialog.getByText(/Song lookup in Setup/).count(), 0);
   await byButton(splitDialog, "Hide progress").click();
   await byButton(transport, "View split progress").click();
+  stemJob = { id: "fixture-split", status: "downloading", message: "Cloud split finished. Saving stems to the recording drive.",
+    progress: { completed: 2, total: 6, unit: "files", source: "bass", bytes: 3_200_000 } };
+  await splitDialog.getByText("2 of 6 stem files saved · Downloading bass (3.2 MB received)").waitFor();
+  assert.equal(await splitProgress.getAttribute("aria-valuenow"), "2");
+  assert.equal(await splitProgress.getAttribute("aria-valuemax"), "6");
+  stemJob = { id: "fixture-split", status: "failed", resume_available: true, message: "The stem download timed out." };
+  await splitDialog.getByRole("alert").filter({ hasText: "The stem download timed out." }).waitFor();
+  await byButton(splitDialog, "Resume split").click();
+  await splitDialog.getByText("Separating reference audio in the cloud.").waitFor();
+  stemJob = { id: "fixture-split", status: "converting", message: "Preparing offline playback audio.",
+    progress: { completed: 5, total: 12, unit: "blocks" } };
+  await splitDialog.getByText("5 of 12 offline audio blocks prepared").waitFor();
   await byButton(splitDialog, "Cancel split").click();
   await splitDialog.getByText("Split cancelled.").waitFor();
   await byButton(splitDialog, "Retry split").click();
@@ -1130,11 +1148,11 @@ try {
   fixtureHasStems = true;
   stemJob = { id: "fixture-split", status: "ready", message: "Five aligned stem groups are ready." };
   await splitDialog.getByText("Reference stems are ready.").waitFor();
-  assert.equal(await splitProgress.getAttribute("value"), "1");
+  assert.equal(await splitProgress.getAttribute("aria-valuenow"), "1");
   await byButton(splitDialog, "Done").click();
   assert.equal(await byButton(transport, "Stems ready").isDisabled(), true);
   assert.ok(await waitForFocus(byButton(transport, "Stems ready")));
-  assert.deepEqual(stemActions, ["stems-start", "stems-cancel", "stems-retry"]);
+  assert.deepEqual(stemActions, ["stems-start", "stems-resume", "stems-cancel", "stems-retry"]);
   await page.setViewportSize({ width: 1440, height: 900 });
   const stemToolbar = transport.getByRole("group", { name: "Reference stems" });
   await stemToolbar.waitFor();

@@ -24,6 +24,10 @@ DEADLINE = 900
 RATE_USD = .000225  # T4 public rate, verified 18 November 2026.
 
 
+class DownloadInterrupted(StudioError):
+    pass
+
+
 def delivery_url(url):
     parsed = urlsplit(url)
     host = parsed.hostname or ''
@@ -80,13 +84,17 @@ class StemJobs:
                     else:
                         self.launch(job)
 
-    async def start(self, song_id, retry=False):
+    async def start(self, song_id, retry=False, *, resume_id=None):
         async with self.lock:
             song = self.songs.saved_song(song_id)
             folder, source = self.store.asset(song)
-            if not (folder / 'reference.webm').is_file() or audio.digest(folder / 'reference.webm') != source['audio_sha256']:
+            reference = folder / 'reference.webm'
+            if not reference.is_file() or await asyncio.to_thread(audio.digest, reference) != source['audio_sha256']:
                 raise StudioError('Retain the exact reference recording before splitting.', 422)
             current = self.status(song_id)
+            if resume_id is not None and (not current or current['id'] != resume_id
+                    or current['audio_sha256'] != source['audio_sha256']):
+                raise StudioError('This split no longer matches the saved reference. Check its current status.', 409)
             if current and current['audio_sha256'] == source['audio_sha256']:
                 if current['status'] == 'ready':
                     probe = {**song, '_reference_stems': {k: current[k] for k in ('audio_sha256', 'generation')}}
@@ -100,10 +108,20 @@ class StemJobs:
                         return current
                 if current['status'] in PENDING:
                     return current
-                if not retry:
+                if not retry and resume_id is None:
                     return current
+                if retry and resume_id is None and current.get('resume_available'):
+                    raise StudioError('Resume the existing cloud split to continue its downloads.', 409)
             if any(not task.done() for task in self.tasks.values()):
                 raise StudioError('Another reference split is already running.', 409)
+            if resume_id is not None:
+                if (current['status'] != 'failed' or not current.get('resume_available')
+                        or not current.get('prediction_id') or current.get('cancel_requested')):
+                    raise StudioError('This split is no longer available to resume.', 409)
+                self.save(current, status='queued', message='Resuming the existing cloud split.',
+                          progress=None, resume_available=False)
+                self.launch(current)
+                return current
             from .provider_credentials import runtime_token
             runtime_token('replicate')  # Preflight before publishing any job.
             job = {'id': uuid4().hex, 'song_id': song_id, 'audio_sha256': source['audio_sha256'],
@@ -122,10 +140,13 @@ class StemJobs:
             self.save(job, cancel_requested=True)
             # The worker checks this flag while converting and waiting. Persist
             # provider cancellation before stopping a controller task.
-            if job.get('prediction_id'):
+            task = self.tasks.get(song_id)
+            if task and job['status'] == 'downloading':
+                task.cancel()  # Cloud separation has already finished.
+            elif (job.get('prediction_id') and not job.get('cloud_completed')
+                    and job['status'] not in {'downloading', 'converting'}):
                 async with self.client() as session:
                     await self.request(session, 'POST', '/predictions/' + job['prediction_id'] + '/cancel')
-            task = self.tasks.get(song_id)
             if task:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
@@ -150,25 +171,27 @@ class StemJobs:
                 raise StudioError('Cloud split returned HTTP ' + str(response.status) + '.', 502)
             return json.loads(raw)
 
+    def check_cancelled(self, job):
+        if self.stopping.is_set() or (self.status(job['song_id']) or {}).get('cancel_requested'):
+            raise InterruptedError('Stem split interrupted.')
+
     def checkpoint(self, job):
         while True:
-            latest = self.status(job['song_id'])
-            if self.stopping.is_set() or latest and latest.get('cancel_requested'):
-                raise InterruptedError('Stem conversion interrupted.')
+            self.check_cancelled(job)
             if self.studio.state == 'idle':
                 return
             time.sleep(.2)
 
     async def idle(self, job):
         while self.studio.state != 'idle':
-            if self.stopping.is_set() or (self.status(job['song_id']) or {}).get('cancel_requested'):
-                raise InterruptedError()
+            self.check_cancelled(job)
             await asyncio.sleep(.25)
-        self.checkpoint(job)
+        self.check_cancelled(job)
 
     async def publish(self, job, manifest):
         async with self.studio.lock:
             async with self.songs.io_lock:
+                self.check_cancelled(job)
                 # Only attach a generation to a song still using this recording.
                 # Do not call timing invalidation, map/alignment saves or a full
                 # library save with the old song captured at job start.
@@ -186,9 +209,20 @@ class StemJobs:
                                  frames=manifest['frames'], sample_rate=manifest['sample_rate'])
 
     async def finish(self, job, stage, destination):
+        self.save(job, status='converting', message='Reading the retained stem files.', progress=None)
         await self.idle(job)
-        self.save(job, status='converting', message='Checking alignment and preparing playback assets.')
-        output, manifest = await asyncio.to_thread(audio.assemble, stage, job['audio_sha256'], lambda: self.checkpoint(job))
+        loop = asyncio.get_running_loop()
+
+        def update(message, progress):
+            if job['status'] == 'converting':
+                self.save(job, message=message, progress=progress)
+
+        def report(message, progress=None):
+            loop.call_soon_threadsafe(update, message, progress)
+
+        output, manifest = await asyncio.to_thread(audio.assemble, stage, job['audio_sha256'],
+                                                   lambda: self.checkpoint(job), report)
+        self.save(job, message='Saving the finished stems to the song.', progress=None)
         await self.idle(job)
         destination = destination.parent / manifest['generation']
         self.save(job, generation=manifest['generation'])
@@ -205,9 +239,59 @@ class StemJobs:
         sync_dir(destination.parent)
         await self.publish(job, manifest)
 
+    async def download_outputs(self, job, stage, duration, outputs):
+        names = audio.CLOUD_SOURCES
+        remaining = [name for name in names if not (stage / (name + '.wav')).is_file()]
+        completed = len(names) - len(remaining)
+        size_limit = duration * audio.INPUT_RATE * 2 * 8 + 1024 * 1024
+        if any(not isinstance(outputs.get(name), str) for name in remaining):
+            raise StudioError('The cloud model did not return all six required sources.', 422)
+        # Output downloads never carry the provider's Authorization header.
+        timeout = aiohttp.ClientTimeout(total=300, connect=15, sock_read=30)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as download:
+                for name in remaining:
+                    self.check_cancelled(job)
+                    path = stage / (name + '.wav')
+                    partial = path.with_suffix('.partial')
+                    progress = {'completed': completed, 'total': len(names), 'unit': 'files',
+                                'source': name, 'bytes': 0}
+                    self.save(job, progress=progress)
+                    async with download.get(delivery_url(outputs[name]), allow_redirects=False) as response:
+                        if response.status == 429 or response.status >= 500:
+                            raise DownloadInterrupted('Cloud audio delivery is temporarily unavailable. Resume to try the download again.', 502)
+                        if response.status != 200:
+                            raise StudioError('Cloud stems are unavailable or expired. No replacement was published.', 502)
+                        size = 0
+                        next_update = time.monotonic() + 1
+                        with partial.open('wb') as stream:
+                            async for block in response.content.iter_chunked(65536):
+                                size += len(block)
+                                if size > size_limit:
+                                    raise StudioError('Cloud stem exceeds its expected size.', 502)
+                                stream.write(block)
+                                now = time.monotonic()
+                                if now >= next_update:
+                                    self.check_cancelled(job)
+                                    self.save(job, progress={**progress, 'bytes': size})
+                                    next_update = now + 1
+                            self.check_cancelled(job)
+                            if not size:
+                                raise DownloadInterrupted('Cloud audio delivery returned an empty file. Resume to try again.', 502)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                    partial.replace(path)
+                    completed += 1
+                    self.save(job, progress={'completed': completed, 'total': len(names), 'unit': 'files'})
+        except TimeoutError as error:
+            raise DownloadInterrupted('The stem download timed out. Resume to continue the existing cloud split.', 504) from error
+        except aiohttp.ClientError as error:
+            raise DownloadInterrupted('The stem download connection was interrupted. Resume to continue the existing cloud split.', 502) from error
+
     async def run(self, job):
         stage = None
         try:
+            self.check_cancelled(job)
             song = self.songs.saved_song(job['song_id'])
             folder, source = self.store.asset(song)
             if source['audio_sha256'] != job['audio_sha256']:
@@ -224,7 +308,7 @@ class StemJobs:
                 await self.publish(job, existing[1])
                 return
             if (stage / 'input.wav').is_file() and all((stage / (name + '.wav')).is_file()
-                    for name in ('vocals', 'guitar', 'bass', 'drums', 'piano', 'other')):
+                    for name in audio.CLOUD_SOURCES):
                 # Completed local downloads survive the provider's retention
                 # deadline; recovery must not query expired output URLs first.
                 await self.finish(job, stage, destination)
@@ -266,33 +350,11 @@ class StemJobs:
                     await asyncio.sleep(2)
                 if prediction['status'] != 'succeeded':
                     raise StudioError('Cloud separation ' + prediction['status'] + '. Use Retry for a new paid attempt.', 502)
-                self.save(job, status='downloading', message='Retaining cloud stems on the recording drive.',
-                          compute_seconds=(prediction.get('metrics') or {}).get('predict_time'),
-                          estimated_cost_usd=(prediction.get('metrics') or {}).get('predict_time', 0) * RATE_USD)
-                outputs = prediction.get('output') or {}
-                # Download sessions NEVER contain the provider Authorization header.
-                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=300, connect=15), trust_env=False) as download:
-                    for name in ('vocals', 'guitar', 'bass', 'drums', 'piano', 'other'):
-                        if not isinstance(outputs.get(name), str):
-                            raise StudioError('The cloud model did not return all six required sources.', 422)
-                        path = stage / (name + '.wav')
-                        if path.is_file():
-                            continue
-                        async with download.get(delivery_url(outputs[name]), allow_redirects=False) as response:
-                            if response.status != 200:
-                                raise StudioError('Cloud stems are unavailable or expired. No replacement was published.', 502)
-                            size = 0
-                            with path.with_suffix('.partial').open('wb') as stream:
-                                async for block in response.content.iter_chunked(65536):
-                                    if (self.status(job['song_id']) or {}).get('cancel_requested'):
-                                        raise InterruptedError()
-                                    size += len(block)
-                                    if size > duration * 44100 * 2 * 8 + 1024 * 1024:
-                                        raise StudioError('Cloud stem exceeds its expected size.', 502)
-                                    stream.write(block)
-                                stream.flush()
-                                os.fsync(stream.fileno())
-                        path.with_suffix('.partial').replace(path)
+                compute_seconds = (prediction.get('metrics') or {}).get('predict_time')
+                self.save(job, status='downloading', message='Cloud split finished. Saving stems to the recording drive.',
+                          cloud_completed=True, compute_seconds=compute_seconds,
+                          estimated_cost_usd=(compute_seconds or 0) * RATE_USD)
+                await self.download_outputs(job, stage, duration, prediction.get('output') or {})
             await self.finish(job, stage, destination)
         except asyncio.CancelledError:
             raise
@@ -303,7 +365,8 @@ class StemJobs:
             message = ('Split cancelled. Existing audio is unchanged.' if cancelled else
                        'Submission outcome is unknown. Check Replicate before an explicit retry.' if status == 'uncertain' else
                        str(error) if isinstance(error, StudioError) else 'Split interrupted. Saved prediction IDs are retained; check the connection before retrying.')
-            self.save(job, status=status, message=message)
+            self.save(job, status=status, message=message,
+                      resume_available=not cancelled and isinstance(error, DownloadInterrupted))
         finally:
             self.tasks.pop(job['song_id'], None)
             # Keep unfinished provider downloads for recovery. Raw conversion
