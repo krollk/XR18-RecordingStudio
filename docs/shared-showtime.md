@@ -184,3 +184,26 @@ in Live band and Reference with effectively muted levels. Reference paused and
 resumed. The original presets matched byte-for-byte after the test and Studio
 returned to idle. All nine Practice downloads remained visible. Audible mix
 quality and physical screen-to-audio timing were outside the check.
+
+## Showtime clipping and connection indicator — 20 November 2026
+
+The Samsung WebView reported a 636 CSS-pixel viewport while the previous page's
+viewport units collapsed the rendered pane to 42 CSS pixels. The picker now sizes
+from the measured WebView height and scrolls the list inside the visible pane.
+The connection icon stays green during normal startup and while current state
+arrives. It turns red on failed or stale state updates and returns to green when
+the state stream recovers.
+
+The production build and shared Showtime browser tests passed on the integrated
+Song lookup baseline. The focused regression covered startup, stale state, a
+rejected stream request, recovery and hit testing at three viewport sizes. The
+stage browser regression and 83 JavaScript unit tests also passed for this change.
+
+The Pi serves `studio-20261120-showtime-viewport` from `9d7b86a`. The guarded updater
+installed it, rolled back to `studio-20261120-song-lookup-r2`, and reinstalled it.
+All ten served UI files matched. The other 97 files, the saved library, and 836
+protected timing files matched the baseline.
+
+Physical Samsung screenshots and hit tests confirmed the whole picker in portrait
+and landscape. A simulated interruption in the tablet's state request showed red
+and recovery restored green. The physical check left the Pi idle.
