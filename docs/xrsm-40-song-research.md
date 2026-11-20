@@ -81,4 +81,8 @@ The Pi runs `studio-20261120-score-recovery` from [16679f6](https://github.com/k
 
 The web process runs from the new release and selects its bundled research worker. A mocked score request recovered four fixture bars on the Pi under the Studio service account. The HTTPS status and entry point passed with the Studio CA, and all 10 served UI files matched the manifest. The recorder came back idle with the engine online. The saved library and 436 protected files matched their pre-deployment snapshots. Those files include Studio configuration, saved reference metadata, cloud and timing job records, and the legacy worker.
 
-A fresh live research run and independent verification of the actual *Plug In Baby* bar counts are pending.
+### Live Plug In Baby rerun
+
+At 17:12 GMT on 20 November 2026, a fresh original-album research job ran on `studio-20261120-score-recovery`. Discovery returned seven named sections. The Pi again failed fetching metadata for Warner's original album audio, before downloading or analysing the recording. The exported error gives no finer cause. [Selected album audio](https://www.youtube.com/watch?v=wSenWOyC0V4).
+
+The new score pass ran after that error and completed. It found a bass transcription but could not tie its measures to the draft's section boundaries on the requested recording. The final draft remained incomplete with all seven counts unset and no total bar count. Discovery used 25 provisional vocal onsets from a record labelled *Origin of Symmetry (New 2011 Version)*. Their alignment was unverified and the app did not attach lyric text. The saved library revision matched before and after. The live run verified the fallback executes and reports insufficient evidence. Recovery for this recording and independent bar-count verification remain open.
