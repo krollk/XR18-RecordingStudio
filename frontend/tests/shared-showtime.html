@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Showtime browser fixture</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import { createElement } from "react";
+      import { createRoot } from "react-dom/client";
+      import { initializeAppearance } from "/src/Appearance";
+      import { ToastProvider } from "/src/Feedback";
+      import { SharedShowtime } from "/src/SharedShowtime";
+      import "/src/tokens.css";
+      import "/src/style.css";
+      import "/src/ux.css";
+      import "/src/appearance.css";
+
+      initializeAppearance();
+      createRoot(document.getElementById("root")).render(
+        createElement(ToastProvider, null, createElement(SharedShowtime)),
+      );
+    </script>
+  </body>
+</html>
