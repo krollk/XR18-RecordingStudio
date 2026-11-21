@@ -300,7 +300,8 @@ async def test_completed_download_recovery_never_queries_expired_provider_output
     assert jobs.status(song['id'])['status'] == 'ready'
 
 
-async def test_interrupted_download_reports_progress_and_resumes_existing_prediction(config, fake_engine, monkeypatch):
+@pytest.mark.parametrize('output_format', [None, 'mp3'])
+async def test_interrupted_download_reports_progress_and_resumes_existing_prediction(config, fake_engine, monkeypatch, output_format):
     studio = Studio(config, fake_engine)
     song, _, _ = fixture(studio)
     studio.songs.save({'songs': [song], 'revision': studio.songs.read()['revision']})
@@ -308,6 +309,8 @@ async def test_interrupted_download_reports_progress_and_resumes_existing_predic
     jobs = studio.songs.stems
     job = {'id': 'b'*32, 'song_id': song['id'], 'status': 'running', 'prediction_id': 'existing-prediction',
            'generation': 'a'*64, 'audio_sha256': studio.songs.reference.store.asset(song)[1]['audio_sha256']}
+    if output_format:
+        job['output_format'] = output_format
     jobs.save(job)
     stage = folder / ('stem-work-' + job['id'])
     stage.mkdir()
@@ -348,7 +351,8 @@ async def test_interrupted_download_reports_progress_and_resumes_existing_predic
             name: 'https://replicate.delivery/' + name for name in stems.CLOUD_SOURCES}}
 
     async def finish(job, *_):
-        assert all((stage / (name + '.wav')).read_bytes() == b'wave data' for name in stems.CLOUD_SOURCES)
+        suffix = '.' + (output_format or 'wav')
+        assert all((stage / (name + suffix)).read_bytes() == b'wave data' for name in stems.CLOUD_SOURCES)
         jobs.save(job, status='ready')
 
     monkeypatch.setattr(jobs, 'client', nullcontext)
@@ -363,6 +367,8 @@ async def test_interrupted_download_reports_progress_and_resumes_existing_predic
         await jobs.start(song['id'], retry=True)
     with pytest.raises(StudioError, match='no longer matches'):
         await jobs.start(song['id'], retry=True, resume_id='c'*32)
+    with pytest.raises(StudioError, match='original cloud output format'):
+        await jobs.start(song['id'], retry=True, resume_id=job['id'], output_format='wav' if output_format else 'mp3')
     resumed = await jobs.start(song['id'], retry=True, resume_id=job['id'])
     assert resumed['id'] == job['id'] and resumed['prediction_id'] == job['prediction_id']
     await jobs.tasks[song['id']]
@@ -484,6 +490,45 @@ async def test_upload_413_stops_before_prediction_creation(config, fake_engine, 
     assert 'No paid split was created' in result['message']
 
 
+async def test_mp3_split_persists_settings_before_cloud_submission(config, fake_engine, monkeypatch):
+    studio = Studio(config, fake_engine)
+    song, _, _ = fixture(studio)
+    studio.songs.save({'songs': [song], 'revision': studio.songs.read()['revision']})
+    studio.songs.reference.store.retain(song)
+    jobs = studio.songs.stems
+    submissions = []
+
+    def prepare(_, stage, checkpoint):
+        checkpoint()
+        path = stage / 'input.wav'
+        path.write_bytes(b'prepared reference')
+        return path
+
+    async def request(_, method, path, **payload):
+        if (method, path) == ('POST', '/files'):
+            return {'urls': {'get': 'https://replicate.delivery/input.wav'}}
+        if (method, path) == ('POST', '/predictions'):
+            saved = jobs.status(song['id'])
+            assert saved['status'] == 'submitting' and saved['output_format'] == 'mp3'
+            submissions.append(payload['json'])
+            return {'id': 'mp3-prediction'}
+        assert (method, path) == ('GET', '/predictions/mp3-prediction')
+        return {'status': 'failed'}
+
+    monkeypatch.setattr('studio.provider_credentials.runtime_token', lambda _: 'test')
+    monkeypatch.setattr(stems, 'prepare_upload', prepare)
+    monkeypatch.setattr(jobs, 'client', nullcontext)
+    monkeypatch.setattr(jobs, 'request', request)
+    started = await jobs.start(song['id'], output_format='mp3')
+    await jobs.tasks[song['id']]
+    assert started['generation'] == stems.generation_key(started['audio_sha256'], 'mp3')
+    assert started['generation'] != stems.generation_key(started['audio_sha256'])
+    assert submissions == [{'version': stems.VERSION, 'input': {
+        **stems.separation_settings('mp3'), 'audio': 'https://replicate.delivery/input.wav'}}]
+    result = jobs.status(song['id'])
+    assert result['output_format'] == 'mp3' and result['prediction_id'] == 'mp3-prediction'
+
+
 def test_assemble_preserves_frames_combines_piano_and_restores_common_gain(tmp_path):
     if not __import__('shutil').which('ffmpeg'): pytest.skip('FFmpeg required')
     rate, frames = 44100, 4410
@@ -515,6 +560,82 @@ def test_assemble_preserves_frames_combines_piano_and_restores_common_gain(tmp_p
     stems.ffmpeg('-i', tmp_path / 'vocals.wav', '-t', .05, '-c:a', 'pcm_f32le', tmp_path / 'short.wav')
     (tmp_path / 'short.wav').replace(tmp_path / 'vocals.wav')
     with pytest.raises(StudioError, match='frame count'): stems.assemble(tmp_path, 'a'*64)
+
+
+def test_ffmpeg_pcm_packing_preserves_stereo_order_and_exact_chunk_boundaries(tmp_path):
+    chunk_frames = stems.CHUNK_SECONDS * stems.RATE
+    frames = chunk_frames + 17
+    positions = (0, chunk_frames - 1, chunk_frames, frames - 1)
+    expected = array('h', [0]) * (frames * 12)
+    sources = []
+    raw = tmp_path / 'input.raw'
+    for index, name in enumerate(stems.SOURCES):
+        values = array('f', [0]) * (frames * 2)
+        for frame, value in zip(positions, (1., -1., (index + 1) / 8, (index - 6) / 8)):
+            values[frame * 2 + index % 2] = value
+            expected[frame * 12 + index * 2 + index % 2] = round(value / 2 * 32767)
+        raw.write_bytes(values.tobytes())
+        path = tmp_path / (name + '.wav')
+        stems.ffmpeg('-f', 'f32le', '-ar', stems.RATE, '-ac', 2, '-i', raw, '-c:a', 'pcm_f32le', path)
+        sources.append(path)
+    output = tmp_path / 'generation'
+    output.mkdir()
+    progress = []
+    chunks = stems.pack_pcm(output, sources, frames, 2., lambda: None,
+                            lambda _, step: progress.append(step['completed']))
+    assert [(chunk['start_frame'], chunk['frames']) for chunk in chunks] == [(0, chunk_frames), (chunk_frames, 17)]
+    assert progress == [0, 1, 2]
+    assert b''.join((output / chunk['name']).read_bytes() for chunk in chunks) == expected.tobytes()
+    assert all(stems.item(output / chunk['name'])['sha256'] == chunk['sha256'] for chunk in chunks)
+    with pytest.raises(StudioError, match='frame count'):
+        stems.pack_pcm(output, sources, frames + 1, 2., lambda: None, lambda *_: None)
+    assert not list(tmp_path.glob('stem-pcm-*'))
+
+
+def test_interrupted_ffmpeg_pack_cleans_its_temporary_segments(tmp_path, monkeypatch):
+    output = tmp_path / 'generation'
+    output.mkdir()
+
+    def interrupted(*args, checkpoint):
+        Path(args[-1].replace('%04d', '0000')).write_bytes(b'partial')
+        checkpoint()
+
+    def cancel():
+        raise InterruptedError()
+
+    monkeypatch.setattr(stems, 'ffmpeg', interrupted)
+    with pytest.raises(InterruptedError):
+        stems.pack_pcm(output, stems.SOURCES, 10, 1., cancel, lambda *_: None)
+    assert list(tmp_path.iterdir()) == [output]
+    assert not list(output.iterdir())
+
+
+@pytest.mark.parametrize('gapless_tag', [0, 1])
+def test_mp3_cloud_stems_normalize_to_wav_and_keep_reference_alignment(tmp_path, gapless_tag):
+    rate = stems.INPUT_RATE
+    frames = 44117
+    raw = tmp_path / 'master.raw'
+    values = array('f', (.09 * math.sin(2 * math.pi * (220 + i / 100) * i / rate)
+                         for i in range(frames) for _ in range(2)))
+    raw.write_bytes(values.tobytes())
+    args = ('-f', 'f32le', '-ar', rate, '-ac', 2, '-i', raw)
+    stems.ffmpeg(*args, '-c:a', 'pcm_f32le', tmp_path / 'input.wav')
+    stem = tmp_path / 'stem.mp3'
+    stems.ffmpeg(*args, '-af', 'volume=0.1666666667', '-c:a', 'libmp3lame', '-b:a', '320k',
+                 '-write_xing', gapless_tag, stem)
+    for name in stems.CLOUD_SOURCES:
+        (tmp_path / (name + '.mp3')).write_bytes(stem.read_bytes())
+    root, result = stems.assemble(tmp_path, 'a' * 64, output_format='mp3')
+    assert result['frames'] == math.ceil(frames * stems.RATE / rate)
+    assert result['alignment_correlation'] > .99
+    assert result['settings']['output_format'] == 'mp3'
+    assert result['separation_key'] != stems.generation_key('a' * 64)
+    assert {entry['name'] for entry in result['files'].values()} == {name + '.wav' for name in stems.SOURCES}
+    assert all((root / item['name']).is_file() for item in result['files'].values())
+    assert result['chunks'][0]['bytes'] == result['frames'] * 24
+    stems.ffmpeg(*args, '-t', .2, '-c:a', 'libmp3lame', tmp_path / 'bass.mp3')
+    with pytest.raises(StudioError, match='frame count'):
+        stems.assemble(tmp_path, 'a' * 64, output_format='mp3')
 
 
 @pytest.mark.parametrize('direct', [False, True])
