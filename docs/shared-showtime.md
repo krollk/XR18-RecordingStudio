@@ -37,6 +37,12 @@ On 21 November 2026, the guarded updater installed `studio-20261121-phone-showti
 
 Trusted HTTPS loaded the phone, default and Practice entry points with the new bundle. A temporary paired viewer fetched 14 live catalog entries: one `none`, three `reference` and ten `reference_and_stems`. Unpaired access returned HTTP 401. The verification profile was removed. Neither playback mode was started on the Pi during this release check. Physical Android acceptance belongs to the Personal Mixer rollout.
 
+### Samsung phone check
+
+On 21 November 2026, XR Personal Mix 0.2.8-dev was installed on the connected Samsung SM-S942B. The installed APK contained the amber launcher accent. The phone stayed in portrait after a landscape request. At 130% text, Practice kept search, Sync, the scrolling song list and the bottom action reachable. A retained pack played with the Practice WebView offline and returned to the picker.
+
+Paired Showtime opened the live Pi at `/showtime?layout=phone` and received all three audio availability values across 14 songs. The picker kept Signal and Exit together on the title row, with the two playback actions side by side. A long-title playback fixture verified the active header and native Exit on the same phone. Practice downloads opened in the management layout. The Pi stayed idle during the device checks. This run measured layout and navigation, with live XR18 playback and multi-viewer synchronization still open.
+
 ## Offline practice
 
 While connected, open **Songs → Practice downloads** in your browser or
