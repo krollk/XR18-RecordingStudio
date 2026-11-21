@@ -190,6 +190,12 @@ If the old beat map cannot cover the edited arrangement, Studio keeps the suppor
 
 The previous offset and Grid BPM carry forward when the same recording, base tempo and reference origin still apply. Older song versions and reference maps remain available through **Version history**. Preview a version before restoring it.
 
+### Pi rollout · 21 November 2026
+
+**XRSM-61** installed as `studio-20261121-xrsm-61-ai-repair` from [cb011db](https://github.com/krollk/XR18-RecordingStudio/commit/cb011db2d4cfdde99d51e3b7f4d88cfac89113ac). The production build, 86 focused Ubuntu tests and the Chromium Songs fixture passed. Chromium verified both entry points on the Pi over HTTPS. The first inventory attempt restored the prior release when its broad tree comparison flagged an unidentified change. The retry verified the prior manifest, installed AI repair and matched Studio’s committed backup inventory.
+
+**XRSM-64** followed as `studio-20261121-xrsm-64-alignment` from [9a38b60](https://github.com/krollk/XR18-RecordingStudio/commit/9a38b60c980afd7a68cc4ca54beb28526698beef). The production build, 95 focused Ubuntu tests and the Chromium waveform estimate fixture passed. One Python check was skipped. The prior AI repair release was verified and retained for rollback. Both installs matched 1,345 committed file entries, including SHA-256 matches for 688 metadata files. Audio was compared by file identity, size and timestamps under the owner’s selected verification. The audio engine matched its baseline, and the final Pi served all 23 expected UI assets. The rollout made no paid provider requests and did not establish musical accuracy.
+
 ## Arrangement and capture
 
 Sections have stable IDs, names, whole-bar lengths, optional short spoken labels and section-only tempo/meter overrides. Moving a section moves its custom cues by ID; duplication clones the cues with new IDs. Deleting a section removes its cues. Shortening a section flags stranded cues. Unknown/invalid musical values can be saved for correction, but the entire arrangement is rejected before playback; no section is silently dropped. A song without an arrangement remains an ordinary metronome.
