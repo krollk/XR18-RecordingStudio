@@ -70,6 +70,8 @@ for name in ('xr18-engine', 'xr18-web'):
     text = Path(f'/opt/xr18-studio/deploy/{name}.service').read_text()
     Path(f'/etc/systemd/system/{name}.service').write_text(text.replace('@DRIVE@', mount).replace('@DEVICE@', device))
 PY
+install -m 0644 /opt/xr18-studio/deploy/xr18-studio.tmpfiles.conf /etc/tmpfiles.d/xr18-studio.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/xr18-studio.conf
 systemctl daemon-reload
 systemctl enable xr18-engine.service xr18-web.service
 systemctl restart xr18-engine.service

@@ -135,7 +135,7 @@ Add the following entry to `/etc/fstab` for boot mounting:
 UUID=YOUR-UUID /mnt/xr18 ext4 defaults,nofail,noatime,x-systemd.device-timeout=10s 0 2
 ```
 
-Both services require this mount. The application also checks its UUID, mount point, permissions, and free space before arming and starting. If the drive is absent it refuses recording rather than writing to the system card. It does not mount or unmount drives itself. Safely stop recording and shut down the Pi before unplugging the drive.
+The audio engine requires this mount. The web interface can open without the drive and report the outage if the bare mountpoint is unwritable by `xr18-studio`. Keep the bare mountpoint owned by `root` with mode `0755`. Before arming or recording, the application checks the mount point, UUID, permissions, and free space. Safely stop recording and shut down the Pi before unplugging the drive. See [recording-drive startup recovery](docs/xrsm-71-startup-recovery.md) for the NTFS recovery steps.
 
 For an existing NTFS drive, first check it with a read-only `ntfs3` mount. Do not use `force` or remove hibernation files if it refuses a clean writable mount; repair/eject it properly from Windows instead. Use mount options that grant the service account's supplementary `audio` group access, for example the following **after verifying the actual audio group ID** with `getent group audio`:
 
