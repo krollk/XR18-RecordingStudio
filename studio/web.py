@@ -426,7 +426,7 @@ def create_app(config, engine=None):
     app[PAIRING_ORIGINS] = certificate_pairing_origins(config)
     app[SOCKETS] = set()
     app[READ_LIMIT] = asyncio.Semaphore(2)
-    register_ai(app, config, studio.songs.stems)
+    register_ai(app, config, studio.songs)
     async def close_browsers(app):
         showtime.closing = True
         await asyncio.gather(*(ws.close(code=1001, message=b"Studio restarting") for ws in tuple(app[SOCKETS])))

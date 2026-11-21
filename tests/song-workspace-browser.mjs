@@ -186,6 +186,8 @@ try {
     args: screenReader ? ["--force-renderer-accessibility"] : [],
   });
   const errors = [];
+  let repairProposal;
+  let repairPolls = 0;
   async function newClient(options = {}) {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
@@ -568,6 +570,42 @@ try {
           ? { id: "fixture-split", status: "cancelled", message: "Split cancelled." }
           : { id: "fixture-split", status: "running", message: "Separating reference audio in the cloud." };
         return json(stemJob);
+      }
+      if (path.startsWith("/api/openai/repair-")) {
+        assert.equal(body.song_id, timingSong.id);
+        const action = path.split("/").at(-1);
+        if (action === "repair-status") {
+          if (repairProposal?.status === "running" && ++repairPolls >= 1)
+            repairProposal.status = "ready";
+          return json(repairProposal ?? null);
+        }
+        if (action === "repair-start") {
+          assert.equal(body.revision, library.revision);
+          assert.equal(body.section_id ?? null, body.prompt.includes("this section") ? "edited" : null);
+          repairPolls = 0;
+          repairProposal = {
+            id: "fixture-ai-repair", revision: body.revision, status: "running", message: "Review the proposed changes.",
+            findings: "The recording grid places the lyric later.", methods: ["Saved lyric timestamps"],
+            sources: [], warnings: [], changes: [{
+              label: "Manually moved line",
+              before: { section: "Edited verse", bar: 1, beat: 2, seconds: 0.5, end: null },
+              after: { section: "Edited verse", bar: 1, beat: 3, seconds: 1, end: null },
+            }],
+          };
+          return json({ ...repairProposal, changes: [] });
+        }
+        assert.equal(body.id, repairProposal.id);
+        if (action === "repair-cancel") {
+          repairProposal = undefined;
+          return json(null);
+        }
+        assert.equal(action, "repair-apply");
+        assert.equal(body.revision, library.revision);
+        const target = library.songs.find(song => song.id === body.song_id);
+        target.arrangement.sections.find(section => section.id === "edited").lyrics[0].start_seconds = 1;
+        library.revision = String(Number(library.revision) + 1);
+        repairProposal = undefined;
+        return json(library);
       }
       if (path === "/api/openai/status") return json({ unlocked: true });
       if (path === "/api/openai/research-ready")
@@ -1741,6 +1779,42 @@ try {
   await lyricReview.locator('.tw-wave').waitFor();
   assert.equal(await lyricReview.getByLabel('Selected marker').inputValue(), 'lyric-0');
   await noOverflow(reviewPhone);
+
+  const beforeAIRepair = structuredClone(library);
+  const sectionRepairButton = byButton(lyricReview, 'Ask AI to fix this section');
+  await sectionRepairButton.tap();
+  const sectionRepairDialog = reviewPhone.getByRole('dialog', { name: 'AI repair · Edited verse' });
+  await sectionRepairDialog.getByRole('textbox', { name: 'What would you like fixed?' }).fill('Check the lyric in this section');
+  await byButton(sectionRepairDialog, 'Research fix').tap();
+  await sectionRepairDialog.getByText('The recording grid places the lyric later.').waitFor();
+  await sectionRepairDialog.getByRole('heading', { name: 'Proposed changes (1)' }).waitFor();
+  assert.deepEqual(library, beforeAIRepair);
+  await noOverflow(reviewPhone);
+  await byButton(sectionRepairDialog, 'Dismiss proposal').tap();
+  await sectionRepairDialog.getByRole('region', { name: 'Repair findings' }).waitFor({ state: 'hidden' });
+  assert.deepEqual(library, beforeAIRepair);
+  await reviewPhone.keyboard.press('Escape');
+  await sectionRepairDialog.waitFor({ state: 'hidden' });
+  await lyricReview.locator('.tw-wave').waitFor();
+  await reviewPhone.keyboard.press('Escape');
+  await lyricReview.waitFor({ state: 'hidden' });
+
+  const songRepairButton = byButton(reviewPhone, 'Ask AI to fix song');
+  await songRepairButton.tap();
+  const songRepairDialog = reviewPhone.getByRole('dialog', { name: 'AI song repair' });
+  await songRepairDialog.getByRole('textbox', { name: 'What would you like fixed?' })
+    .fill('Keep the structure and remap the lyrics');
+  await byButton(songRepairDialog, 'Research fix').tap();
+  await songRepairDialog.getByText('Edited verse · bar 1, beat 3 · 1 s', { exact: true }).waitFor();
+  assert.deepEqual(library, beforeAIRepair);
+  await reviewPhone.screenshot({ path: fileURLToPath(new URL('ai-repair-review-phone.png', output)) });
+  await byButton(songRepairDialog, 'Close').tap();
+  await songRepairButton.tap();
+  await byButton(songRepairDialog, 'Apply changes').tap();
+  await songRepairDialog.waitFor({ state: 'hidden' });
+  await reviewPhone.getByText('AI repair applied. You can recover the previous song from Version history.').waitFor();
+  const repaired = library.songs.find(song => song.id === timingSong.id);
+  assert.equal(repaired.arrangement.sections.find(section => section.id === 'edited').lyrics[0].start_seconds, 1);
   await reviewPhone.close();
 
   assert.deepEqual(errors, []);
