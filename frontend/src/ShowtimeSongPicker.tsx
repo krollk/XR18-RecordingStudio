@@ -1,5 +1,6 @@
-import { FileAudio, Headphones, Play, Search } from "lucide-react";
+import { FileAudio, Headphones, Play, Search, Star } from "lucide-react";
 import type { AudioAvailability, SongListing } from "./showtime-client";
+import { useSongFavourites } from "./song-favourites";
 
 const audioDescriptions: Record<AudioAvailability, string> = {
   none: "No reference audio",
@@ -10,7 +11,7 @@ const audioDescriptions: Record<AudioAvailability, string> = {
 export type SongSelection = { query: string; sort: "title" | "artist"; id: string };
 export type ShowtimeMode = "band" | "reference";
 
-export function ShowtimeSongPicker({ songs, selection, onChange, onPlay, blocked, preparing, phone, catalogFailed }: {
+export function ShowtimeSongPicker({ songs, selection, onChange, onPlay, blocked, preparing, phone, catalogFailed, allowFavourites }: {
   songs: SongListing[] | null;
   selection: SongSelection;
   onChange: (selection: SongSelection) => void;
@@ -19,14 +20,17 @@ export function ShowtimeSongPicker({ songs, selection, onChange, onPlay, blocked
   preparing: boolean;
   phone: boolean;
   catalogFailed: boolean;
+  allowFavourites: boolean;
 }) {
+  const favourites = useSongFavourites("xr-showtime-favourites-v1");
   const words = selection.query.toLocaleLowerCase().trim().split(/\s+/);
   const visible = (songs ?? []).filter(song => {
     const name = (song.title + " " + (song.artist || "")).toLocaleLowerCase();
     return words.every(word => name.includes(word));
   }).sort((a, b) => {
     const artist = !phone && selection.sort === "artist" ? (a.artist || "").localeCompare(b.artist || "") : 0;
-    return artist || a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+    const pinned = allowFavourites ? favourites.pinnedOrder(a.id, b.id) : 0;
+    return pinned || artist || a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
   });
   const selected = visible.find(song => song.id === selection.id);
   const play = (mode: ShowtimeMode) => {
@@ -56,16 +60,22 @@ export function ShowtimeSongPicker({ songs, selection, onChange, onPlay, blocked
     <div className="showtime-picker-list">
       {!phone && <div className="showtime-picker-column" aria-hidden="true">Song</div>}
       <div role="radiogroup" aria-label={phone ? "Songs" : "Saved songs"}>
-        {visible.map(song => <label className="showtime-picker-song" key={song.id}>
-          <input type="radio" name="showtime-song" checked={selection.id === song.id}
-            aria-label={[song.title, song.artist].filter(Boolean).join(" · ")}
-            aria-describedby={"showtime-audio-" + song.id}
-            onChange={() => onChange({ ...selection, id: song.id })} />
-          <FileAudio size={18} aria-hidden="true" data-audio={song.audio_availability} />
-          <span hidden id={"showtime-audio-" + song.id}>{(song.audio_availability &&
-            audioDescriptions[song.audio_availability]) || "Audio availability unknown"}</span>
-          <span><strong>{song.title}</strong>{song.artist && <small>{song.artist}</small>}</span>
-        </label>)}
+        {visible.map(song => {
+          const favourite = allowFavourites && favourites.ids.has(song.id);
+          return <label className="showtime-picker-song" key={song.id}
+            {...(allowFavourites ? favourites.rowActions(song.id) : {})}>
+            <input type="radio" name="showtime-song" checked={selection.id === song.id}
+              aria-label={[song.title, song.artist].filter(Boolean).join(" · ")}
+              aria-describedby={"showtime-audio-" + song.id}
+              aria-keyshortcuts={allowFavourites ? "Shift+F10" : undefined}
+              onChange={() => onChange({ ...selection, id: song.id })} />
+            <FileAudio size={18} aria-hidden="true" data-audio={song.audio_availability} />
+            <span hidden id={"showtime-audio-" + song.id}>{(song.audio_availability &&
+              audioDescriptions[song.audio_availability]) || "Audio availability unknown"}{favourite && ". Favourite"}</span>
+            <span><strong>{song.title}</strong>{song.artist && <small>{song.artist}</small>}</span>
+            {favourite && <Star className="showtime-favourite" size={16} fill="currentColor" aria-hidden="true" />}
+          </label>;
+        })}
       </div>
       {phone && !songs && <p className="showtime-picker-empty" role="status">
         {catalogFailed ? "Could not load songs. Retrying…" : "Loading songs…"}
