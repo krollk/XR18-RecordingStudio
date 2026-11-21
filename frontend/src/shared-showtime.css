@@ -179,9 +179,9 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .showtime-phone .showtime-picker-buttons button {
-  justify-content: flex-start;
+  justify-content: center;
   padding-inline: .4rem;
-  text-align: left;
+  text-align: center;
   overflow-wrap: anywhere;
 }
 .showtime-phone .showtime-picker-buttons svg { display: none; }
@@ -217,3 +217,14 @@
   justify-self: end;
 }
 .showtime-phone .showtime-heading:has(.showtime-fullscreen) span { grid-column: 1; }
+
+.shared-showtime-menu.showtime-embedded {
+  background: var(--canvas);
+  width: 100%;
+}
+.showtime-embedded.showtime-phone { padding: 0; }
+.showtime-embedded.showtime-phone :is(.showtime-picker-toolbar, .showtime-picker-footer) { padding: .5rem .75rem; }
+.showtime-embedded.showtime-phone .showtime-picker-list { scrollbar-gutter: auto; }
+.shared-showtime.showtime-embedded.showtime-phone label.showtime-picker-song { padding-inline: .75rem; }
+.showtime-embedded .showtime-picker-song { user-select: none; -webkit-touch-callout: none; }
+.showtime-picker-song svg.showtime-favourite { color: var(--amber); margin-inline-start: auto; }
