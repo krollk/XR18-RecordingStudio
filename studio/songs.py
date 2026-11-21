@@ -406,7 +406,30 @@ class Songs:
                     _catalog_timing_evidence(song, item)
                 result['songs'].append(item)
             self._catalog_cache = result
-        return copy.deepcopy(self._catalog_cache)
+        return self._with_reference_audio(copy.deepcopy(self._catalog_cache), current['songs'])
+
+    def _with_reference_audio(self, result, songs):
+        from .reference_stems import load as load_stems
+
+        store = self.reference.store
+        availability = {}
+        for song in songs:
+            status = 'missing'
+            try:
+                folder, _ = store.asset(song)
+                if self.studio.storage.safe(folder / 'reference.webm').is_file():
+                    status = 'reference'
+                    if load_stems(store, song, playback_only=True):
+                        status = 'stems'
+            except (StudioError, OSError):
+                pass
+            availability[song['id']] = status
+        result['reference_audio'] = availability
+        return result
+
+    def _read_with_reference_audio(self):
+        result = self.read()
+        return self._with_reference_audio(result, result['songs'])
 
     def brief(self):
         if not self.session: return None
@@ -513,7 +536,8 @@ class Songs:
                         raise StudioError('Song version storage could not be read or written.', 503) from error
         if action == "read":
             async with self.io_lock:
-                return await asyncio.to_thread(self.catalog if payload.get('view') == 'catalog' else self.read)
+                read = self.catalog if payload.get('view') == 'catalog' else self._read_with_reference_audio
+                return await asyncio.to_thread(read)
         if action == "read-song":
             identifier = payload.get('song_id')
             if not isinstance(identifier, str) or not identifier:
@@ -562,7 +586,8 @@ class Songs:
                             with contextlib.suppress(StudioError):
                                 await asyncio.to_thread(self.reference.store.retain, song)
                 async with self.io_lock:
-                    return await asyncio.to_thread(self.save, payload)
+                    result = await asyncio.to_thread(self.save, payload)
+                    return await asyncio.to_thread(self._with_reference_audio, result, result['songs'])
         if action == "prepare":
             if self.preparing: raise StudioError("Another song is being prepared.")
             self.preparing = True

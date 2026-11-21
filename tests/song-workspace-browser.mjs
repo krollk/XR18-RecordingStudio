@@ -76,6 +76,8 @@ let library = {
     timingSong,
   ],
 };
+library.songs[0].bpm = 149.568;
+const referenceAudio = { "copy-0": "reference", "copy-1": "stems" };
 const acceptedSection = library.songs[0].arrangement.sections[1];
 acceptedSection.lyrics = [...acceptedSection.lyrics, { text: "Accepted without an onset" }];
 acceptedSection.timing_acceptance = { lyrics: { snapshot: {
@@ -219,7 +221,9 @@ try {
       const json = (value) => route.fulfill({ json: value });
       if (path === "/api/songs") {
         commands.push(body);
-        const catalog = () => ({...library, songs: library.songs.map(song => {
+        const catalog = () => ({...library, reference_audio: Object.fromEntries(
+          library.songs.map(song => [song.id, referenceAudio[song.id] ?? "missing"])
+        ), songs: library.songs.map(song => {
           const { source_map, ...summary } = structuredClone(song);
           for (const section of summary.arrangement?.sections ?? []) {
             section._timing_accepted = Object.keys(section.timing_acceptance ?? {});
@@ -855,14 +859,39 @@ try {
   assert.equal(await warningBook.evaluate(el => getComputedStyle(el).color), palette.warning);
   assert.equal(await page.getByRole("button", { name: /Open reference alignment/ }).count(), 0);
   assert.equal(commands.slice(beforeList).filter(cmd=>cmd.action === "reference-summaries").length, 0);
+  const audioStatuses = [
+    [song.title, "missing", "No reference audio", "rgb(255, 176, 187)"],
+    ["Fixture copy 0", "reference", "Reference audio available. No stems", palette.warning],
+    ["Fixture copy 1", "stems", "Reference audio and stems available", "rgb(131, 214, 156)"],
+  ];
+  async function checkAudioIcons() {
+    for (const [title, state, label, color] of audioStatuses) {
+      const open = button(title);
+      const icon = open.locator('.song-audio-icon');
+      assert.equal(await icon.getAttribute("data-audio"), state);
+      assert.equal(await icon.getAttribute("title"), label);
+      assert.equal(await icon.locator("svg").evaluate(el => getComputedStyle(el).stroke), color);
+      const description = await open.evaluate(el => el.getAttribute("aria-describedby").split(" ")
+        .map(id => document.getElementById(id)?.textContent).join(" "));
+      assert.ok(description.includes(label));
+    }
+  }
+  await checkAudioIcons();
+  assert.equal(await page.getByRole("row").filter({ has: button("Fixture copy 0") })
+    .getByRole("cell").nth(2).textContent(), "150");
   await page.setViewportSize({ width: 390, height: 844 });
+  await checkAudioIcons();
+  assert.match(await button("Fixture copy 0").textContent(), /150 BPM/);
   const mobileBook = bookFor(page.locator(".song-card"), "Fixture copy 0", "No section timing warnings");
   assert.equal(await mobileBook.evaluate(el => getComputedStyle(el).color), palette.clear);
   await mobileBook.click();
   await page.getByRole("heading", { name: "Fixture copy 0", exact: true }).waitFor();
   await expectSections("Fixture copy 0");
+  await page.locator(".song-titlebar").getByText("150 BPM", { exact: true }).waitFor();
+  referenceAudio["copy-0"] = "stems";
   await button("Back to songs").click();
   assert.equal(await mobileBook.evaluate(el => document.activeElement === el), true);
+  await button("Fixture copy 0").locator('.song-audio-icon[data-audio="stems"]').waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
   await fixture.scrollIntoViewIfNeeded();
   const scroll = await page.evaluate(() => scrollY);

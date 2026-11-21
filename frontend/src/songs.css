@@ -70,6 +70,14 @@
 .song-card-title svg {
   flex-shrink: 0;
 }
+.song-audio-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.song-audio-icon[data-audio="missing"] { color: var(--danger); }
+.song-audio-icon[data-audio="reference"] { color: var(--amber); }
+.song-audio-icon[data-audio="stems"] { color: #83d69c; }
+:root[data-appearance="daylight"] .song-audio-icon[data-audio="stems"] { color: #247347; }
 .song-table table {
   table-layout: fixed;
 }
