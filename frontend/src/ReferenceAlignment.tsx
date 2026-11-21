@@ -29,7 +29,7 @@ function waveformPath({ peaks, step, duration }: Peaks, start: number, span: num
   return segments.join("");
 }
 
-export function ReferenceAlignment({ song, info, alignment, position, disabled, onAlign, onSave, onRevert }: {
+export function ReferenceAlignment({ song, info, alignment, position, disabled, onAlign, onSave, onRevert, onEstimate }: {
   song: Song;
   info: ReferenceInfo;
   alignment: NonNullable<ReferenceInfo["alignment"]>;
@@ -38,6 +38,7 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
   onAlign: (value: { offset_seconds?: number; bpm?: number }) => Promise<void>;
   onSave: () => void;
   onRevert: () => void;
+  onEstimate?: (seconds?: number) => void;
 }) {
   const { offset_seconds: offset, bpm } = alignment;
   const audio = info.audio_sha256;
@@ -63,6 +64,10 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
   const [offsetInput, setOffsetInput] = useState<string>();
   const [bpmInput, setBpmInput] = useState<string>();
   const [dragging, setDragging] = useState(false);
+  const [boundary, setBoundary] = useState("");
+  const [picking, setPicking] = useState(false);
+  const edited = info.review?.edited_grid;
+  const chooseBoundary = edited?.state === "pending" && edited.boundary_seconds === null;
   const drag = useRef<Drag | null>(null);
   const surface = useRef<SVGSVGElement>(null);
   const hint = useId();
@@ -125,6 +130,13 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
     setZoom(next);
   }
   function pointerDown(event: PointerEvent<SVGSVGElement>) {
+    if (picking && onEstimate && peaks && event.isPrimary && event.button === 0) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const at = clamp(start + offset + (event.clientX - rect.left) * span / rect.width, 0, peaks.duration);
+      setBoundary(at.toFixed(3));
+      setPicking(false);
+      return;
+    }
     if (!canEdit || drag.current || !event.isPrimary || event.button !== 0) return;
     event.preventDefault();
     drag.current = { pointer: event.pointerId, x: event.clientX,
@@ -174,7 +186,8 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
             <span>{span.toFixed(span < 10 ? 1 : 0)} s in view</span>
           </div>
           <p className="hint" id={hint}>
-            {!position ? "Start reference playback to adjust the alignment."
+            {picking ? "Select the first downbeat of the affected section on the waveform."
+              : !position ? "Start reference playback to adjust the alignment."
               : position.count_in ? "Wait for the count-in to finish before adjusting alignment."
               : "Drag the recording left or right under the bar lines. Zoom in for finer adjustments."}
           </p>
@@ -209,6 +222,22 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
       ) : waveError ? (
         <p role="alert">{waveError} <button onClick={() => setAttempt((n) => n + 1)}>Retry waveform</button></p>
       ) : <p role="status">{audio ? "Loading the recording waveform…" : "No retained recording waveform available."}</p>}
+      {edited?.state === "pending" && (
+        <div className="reference-wave-controls">
+          {chooseBoundary && (
+            <>
+              <label>First downbeat of {sections.get(edited.section_id)?.name ?? "affected section"} (s)
+                <input type="number" min="0" max={peaks?.duration} step="0.001" value={boundary}
+                  disabled={!onEstimate} onChange={(event) => setBoundary(event.currentTarget.value)} />
+              </label>
+              <button type="button" aria-pressed={picking} disabled={!onEstimate || !peaks}
+                onClick={() => setPicking(value => !value)}>Pick downbeat on waveform</button>
+            </>
+          )}
+          <button type="button" disabled={!onEstimate || (chooseBoundary && !boundary.trim())}
+            onClick={() => onEstimate?.(chooseBoundary ? Number(boundary) : undefined)}>Estimate affected timing</button>
+        </div>
+      )}
       <div className="reference-wave-controls">
         <label>Grid offset (s)
           <input aria-label="Alignment offset in seconds" type="number" step="0.001"
@@ -244,7 +273,8 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
         <button className="primary" disabled={!editing || !info.alignment_dirty} onClick={onSave}>Save alignment</button>
         <button disabled={!editing} onClick={onRevert}>Revert</button>
         <span role="status">{preview !== undefined && !dragging ? "Applying alignment…"
-          : info.alignment_dirty ? "Unsaved alignment" : "Saved alignment"}</span>
+          : info.alignment_dirty ? "Unsaved alignment" : info.alignment ? "Saved alignment"
+            : edited?.calibration ? "Previous calibration" : "Alignment requires a beat map"}</span>
       </div>
     </fieldset>
   );

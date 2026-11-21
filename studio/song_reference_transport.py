@@ -242,6 +242,22 @@ class ReferenceTransport:
                 self.songs.transport_revision = getattr(self.songs, 'transport_revision', 0) + 1
             if action in ('timeline-stop', 'timeline-seek', 'timeline-pause', 'timeline-resume', 'timeline-mix'):
                 return await self._timeline_command(action, payload)
+            if action == 'estimate-edited-grid':
+                from .edits import EditConflict
+                from .reference_song_save import estimate
+
+                self.studio._require_idle()
+                if self.studio.armed or self.studio._live_candidate():
+                    raise StudioError('Disarm and Return Live before estimating reference timing.', 409)
+                current = self.songs.document.read()
+                if current['revision'] != payload.get('revision'):
+                    raise EditConflict()
+                song = self.songs.saved_song(payload.get('song_id'))
+                saved = await asyncio.to_thread(self._saved_status, {'song_id': song['id']})
+                if saved['status_revision'] != payload.get('status_revision'):
+                    raise StudioError('The reference changed. Reopen alignment before estimating.', 409)
+                await asyncio.to_thread(estimate, self.store, song, payload.get('seconds'))
+                return await asyncio.to_thread(self._saved_status, {'song_id': song['id']})
             if action=='verify-section':
                 song=check_record(copy.deepcopy(payload.get('song')))
                 mapping=self.store.status(song)

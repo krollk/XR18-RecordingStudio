@@ -509,13 +509,14 @@ class Songs:
                 else:
                     song.pop('_reference_workspace', None)
             if len({s["id"] for s in songs}) != len(songs): raise StudioError("Song IDs must be unique.", 400)
-            from .timing_health import invalidate
+            from .timing_health import geometry, invalidate
             index = self.versions.begin(current)
             for song in songs:
                 old = previous.get(song['id'])
                 if old is not None:
                     cleared = invalidate(old, song)
-                    if cleared or old.get('bpm') != song.get('bpm'):
+                    if cleared or geometry(old) != geometry(song) or any(
+                            old.get(key) != song.get(key) for key in ('bpm', 'meter', 'pulse')):
                         self.versions.stage(index, old, 'recovery', at=utcnow(), reason='Before timing change')
             self.versions.commit({**current, 'value': {'version': 1, 'songs': songs}}, index=index)
         result = self.read()

@@ -357,8 +357,15 @@ try {
             }
             return json({ position });
           }
+          case "reference-estimate-edited-grid":
+            assert.equal(body.song_id, timingSong.id);
+            assert.equal(body.revision, library.revision);
+            assert.equal(body.status_revision, reference.status_revision);
+            assert.ok(Number.isFinite(body.seconds) && body.seconds > 0);
+            reference.review.edited_grid.state = "provisional";
+            return json(reference);
           case "reference-waveform":
-            assert.equal(body.song.id, song.id);
+            assert.ok(body.song.id === song.id || (body.song.id === timingSong.id && reference.review?.edited_grid));
             if (rejectWaveform) {
               rejectWaveform = false;
               return route.fulfill({ status: 404, json: { error: "Fixture waveform missing" } });
@@ -1949,6 +1956,26 @@ try {
   await reviewPhone.getByText('AI repair applied. You can recover the previous song from Version history.').waitFor();
   const repaired = library.songs.find(song => song.id === timingSong.id);
   assert.equal(repaired.arrangement.sections.find(section => section.id === 'edited').lyrics[0].start_seconds, 1);
+  reference.review = { edited_grid: { state: "pending", section_id: "edited",
+    boundary_seconds: null, calibration: { offset_seconds: .621, bpm: 117 } } };
+  reference.status_revision = "fixture-edited-grid";
+  reference.audio_sha256 = "fixture-waveform";
+  await byButton(reviewPhone, "Edit alignment").tap();
+  const editGrid = reviewPhone.getByRole("dialog", { name: "Edit alignment" });
+  const estimate = byButton(editGrid, "Estimate affected timing");
+  await estimate.waitFor();
+  assert.ok(await estimate.isDisabled());
+  await byButton(editGrid, "Pick downbeat on waveform").tap();
+  const waveform = editGrid.getByRole("img", { name: "Reference waveform with bar and beat grid" });
+  await waveform.tap();
+  const selectedBoundary = await editGrid.getByLabel("First downbeat of Edited verse (s)").inputValue();
+  assert.ok(Number(selectedBoundary) > 0);
+  await estimate.tap();
+  await editGrid.getByText("Affected beats are provisional. Check them against the recording.").waitFor();
+  await noOverflow(reviewPhone);
+  delete reference.review;
+  delete reference.status_revision;
+  delete reference.audio_sha256;
   await reviewPhone.close();
 
   songLookupReady = false;

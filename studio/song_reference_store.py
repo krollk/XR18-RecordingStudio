@@ -122,8 +122,8 @@ class ReferenceStore:
         if value.get('structure_sha256') != structure(song):
             raise StudioError('Timing map does not match this arrangement. Review its section and bar assignments.', 422)
         anchors = value.get('anchors')
-        if not isinstance(anchors, list) or not 2 <= len(anchors) <= 20000:
-            raise StudioError('Timing map needs 2–20,000 explicit beat anchors.', 422)
+        if not isinstance(anchors, list) or len(anchors) > 20000:
+            raise StudioError('Timing maps can contain up to 20,000 explicit beat anchors.', 422)
         from .songs import beats, METERS
         section_list=(song.get('arrangement') or {}).get('sections', [])
         sections = {s['id']: s for s in section_list}
@@ -149,6 +149,25 @@ class ReferenceStore:
         def text(value,limit):
             if not isinstance(value,str) or len(value)>limit: raise StudioError('Invalid timing review text.',422)
             return value
+        edited = review.get('edited_grid')
+        if edited is not None:
+            fields = {'state', 'section_id', 'boundary_seconds', 'origin_seconds', 'calibration'}
+            if (not isinstance(edited, dict) or set(edited) != fields
+                    or edited['state'] not in ('pending', 'provisional')
+                    or not isinstance(edited['section_id'], str) or edited['section_id'] not in sections):
+                raise StudioError('Invalid edited timing span.', 422)
+            for field in ('boundary_seconds', 'origin_seconds'):
+                t = edited[field]
+                if t is not None and (type(t) not in (int, float) or not 0 <= t < manifest['decoded_duration_seconds']):
+                    raise StudioError('Invalid edited timing boundary.', 422)
+            if edited['calibration'] is not None:
+                from .reference_alignment import validate
+                from .songs import tempo
+                if not isinstance(edited['calibration'], dict) or edited['origin_seconds'] is None or not tempo(song.get('bpm')):
+                    raise StudioError('Invalid saved calibration for the edited timing.', 422)
+                edited = {**edited, 'calibration': validate(edited['calibration'], song['bpm'])}
+        if len(anchors) < 2 and (not edited or edited['state'] != 'pending'):
+            raise StudioError('Timing map needs at least two explicit beat anchors.', 422)
         notes=review.get('sections',[]);limitations=review.get('limitations',[]);ranges=review.get('unmapped_ranges',[])
         if not all(isinstance(v,list) for v in (notes,limitations,ranges)) or len(notes)>len(sections) or len(limitations)>100 or len(ranges)>1000:
             raise StudioError('Invalid timing review entries.',422)
@@ -169,6 +188,8 @@ class ReferenceStore:
             clean_ranges.append({'start':a,'end':b,'reason':text(entry.get('reason'),1000)});end=b
         clean_review={'summary':text(review.get('summary',''),2000),'sections':clean_notes,
                       'limitations':[text(v,3000) for v in limitations],'unmapped_ranges':clean_ranges}
+        if edited is not None:
+            clean_review['edited_grid'] = edited
         return {'version':1,'audio_sha256':manifest['audio_sha256'],'structure_sha256':structure(song),
                 'verified':False,'anchors':anchors,'review':clean_review}
 
@@ -191,8 +212,13 @@ class ReferenceStore:
             path = self.map_path(song)
             if path.exists():
                 value = self.validate_map(song, json.loads(path.read_text()))
-                result.update(timing='unverified',anchors=value['anchors'],review=value['review'],
-                    message='Unverified timing map: beat positions have not been acoustically confirmed. Gaps and the tail have no inferred clicks.')
+                result.update(anchors=value['anchors'], review=value['review'])
+                edited = value['review'].get('edited_grid')
+                if len(value['anchors']) >= 2:
+                    result.update(timing='unverified',
+                        message='Unverified timing map: beat positions have not been acoustically confirmed. Gaps and the tail have no inferred clicks.')
+                if edited and edited['state'] == 'pending':
+                    result['message'] = 'Earlier reference beats retained. Estimate or remap the affected timing.'
             elif research_grid_sections(song, manifest['decoded_duration_seconds']):
                 result['can_prepare_review'] = True
                 result['message'] = 'Research timing is available. Open a section timeline to prepare the review map.'

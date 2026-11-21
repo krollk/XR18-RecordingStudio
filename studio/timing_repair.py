@@ -469,6 +469,9 @@ class TimingRepair:
                 sid = apply(job, song, payload)
                 check_record(song)
                 lanes = [lane for lane in ('chords', 'lyrics') if payload.get(lane) is not None]
+                from .timing_health import accept_lanes
+                section = next(row for row in song['arrangement']['sections'] if row['id'] == sid)
+                accept_lanes(section, lanes)
                 updated = await asyncio.to_thread(self.songs.versions.minor, current, song, sid, lanes)
                 job.setdefault('original_song', copy.deepcopy(job['song']))
                 job['song'] = copy.deepcopy(song)

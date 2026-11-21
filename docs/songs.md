@@ -182,6 +182,14 @@ Requests to check lyric onsets use the existing ElevenLabs forced-alignment conn
 
 Choose **Research fix**, then review the findings, methods, source links and before/after values. **Apply changes** saves the proposals shown in the review. **Dismiss proposal** clears the review. A saved edit or changed reference alignment can make a proposal stale. Proposals are kept in the requesting browser for up to 30 minutes. Applying creates a recovery entry in **Version history**.
 
+### Review timing after editing section bars
+
+While bar edits are still a draft, **Edit alignment** shows the saved reference. Save the song to use the edited structure. Studio keeps earlier timing and approvals where their basis still matches the recording. A change to section bars, tempo, meter or order reopens timing review from the changed point onward. A lyrics-only edit reopens the lyric lane in that section.
+
+If the old beat map cannot cover the edited arrangement, Studio keeps the supported earlier beats. Open **Edit alignment** and choose **Estimate affected timing** to audition provisional beats based on the saved section tempos and meters. If Studio asks for a first downbeat, select it on the waveform or enter its recording time. The estimate still needs review against the recording.
+
+The previous offset and Grid BPM carry forward when the same recording, base tempo and reference origin still apply. Older song versions and reference maps remain available through **Version history**. Preview a version before restoring it.
+
 ## Arrangement and capture
 
 Sections have stable IDs, names, whole-bar lengths, optional short spoken labels and section-only tempo/meter overrides. Moving a section moves its custom cues by ID; duplication clones the cues with new IDs. Deleting a section removes its cues. Shortening a section flags stranded cues. Unknown/invalid musical values can be saved for correction, but the entire arrangement is rejected before playback; no section is silently dropped. A song without an arrangement remains an ordinary metronome.
