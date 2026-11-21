@@ -54,9 +54,19 @@ landscape. [XRSM-50](https://kelvinkroll.atlassian.net/browse/XRSM-50)
 
 Choose **Edit alignment** beside **+ Add section** to open the waveform dialog. It shows the retained recording under the song's bar and beat lines. Select **Play reference** and wait for the count-in. Drag the waveform to bring an onset under its bar line. The click and cues move when you release. Use **Zoom**, **Scroll timeline** and **Show playhead** to inspect different parts of the recording. A positive **Grid offset (s)** moves the clicks later. If the start lines up but later bars drift, try **Grid BPM** and listen again at both places. Choose **Save alignment** before stopping, or **Revert** to restore the saved settings. You can close the dialog and reopen it during playback to continue editing. [XRSM-35](https://kelvinkroll.atlassian.net/browse/XRSM-35) · [XRSM-37](https://kelvinkroll.atlassian.net/browse/XRSM-37)
 
+The note beside each saved song is red when the reference audio is missing, amber when the reference is retained without a complete matching set of stems, and green when both are available. The note has a text description on desktop and mobile. The status refreshes when you return to the list or reconnect. The Songs list and song workspace show whole BPM values, while tempo fields and playback use the stored precision. [XRSM-62](https://kelvinkroll.atlassian.net/browse/XRSM-62)
+
 The library book opens the song's **Sections**. It is green when all saved sections are free of chord and lyric timing warnings, amber when any section has a timing warning, and neutral for songs without sections. The library headphones shortcut and separate **Checked by ear** workflow were removed in [XRSM-39](https://kelvinkroll.atlassian.net/browse/XRSM-39).
 
 For XRSM-39, the production build, 40 JavaScript tests, 38 catalog and timing tests on Ubuntu WSL, and the Songs and timeline browser suites in Windows Chrome passed. The browser checked both book colors, the Lyrics shortcut at 390 pixels, alignment from Sections, and timeline edits and saves against fixtures.
+
+### Songs library audio and BPM on the Pi
+
+On 21 November 2026, the guarded updater installed `studio-20261121-song-audio-icons` from [feaabf5](https://github.com/krollk/XR18-RecordingStudio/commit/feaabf5e5c70a61b013bae1a06c781641564c403). The recorder returned to idle with its hardware engine online. Checks verified 15 served UI assets, the unchanged engine binary, and 168 protected library, history and reference metadata files. The previous release, `studio-20261120-research-connection`, remains available for rollback and passed manifest verification.
+
+Chromium over trusted HTTPS checked all 14 songs at 1,440 and 390 pixels. It found one red, three amber and ten green icons and verified their text descriptions. Plug in Baby displayed 136 BPM in the list and song header, with 136.364 still in the tempo field. No playback or stem job was started during verification.
+
+The production build passed. The focused Ubuntu suite passed 69 tests with eight skips. The full Songs browser fixture passed the new icon, navigation and BPM checks and stopped later at the Song lookup provider-charge copy assertion. The same assertion failed on the clean pre-change baseline.
 
 ### Song book status on the Pi
 

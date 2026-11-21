@@ -55,6 +55,7 @@ import {
   type Arrangement,
   type SavedSongDetail,
   type Song,
+  type SongAudioAvailability,
   type SongLibrary,
   type SongOptions,
   type SongSection,
@@ -66,6 +67,10 @@ const send = <T,>(payload: object) => api<T>("songs", payload);
 const libraryPath = "/songs";
 const songPath = (songId: string) => `${libraryPath}/${encodeURIComponent(songId)}`;
 type SongLocation = { draftId?: string; fromLibrary?: boolean };
+
+function displayBpm(bpm: number | null | undefined, fallback = "?") {
+  return bpm == null ? fallback : Math.round(bpm);
+}
 
 function songIdFromPath(path: string) {
   const encoded = path.slice(libraryPath.length + 1);
@@ -409,22 +414,34 @@ export function Songs() {
       window.scrollTo(x, y);
     }
   }, [view, openingSong]);
-  useEffect(() => {
-    if (!connected) return;
+  const loadCatalog = useEffectEvent((returningToList: boolean) => {
+    const requestedRevision = library?.revision;
     let live = true;
     send<SongLibrary>({ action: "read", view: "catalog" })
-      .then((value) => {
-        if (live) {
-          setLibrary(value);
-        }
+      .then(value => {
+        if (!live) return;
+        setLibrary(current => {
+          if (current?.revision !== requestedRevision) return current;
+          if (returningToList && current?.revision === value.revision)
+            return { ...current, reference_audio: value.reference_audio };
+          return value;
+        });
       })
-      .catch((e) => {
+      .catch(e => {
         if (live) setError(e.message);
       });
-    return () => {
-      live = false;
-    };
+    return () => { live = false; };
+  });
+  useEffect(() => {
+    if (connected) return loadCatalog(false);
   }, [connected]);
+  const catalogRoute = !routeId;
+  const wasInCatalog = useRef(catalogRoute);
+  useEffect(() => {
+    const returningToList = catalogRoute && !wasInCatalog.current;
+    wasInCatalog.current = catalogRoute;
+    if (connected && returningToList) return loadCatalog(true);
+  }, [catalogRoute, connected]);
   useEffect(() => {
     if (!runId || !connected || !running) return;
     let live = true;
@@ -1257,17 +1274,19 @@ export function Songs() {
                       >
                         <td>
                           <button
+                            aria-describedby={`song-row-audio-${encodeURIComponent(song.id)}`}
                             onClick={(event) => {
                               event.stopPropagation();
                               choose(song);
                             }}
                           >
-                            <Music2 size={17} />
+                            <SongAudioIcon id={`song-row-audio-${encodeURIComponent(song.id)}`}
+                              status={library.reference_audio?.[song.id]} />
                             <strong>{song.title}</strong>
                           </button>
                         </td>
                         <td>{song.artist || "Artist not set"}</td>
-                        <td>{song.bpm ?? "—"}</td>
+                        <td>{displayBpm(song.bpm, "—")}</td>
                         <td>{song.meter || "—"}</td>
                         <td>{song.key || "—"}</td>
                         <td><div className="song-status-cell">
@@ -1295,16 +1314,17 @@ export function Songs() {
                     <button
                       className="song-card-open"
                       aria-labelledby={`song-card-title-${encodeURIComponent(song.id)}`}
-                      aria-describedby={`song-card-details-${encodeURIComponent(song.id)}`}
+                      aria-describedby={`song-card-details-${encodeURIComponent(song.id)} song-card-audio-${encodeURIComponent(song.id)}`}
                       onClick={() => choose(song)}
                     >
                       <span className="song-card-title" id={`song-card-title-${encodeURIComponent(song.id)}`}>
-                        <Music2 size={17} />
+                        <SongAudioIcon id={`song-card-audio-${encodeURIComponent(song.id)}`}
+                          status={library.reference_audio?.[song.id]} />
                         <strong>{song.title}</strong>
                       </span>
                       <span id={`song-card-details-${encodeURIComponent(song.id)}`}>
                         {song.artist || "Artist not set"} ·{" "}
-                        {song.bpm ?? "—"} BPM · {song.meter || "Meter unknown"} ·{" "}
+                        {displayBpm(song.bpm, "—")} BPM · {song.meter || "Meter unknown"} ·{" "}
                         {song.key || "Key unknown"}
                       </span>
                     </button>
@@ -1378,7 +1398,7 @@ export function Songs() {
                       Showtime
                     </button>
                   </div>
-                  <span>{activeSong?.bpm ?? "?"} BPM</span>
+                  <span>{displayBpm(activeSong?.bpm)} BPM</span>
                   <span>{activeSong?.meter || "?"}</span>
                   <span>{activeSong?.key || "Key ?"}</span>
                 </div>
@@ -2046,14 +2066,8 @@ export function Songs() {
                   )}
                   <div className="song-tempo">
                     <strong>
-                      {Number(
-                        (
-                          position?.bpm ??
-                          (bypassSectionBpm ? activeSong?.bpm : first?.bpm) ??
-                          activeSong?.bpm ??
-                          0
-                        ).toFixed(1),
-                      ) || "?"}
+                      {displayBpm(position?.bpm ??
+                        (bypassSectionBpm ? activeSong?.bpm : first?.bpm) ?? activeSong?.bpm)}
                       <small> BPM</small>
                     </strong>
                     <span>
@@ -2221,7 +2235,7 @@ export function Songs() {
                   <p>
                     The first section starts at song bar 1. Marks snap to the
                     nearest audible bar start; ties go forward. Capture uses{" "}
-                    {draft.bpm ?? "?"} BPM and {draft.meter || "?"} throughout.
+                    {displayBpm(draft.bpm)} BPM and {draft.meter || "?"} throughout.
                   </p>
                   {captureRunning ? (
                     <>
@@ -2660,6 +2674,20 @@ export function Songs() {
   );
 }
 
+function SongAudioIcon({ id, status }: { id: string; status?: SongAudioAvailability }) {
+  const label = status ? {
+    missing: "No reference audio",
+    reference: "Reference audio available. No stems",
+    stems: "Reference audio and stems available",
+  }[status] : "Reference audio status unavailable";
+  return (
+    <span className="song-audio-icon" data-audio={status} title={label}>
+      <Music2 size={17} aria-hidden="true" />
+      <span id={id} hidden>{label}</span>
+    </span>
+  );
+}
+
 function SongListStatus({
   bookStatus = "neutral",
   onOpenSections,
@@ -2830,9 +2858,7 @@ const SectionEditor = memo(function SectionEditor({
                     <strong>{section.name || "Unnamed section"}</strong>
                     <small>
                       {section.bars ?? "?"} bars ·{" "}
-                      {(bypassSectionBpm
-                        ? song.bpm
-                        : (section.bpm ?? song.bpm)) ?? "?"}{" "}
+                      {displayBpm(bypassSectionBpm ? song.bpm : section.bpm ?? song.bpm)}{" "}
                       BPM · {section.meter || song.meter || "?"}
                     </small>
                     <b>

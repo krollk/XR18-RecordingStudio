@@ -18,20 +18,20 @@ permission before starting a song.
 
 ## Phone Showtime
 
-The Android phone embeds the paired stage at \`/showtime?layout=phone\`. It opens with search above a title-sorted song list that scrolls on its own. Select a row, then use **Live band** or **Reference** at the bottom. The signal and **Exit Showtime** stay on the right of the title in both views. Tablets and browsers use the existing picker unless they explicitly opt in. Practice download management keeps its own layout.
+The Android phone embeds the paired stage at `/showtime?layout=phone`. It opens with search above a title-sorted song list that scrolls on its own. Select a row, then use **Live band** or **Reference** at the bottom. The signal and **Exit Showtime** stay on the right of the title in both views. Tablets and browsers use the existing picker unless they explicitly opt in. Practice download management keeps its own layout.
 
-The paired \`GET /api/showtime/v1/catalog\` response retains its existing song fields and may include \`audio_availability\` on each song:
+The paired `GET /api/showtime/v1/catalog` response retains its existing song fields and may include `audio_availability` on each song:
 
 | Value | Existing file-audio icon | Meaning |
 | --- | --- | --- |
-| \`none\` | Red | Studio knows there is no retained reference. |
-| \`reference\` | Amber | Studio has a retained reference and no compatible, complete stem generation. |
-| \`reference_and_stems\` | Green | Studio has the retained reference and compatible stem files for that recording. |
+| `none` | Red | Studio knows there is no retained reference. |
+| `reference` | Amber | Studio has a retained reference and no compatible, complete stem generation. |
+| `reference_and_stems` | Green | Studio has the retained reference and compatible stem files for that recording. |
 | Omitted | Neutral | Studio could not determine the status, or the server predates this field. |
 
 The file-audio icon has a spoken description on the song option. Catalog status uses song source metadata, retained file metadata, and the source-bound stem manifest. Studio continues to verify audio when opening playback or assembling a Practice pack. Showing a reference in the catalog does not establish that the song has a playable timing map.
 
-The Studio production build, the Chromium Showtime regression, and 64 focused Ubuntu tests passed. Three optional tests were skipped. Chromium used a 360 × 640 viewport with enlarged text and exercised the native-bridge callback in a fixture.
+The Studio production build, the Chromium Showtime regression, and 65 focused Ubuntu tests passed. Three optional tests were skipped. Chromium used a 360 × 640 viewport with enlarged text and exercised the native-bridge callback in a fixture.
 
 ## Offline practice
 

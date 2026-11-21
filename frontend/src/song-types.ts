@@ -73,8 +73,10 @@ export type Song = {
   unresolved_timing_changes?: unknown[];
   unresolved_structure?: string[];
 };
+export type SongAudioAvailability = "missing" | "reference" | "stems";
 export type SongLibrary = {
   version: number;
+  reference_audio?: Record<string, SongAudioAvailability>;
   songs: Song[];
   revision: string;
   can_undo: boolean;

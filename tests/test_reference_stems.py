@@ -42,6 +42,38 @@ def generation(studio, song, frames=4800):
     return root, manifest
 
 
+
+async def test_song_library_reference_audio_tracks_retained_files(config, fake_engine):
+    studio = Studio(config, fake_engine)
+    songs = studio.songs
+    recording, _, _ = fixture(studio)
+    without_reference = copy.deepcopy(recording)
+    without_reference.pop('audio_quality')
+    without_reference['id'] = 'other'
+    saved = songs.save({'songs': [recording, without_reference], 'revision': songs.read()['revision']})
+
+    async def availability(view='catalog'):
+        result = await songs.command({'action': 'read', 'view': view})
+        assert all('reference_audio' not in record for record in result['songs'])
+        return result['reference_audio']
+
+    identifier = recording['id']
+    assert await availability() == {identifier: 'missing', 'other': 'missing'}
+    folder = songs.reference.store.retain(recording)
+    assert await availability() == {identifier: 'reference', 'other': 'missing'}
+
+    root, manifest = generation(studio, recording)
+    await songs.stems.publish({'song_id': identifier, 'id': 'a'*32, 'status': 'converting',
+        'audio_sha256': manifest['audio_sha256'], 'generation': manifest['generation']}, manifest)
+    assert await availability() == await availability('full') == {identifier: 'stems', 'other': 'missing'}
+
+    (root / 'guitar.wav').unlink()
+    assert (await availability())[identifier] == 'reference'
+    (folder / 'reference.webm').unlink()
+    assert (await availability())[identifier] == 'missing'
+    assert songs.read()['revision'] != saved['revision']
+
+
 def test_direct_playback_reuses_verified_wavs_across_restart_and_rechecks_changes(config, fake_engine, monkeypatch):
     studio = Studio(config, fake_engine)
     song, _, _ = fixture(studio)
