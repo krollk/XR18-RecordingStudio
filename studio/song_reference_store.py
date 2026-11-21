@@ -153,7 +153,7 @@ class ReferenceStore:
         if edited is not None:
             fields = {'state', 'section_id', 'boundary_seconds', 'origin_seconds', 'calibration'}
             if (not isinstance(edited, dict) or set(edited) != fields
-                    or edited['state'] not in ('pending', 'provisional')
+                    or edited['state'] not in ('pending', 'provisional', 'reused')
                     or not isinstance(edited['section_id'], str) or edited['section_id'] not in sections):
                 raise StudioError('Invalid edited timing span.', 422)
             for field in ('boundary_seconds', 'origin_seconds'):

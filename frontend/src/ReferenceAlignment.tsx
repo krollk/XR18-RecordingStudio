@@ -235,7 +235,9 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
             </>
           )}
           <button type="button" disabled={!onEstimate || (chooseBoundary && !boundary.trim())}
-            onClick={() => onEstimate?.(chooseBoundary ? Number(boundary) : undefined)}>Estimate affected timing</button>
+            onClick={() => onEstimate?.(chooseBoundary ? Number(boundary) : undefined)}>
+            {chooseBoundary ? "Estimate affected timing" : "Rebuild affected timing"}
+          </button>
         </div>
       )}
       <div className="reference-wave-controls">

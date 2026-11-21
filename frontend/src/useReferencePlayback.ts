@@ -10,7 +10,7 @@ export type ReferenceInfo = {status_revision?:string; unchanged?:boolean;asset:s
     limitations?: string[];
     unmapped_ranges?: { start: number; end: number; reason: string }[];
     edited_grid?: {
-      state: "pending" | "provisional";
+      state: "pending" | "provisional" | "reused";
       section_id: string;
       boundary_seconds: number | null;
       calibration: { offset_seconds: number; bpm: number } | null;

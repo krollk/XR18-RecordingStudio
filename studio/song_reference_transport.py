@@ -256,7 +256,11 @@ class ReferenceTransport:
                 saved = await asyncio.to_thread(self._saved_status, {'song_id': song['id']})
                 if saved['status_revision'] != payload.get('status_revision'):
                     raise StudioError('The reference changed. Reopen alignment before estimating.', 409)
-                await asyncio.to_thread(estimate, self.store, song, payload.get('seconds'))
+                await asyncio.to_thread(
+                    estimate, self.store, song, payload.get('seconds'),
+                    self.songs.versions.recent_reference_maps(current, song['id']),
+                    reuse_only=payload.get('reuse_only') is True,
+                )
                 return await asyncio.to_thread(self._saved_status, {'song_id': song['id']})
             if action=='verify-section':
                 song=check_record(copy.deepcopy(payload.get('song')))

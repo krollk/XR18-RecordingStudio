@@ -186,7 +186,9 @@ Choose **Research fix**, then review the findings, methods, source links and bef
 
 While bar edits are still a draft, **Edit alignment** shows the saved reference. Save the song to use the edited structure. Studio keeps earlier timing and approvals where their basis still matches the recording. A change to section bars, tempo, meter or order reopens timing review from the changed point onward. A lyrics-only edit reopens the lyric lane in that section.
 
-If the old beat map cannot cover the edited arrangement, Studio keeps the supported earlier beats. Open **Edit alignment** and choose **Estimate affected timing** to audition provisional beats based on the saved section tempos and meters. If Studio asks for a first downbeat, select it on the waveform or enter its recording time. The estimate still needs review against the recording.
+When bars are redistributed between sections and a complete grid still fits, Studio reassigns the existing beat timestamps to the edited sections. Review those section boundaries against the recording.
+
+If the old beat map cannot cover the edit, Studio keeps the supported earlier beats and holds timeline saves for the affected sections. Open **Edit alignment** and choose **Rebuild affected timing** to reuse a compatible saved grid or estimate beats from the saved section tempos and meters. If Studio asks for a first downbeat, select it on the waveform or enter its recording time. The resulting grid still needs review against the recording.
 
 The previous offset and Grid BPM carry forward when the same recording, base tempo and reference origin still apply. Older song versions and reference maps remain available through **Version history**. Preview a version before restoring it.
 

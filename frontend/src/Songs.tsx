@@ -2649,6 +2649,7 @@ export function Songs() {
               {geometryDraft ? "Showing saved alignment. Save your structural edits to update the reference grid."
                 : editedGrid?.state === "pending" ? "The edited section and following sections need timing review."
                 : editedGrid?.state === "provisional" ? "Affected beats are provisional. Check them against the recording."
+                : editedGrid?.state === "reused" ? "Saved beats reused. Check the edited section boundaries against the recording."
                 : reference.info?.timing === "unverified" ? "Alignment is unverified. Check it by ear."
                 : reference.info?.timing === "missing" ? "Play the reference to prepare an estimated bar grid."
                 : reference.info?.message || "Checking reference audio…"}

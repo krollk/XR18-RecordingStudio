@@ -3,6 +3,7 @@ import copy
 import pytest
 
 from studio import reference_alignment as alignment, reference_verification as verification, timing_health
+from studio import reference_song_save
 from studio.edits import EditConflict
 from studio.reference_song_save import estimate
 from studio.service import Studio
@@ -70,6 +71,9 @@ async def test_middle_structure_and_lyric_edit_preserves_prefix_then_estimates_a
         await studio.songs.command(request | {'revision': 'stale'})
     with pytest.raises(StudioError, match='reference changed'):
         await studio.songs.command(request | {'status_revision': 'stale'})
+    with pytest.raises(StudioError, match='no complete compatible beat map'):
+        await studio.songs.command(request | {'reuse_only': True})
+    assert store.status(edited) == pending
     calculated = await studio.songs.command(request)
     assert calculated['review']['edited_grid']['state'] == 'provisional'
     assert calculated['anchors'][:9] == before_adjusted['anchors'][:9]
@@ -122,3 +126,54 @@ def test_unknown_boundary_requires_waveform_selection(config, fake_engine):
     assert result['anchors'][0] == {'section_id': 'verse', 'seconds': 4, 'bar': 1, 'beat': 1}
     assert result['review']['edited_grid']['state'] == 'provisional'
     assert store.status(song)['anchors'] == mapping['anchors']
+
+
+def test_balanced_bar_edit_reuses_all_saved_beats_and_recovers_chord_candidates(config, fake_engine):
+    from studio.timing_timeline import model
+
+    studio, store, song, saved, original, adjust = dense(config, fake_engine)
+    draft = copy.deepcopy(song)
+    draft['arrangement']['sections'][1]['bars'] = 3
+    draft['arrangement']['sections'][1]['chords'][0]['start_seconds'] = 5.2
+    draft['arrangement']['sections'][2]['bars'] = 1
+    edited = studio.songs.save({'songs': [draft], 'revision': saved['revision']})['songs'][0]
+    mapping = store.status(edited)
+    assert mapping['review']['edited_grid']['state'] == 'reused'
+    assert mapping['anchors'][:8] == original['anchors'][:8]
+    assert [row['seconds'] for row in mapping['anchors']] == [row['seconds'] for row in original['anchors']]
+    assert mapping['anchors'][20] == {'section_id': 'chorus', 'bar': 1, 'beat': 1, 'seconds': 10.2}
+    assert alignment.load(store, edited, mapping)[0] == adjust
+    assert verification.status(store, edited, mapping)['sections'] == ['intro']
+    chart = {'song': edited, 'mapping': alignment.adjusted(mapping, adjust, edited['bpm']), 'section_ids': ['verse']}
+    assert model(chart, 'verse')['chords'][0]['start'] == pytest.approx(5.2)
+    assert model(chart, 'verse')['chords'][0]['preserved'] is False
+
+
+async def test_rebuild_recovers_a_previously_truncated_map_without_saving_lanes(config, fake_engine, monkeypatch):
+    from studio.timing_timeline import apply
+
+    studio, store, song, saved, original, adjust = dense(config, fake_engine)
+    draft = copy.deepcopy(song)
+    draft['arrangement']['sections'][1]['bars'] = 3
+    draft['arrangement']['sections'][2]['bars'] = 1
+    with monkeypatch.context() as patches:
+        patches.setattr(reference_song_save, 'reassign_balanced_grid', lambda *args: None)
+        library = studio.songs.save({'songs': [draft], 'revision': saved['revision']})
+    edited = library['songs'][0]
+    pending = await studio.songs.command({'action': 'reference-status', 'song_id': song['id']})
+    assert pending['review']['edited_grid']['state'] == 'pending'
+    before = copy.deepcopy(edited)
+    with pytest.raises(StudioError, match='reference beat map rebuilt'):
+        apply({'song': edited, 'mapping': pending, 'section_ids': ['verse']}, edited,
+              {'section_id': 'verse', 'chords': []})
+    assert edited == before
+
+    rebuilt = await studio.songs.command({
+        'action': 'reference-estimate-edited-grid', 'song_id': edited['id'],
+        'revision': library['revision'], 'status_revision': pending['status_revision'], 'reuse_only': True,
+    })
+    assert rebuilt['review']['edited_grid']['state'] == 'reused'
+    assert rebuilt['anchors'] == alignment.adjusted(store.status(edited), adjust, edited['bpm'])['anchors']
+    assert [row['seconds'] for row in store.status(edited)['anchors']] == [row['seconds'] for row in original['anchors']]
+    assert rebuilt['saved_alignment'] == adjust
+    assert studio.songs.read()['songs'][0] == before

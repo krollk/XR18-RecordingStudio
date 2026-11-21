@@ -52,6 +52,8 @@ def section_grid(job, sid):
     section = next((s for s in job['song']['arrangement']['sections'] if s['id'] == sid), None)
     if section is None or sid not in job.get('section_ids', []):
         raise StudioError('Choose a section in this review.', 422)
+    if in_edited_grid(job, sid, 'pending'):
+        raise StudioError('This section needs its reference beat map rebuilt in Edit alignment before the timeline can be saved.', 422)
     offsets, points = grid(job['song'], job['mapping'])
     origin, pulses = offsets[sid]
     gaps = job['mapping'].get('review', {}).get('unmapped_ranges', [])
@@ -64,6 +66,14 @@ def section_grid(job, sid):
     if not segments:
         raise StudioError('This section has no continuous reference beats. Review its reference alignment first.', 422)
     return section, pulses, segments
+
+
+def in_edited_grid(job, sid, state):
+    edited = (job['mapping'].get('review') or {}).get('edited_grid')
+    if not edited or edited['state'] != state:
+        return False
+    ids = [section['id'] for section in job['song']['arrangement']['sections']]
+    return edited['section_id'] in ids and ids.index(sid) >= ids.index(edited['section_id'])
 
 
 def at_time(seconds, segments, ending=False):
@@ -103,10 +113,16 @@ def mapped_chord_span(start, end, segments, bars):
     return span if span and 0 <= span[0] < span[1] <= bars+1e-8 else None
 
 
-def chord_regions(section, pulses):
+def chord_regions(section, pulses, recovered_segments=None):
     rows = section.get('chords', [])
     starts = [(row.get('repair_position') or {}).get('start',
         row['bar']-1+(row['beat']-1)/pulses if row.get('bar') and row.get('beat') else None) for row in rows]
+    if recovered_segments:
+        starts = [
+            at_time(row.get('start_seconds'), recovered_segments)
+            if start is None and (row.get('timing_review') or {}).get('status') != 'unresolved' else start
+            for row, start in zip(rows, starts)
+        ]
     for row, start in zip(rows, starts):
         end = (row.get('repair_position') or {}).get('end')
         if end is None and start is not None:
@@ -115,15 +131,15 @@ def chord_regions(section, pulses):
         yield row, start, end
 
 
-def discard_unplaced_chords(song, section, pulses, segments):
-    regions = list(chord_regions(section, pulses))
+def discard_unplaced_chords(song, section, pulses, segments, recovered_segments=None):
+    regions = list(chord_regions(section, pulses, recovered_segments))
     placed = [(row, start, end) for row, start, end in regions if mapped_chord_span(
         at_position(start, segments), at_position(end, segments), segments, section['bars'])]
     if len(placed) == len(regions):
         return
     accepted = lane_accepted(song, section, 'chords')
     section['chords'] = [row for row, _, _ in placed]
-    for (row, start, end), (_, _, remaining_end) in zip(placed, chord_regions(section, pulses)):
+    for (row, start, end), (_, _, remaining_end) in zip(placed, chord_regions(section, pulses, recovered_segments)):
         # Keep an inferred ending if its following chord was discarded.
         if end != remaining_end:
             row['duration_beats'] = (end-start)*pulses
@@ -133,6 +149,7 @@ def discard_unplaced_chords(song, section, pulses, segments):
 
 def model(job, sid):
     section, pulses, segments = section_grid(job, sid)
+    recovered_segments = segments if in_edited_grid(job, sid, 'reused') else None
     chart = copy.deepcopy(section)
     result = next((r for r in job.get('sections', []) if r['section_id'] == sid), {})
     suggestions = []
@@ -151,11 +168,12 @@ def model(job, sid):
             else:
                 suggestions.append({'chord': symbol, 'reason': row.get('reason') or 'No continuous reference timing for this proposal.'})
     chords = []
-    for i, (row, pos, end) in enumerate(chord_regions(chart, pulses)):
+    for i, (row, pos, end) in enumerate(chord_regions(chart, pulses, recovered_segments)):
         start_time, end_time = at_position(pos, segments), at_position(end, segments)
         unplaced = mapped_chord_span(start_time, end_time, segments, section['bars']) is None
         chords.append({'id': f'chord-{i}', 'chord': row['chord'], 'start': start_time,
-            'end': end_time, 'note': row.get('review_note', 'Saved chord'), 'preserved': unplaced})
+            'end': end_time, 'note': row.get('review_note', 'Saved chord · Check placement' if recovered_segments else 'Saved chord'),
+            'preserved': unplaced})
     lyrics = []
     for i, line in enumerate(section['lyrics']):
         proposal = next((r for r in result.get('rows', []) if r['index'] == i), {}) if not any(h['lyrics'] for h in history) else {}
@@ -213,7 +231,8 @@ def apply(job, song, payload):
             raise StudioError('Chord regions overlap. Move their edges before accepting.', 422)
         section['chords'] = output
     else:
-        discard_unplaced_chords(song, section, pulses, segments)
+        recovered_segments = segments if in_edited_grid(job, sid, 'reused') else None
+        discard_unplaced_chords(song, section, pulses, segments, recovered_segments)
     if payload.get('lyrics') is not None:
         rows = payload['lyrics']
         if (not isinstance(rows, list) or len(rows) != len(section['lyrics']) or
