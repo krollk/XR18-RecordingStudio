@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tempfile
 import wave
@@ -171,11 +172,19 @@ class ReferenceStore:
         return {'version':1,'audio_sha256':manifest['audio_sha256'],'structure_sha256':structure(song),
                 'verified':False,'anchors':anchors,'review':clean_review}
 
+    def retained_source(self, song):
+        folder, manifest = self.asset(song)
+        audio = self.storage.safe(folder / 'reference.webm')
+        try:
+            info = audio.stat()
+        except FileNotFoundError:
+            return manifest, 'missing'
+        return manifest, 'retained' if stat.S_ISREG(info.st_mode) and info.st_size > 0 else 'missing'
+
     def status(self, song):
         try:
-            folder, manifest = self.asset(song)
-            audio = folder/'reference.webm'
-            result = {'asset': 'retained' if audio.is_file() else 'missing',
+            manifest, asset = self.retained_source(song)
+            result = {'asset': asset,
                       'audio_sha256': manifest['audio_sha256'], 'structure_sha256':structure(song),
                       'timing':'missing','anchors':[],
                       'message':'No timing map. Import recording-specific beat anchors to enable reference playback.'}

@@ -118,3 +118,65 @@ async def test_practice_pack_revision_and_asset_allowlist(config, fake_engine, m
         third = await (await client.get(route, headers=headers)).json()
         assert third['revision'] != first['revision']
         assert third['assets'] == first['assets']
+
+
+async def test_catalog_reports_retained_audio_without_hashing_or_leaking_metadata(config, fake_engine, monkeypatch):
+    from studio import reference_stems, song_reference_store
+    from test_reference_stems import generation
+    from test_song_reference_store import fixture
+
+    async with TestClient(TestServer(create_app(config, fake_engine))) as client:
+        studio = client.server.app[STUDIO]
+        _, paired = await member(studio.personal_mixes)
+        headers = {'Authorization': 'Bearer ' + paired['token']}
+        assert (await client.get(PATH + 'catalog')).status == 401
+
+        tune, _, _ = fixture(studio)
+        store = studio.songs.reference.store
+        store.retain(tune)
+        root, manifest = generation(studio, tune)
+        binding = {key: manifest[key] for key in ('audio_sha256', 'generation')}
+        rows = [
+            {**song(), 'id': 'no-source'},
+            {**tune, 'id': 'missing', 'audio_quality': {'source_manifest': {
+                'audio_sha256': '0' * 64, 'decoded_duration_seconds': 30,
+            }}},
+            {**tune, 'id': 'retained'},
+            {**tune, 'id': 'complete', '_reference_stems': binding},
+            {**tune, 'id': 'incompatible', '_reference_stems': {**binding, 'audio_sha256': '0' * 64}},
+            {**tune, 'id': 'unknown', 'audio_quality': {'source_manifest': {'audio_sha256': 'invalid'}}},
+            {**tune, 'id': 'unreadable', '_reference_stems': binding},
+        ]
+        doc = studio.songs.document
+        doc.change(doc.read()['revision'], {'version': 1, 'songs': rows}, label='Test saved catalog')
+
+        def unexpected_hash(_path):
+            raise AssertionError('Catalog must not hash audio')
+
+        monkeypatch.setattr(reference_stems, 'digest', unexpected_hash)
+        monkeypatch.setattr(song_reference_store, 'digest', unexpected_hash)
+        retained_source = store.retained_source
+
+        def detect_source(value):
+            if value['id'] == 'unreadable':
+                raise PermissionError('fixture path')
+            return retained_source(value)
+
+        monkeypatch.setattr(store, 'retained_source', detect_source)
+
+        async def catalog():
+            response = await client.get(PATH + 'catalog', headers=headers)
+            assert response.status == 200
+            entries = (await response.json())['songs']
+            assert all(set(entry) <= {'id', 'title', 'artist', 'bpm', 'meter', 'audio_availability'}
+                       for entry in entries)
+            return {entry['id']: entry.get('audio_availability') for entry in entries}
+
+        assert await catalog() == {
+            'no-source': 'none', 'missing': 'none', 'retained': 'reference',
+            'complete': 'reference_and_stems', 'incompatible': 'reference',
+            'unknown': None, 'unreadable': None,
+        }
+        # Stored metadata still names the same generation after a file disappears.
+        (root / 'pcm-0000.pcm').unlink()
+        assert (await catalog())['complete'] == 'reference'

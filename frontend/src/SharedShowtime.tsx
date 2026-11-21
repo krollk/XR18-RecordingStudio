@@ -239,7 +239,9 @@ function useLive(binding: Binding | null, open: boolean) {
 
 export function SharedShowtime() {
   const [binding, setBinding] = useState(readBinding);
-  const downloadsPage = new URLSearchParams(location.search).get("view") === "practice";
+  const params = new URLSearchParams(location.search);
+  const downloadsPage = params.get("view") === "practice";
+  const phone = !downloadsPage && params.get("layout") === "phone";
   useLayoutEffect(() => {
     if (downloadsPage) return;
     // An embedded Android WebView can resolve viewport units to zero despite a nonzero innerHeight.
@@ -256,6 +258,7 @@ export function SharedShowtime() {
   }, [downloadsPage]);
   const [code, setCode] = useState("");
   const [catalog, setCatalog] = useState<SongListing[] | null>(null);
+  const [catalogFailed, setCatalogFailed] = useState(false);
   const [downloadsExpired, setDownloadsExpired] = useState(false);
   const [packs, setPacks] = useState<Pack[]>([]);
   const [practice, setPractice] = useState<Pack | null>(null);
@@ -305,9 +308,12 @@ export function SharedShowtime() {
       .then(value => {
         if (disposed) return;
         setCatalog(value.songs);
+        setCatalogFailed(false);
         if (downloadsPage) setDownloadsExpired(false);
       }).catch(problem => {
-        if (!disposed && downloadsPage && problem instanceof ShowtimeHttpError && problem.status === 401) {
+        if (disposed) return;
+        if (phone) setCatalogFailed(true);
+        if (downloadsPage && problem instanceof ShowtimeHttpError && problem.status === 401) {
           setDownloadsExpired(true);
         }
       });
@@ -332,7 +338,7 @@ export function SharedShowtime() {
       window.removeEventListener("offline", offline);
       window.clearInterval(catalogTimer);
     };
-  }, [binding, downloadsPage]);
+  }, [binding, downloadsPage, phone]);
   useEffect(() => {
     if (!binding || !downloadsPage || practice) return;
     const refresh = async () => {
@@ -427,7 +433,7 @@ export function SharedShowtime() {
     const sections = shown.song.arrangement?.sections ?? [];
     const playable = (section: { id: string }) => !referenceMode || downbeats.has(section.id);
     const jump = (id: string) => void control("jump", { section_id: id });
-    return <Showtime song={shown.song} runId={state.run_id}
+    return <Showtime song={shown.song} runId={state.run_id} phone={phone}
       bypassSectionBpm={state.bypass_section_bpm === true} feed={live.feed}
       reference={referenceMode ? shown.reference ?? null : undefined}
       referenceAtFrame={referenceMode ? live.referenceAtFrame : undefined}
@@ -480,14 +486,14 @@ export function SharedShowtime() {
   }
   const available = (catalog ?? []).filter(song => (song.title + " " + (song.artist || "")).toLowerCase().includes(search.trim().toLowerCase()));
   const missing = available.filter(song => !packs.some(pack => pack.manifest.song.id === song.id));
-  return <main className={downloadsPage ? "shared-showtime" : "shared-showtime shared-showtime-menu"}>
+  return <main className={`shared-showtime${downloadsPage ? "" : " shared-showtime-menu"}${phone ? " showtime-phone" : ""}`}>
     <header>
       <h1>{downloadsPage ? "Practice downloads" : "Showtime"}</h1>
       {downloadsPage ? <>
         <AppearanceSelect />
         <button onClick={exit}>Back to mixer</button>
       </> : <div className="showtime-header-tools">
-        <AppearanceSelect />
+        {!phone && <AppearanceSelect />}
         <ShowtimeActions connection={live.connectionStatus} onExit={exit} />
       </div>}
     </header>
@@ -502,7 +508,7 @@ export function SharedShowtime() {
           !state?.available && <p role="status">Studio must be idle and its audio engine online to start playback.</p>)}
       {controller && !state?.run_id && <ShowtimeSongPicker songs={catalog} selection={selection}
         onChange={setSelection} blocked={commandBusy || !state?.available || !live.connected}
-        preparing={busy}
+        preparing={busy} phone={phone} catalogFailed={catalogFailed}
         onPlay={(mode, id) => void control("play", { mode, song_id: id, accept_unverified: mode === "reference" })} />}
     </>}
     {binding && downloadsPage && <>
@@ -514,7 +520,7 @@ export function SharedShowtime() {
             <small>{pack.manifest.reference?.pcm ? "Reference + five stems downloaded" : pack.manifest.reference ? "Reference audio downloaded" : "Reference audio unavailable"}</small>
             <small>{(Object.values(pack.manifest.assets).reduce((n, asset) => n + asset.bytes, 0) / 1_000_000).toFixed(1)} MB downloaded</small>
             <small>Synced {new Date(pack.synced).toLocaleString()}</small></div>
-          <button onClick={() => setPractice(pack)}>Practise</button>
+          <button onClick={() => setPractice(pack)}>Practice</button>
           <button disabled={!!downloading} onClick={() => void removePack(pack.key).then(() => {
             packsRef.current = packsRef.current.filter(item => item.key !== pack.key); setPacks(packsRef.current);
           }).catch(problem => setError(String(problem)))}>Remove</button>

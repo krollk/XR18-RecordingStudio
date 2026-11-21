@@ -181,7 +181,7 @@ As a performer, I want to bypass section BPM overrides so the song uses its defa
 
 ### Rehearsal problem
 
-Section BPM values can make rehearsal adjustments awkward when the user wants to practise the whole arrangement at the song's default tempo without deleting those values.
+Section BPM values can make rehearsal adjustments awkward when the user wants to practice the whole arrangement at the song's default tempo without deleting those values.
 
 ### Intended behaviour
 

@@ -382,6 +382,19 @@ class Songs:
         with self._read_lock:
             return self._catalog_snapshot(self._read_current())
 
+    def showtime_sources(self):
+        with self._read_lock:
+            sources = []
+            for song in self._read_current()['songs']:
+                row = {key: song[key] for key in ('id', 'title', 'artist', 'bpm', 'meter') if key in song}
+                quality = song.get('audio_quality')
+                if isinstance(quality, dict):
+                    quality = {'source_manifest': quality.get('source_manifest')}
+                row['audio_quality'] = copy.deepcopy(quality)
+                row['_reference_stems'] = copy.deepcopy(song.get('_reference_stems'))
+                sources.append(row)
+            return sources
+
     def _catalog_snapshot(self, current):
         from .timing_timeline import lane_accepted
         if self._catalog_cache is None:

@@ -12,7 +12,10 @@ const song = {
   id: "fixture", title: "Fixture reference", artist: "Fixture band", bpm: 120, meter: "4/4",
   arrangement: { sections: [{ id: "intro", name: "Intro", bars: 8, lyrics: [] }], cues: [] },
 };
-const songs = [song, { id: "zulu", title: "Zulu", artist: "Alpha", meter: "4/4", bpm: 95 },
+const longSong = { ...song, id: "long", title: "A very long closing song title for the phone stage next to Exit",
+  artist: "Closing artist", audio_availability: "reference_and_stems" };
+const songs = [{ ...song, audio_availability: "reference" },
+  { id: "zulu", title: "Zulu", artist: "Alpha", meter: "4/4", bpm: 95, audio_availability: "none" }, longSong,
   ...Array.from({ length: 16 }, (_, i) => ({ id: "other-" + i, title: "Other song " + i, artist: "Other band" }))];
 const anchor = { seconds: 0, bar: 1, beat: 1, section_id: "intro" };
 const chart = {
@@ -22,6 +25,11 @@ const chart = {
 const state = { instance: "pi", revision: 1, run_id: null, controller: false, available: true };
 let broadcasting = false;
 let rejectEvents = false;
+let rejectCatalog = false;
+let refuseStart = false;
+let pauseStart;
+let finishStart;
+let playingSong = song;
 let clockRequests = 0;
 const json = (response, value, status = 200) =>
   response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
@@ -43,8 +51,13 @@ const server = createServer(async (request, response) => {
     clockRequests++;
     return json(response, { error: "Clock fixture unavailable" }, 503);
   }
-  if (path === api + "catalog") return json(response, { songs });
-  if (path === api + "chart/playing") return json(response, state.mode === "reference" ? chart : { revision: chart.revision, song });
+  if (path === api + "catalog") {
+    return rejectCatalog ? json(response, { error: "Catalog fixture unavailable" }, 503) : json(response, { songs });
+  }
+  if (path === api + "chart/playing") {
+    const result = state.mode === "reference" ? chart : { revision: chart.revision };
+    return json(response, { ...result, song: playingSong });
+  }
   if (path === api + "command") {
     const buffers = [];
     for await (const chunk of request) buffers.push(chunk);
@@ -53,6 +66,11 @@ const server = createServer(async (request, response) => {
     if (command.revision !== state.revision || command.run_id !== state.run_id ||
         command.instance !== state.instance || !state.controller) {
       return json(response, { error: "Playback state changed" }, 409);
+    }
+    if (command.action === "play") {
+      if (refuseStart) return json(response, { error: "Fixture playback failed" }, 409);
+      await pauseStart;
+      playingSong = songs.find(item => item.id === command.song_id);
     }
     state.revision++;
     if (command.action === "play") {
@@ -96,7 +114,7 @@ try {
       const message = JSON.stringify({ type: "xr-personal-mix-binding",
         binding: { token: "fixture", studio_id: "fixture" } });
       window.postMessage(message, location.origin);
-    } };
+    }, exit() { window.exitCalls = (window.exitCalls ?? 0) + 1; } };
   });
   await page.goto(origin + "/showtime");
   const color = locator => locator.evaluate(element => getComputedStyle(element).color.match(/\d+/g).map(Number));
@@ -128,7 +146,7 @@ try {
   const sort = picker.getByRole("combobox", { name: "Sort by" });
   const songOption = picker.getByRole("radio", { name: "Fixture reference · Fixture band" });
   await picker.getByRole("radio", { name: "Zulu · Alpha" }).waitFor();
-  assert.equal(await picker.getByRole("radio").first().getAttribute("aria-label"), "Fixture reference · Fixture band");
+  assert.equal(await picker.getByRole("radio").first().getAttribute("aria-label"), longSong.title + " · " + longSong.artist);
   await sort.selectOption("artist");
   assert.equal(await picker.getByRole("radio").first().getAttribute("aria-label"), "Zulu · Alpha");
   for (const [width, height] of [[1240, 780], [844, 390], [390, 760]]) {
@@ -210,16 +228,134 @@ try {
   await connected.waitFor();
   assert.deepEqual(await color(connected), startingColor);
 
-  await page.goto(origin + "/showtime?view=practice");
+
+  rejectCatalog = true;
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto(origin + "/showtime?layout=phone");
+  const phonePicker = page.getByRole("region", { name: "Song picker" });
+  await phonePicker.getByText("Could not load songs. Retrying…").waitFor();
+  assert.equal(await band.isDisabled(), true);
+  rejectCatalog = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  const phoneSearch = phonePicker.getByRole("searchbox");
+  const phoneRows = phonePicker.getByRole("radio");
+  await phoneRows.first().waitFor();
+  for (const text of ["Saved songs", "Sort by", "Select a song"]) {
+    assert.equal(await phonePicker.getByText(text, { exact: true }).count(), 0);
+  }
+  assert.equal(await page.getByLabel("Appearance").count(), 0);
+  assert.equal(await phoneRows.first().getAttribute("aria-label"), longSong.title + " · " + longSong.artist);
+  assert.equal(await phoneRows.last().getAttribute("aria-label"), "Zulu · Alpha");
+  assert.equal(await reference.isDisabled(), true);
+
+  function phoneRow(name) {
+    return phonePicker.getByRole("radio", { name, exact: true });
+  }
+  const row = radio => radio.locator("..");
+  const icon = radio => row(radio).locator("svg");
+  for (const [name, availability, description, expectedColor] of [
+    [longSong.title + " · " + longSong.artist, "reference_and_stems", "Reference audio and stems", [137, 204, 147]],
+    ["Fixture reference · Fixture band", "reference", "Reference audio", [247, 199, 127]],
+    ["Zulu · Alpha", "none", "No reference audio", [255, 176, 187]],
+    ["Other song 0 · Other band", null, "Audio availability unknown", [175, 189, 211]],
+  ]) {
+    const radio = phoneRow(name);
+    assert.equal(await icon(radio).getAttribute("data-audio"), availability);
+    assert.deepEqual(await color(icon(radio)), expectedColor);
+    assert.equal(await radio.evaluate(element => document.getElementById(element.getAttribute("aria-describedby")).textContent), description);
+  }
+
+  const phoneLayout = await phonePicker.evaluate(picker => {
+    const list = picker.querySelector(".showtime-picker-list");
+    const [band, reference] = picker.querySelectorAll(".showtime-picker-buttons button");
+    const search = picker.querySelector("input[type=search]");
+    const first = picker.querySelector(".showtime-picker-song");
+    const [title, artist] = first.querySelectorAll("strong, small");
+    const bandRect = band.getBoundingClientRect();
+    const referenceRect = reference.getBoundingClientRect();
+    return {
+      scrolls: list.scrollHeight > list.clientHeight && getComputedStyle(list).overflowY === "auto",
+      frameless: getComputedStyle(picker).borderTopWidth === "0px" && getComputedStyle(list).borderTopWidth === "0px",
+      searchLeft: getComputedStyle(search).textAlign === "left",
+      rowLeft: getComputedStyle(title).textAlign === "left",
+      stacked: artist.getBoundingClientRect().top >= title.getBoundingClientRect().bottom &&
+        first.querySelector("svg").getBoundingClientRect().right < title.getBoundingClientRect().left,
+      paired: bandRect.y === referenceRect.y && bandRect.right < referenceRect.left,
+      anchored: innerHeight - referenceRect.bottom <= 16 && referenceRect.height >= 44 && bandRect.height >= 44,
+    };
+  });
+  assert.ok(Object.values(phoneLayout).every(Boolean), JSON.stringify({
+    ...phoneLayout,
+    geometry: await phonePicker.locator(".showtime-picker-song").first().evaluate(row =>
+      Object.fromEntries(["svg", "strong", "small"].map(selector => [selector, row.querySelector(selector).getBoundingClientRect()]))),
+  }));
+
+  async function checkPhoneHeader(expectedTitle) {
+    const title = page.getByRole("heading", { name: expectedTitle, exact: true });
+    await title.waitFor();
+    const [titleBox, signalBox, exitBox] = await Promise.all([title.boundingBox(), connected.boundingBox(), exit.boundingBox()]);
+    assert.ok(titleBox.x < signalBox.x && titleBox.x + titleBox.width <= signalBox.x &&
+      signalBox.x < exitBox.x && Math.abs(signalBox.y - exitBox.y) < 1);
+    assert.ok(exitBox.x + exitBox.width <= 360 - 12 && exitBox.width >= 44 && exitBox.height >= 44);
+  }
+  await checkPhoneHeader("Showtime");
+  await exit.click();
+  assert.equal(await page.evaluate(() => window.exitCalls), 1);
+
+  const pane = phonePicker.locator("..");
+  const phoneList = phonePicker.locator(".showtime-picker-list");
+  await phoneList.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  assert.ok(await phoneList.evaluate(element => element.scrollTop > 0));
+  assert.equal(await pane.evaluate(element => element.scrollTop), 0);
+  assert.equal(await reference.isVisible(), true);
+
+  await page.evaluate(() => { document.documentElement.style.fontSize = "28px"; });
+  await phoneSearch.fill("long closing artist");
+  assert.equal(await phoneRows.count(), 1);
+  const longRow = phoneRow(longSong.title + " · " + longSong.artist);
+  await row(longRow).click();
+  assert.equal(await longRow.isChecked(), true);
+  assert.equal(await phonePicker.locator(".showtime-picker-footer").getByText(longSong.title).count(), 0);
+  assert.equal(await pane.evaluate(element => element.scrollWidth), 360);
+
+  pauseStart = new Promise(resolve => { finishStart = resolve; });
+  await band.click();
+  await phonePicker.getByText("Preparing playback…").waitFor();
+  assert.equal(await reference.isDisabled(), true);
+  finishStart();
+  pauseStart = null;
+  await checkPhoneHeader(longSong.title);
+  await exit.click();
+  assert.equal(await page.evaluate(() => window.exitCalls), 2);
+  assert.equal(state.run_id, "playing");
+  await button("Stop").click();
+  await phonePicker.waitFor();
+  assert.equal(await longRow.isChecked(), true);
+
+  refuseStart = true;
+  await reference.click();
+  await page.getByText("Fixture playback failed").waitFor();
+  refuseStart = false;
+  await reference.click();
+  await checkPhoneHeader(longSong.title);
+  await button("Stop").click();
+  await phonePicker.waitFor();
+  const phoneCommands = requests.slice(6).filter(command => command.action === "play");
+  assert.deepEqual(phoneCommands.map(command => [command.song_id, command.mode, command.accept_unverified]), [
+    [longSong.id, "band", false], [longSong.id, "reference", true], [longSong.id, "reference", true],
+  ]);
+
+  await page.goto(origin + "/showtime?view=practice&layout=phone");
   await page.getByRole("heading", { name: "Practice downloads" }).waitFor();
   await button("Download").first().waitFor();
+  assert.equal(await page.locator(".showtime-phone").count(), 0);
   assert.equal(await band.count(), 0);
   const browserShowtime = await browser.newPage();
   await browserShowtime.goto(origin + "/showtime");
   await browserShowtime.getByRole("button", { name: "Exit Showtime" }).click();
   await browserShowtime.waitForURL(origin + "/");
   assert.deepEqual(errors, []);
-  console.log("Showtime search, sorting, persistent selection, responsive footer, connection icon, role gating, direct Live band and Reference start, and the downloads page passed.");
+  console.log("Showtime search, sorting, persistent selection, responsive footer, connection icon, role gating, direct Live band and Reference start, downloads, and the compact phone picker and playback header passed.");
 } finally {
   clearInterval(heartbeats);
   await browser?.close();

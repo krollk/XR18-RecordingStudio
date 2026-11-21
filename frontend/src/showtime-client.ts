@@ -25,7 +25,10 @@ export type LiveState = {
   gains?: Record<string, number>;
 };
 export type LiveChart = { revision: string; song: Song; map_revision?: string; reference?: ReferenceInfo };
-export type SongListing = Pick<Song, "id" | "title" | "artist" | "bpm" | "meter">;
+export type AudioAvailability = "none" | "reference" | "reference_and_stems";
+export type SongListing = Pick<Song, "id" | "title" | "artist" | "bpm" | "meter"> & {
+  audio_availability?: AudioAvailability;
+};
 export type PCMReference = { generation: string; sample_rate: number; frames: number; channels: number; gain: number;
   encoding?: "opus-v1";
   chunks: { asset: string; start_frame: number; frames: number; trim_start?: number; encoded_frames?: number }[] };

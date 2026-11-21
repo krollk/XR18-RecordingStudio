@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from .edits import Document, digest
 from .reference_alignment import adjusted, load
+from .reference_stems import load as load_stems
 from .practice_opus import FORMAT as OPUS_FORMAT, chunks as opus_chunks
 from .song_reference_store import digest as file_digest
 from .storage import StudioError
@@ -32,6 +33,26 @@ def live_run(studio):
     ):
         return session
     return None
+
+
+def catalog_audio_availability(store, song):
+    quality = song.get('audio_quality')
+    if quality is None or (isinstance(quality, dict) and quality.get('source_manifest') is None):
+        return 'none' if not song.get('_reference_stems') else None
+    try:
+        _, asset = store.retained_source(song)
+    except (StudioError, OSError, ValueError, OverflowError):
+        return None
+    if asset == 'missing':
+        return 'none'
+    try:
+        return 'reference_and_stems' if load_stems(store, song) else 'reference'
+    except StudioError as error:
+        if isinstance(error.__cause__, OSError) and not isinstance(error.__cause__, FileNotFoundError):
+            return None
+        return 'reference'
+    except OSError:
+        return None
 
 
 DEFAULTS = {
@@ -153,9 +174,15 @@ class Showtime:
         return response
 
     def catalogue(self):
-        value = self.studio.songs.catalog()
-        return {'songs': [{k: s[k] for k in ('id', 'title', 'artist', 'bpm', 'meter') if k in s}
-                          for s in value['songs']]}
+        songs = []
+        store = self.studio.songs.reference.store
+        for song in self.studio.songs.showtime_sources():
+            listing = {key: song[key] for key in ('id', 'title', 'artist', 'bpm', 'meter') if key in song}
+            availability = catalog_audio_availability(store, song)
+            if availability is not None:
+                listing['audio_availability'] = availability
+            songs.append(listing)
+        return {'songs': songs}
 
     def running_chart(self, run_id):
         session = live_run(self.studio)
@@ -199,7 +226,6 @@ class Showtime:
                 alignment, _ = load(store, song, info)
                 mapping = adjusted(info, alignment, song['bpm'])
                 reference.update(anchors=mapping['anchors'], review=mapping['review'])
-            from .reference_stems import load as load_stems
             stems = load_stems(store, song, verify=True)
             if stems:
                 root, stem_manifest = stems
