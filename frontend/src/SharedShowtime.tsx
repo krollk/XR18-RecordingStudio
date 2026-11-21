@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useToast, useToastNotice } from "./Feedback";
+import { LogOut, Wifi, WifiOff } from "lucide-react";
+import { ShowtimeSongPicker, type SongSelection } from "./ShowtimeSongPicker";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Showtime } from "./Showtime";
 import { Practice } from "./Practice";
 import { StageControls } from "./StageControls";
@@ -14,6 +17,7 @@ import "./shared-showtime.css";
 import { AppearanceSelect } from "./Appearance";
 
 const PAIRING = "xr-showtime-pairing";
+type ConnectionStatus = "connecting" | "connected" | "failed";
 function readBinding(): Binding | null {
   try { return JSON.parse(localStorage.getItem(PAIRING) || "null"); }
   catch { return null; }
@@ -37,6 +41,7 @@ async function warmOffline() {
 function useLive(binding: Binding | null, open: boolean) {
   const [state, setState] = useState<LiveState | null>(null);
   const [chart, setChart] = useState<LiveChart | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connecting");
   const [reconnecting, setReconnecting] = useState(true);
   const [issue, setIssue] = useState("");
   const [expired, setExpired] = useState(false);
@@ -57,9 +62,14 @@ function useLive(binding: Binding | null, open: boolean) {
     let chartFetch: AbortController | undefined;
     let requestedChart = "";
     let syncing = false;
+    let streamHealthy = false;
     let connectingSince = performance.now();
+    const resume = Symbol("resume");
     setIssue("");
     setExpired(false);
+    setConnectionStatus("connecting");
+    setState(null);
+    setChart(null);
     setReconnecting(true);
     latest.current = null;
     received.current = 0;
@@ -109,6 +119,8 @@ function useLive(binding: Binding | null, open: boolean) {
       lastEpoch.current = next.cursor?.epoch;
       latest.current = next;
       received.current = performance.now();
+      streamHealthy = true;
+      setConnectionStatus("connected");
       if (next.clock && !next.jump_pending) feed.receive(next.clock);
       setState(next);
       if (!next.run_id) {
@@ -140,12 +152,17 @@ function useLive(binding: Binding | null, open: boolean) {
     }
 
     async function connect() {
-      connection = new AbortController();
+      const attempt = new AbortController();
+      connection = attempt;
       connectingSince = performance.now();
       try {
-        await watch(binding!, AbortSignal.any([lifetime.signal, connection.signal]), receive);
+        await watch(binding!, AbortSignal.any([lifetime.signal, attempt.signal]), next => {
+          if (!attempt.signal.aborted) receive(next);
+        });
       } catch (problem) {
         if (lifetime.signal.aborted) return;
+        streamHealthy = false;
+        if (attempt.signal.reason !== resume) setConnectionStatus("failed");
         setReconnecting(true);
         if (problem instanceof ShowtimeHttpError && problem.status === 401) {
           setExpired(true);
@@ -159,11 +176,19 @@ function useLive(binding: Binding | null, open: boolean) {
     const updates = window.setInterval(() => {
       const now = performance.now();
       const live = latest.current;
-      const fresh = now - received.current <= (live?.run_id ? 250 : 2000);
+      const age = now - received.current;
+      // Playback commands use a fresh revision. Only stage position needs the clock offset.
+      if (streamHealthy && age > 2000) {
+        streamHealthy = false;
+        setConnectionStatus("failed");
+      }
+      const fresh = streamHealthy && age <= (live?.run_id ? 250 : 2000);
       const ready = !!clock.current && now - clock.current.measured < 10000;
       setTimingUncertain(!ready || clock.current!.rtt >= 20);
       setReconnecting(!live || !fresh || !ready);
-      if (now - Math.max(received.current, connectingSince) > 3000) connection?.abort();
+      if (connection && !connection.signal.aborted && now - Math.max(received.current, connectingSince) > 3000) {
+        connection.abort();
+      }
     }, 40);
     const pings = window.setInterval(ping, 500);
     const onResume = () => {
@@ -171,8 +196,10 @@ function useLive(binding: Binding | null, open: boolean) {
         clock.current = null;
         offsets.current = [];
         feed.reset();
+        streamHealthy = false;
+        setConnectionStatus(current => current === "failed" ? current : "connecting");
         setReconnecting(true);
-        connection?.abort();
+        connection?.abort(resume);
         void ping();
       }
     };
@@ -206,21 +233,36 @@ function useLive(binding: Binding | null, open: boolean) {
     return { ...map, position: { ...cursor, seconds, count_in: null, anchor: gap ? null : anchorAt(map.anchors, seconds) } };
   }
   const matching = chart?.revision === state?.chart_revision && chart?.map_revision === state?.map_revision;
-  return { state, chart, matching, reconnecting, timingUncertain, feed, referenceAtFrame, issue, expired };
+  return { state, chart, matching, connectionStatus, connected: connectionStatus === "connected",
+    reconnecting, timingUncertain, feed, referenceAtFrame, issue, expired };
 }
 
 export function SharedShowtime() {
   const [binding, setBinding] = useState(readBinding);
-  const [view, setView] = useState<"live" | "home" | "practice">("live");
+  const downloadsPage = new URLSearchParams(location.search).get("view") === "practice";
+  useLayoutEffect(() => {
+    if (downloadsPage) return;
+    // An embedded Android WebView can resolve viewport units to zero despite a nonzero innerHeight.
+    const style = document.documentElement.style;
+    const updateHeight = () => {
+      if (window.innerHeight > 0) style.setProperty("--showtime-pane-height", window.innerHeight + "px");
+    };
+    updateHeight();
+    window.addEventListener("resize", updateHeight);
+    return () => {
+      window.removeEventListener("resize", updateHeight);
+      style.removeProperty("--showtime-pane-height");
+    };
+  }, [downloadsPage]);
   const [code, setCode] = useState("");
-  const [catalog, setCatalog] = useState<SongListing[]>([]);
+  const [catalog, setCatalog] = useState<SongListing[] | null>(null);
+  const [downloadsExpired, setDownloadsExpired] = useState(false);
   const [packs, setPacks] = useState<Pack[]>([]);
   const [practice, setPractice] = useState<Pack | null>(null);
   const [search, setSearch] = useState("");
-  const [songId, setSongId] = useState("");
-  const [mode, setMode] = useState<"band" | "reference">("band");
-  const [accepted, setAccepted] = useState(false);
-  const [error, setError] = useState("");
+  const [selection, setSelection] = useState<SongSelection>({ query: "", sort: "title", id: "" });
+  const { show } = useToast();
+  const setError = (message: string) => show(message, "error");
   const [busy, setBusy] = useState(false);
   const [acknowledged, setAcknowledged] = useState<Pick<LiveState, "instance" | "revision">>();
   const commandPending = useRef(false);
@@ -229,7 +271,7 @@ export function SharedShowtime() {
   const [checked, setChecked] = useState(false);
   const packsRef = useRef<Pack[]>([]);
   const update = useRef<AbortController | null>(null);
-  const live = useLive(binding, view === "live");
+  const live = useLive(binding, !downloadsPage);
   const state = live.state;
   const controller = state?.controller === true;
   const commandBusy = busy || Boolean(acknowledged && state && acknowledged.instance === state.instance &&
@@ -242,7 +284,9 @@ export function SharedShowtime() {
       try {
         const value = JSON.parse(message.data);
         if (value.type !== "xr-personal-mix-binding" || !value.binding?.token || !value.binding?.studio_id) return;
-        setBinding(value.binding);
+        const { token, studio_id } = value.binding;
+        setBinding(current => current && current.token === token && current.studio_id === studio_id
+          ? current : { token, studio_id });
       } catch { /* Ignore unrelated web messages. */ }
     };
     window.addEventListener("message", nativeBinding);
@@ -258,17 +302,27 @@ export function SharedShowtime() {
     if (!binding) return;
     let disposed = false;
     const reload = () => void request<{songs: SongListing[]}>("catalog", binding, { signal: AbortSignal.timeout(4000) })
-      .then(value => { if (!disposed) setCatalog(value.songs); }).catch(() => {});
+      .then(value => {
+        if (disposed) return;
+        setCatalog(value.songs);
+        if (downloadsPage) setDownloadsExpired(false);
+      }).catch(problem => {
+        if (!disposed && downloadsPage && problem instanceof ShowtimeHttpError && problem.status === 401) {
+          setDownloadsExpired(true);
+        }
+      });
     reload();
-    void localPacks(binding).then(value => {
+    if (downloadsPage) void localPacks(binding).then(value => {
       if (!disposed) { packsRef.current = value; setPacks(value); }
     }).catch(() => {});
     const warm = () => void warmOffline().then(value => { if (!disposed) setOfflineReady(value); }).catch(() => {});
-    warm();
-    window.addEventListener("online", reload);
-    window.addEventListener("online", warm);
     const offline = () => setChecked(false);
-    window.addEventListener("offline", offline);
+    if (downloadsPage) {
+      warm();
+      window.addEventListener("online", warm);
+      window.addEventListener("offline", offline);
+    }
+    window.addEventListener("online", reload);
     const catalogTimer = window.setInterval(reload, 15000);
     return () => {
       disposed = true;
@@ -278,9 +332,9 @@ export function SharedShowtime() {
       window.removeEventListener("offline", offline);
       window.clearInterval(catalogTimer);
     };
-  }, [binding]);
+  }, [binding, downloadsPage]);
   useEffect(() => {
-    if (!binding || (view === "live" && state?.run_id) || view === "practice") return;
+    if (!binding || !downloadsPage || practice) return;
     const refresh = async () => {
       if (update.current || !packsRef.current.length) return;
       const operation = new AbortController();
@@ -312,25 +366,25 @@ export function SharedShowtime() {
     const interval = window.setInterval(resume, 15000);
     window.addEventListener("online", resume);
     return () => { window.removeEventListener("online", resume); window.clearInterval(interval); update.current?.abort(); };
-  }, [binding, state?.run_id, view]);
+  }, [binding, downloadsPage, practice]);
 
   async function pair(event: FormEvent) {
     event.preventDefault();
-    setError(""); setBusy(true);
+    setBusy(true);
     try {
       const result = await (await studioRequest("/api/personal-mix/v1/pair", undefined, {
         method: "POST", body: JSON.stringify({ code, device: "Showtime browser" }),
       })).json();
       const pairing = { token: result.token, studio_id: result.studio_id };
       localStorage.setItem(PAIRING, JSON.stringify(pairing));
-      setCode(""); setBinding(pairing); setView("live");
+      setCode(""); setBinding(pairing);
     } catch (problem) { setError(String(problem)); }
     finally { setBusy(false); }
   }
   async function control(action: string, extra: Record<string, unknown> = {}) {
-    if (!binding || !state || commandBusy || commandPending.current || !controller) return;
+    if (!binding || !state || !controller || !live.connected || commandBusy || commandPending.current) return;
     commandPending.current = true;
-    setError(""); setBusy(true);
+    setBusy(true);
     try {
       const result = await request<{state: LiveState}>("command", binding, { method: "POST", body: JSON.stringify({
         id: crypto.randomUUID(), instance: state.instance, revision: state.revision, run_id: state.run_id, action, ...extra,
@@ -344,7 +398,7 @@ export function SharedShowtime() {
     if (!binding || update.current) return;
     const operation = new AbortController();
     update.current = operation;
-    setDownloading(id); setError("");
+    setDownloading(id);
     try {
       const old = packsRef.current.find(pack => pack.manifest.song.id === id);
       const next = await downloadPack(binding, id, old, operation.signal);
@@ -358,26 +412,29 @@ export function SharedShowtime() {
   }
   function exit() {
     const bridge = (window as Window & { XRPersonalMix?: { exit: () => void } }).XRPersonalMix;
-    if (bridge) bridge.exit(); else setView("home");
+    if (bridge) bridge.exit(); else location.assign("/");
   }
-  if (view === "practice" && practice) {
-    return <Practice pack={practice} onExit={() => { setPractice(null); setView("home"); }} />;
+  useToastNotice(live.issue ?? undefined, "error");
+  if (practice) {
+    return <Practice pack={practice} onExit={() => setPractice(null)} />;
   }
-  if (binding && view === "live" && state?.run_id && shown) {
-    const frozen = live.reconnecting || !live.matching || state.jump_pending || state.cursor?.pending || live.expired;
+  if (binding && !downloadsPage && !live.expired && state?.run_id && shown) {
+    const changing = !live.matching || state.jump_pending || state.cursor?.pending;
+    const frozen = live.reconnecting || changing;
     const referenceMode = state.mode === "reference";
     const controlsAvailable = controller && state.controllable === true;
-    const disabled = commandBusy || !!frozen;
+    const disabled = commandBusy || !live.connected || !!changing;
     const sections = shown.song.arrangement?.sections ?? [];
     const playable = (section: { id: string }) => !referenceMode || downbeats.has(section.id);
     const jump = (id: string) => void control("jump", { section_id: id });
-    return <Showtime song={shown.song} runId={state.run_id} offsetMs={state.offset_ms ?? 0}
+    return <Showtime song={shown.song} runId={state.run_id}
       bypassSectionBpm={state.bypass_section_bpm === true} feed={live.feed}
       reference={referenceMode ? shown.reference ?? null : undefined}
       referenceAtFrame={referenceMode ? live.referenceAtFrame : undefined}
       timingStatus={live.timingUncertain ? "Following the Pi · network timing unverified" : "Following the Pi"}
-      staleTimingStatus="Resyncing · holding last confirmed position"
+      staleTimingStatus={live.connected ? "Resyncing · holding last confirmed position" : ""}
       connectionError={!!frozen} completed={false} onExit={exit}
+      headerActions={<ShowtimeActions connection={live.connectionStatus} onExit={exit} />}
       transportPaused={referenceMode ? state.cursor?.paused : undefined}
       tabletControls={(sectionId, browseAction) => {
         const section = state.cursor?.count_in?.section_id || state.cursor?.anchor?.section_id || sectionId;
@@ -400,7 +457,6 @@ export function SharedShowtime() {
             values: state.gains, remote: true,
             change: (name, value) => void control("gains", { gains: { [name]: value } }),
           } : undefined}
-          message={error && <span role="alert">{error}</span>}
           more={<>
             {controlsAvailable && <>
               {sections.length > 1 && <label>Jump to section
@@ -418,51 +474,39 @@ export function SharedShowtime() {
                 </button>)}
               </div>}
             </>}
-            <button onClick={() => setView("home")}>Practice packs</button>
-            {live.expired && <button onClick={() => setView("home")}>Pair again</button>}
-            <button onClick={exit}>Exit Showtime</button>
+
           </>} />;
       }} />;
   }
-  const available = catalog.filter(song => (song.title + " " + song.artist).toLowerCase().includes(search.trim().toLowerCase()));
+  const available = (catalog ?? []).filter(song => (song.title + " " + (song.artist || "")).toLowerCase().includes(search.trim().toLowerCase()));
   const missing = available.filter(song => !packs.some(pack => pack.manifest.song.id === song.id));
-  return <main className="shared-showtime">
+  return <main className={downloadsPage ? "shared-showtime" : "shared-showtime shared-showtime-menu"}>
     <header>
-      <h1>{view === "live" ? "Showtime" : "Showtime & practice"}</h1>
-      <AppearanceSelect />
-      <button onClick={view === "live" ? exit : () => {
-        const bridge = (window as Window & { XRPersonalMix?: { exit: () => void } }).XRPersonalMix;
-        if (bridge) bridge.exit(); else location.assign("/");
-      }}>{view === "live" ? "Exit Showtime" : "Back to mixer"}</button>
+      <h1>{downloadsPage ? "Practice downloads" : "Showtime"}</h1>
+      {downloadsPage ? <>
+        <AppearanceSelect />
+        <button onClick={exit}>Back to mixer</button>
+      </> : <div className="showtime-header-tools">
+        <AppearanceSelect />
+        <ShowtimeActions connection={live.connectionStatus} onExit={exit} />
+      </div>}
     </header>
-    {(error || live.issue) && <p role="alert">{error || live.issue}</p>}
-    {(!binding || live.expired) && <form onSubmit={pair}>
+    {live.issue && live.expired && <p>{live.issue}</p>}
+    {(!binding || live.expired || downloadsExpired) && <form onSubmit={pair}>
       <label>Studio pairing code <input value={code} inputMode="numeric" maxLength={6} onChange={event => setCode(event.target.value)} /></label>
       <button disabled={busy || !/^\d{6}$/.test(code)}>Pair this device</button>
     </form>}
-    {binding && view === "live" && !live.expired && <>
-      <p role="status">{live.reconnecting || state?.run_id ? "Resyncing with the Pi…" : "Waiting for song"}</p>
-      {controller && !state?.run_id && <section aria-label="Choose a song">
-        <label>Search saved songs <input value={search} onChange={event => setSearch(event.target.value)} /></label>
-        <label>Song <select value={songId} onChange={event => { setSongId(event.target.value); setAccepted(false); }}>
-          <option value="">Choose a saved song</option>
-          {available.map(song => <option key={song.id} value={song.id}>{song.title}{song.artist ? " · " + song.artist : ""}</option>)}
-        </select></label>
-        <label>Playback <select value={mode} onChange={event => { setMode(event.target.value as typeof mode); setAccepted(false); }}>
-          <option value="band">Live band</option><option value="reference">Reference</option>
-        </select></label>
-        {mode === "reference" && <label><input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} /> Use the retained reference timing map</label>}
-        <button disabled={commandBusy || !songId || !state?.available || live.reconnecting || (mode === "reference" && !accepted)}
-          onClick={() => void control("play", { mode, song_id: songId, accept_unverified: accepted })}>
-          {busy ? "Preparing…" : "Play on Pi"}
-        </button>
-      </section>}
-      <button onClick={() => setView("home")}>Practice packs</button>
+    {binding && !downloadsPage && !live.expired && <>
+      {live.connected && (state?.run_id ? <p role="status">Loading the current song…</p> :
+        !controller ? <p role="status">Following only. Enable Can control Showtime in Studio’s Paired phones to use transport.</p> :
+          !state?.available && <p role="status">Studio must be idle and its audio engine online to start playback.</p>)}
+      {controller && !state?.run_id && <ShowtimeSongPicker songs={catalog} selection={selection}
+        onChange={setSelection} blocked={commandBusy || !state?.available || !live.connected}
+        preparing={busy}
+        onPlay={(mode, id) => void control("play", { mode, song_id: id, accept_unverified: mode === "reference" })} />}
     </>}
-    {binding && view === "home" && <>
-      <button onClick={() => { setError(""); setView("live"); }}>Open Showtime</button>
-      <section aria-label="Practice pack">
-        <h2>Practice pack</h2>
+    {binding && downloadsPage && <>
+      <section aria-label="Download songs">
         <p role="status">{downloading ? "Updating practice pack…" : checked ? "Up to date" : "Showing last completed downloads"}</p>
         {!offlineReady && <p>Open this screen while connected to Studio to prepare offline access.</p>}
         {packs.map(pack => <article key={pack.key}>
@@ -470,7 +514,7 @@ export function SharedShowtime() {
             <small>{pack.manifest.reference?.pcm ? "Reference + five stems downloaded" : pack.manifest.reference ? "Reference audio downloaded" : "Reference audio unavailable"}</small>
             <small>{(Object.values(pack.manifest.assets).reduce((n, asset) => n + asset.bytes, 0) / 1_000_000).toFixed(1)} MB downloaded</small>
             <small>Synced {new Date(pack.synced).toLocaleString()}</small></div>
-          <button onClick={() => { setPractice(pack); setView("practice"); }}>Practise</button>
+          <button onClick={() => setPractice(pack)}>Practise</button>
           <button disabled={!!downloading} onClick={() => void removePack(pack.key).then(() => {
             packsRef.current = packsRef.current.filter(item => item.key !== pack.key); setPacks(packsRef.current);
           }).catch(problem => setError(String(problem)))}>Remove</button>
@@ -482,4 +526,19 @@ export function SharedShowtime() {
       </section>
     </>}
   </main>;
+}
+
+function ShowtimeActions({ connection, onExit }: { connection: ConnectionStatus; onExit: () => void }) {
+  const failed = connection === "failed";
+  const Signal = failed ? WifiOff : Wifi;
+  const status = failed ? "Studio connection failed" : connection === "connected" ? "Studio connected" : "Studio connection starting";
+  return <div className="showtime-header-actions">
+    <div className={failed ? "showtime-signal is-failed" : "showtime-signal"}
+      role="status" aria-label={status} title={status}>
+      <Signal size={20} aria-hidden="true" />
+    </div>
+    <button type="button" className="showtime-exit" aria-label="Exit Showtime" title="Exit Showtime" onClick={onExit}>
+      <LogOut size={21} aria-hidden="true" />
+    </button>
+  </div>;
 }

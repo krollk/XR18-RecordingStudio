@@ -19,12 +19,10 @@ test('audio-only gaps and another song never reuse a musical position',()=>{
 });
 
 
-test('reference lyric cursor follows recording fractions, offsets, pause and seek',()=>{
+test('reference lyric cursor follows recording fractions, pause, seek and reference alignment',()=>{
   assert.equal(referenceLyricPosition(song,{...info,position:{...info.position,seconds:24.99999}}).beat,3);
   const running={...info,position:{...info.position,seconds:25.3}};
   assert.ok(Math.abs(referenceLyricPosition(song,running).beat_fraction-.5)<1e-8);
-  assert.ok(Math.abs(referenceLyricPosition(song,running,150).beat_fraction-.25)<1e-8);
-  assert.ok(Math.abs(referenceLyricPosition(song,running,-150).beat_fraction-.75)<1e-8);
   assert.equal(referenceLyricPosition(song,{...running,position:{...running.position,seconds:24}}),null);
   assert.equal(referenceLyricPosition(song,{...running,position:{...running.position,pending:true}}),null);
   const adjusted={...running,anchors:info.anchors.map(a=>({...a,seconds:a.seconds+1})),alignment:{offset_seconds:1,bpm:100},base_bpm:100};

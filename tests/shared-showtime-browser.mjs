@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { once } from "node:events";
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+const bundle = new URL("../studio/static/ui/", import.meta.url);
+const api = "/api/showtime/v1/";
+const requests = [];
+const clients = new Set();
+const song = {
+  id: "fixture", title: "Fixture reference", artist: "Fixture band", bpm: 120, meter: "4/4",
+  arrangement: { sections: [{ id: "intro", name: "Intro", bars: 8, lyrics: [] }], cues: [] },
+};
+const songs = [song, { id: "zulu", title: "Zulu", artist: "Alpha", meter: "4/4", bpm: 95 },
+  ...Array.from({ length: 16 }, (_, i) => ({ id: "other-" + i, title: "Other song " + i, artist: "Other band" }))];
+const anchor = { seconds: 0, bar: 1, beat: 1, section_id: "intro" };
+const chart = {
+  revision: "chart", map_revision: "map", song,
+  reference: { anchors: [anchor, { ...anchor, seconds: .5, beat: 2 }] },
+};
+const state = { instance: "pi", revision: 1, run_id: null, controller: false, available: true };
+let broadcasting = false;
+let rejectEvents = false;
+let clockRequests = 0;
+const json = (response, value, status = 200) =>
+  response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+const send = response => response.write("data: " + JSON.stringify(state) + "\n\n");
+const publish = () => { if (broadcasting) for (const response of clients) send(response); };
+
+const server = createServer(async (request, response) => {
+  const path = new URL(request.url, "http://localhost").pathname;
+  if (path === "/") return response.writeHead(200).end("Studio fixture");
+  if (path === api + "events") {
+    if (rejectEvents) return json(response, { error: "Stream fixture unavailable" }, 503);
+    response.writeHead(200, { "Content-Type": "text/event-stream" }).flushHeaders();
+    clients.add(response);
+    response.on("close", () => clients.delete(response));
+    if (broadcasting) send(response);
+    return;
+  }
+  if (path === api + "clock") {
+    clockRequests++;
+    return json(response, { error: "Clock fixture unavailable" }, 503);
+  }
+  if (path === api + "catalog") return json(response, { songs });
+  if (path === api + "chart/playing") return json(response, state.mode === "reference" ? chart : { revision: chart.revision, song });
+  if (path === api + "command") {
+    const buffers = [];
+    for await (const chunk of request) buffers.push(chunk);
+    const command = JSON.parse(Buffer.concat(buffers));
+    requests.push(command);
+    if (command.revision !== state.revision || command.run_id !== state.run_id ||
+        command.instance !== state.instance || !state.controller) {
+      return json(response, { error: "Playback state changed" }, 409);
+    }
+    state.revision++;
+    if (command.action === "play") {
+      Object.assign(state, { run_id: "playing", mode: command.mode, available: false, controllable: true,
+        chart_revision: chart.revision, map_revision: command.mode === "reference" ? chart.map_revision : undefined,
+        cursor: command.mode === "reference" ? { song_id: song.id, seconds: 0, anchor, paused: false, pending: false } : undefined,
+        gains: { reference: .65 } });
+    } else if (command.action === "pause" || command.action === "resume") {
+      state.cursor.paused = command.action === "pause";
+    } else if (command.action === "stop") {
+      Object.assign(state, { run_id: null, available: true });
+    }
+    publish();
+    return json(response, { state });
+  }
+  const file = path === "/showtime" ? "index.html" : path === "/practice-worker.js" ? "practice-worker.js"
+    : /^\/static\/ui\/[\w./-]+$/.test(path) ? path.slice("/static/ui/".length) : null;
+  const types = { html: "text/html", js: "application/javascript", css: "text/css", json: "application/json" };
+  if (file) {
+    try {
+      const body = await readFile(new URL(file, bundle));
+      return response.writeHead(200, { "Content-Type": types[file.split(".").at(-1)] || "application/octet-stream" }).end(body);
+    } catch {}
+  }
+  response.writeHead(404).end();
+});
+const heartbeats = setInterval(publish, 250);
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+const origin = "http://127.0.0.1:" + server.address().port;
+let browser;
+try {
+  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
+  const page = await browser.newPage({ viewport: { width: 1240, height: 780 } });
+  page.setDefaultTimeout(9000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.addInitScript(() => {
+    // Match the message sent by Android when the embedded screen calls ready().
+    window.XRPersonalMix = { ready() {
+      const message = JSON.stringify({ type: "xr-personal-mix-binding",
+        binding: { token: "fixture", studio_id: "fixture" } });
+      window.postMessage(message, location.origin);
+    } };
+  });
+  await page.goto(origin + "/showtime");
+  const color = locator => locator.evaluate(element => getComputedStyle(element).color.match(/\d+/g).map(Number));
+  const starting = page.getByRole("status", { name: "Studio connection starting", exact: true });
+  await starting.waitFor();
+  const startingColor = await color(starting);
+  assert.ok(startingColor[1] > startingColor[0], "The signal starts green");
+  broadcasting = true;
+  publish();
+  const button = name => page.getByRole("button", { name, exact: true });
+  await page.getByText(/Following only/).waitFor();
+  assert.equal(await button("Practice packs").count(), 0);
+  const band = button("Live band"), reference = button("Reference");
+  const exit = button("Exit Showtime");
+  const connected = page.getByRole("status", { name: "Studio connected", exact: true });
+  assert.equal(await reference.count(), 0);
+  assert.equal(await band.count(), 0);
+  assert.equal(await exit.textContent(), "");
+  assert.deepEqual(await color(connected), startingColor);
+  const signalRect = await connected.boundingBox();
+  const exitRect = await exit.boundingBox();
+  assert.ok(signalRect.x < exitRect.x && exitRect.x > 1000, "Signal sits beside the top-right exit");
+
+  state.controller = true;
+  state.available = false;
+  publish();
+  const picker = page.getByRole("region", { name: "Saved songs" });
+  const search = picker.getByRole("searchbox");
+  const sort = picker.getByRole("combobox", { name: "Sort by" });
+  const songOption = picker.getByRole("radio", { name: "Fixture reference · Fixture band" });
+  await picker.getByRole("radio", { name: "Zulu · Alpha" }).waitFor();
+  assert.equal(await picker.getByRole("radio").first().getAttribute("aria-label"), "Fixture reference · Fixture band");
+  await sort.selectOption("artist");
+  assert.equal(await picker.getByRole("radio").first().getAttribute("aria-label"), "Zulu · Alpha");
+  for (const [width, height] of [[1240, 780], [844, 390], [390, 760]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(expected =>
+      document.documentElement.style.getPropertyValue("--showtime-pane-height") === expected + "px", height);
+    const list = picker.locator(".showtime-picker-list");
+    await list.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    const layout = await reference.evaluate(button => {
+      const pane = button.closest(".shared-showtime-menu");
+      const rect = button.getBoundingClientRect();
+      return { height: pane.clientHeight,
+        measured: document.documentElement.style.getPropertyValue("--showtime-pane-height"),
+        footerFits: rect.bottom <= pane.getBoundingClientRect().bottom,
+        hitTestable: button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) };
+    });
+    assert.equal(layout.measured, height + "px");
+    assert.equal(layout.height, height);
+    assert.ok(layout.footerFits && layout.hitTestable, "The pane does not clip its playback controls");
+    assert.ok(await list.evaluate(element => element.scrollTop > 0));
+  }
+  await search.fill("reference fixture band");
+  assert.equal(await picker.getByRole("radio").count(), 1);
+  await page.getByText(/Studio must be idle/).waitFor();
+  await songOption.focus();
+  await page.keyboard.press("Space");
+  assert.equal(await songOption.isChecked(), true);
+  assert.equal(await reference.isDisabled(), true);
+  assert.equal(await picker.getByRole("checkbox").count(), 0);
+  state.available = true;
+  publish();
+  await page.getByText(/Studio must be idle/).waitFor({ state: "hidden" });
+  assert.equal(await band.isEnabled(), true);
+
+  // A stale state stream disables transport and updates the icon without a connection banner.
+  broadcasting = false;
+  const failed = page.getByRole("status", { name: "Studio connection failed", exact: true });
+  await failed.waitFor();
+  const failedColor = await color(failed);
+  assert.ok(failedColor[0] > failedColor[1], "A failed stream turns the signal red");
+  assert.equal(await reference.isDisabled(), true);
+  assert.equal(await band.isDisabled(), true);
+  assert.equal(await page.getByText(/Connecting to the Pi/).count(), 0);
+  broadcasting = true;
+  publish();
+  await connected.waitFor();
+  assert.deepEqual(await color(connected), startingColor);
+  await reference.click();
+  await button("Pause").click();
+  assert.equal(await exit.count(), 1);
+  await button("Play").click();
+  await button("More").click();
+  await page.getByRole("dialog", { name: "More" }).waitFor();
+  assert.equal(await button("Practice packs").count(), 0);
+  await page.keyboard.press("Escape");
+  await button("Stop").click();
+  await picker.waitFor();
+  assert.equal(await search.inputValue(), "reference fixture band");
+  assert.equal(await sort.inputValue(), "artist");
+  assert.equal(await songOption.isChecked(), true);
+
+  await band.click();
+  await button("Stop").click();
+  await picker.waitFor();
+  assert.deepEqual(requests.map(command => command.action), ["play", "pause", "resume", "stop", "play", "stop"]);
+  assert.deepEqual(requests.map(command => command.revision), [1, 2, 3, 4, 5, 6]);
+  assert.equal(requests[0].song_id, song.id);
+  assert.equal(requests[0].mode, "reference");
+  assert.equal(requests[0].accept_unverified, true);
+  assert.equal(requests[4].song_id, song.id);
+  assert.equal(requests[4].mode, "band");
+  assert.equal(requests[4].accept_unverified, false);
+  assert.ok(clockRequests > 0);
+  rejectEvents = true;
+  await page.reload();
+  await failed.waitFor();
+  assert.deepEqual(await color(failed), failedColor);
+  rejectEvents = false;
+  await connected.waitFor();
+  assert.deepEqual(await color(connected), startingColor);
+
+  await page.goto(origin + "/showtime?view=practice");
+  await page.getByRole("heading", { name: "Practice downloads" }).waitFor();
+  await button("Download").first().waitFor();
+  assert.equal(await band.count(), 0);
+  const browserShowtime = await browser.newPage();
+  await browserShowtime.goto(origin + "/showtime");
+  await browserShowtime.getByRole("button", { name: "Exit Showtime" }).click();
+  await browserShowtime.waitForURL(origin + "/");
+  assert.deepEqual(errors, []);
+  console.log("Showtime search, sorting, persistent selection, responsive footer, connection icon, role gating, direct Live band and Reference start, and the downloads page passed.");
+} finally {
+  clearInterval(heartbeats);
+  await browser?.close();
+  server.close();
+  server.closeAllConnections();
+}

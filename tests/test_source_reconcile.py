@@ -1,4 +1,5 @@
 import copy
+import pytest
 from studio.song_source_reconcile import candidate_for_audio,reconcile_map
 from test_songs import source_map
 
@@ -29,6 +30,29 @@ def test_recording_identity_is_not_chosen_from_lyric_album_label():
         {'id':2,'artist':'Cult','title':'She Sells Sanctuary','album':'Pure Cult','duration_seconds':253},
         {'id':3,'artist':'Cult','title':'She Sells Sanctuary','album':'Live Cult','duration_seconds':252.541}]
     assert candidate_for_audio(rows,manifest)['id']==2
+
+
+def test_remix_cues_require_the_remix_audio_edition():
+    manifest = {"artist": "Fixture", "title": "Song", "album": "Album", "decoded_duration_seconds": 219}
+    remix = {"id": 1, "artist": "Fixture", "title": "Song", "album": "Album (Anniversary RemiXX)",
+             "duration_seconds": 218}
+    with pytest.raises(ValueError, match="No retrieved lyric candidate"):
+        candidate_for_audio([remix], manifest)
+    assert candidate_for_audio([remix], {**manifest, "album": remix["album"]}) == remix
+
+
+def test_cues_remain_unplaced_without_section_start_evidence():
+    source = source_map()
+    for section in source["sections"]:
+        section["start_seconds"] = None
+    candidate = {"rows": [{"text": "Fixture cue", "start_seconds": 2}], "url": "https://lrclib.net/api/get/42",
+                 "album": "Fixture album"}
+    manifest = {"decoded_duration_seconds": 20}
+    metadata = {"album_recording_confirmed": True, "duration_seconds": 20, "recording": "Fixture album",
+                "bpm": 120, "key": "D major", "meter": "4/4", "sources": [], "issues": []}
+    result = reconcile_map({"id": "test", "source_map": source}, manifest, candidate, metadata)
+    assert all(not section["lyrics"] for section in result["arrangement"]["sections"])
+    assert [(row["text"], row["start_seconds"]) for row in result["unplaced_lyrics"]] == [("Fixture cue", None)]
 
 
 def test_cloud_fallback_preserves_all_cues_and_builds_contiguous_bars():

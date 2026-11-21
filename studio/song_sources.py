@@ -14,6 +14,7 @@ import aiohttp
 
 ORIGIN = "https://lrclib.net"
 USER_AGENT = "XR18-RecordingStudio/0.1 (https://github.com/krollk/XR18-RecordingStudio)"
+REMIX_EDITION = re.compile(r"\bre[\s-]*mixx?\b", re.IGNORECASE)
 _cache = {}
 _retry_at = 0.0
 
@@ -25,6 +26,10 @@ def normalized(value):
 def same_artist(left, right):
     """Allow one optional leading article, never fuzzy/substring artist matches."""
     return normalized(left).removeprefix("the ") == normalized(right).removeprefix("the ")
+
+
+def is_remix_edition(value):
+    return bool(REMIX_EDITION.search(value))
 
 
 def parse_lrc(value, duration):

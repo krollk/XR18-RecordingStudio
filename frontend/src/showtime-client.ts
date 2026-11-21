@@ -15,7 +15,6 @@ export type LiveState = {
   mode?: "band" | "reference";
   chart_revision?: string;
   map_revision?: string;
-  offset_ms?: number;
   bypass_section_bpm?: boolean;
   clock?: unknown;
   cursor?: Cursor | null;

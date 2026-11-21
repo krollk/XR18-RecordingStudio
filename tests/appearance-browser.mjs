@@ -76,7 +76,6 @@ try {
   await shared.getByLabel("Appearance").selectOption("daylight");
   await hasTheme(page, "daylight");
   await shared.getByRole("button", { name: "Exit Showtime" }).click();
-  await shared.getByRole("button", { name: "Back to mixer" }).click();
   await shared.getByRole("heading", { name: "Recording" }).waitFor();
   await hasTheme(shared, "daylight");
   await shared.close();

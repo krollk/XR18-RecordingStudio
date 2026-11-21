@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { useToastNotice } from "./Feedback";
 import { useApp } from "./store";
 import { groupColor } from "./InstrumentIcon";
 import { Strip, instruments, picture, dbText } from "./DeskControls";
@@ -67,6 +68,7 @@ export function RoomControl() {
     [busy, setBusy] = useState(false),
     [failed, setFailed] = useState(false),
     [readError, setReadError] = useState("");
+  useToastNotice(readError || room?.error, "error");
   const ref = useRef<RoomState | null>(null),
     draftRoom = useRef<RoomState | null>(null),
     owner = useRef(`room-${Date.now()}-${Math.random().toString(36).slice(2)}`),
@@ -366,7 +368,6 @@ export function RoomControl() {
                 (readError
                   ? "Console levels are unavailable. Retrying automatically…"
                   : "Reading console levels and routing…")}
-            {readError && <div className="hint">{readError}</div>}
           </div>
           <button
             disabled={!connected || busy || gesture.current || working.current}

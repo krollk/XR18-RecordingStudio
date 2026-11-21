@@ -1,3 +1,4 @@
+import { useToast } from "./Feedback";
 import { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -74,8 +75,8 @@ export function MemberProfiles({
   const [dest, setDest] = useState("1");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const { show } = useToast();
+  const setError = (message: string) => show(message, "error");
   const [code, setCode] = useState<{
     code: string;
     expires: number;
@@ -84,7 +85,6 @@ export function MemberProfiles({
     qr: string;
   } | null>(null);
   const [addressIndex, setAddressIndex] = useState(0);
-  const [copyStatus, setCopyStatus] = useState("");
   const [preview, setPreview] = useState<
     (Preview & { profile: string }) | null
   >(null);
@@ -134,7 +134,7 @@ export function MemberProfiles({
     const timer = setTimeout(
       () => {
         setCode(null);
-        setMessage(
+        show(
           "Pairing code expired. Generate a new code to pair a phone.",
         );
       },
@@ -146,8 +146,6 @@ export function MemberProfiles({
     if (working.current) return null;
     working.current = true;
     setBusy(true);
-    setError("");
-    setMessage("");
     try {
       const result = await api<T>("personal-mix/v1/manage", {
         ...target,
@@ -175,7 +173,6 @@ export function MemberProfiles({
     setStep("takes");
     setSelectedMix("");
     setMixSearch("");
-    setMessage("");
   }
   async function pairPhone() {
     const r = await run<PairCode>({
@@ -184,7 +181,6 @@ export function MemberProfiles({
     if (!r) return;
     const origins = r.origins ?? [];
     setAddressIndex(0);
-    setCopyStatus("");
     setCode({
       code: r.code,
       expires: Date.now() + r.expires_in * 1000,
@@ -199,16 +195,11 @@ export function MemberProfiles({
   async function copyPairingAddress() {
     try {
       await navigator.clipboard.writeText(pairingAddress);
-      setCopyStatus("Address copied.");
+      show("Address copied.");
     } catch {
-      setCopyStatus("Select the address to copy it.");
+      show("Select the address to copy it.");
     }
   }
-  const errorNotice = error && (
-    <p className="error-text" role="alert">
-      {error}
-    </p>
-  );
   return (
     <>
       <div className="page-title">
@@ -223,7 +214,6 @@ export function MemberProfiles({
           <button
             disabled={busy || loading}
             onClick={async () => {
-              setError("");
               setBusy(true);
               setPreview(null);
               try {
@@ -241,7 +231,6 @@ export function MemberProfiles({
             className="primary"
             disabled={busy || loading}
             onClick={() => {
-              setError("");
               setEdit({
                 action: "create",
                 profile: "",
@@ -254,12 +243,6 @@ export function MemberProfiles({
           </button>
         </div>
       </div>
-      {!edit && !remove && !preview && errorNotice}
-      {message && (
-        <p className="member-notice" role="status">
-          {message}
-        </p>
-      )}
       <div
         className={`library-layout member-library mobile-step-${step}`}
         aria-busy={busy || loading}
@@ -332,7 +315,6 @@ export function MemberProfiles({
                     aria-label="Rename member"
                     title="Rename member"
                     onClick={() => {
-                      setError("");
                       setEdit({
                         ...target,
                         action: "rename-profile",
@@ -347,7 +329,6 @@ export function MemberProfiles({
                     aria-label="Delete member"
                     title="Delete member"
                     onClick={() => {
-                      setError("");
                       setRemove({
                         ...target,
                         action: "delete-profile",
@@ -522,8 +503,7 @@ export function MemberProfiles({
                                 <button
                                   disabled={busy}
                                   onClick={() => {
-                                    setError("");
-                                    setRemove({
+                    setRemove({
                                       ...target,
                                       action: "revoke",
                                       id: p.id,
@@ -620,7 +600,6 @@ export function MemberProfiles({
                 <button
                   disabled={busy}
                   onClick={() => {
-                    setError("");
                     setEdit({
                       ...target,
                       action: "rename",
@@ -635,7 +614,6 @@ export function MemberProfiles({
                 <button
                   disabled={busy}
                   onClick={() => {
-                    setError("");
                     setRemove({
                       ...target,
                       action: "delete",
@@ -708,11 +686,10 @@ export function MemberProfiles({
                 <input readOnly value={pairingAddress} onFocus={(event) => event.currentTarget.select()} />
               </label>
               {code.origins.length > 1 && <select aria-label="Choose a Studio address" value={addressIndex}
-                onChange={(event) => { setAddressIndex(Number(event.target.value)); setCopyStatus(""); }}>
+                onChange={(event) => setAddressIndex(Number(event.target.value))}>
                 {code.origins.map((origin, index) => <option value={index} key={origin}>{origin}</option>)}
               </select>}
               <button type="button" onClick={() => void copyPairingAddress()}>Copy address</button>
-              {copyStatus && <small role="status">{copyStatus}</small>}
               <div className="member-pair-code">
                 <span className="eyebrow">PAIRING CODE</span>
                 <strong>{code.code}</strong>
@@ -746,7 +723,6 @@ export function MemberProfiles({
           <p>
             Review sends by input number. The Aux master volume stays unchanged.
           </p>
-          {errorNotice}
           <div
             className="table-scroll"
             role="region"
@@ -798,7 +774,7 @@ export function MemberProfiles({
                   revision: p.revision,
                 });
                 if (r)
-                  setMessage(
+                  show(
                     `Recalled ${p.name} to Aux ${p.destination} · ${p.label}.`,
                   );
               }}
@@ -843,7 +819,6 @@ export function MemberProfiles({
                 onChange={(e) => setEdit({ ...edit, name: e.target.value })}
               />
             </label>
-            {errorNotice}
             <div className="dialog-actions">
               <button
                 type="button"
@@ -871,7 +846,6 @@ export function MemberProfiles({
                 ? "This removes the member’s saved mixes and revokes their paired phones. The live mixer levels stay unchanged."
                 : "This removes the saved mix from this member’s profile. The live mixer levels stay unchanged."}
           </p>
-          {errorNotice}
           <div className="dialog-actions">
             <button disabled={busy} onClick={() => setRemove(null)}>
               Cancel
@@ -882,7 +856,7 @@ export function MemberProfiles({
               onClick={async () => {
                 if (await run({ ...remove, pairing: remove.id })) {
                   setRemove(null);
-                  setMessage(
+                  show(
                     remove.action === "revoke"
                       ? `Revoked ${remove.name}’s Studio access.`
                       : `Deleted ${remove.name}.`,

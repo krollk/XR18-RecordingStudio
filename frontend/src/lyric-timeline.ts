@@ -218,6 +218,13 @@ export function chordAt(
   timeline: LyricTimeline,
   position: SongPosition & { beat_fraction?: number },
 ) {
+  return chordCueAt(timeline, position)?.id ?? null;
+}
+
+export function chordCueAt(
+  timeline: LyricTimeline,
+  position: SongPosition & { beat_fraction?: number },
+) {
   if (position.phase !== "song") return null;
   const bar =
     position.song_bar -
@@ -231,7 +238,12 @@ export function chordAt(
     else hi = mid;
   }
   const chord = timeline.timedChords[lo - 1];
-  return chord && bar < chord.end! ? chord.id : null;
+  if (!chord || !(bar < chord.end!)) return null;
+  return {
+    id: chord.id,
+    sectionId: chord.sectionId,
+    remaining: (chord.end! - bar) / (chord.end! - chord.start!),
+  };
 }
 
 // Show the sounding chord plus changes within the line's playback interval.
@@ -270,61 +282,4 @@ export function lyricAt(
 ) {
   const cue = lyricCueAt(timeline, position);
   return cue?.active ? cue.id : null;
-}
-
-// Earlier lyrics look ahead through the saved section tempos and the current
-// temporary tempo offset. This projects only the lyric view, never the click.
-export function advanceLyricPosition(
-  timeline: LyricTimeline,
-  position: SongPosition & { beat_fraction?: number },
-  milliseconds: number,
-): SongPosition & { beat_fraction?: number } {
-  if (
-    !Number.isFinite(milliseconds) ||
-    milliseconds <= 0 ||
-    position.phase === "completed" ||
-    !timeline.sections.length
-  )
-    return position;
-  let bar =
-    (position.phase === "count-in"
-      ? position.count_in_bar - position.count_in_bars - 1
-      : position.song_bar - 1) +
-    (position.beat - 1 + (position.beat_fraction ?? 0)) / position.beats;
-  let seconds = Math.min(milliseconds, 10000) / 1000;
-  if (bar < 0) {
-    const duration = (position.beats * 60) / position.bpm;
-    if (seconds < -bar * duration) return position;
-    seconds += bar * duration;
-    bar = 0;
-  }
-  for (const span of timeline.sections) {
-    if (bar >= span.end) continue;
-    const bpm =
-      position.phase === "song" &&
-      bar >= span.start &&
-      position.section_id === span.section.id
-        ? position.bpm
-        : span.bpm + (position.offset || 0);
-    const duration = (span.pulses * 60) / bpm;
-    const remaining = (span.end - bar) * duration;
-    if (seconds < remaining) {
-      bar += seconds / duration;
-      const beat = (bar % 1) * span.pulses;
-      return {
-        ...position,
-        phase: "song",
-        song_bar: Math.floor(bar) + 1,
-        section_id: span.section.id,
-        section_name: span.section.name,
-        section_bar: Math.floor(bar) - span.start + 1,
-        beats: span.pulses,
-        beat: Math.floor(beat) + 1,
-        beat_fraction: beat % 1,
-      };
-    }
-    seconds -= remaining;
-    bar = span.end;
-  }
-  return { ...position, phase: "completed" };
 }

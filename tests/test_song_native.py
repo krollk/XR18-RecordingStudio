@@ -53,19 +53,17 @@ def test_shifted_crops_cannot_pass_with_inconsistent_or_missing_timings():
     b['chords'] = []
     assert not native.compare(a,b)['consistency_passed']
 
-async def test_research_requires_reachable_agent_and_audio_models(config, monkeypatch):
-    from studio.ai_settings import AISettings, Session
+async def test_research_requires_discovery_but_not_legacy_agent(config, monkeypatch):
+    from studio.ai_settings import AISettings
     from studio.storage import StudioError
-    agent = AsyncMock(return_value={})
     models = AsyncMock(side_effect=StudioError('Audio model unavailable', 502))
-    monkeypatch.setattr('studio.ai_settings.agent_request', agent)
     monkeypatch.setattr('studio.ai_settings.openai_request', models)
     monkeypatch.setattr('studio.ai_settings.music_reachable', AsyncMock(return_value=True))
     manager = AISettings(config)
-    result = await manager.research_ready(Session('test-key', 999999999, 'https://test'))
+    result = await manager.research_ready('test-key')
     assert result == {'available':False,'message':'Audio model unavailable'}
-    assert not (await manager.research_ready(Session('test-key',999999999,'https://test')))['available']
-    assert agent.await_count == 1
+    assert not (await manager.research_ready('test-key'))['available']
+    assert models.await_count == 2
 
 async def test_single_workflow_keeps_partial_research_when_cloud_lyrics_fail(tmp_path, monkeypatch):
     import sys
@@ -87,7 +85,8 @@ async def test_single_workflow_keeps_partial_research_when_cloud_lyrics_fail(tmp
     monkeypatch.setattr(research,'discover',AsyncMock(return_value={'song':song}))
     monkeypatch.setattr(research,'find_audio',AsyncMock(return_value=(tmp_path/'reference.webm',{'decoded_duration_seconds':120})))
     monkeypatch.setattr(research,'cloud_lyrics',AsyncMock(side_effect=ValueError('Cloud lyric service unavailable.')))
-    audio = SimpleNamespace(save=native.save,listen=AsyncMock(),transcribe=AsyncMock(),native_request=AsyncMock())
+    audio = SimpleNamespace(save=native.save,listen=AsyncMock(),transcribe=AsyncMock(),
+                            native_request=AsyncMock(return_value={'status':'failed'}))
     await research.run(job,audio)
     assert job.job['status']=='incomplete'
     assert job.job['quality']['all_timings_verified'] is False
@@ -95,6 +94,66 @@ async def test_single_workflow_keeps_partial_research_when_cloud_lyrics_fail(tmp
     audio.listen.assert_not_called()
     audio.transcribe.assert_not_called()
     assert (tmp_path/'draft.json').exists()
+
+
+async def test_private_audio_never_reaches_discovery_or_cloud(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from test_cloud_reference_recovery import module as installed_playability
+    job = runner(tmp_path)
+    job.job.update(id='fixture-job',mode='research',enforce_spend_cap=False,
+                   query={'title':'Fixture','artist':'Artist','recording':'Supplied audio file',
+                          'upload_id':'a'*32,'allow_cloud_audio':False})
+    manifest = {'audio_sha256':'a'*64,'decoded_duration_seconds':20,'selection':'user_file'}
+    playback = installed_playability(tmp_path)
+    monkeypatch.setattr(playback,'acquire',lambda:SimpleNamespace(close=lambda:None))
+    monkeypatch.setattr(playback,'analyse_private',AsyncMock(return_value={'methods':['Pi harmony']}))
+    monkeypatch.setattr(research,'load_playability',lambda:playback)
+    monkeypatch.setattr(research,'uploaded_reference',lambda current:(tmp_path/'reference.webm',manifest))
+    monkeypatch.setattr(research,'discover',AsyncMock(side_effect=AssertionError('Private metadata went to the cloud')))
+    monkeypatch.setattr(research,'cloud_lyrics',AsyncMock(side_effect=AssertionError('Private audio went to the cloud')))
+    await research.run(job,SimpleNamespace(save=native.save,native_request=AsyncMock()))
+    research.discover.assert_not_awaited()
+    research.cloud_lyrics.assert_not_awaited()
+    playback.analyse_private.assert_awaited_once()
+    assert job.job['status']=='incomplete'
+    assert job.job['quality']['routines']['bars']['status']=='unavailable'
+
+
+async def test_resume_uses_saved_crosscheck_without_paid_work(tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    from test_cloud_reference_recovery import module as installed_playability
+    from test_songs import source_map
+    from studio.song_map import to_song
+
+    job = runner(tmp_path)
+    reference = tmp_path/'reference/reference.webm'
+    reference.parent.mkdir()
+    reference.write_bytes(b'exact recording')
+    sha = hashlib.sha256(reference.read_bytes()).hexdigest()
+    manifest = {'audio_sha256':sha,'url':'fixture','decoded_duration_seconds':4}
+    song = to_song(source_map())
+    song['meter']='4/4'
+    sections=song['arrangement']['sections']
+    sections[0]['bars']=8
+    job.job.update(id='fixture-job',mode='research',enforce_spend_cap=False,
+        query={'title':'Fixture','artist':'Artist','recording':'Original album release'},song=song,
+        quality={'playback_valid':True,'source_manifest':manifest,'chord_gaps_need_review':True,
+                 'independent_bar_check':{'status':'unavailable'},'issues':['Cloud beatcheck was aborted.']})
+    playback = installed_playability(tmp_path)
+    monkeypatch.setattr(playback,'acquire',lambda:SimpleNamespace(close=lambda:None))
+    monkeypatch.setattr(research,'load_playability',lambda:playback)
+    monkeypatch.setattr(research,'discover',AsyncMock(side_effect=AssertionError('Resume called discovery')))
+    monkeypatch.setattr(playback.transport,'cached_measurement',lambda *args: {
+        'id':'retry','selected_attempt':1,'measurement':{'beats':[i*.5 for i in range(8)],'downbeats':[0,2,4]}})
+    native.save(tmp_path/'music-playability-evidence.json',{'manifest':manifest,'structure':{'downbeats':[0,2,4]}})
+    outgoing=AsyncMock(side_effect=AssertionError('Resume called a provider'))
+    await research.run(job,SimpleNamespace(save=native.save,native_request=outgoing))
+    outgoing.assert_not_awaited()
+    research.discover.assert_not_awaited()
+    assert job.job['status']=='incomplete' and sections[0]['bars']==8
+    assert job.job['quality']['independent_bar_check']['status']=='model_agreement'
+    assert job.job['quality']['independent_bar_check']['cached_recovery']
 
 def test_unmatched_lyrics_keep_text_and_matched_rows_clear_stale_playback_coordinates():
     song = {'arrangement':{'sections':[{'lyrics':[
@@ -107,7 +166,7 @@ def test_unmatched_lyrics_keep_text_and_matched_rows_clear_stale_playback_coordi
     assert rows[1]['text']=='Missing words' and rows[1]['start_seconds']==30
     assert [r['status'] for r in result]==['audio_estimate','needs_review']
 
-async def test_research_button_reuses_original_sympathy_budget(tmp_path,monkeypatch):
+async def test_research_button_reuses_original_job_without_spend_cap(tmp_path,monkeypatch):
     import asyncio
     from types import SimpleNamespace
     from studio.song_cloud import CloudAudioJobs
@@ -123,4 +182,19 @@ async def test_research_button_reuses_original_sympathy_budget(tmp_path,monkeypa
         'title':'Sympathy for the Devil','artist':'The Rolling Stones','recording':''})
     await asyncio.gather(*jobs.tasks.values())
     assert result['id']==old and result['budget']==budget and result['mode']=='research'
+    assert result['enforce_spend_cap'] is False
     assert result['use_saved_research'] and result['compare_models']
+
+
+async def test_uncapped_native_research_keeps_usage_and_uncertain_submission_guards(tmp_path):
+    job = runner(tmp_path)
+    job.job['enforce_spend_cap'] = False
+    response = {'usage':{'input_tokens':100, 'output_tokens':100}, 'output':[]}
+    job.request = AsyncMock(side_effect=[ValueError('timeout'), response])
+    with pytest.raises(ValueError, match='timeout'):
+        await native.native_request(job,'discovery','gpt-6-luna',6,'/responses',{})
+    with pytest.raises(ValueError, match='automatically repeated'):
+        await native.native_request(job,'discovery','gpt-6-luna',6,'/responses',{})
+    assert await native.native_request(job,'new-discovery','gpt-6-luna',6,'/responses',{}) == response
+    assert job.job['results'][-1]['usage_priced_usd'] > 0
+    assert job.request.await_count == 2

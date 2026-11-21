@@ -42,36 +42,3 @@ test('invalid frame and unsolicited sync data do not poison the clock',()=>{
   assert.equal(f.feed.read('run').audible_frame,1240);
   f.feed.receive(f.frame({sequence:2},{beat_frames:0}));assert.equal(f.feed.read('run'),null);
 });
-
-test('delayed lyrics use historical tempo and meter without moving the audible clock',()=>{
-  const feed=new SongClockFeed(()=>0);
-  const send=(sequence,p)=>feed.receive({type:'song-clock',run_id:'run',sequence,sampled_ms:0,sample_rate:48000,position:p});
-  send(1,{phase:'song',song_bar:1,beat:1,beats:4,bpm:120,meter:'4/4',audible_frame:0,bar_frame:0,beat_frames:24000});
-  send(2,{phase:'song',song_bar:2,beat:1,beats:3,bpm:60,meter:'3/4',audible_frame:120000,bar_frame:96000,beat_frames:48000});
-  const before=feed.read('run');
-  let delayed=feed.readDelayed('run',1000);
-  assert.equal(delayed.song_bar,1);assert.equal(delayed.bpm,120);assert.equal(delayed.beat,4);assert.equal(delayed.beat_fraction,0);
-  delayed=feed.readDelayed('run',250);
-  assert.equal(delayed.song_bar,2);assert.equal(delayed.beat_fraction,.25);
-  assert.deepEqual(feed.read('run'),before);
-  // A live nudge has changed the next bar: looking back retains the old tempo.
-  send(3,{phase:'song',song_bar:3,beat:1,beats:3,bpm:61,meter:'3/4',audible_frame:264000,bar_frame:240000,beat_frames:48000*60/61});
-  delayed=feed.readDelayed('run',1000);
-  assert.equal(delayed.song_bar,2);assert.equal(delayed.bpm,60);assert.equal(delayed.beat_fraction,.5);
-});
-test('delayed lyrics handle count-in, completion, missing history and restart',()=>{
-  const feed=new SongClockFeed(()=>0);
-  const send=(sequence,p,run_id='run')=>feed.receive({type:'song-clock',run_id,sequence,sampled_ms:0,sample_rate:48000,position:{beat:1,beats:4,bpm:120,meter:'4/4',beat_frames:24000,...p}});
-  send(1,{phase:'count-in',song_bar:0,audible_frame:0,bar_frame:0});
-  assert.equal(feed.readDelayed('run',100),null);
-  send(2,{phase:'song',song_bar:1,audible_frame:96000,bar_frame:96000});
-  assert.equal(feed.readDelayed('run',100).phase,'count-in');
-  send(3,{phase:'completed',song_bar:2,audible_frame:192000,bar_frame:192000});
-  assert.equal(feed.readDelayed('run',100).phase,'song');
-  assert.equal(feed.readDelayed('run',10001),null);
-  feed.receive({type:'song-clock',run_id:null});assert.equal(feed.readDelayed('run',100),null);
-  send(4,{phase:'song',song_bar:1,audible_frame:0,bar_frame:0},'next');
-  assert.equal(feed.readDelayed('next',100),null);
-  send(5,{phase:'song',song_bar:5,audible_frame:384000,bar_frame:384000},'next');
-  assert.equal(feed.readDelayed('next',100),null);
-});

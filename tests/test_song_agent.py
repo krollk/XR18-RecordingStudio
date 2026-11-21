@@ -126,7 +126,7 @@ async def test_artifacts_from_other_turn_cannot_be_imported(tmp_path, monkeypatc
     assert jobs.status(job["id"])["status"] == "incomplete"
 
 
-async def test_job_progress_survives_lock_but_paid_actions_require_unlock(config, fake_engine, monkeypatch):
+async def test_job_progress_is_available_without_a_key_but_paid_actions_need_one(config, fake_engine, monkeypatch):
     from aiohttp.test_utils import TestClient, TestServer
     from studio.ai_settings import SETTINGS
     from studio.web import create_app

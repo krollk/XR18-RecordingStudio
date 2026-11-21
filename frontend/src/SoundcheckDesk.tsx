@@ -3,6 +3,7 @@ import { NavLink, useLocation } from "react-router-dom";
 import { useApp } from "./store";
 import { Modal } from "./Modal";
 import { api } from "./api";
+import { useToast } from "./Feedback";
 import type { Annotations, Loop, Peaks, Take } from "./types";
 import { SectionDialog } from "./SectionDialog";
 import { EditHistory } from "./EditHistory";
@@ -30,6 +31,7 @@ export function SoundcheckDesk({
     prefs,
     setPrefs,
   } = useApp();
+  const { show } = useToast();
   const [sectionDraft, setSectionDraft] = useState<{
     base: Annotations;
     index: number | null;
@@ -339,6 +341,7 @@ export function SoundcheckDesk({
     if (result) {
       setEditedTake(result);
       setAudioEdit(null);
+      show(`Saved edited take ${result.take} · ${formatTime(result.frames / result.sample_rate)}`, "success");
     }
   }
   async function openEditedTake() {
@@ -429,23 +432,18 @@ export function SoundcheckDesk({
           <NavLink className="button" to="/library">
             Choose take
           </NavLink>
+          {editedTake && (
+            <button
+              type="button"
+              disabled={!editable || s?.state !== "idle"}
+              onClick={openEditedTake}
+              title={editedTake.take}
+            >
+              Open edited take
+            </button>
+          )}
         </div>
       </div>
-      {editedTake && (
-        <div className="notice audio-edit-result" role="status">
-          <span>
-            Saved edited take <strong>{editedTake.take}</strong> ·{" "}
-            {formatTime(editedTake.frames / editedTake.sample_rate)}
-          </span>
-          <button
-            type="button"
-            disabled={!editable || s?.state !== "idle"}
-            onClick={openEditedTake}
-          >
-            Open edited take
-          </button>
-        </div>
-      )}
       {!active && ["playing", "paused"].includes(s?.state || "") && (
         <p className="notice">
           Another take or playback mode is active. Stop playback to prepare this

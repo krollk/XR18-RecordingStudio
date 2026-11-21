@@ -9,8 +9,6 @@ import {
   type ReactNode,
 } from "react";
 import { X } from "lucide-react";
-import { useOptionalApp } from "./store";
-import { ErrorNotice } from "./Feedback";
 
 type ContentProps = {
   children?: ReactNode;
@@ -62,10 +60,6 @@ export function Modal({
   restore.current = restoreFocusOnClose;
   const titleId = useId(),
     formId = useId();
-  const app = useOptionalApp();
-  const error = app?.error || "",
-    errorVersion = app?.errorVersion || 0;
-  const initialErrorVersion = useRef(errorVersion);
   const roots = Children.toArray(children);
   const formIndex = roots.findIndex(
     (node) => isValidElement(node) && node.type === "form",
@@ -114,11 +108,6 @@ export function Modal({
       });
     };
   }, []);
-  useLayoutEffect(() => {
-    if (error && errorVersion > initialErrorVersion.current) {
-      ref.current?.querySelector(".modal-body")?.scrollTo({ top: 0 });
-    }
-  }, [error, errorVersion]);
   return (
     <dialog
       ref={ref}
@@ -142,9 +131,6 @@ export function Modal({
         </button>
       </header>
       <div className="modal-body">
-        {error && errorVersion > initialErrorVersion.current && (
-          <ErrorNotice message={error} />
-        )}
         {form
           ? roots.map((node, index) =>
               index === formIndex

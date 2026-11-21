@@ -1,3 +1,4 @@
+import { useToastNotice } from "./Feedback";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Showtime } from "./Showtime";
 import { lyricTimeline } from "./lyric-timeline";
@@ -28,6 +29,8 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [guideNotice, setGuideNotice] = useState("");
+  useToastNotice(error, "error");
+  useToastNotice(guideNotice, "warning");
   const audio = useRef<AudioContext | null>(null);
   const origin = useRef(0);
   const elapsed = useRef(0);
@@ -213,8 +216,8 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     return () => window.clearInterval(timer);
   }, [scheduledStart, end, mode, playing, reference, guide]);
 
-  function bandPosition(offset = 0): DisplayPosition | null {
-    const at = Math.max(0, seconds() - offset / 1000);
+  function bandPosition(): DisplayPosition | null {
+    const at = Math.max(0, seconds());
     const span = spans.find(section => section.first <= at && at < section.last);
     if (!span) return null;
     const pulse = (at - span.first) / span.beat, bar = Math.floor(pulse / span.pulses);
@@ -230,7 +233,6 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
   reading.current = bandPosition;
   const feed = useMemo(() => ({
     read: () => reading.current(),
-    readDelayed: (_run?: string, delay?: number) => reading.current(delay),
   }), []);
   const referenceInfo: ReferenceInfo | undefined = mode === "reference" && reference
     ? { asset: "downloaded", timing: "unverified", message: "", anchors: reference.anchors, review: reference.review } : undefined;
@@ -253,7 +255,7 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     });
   }, [mode, reference, spans]);
   return <Showtime song={song} runId="practice" feed={feed} bypassSectionBpm={false}
-    offsetMs={song.lyric_offset_ms ?? 0} reference={referenceInfo} referenceAtFrame={referenceInfo ? atFrame : undefined}
+    reference={referenceInfo} referenceAtFrame={referenceInfo ? atFrame : undefined}
     connectionError={false} completed={false} onExit={onExit} timingStatus="Offline practice" staleTimingStatus="Offline practice"
     transportPaused={!playing}
     tabletControls={(sectionId, browseAction) => {
@@ -272,9 +274,8 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
         mix={mode === "reference" && reference?.pcm ? { value: stemMix, change: changeMix } : undefined}
         levels={{ values: mode === "reference" ? levels : { click: levels.click, announcements: levels.announcements },
           change: changeLevel }}
-        message={error ? <span role="alert">{error}</span> : (busy || buffering) ?
-          <span role="status">{busy ? "Preparing practice audio…" : "Buffering practice audio…"}</span> :
-          guideNotice ? <span role="status">{guideNotice}</span> : undefined}
+        message={busy || buffering ?
+          <span role="status">{busy ? "Preparing practice audio…" : "Buffering practice audio…"}</span> : undefined}
         more={<>
           <label>Practice mode <select aria-label="Practice mode" value={mode} disabled={busy} onChange={event => {
             reposition(0); setGuideNotice(""); setMode(event.target.value as typeof mode);

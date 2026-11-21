@@ -1,3 +1,4 @@
+import { useToast, useToastNotice } from "./Feedback";
 import { useEffect, useRef, useState } from "react";
 import { integration } from "./openai-client";
 
@@ -22,10 +23,12 @@ type Inventory = {
 };
 
 export function CloudConnections({
-  unlocked,
+  ready,
+  canManage,
   onOpenAI,
 }: {
-  unlocked: boolean;
+  ready: boolean;
+  canManage: boolean;
   onOpenAI: () => void;
 }) {
   const [inventory, setInventory] = useState<Inventory | null>(null);
@@ -33,10 +36,10 @@ export function CloudConnections({
   const [removing, setRemoving] = useState<Service | null>(null);
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const { show } = useToast();
   const [error, setError] = useState("");
+  useToastNotice(error, "error");
   const keyInput = useRef<HTMLInputElement>(null);
-  const phraseInput = useRef<HTMLInputElement>(null);
   const active = useRef(true);
   async function refresh() {
     const value = await integration<Inventory>("connections", {});
@@ -48,13 +51,13 @@ export function CloudConnections({
     return () => {
       active.current = false;
     };
-  }, [unlocked]);
+  }, [ready]);
   useEffect(() => {
-    if (!unlocked) {
+    if (!canManage) {
       setEditing(null);
       setRemoving(null);
     }
-  }, [unlocked]);
+  }, [canManage]);
   async function perform(
     action: string,
     service: Service,
@@ -62,14 +65,13 @@ export function CloudConnections({
   ) {
     setBusy(true);
     setError("");
-    setMessage("");
     try {
       const result = await integration<{ message: string }>(action, {
         provider: service.id,
         ...payload,
       });
       if (!active.current) return;
-      setMessage(result.message);
+      show(result.message, "success");
       setEditing(null);
       setRemoving(null);
       await refresh();
@@ -83,16 +85,14 @@ export function CloudConnections({
   function submit() {
     const service = editing || removing;
     if (!service) return;
-    const passphrase = phraseInput.current?.value || "",
-      key = keyInput.current?.value || "";
-    if (phraseInput.current) phraseInput.current.value = "";
+    const key = keyInput.current?.value || "";
     if (keyInput.current) keyInput.current.value = "";
     void perform(
       editing ? "connection-save" : "connection-remove",
       service,
       editing
-        ? { api_key: key, passphrase, label }
-        : { passphrase, confirm: true },
+        ? { api_key: key, label }
+        : { confirm: true },
     );
   }
   return (
@@ -123,7 +123,7 @@ export function CloudConnections({
                 <dd>{service.label || "Saved key"}</dd>
                 <dt>Key fingerprint</dt>
                 <dd>
-                  <code>{service.fingerprint || "Unlock to view"}</code>
+                  <code>{service.fingerprint || "Unavailable"}</code>
                 </dd>
                 {service.updated_at && (
                   <>
@@ -139,7 +139,7 @@ export function CloudConnections({
                     ? "Use Check research agent connection above."
                     : service.checked_at
                     ? `${service.reachable ? "Passed" : "Failed"} · ${new Date(service.checked_at).toLocaleString()}`
-                    : "Not checked in this session"}
+                    : "Check connection to verify access"}
                 </dd>
               </dl>
             )}
@@ -148,7 +148,7 @@ export function CloudConnections({
               {service.id === "openai" ? (
                 <button
                   type="button"
-                  disabled={!unlocked || busy}
+                  disabled={!canManage || busy || !service.configured}
                   onClick={onOpenAI}
                 >
                   Replace OpenAI key above
@@ -157,18 +157,17 @@ export function CloudConnections({
                 <>
                   <button
                     type="button"
-                    disabled={!unlocked || busy || !service.configured}
+                    disabled={!ready || busy || !service.configured}
                     onClick={() => void perform("connection-test", service)}
                   >
                     Check connection
                   </button>
                   <button
                     type="button"
-                    disabled={!unlocked || busy}
+                    disabled={!canManage || busy}
                     onClick={() => {
                       setEditing(service);
                       if (keyInput.current) keyInput.current.value = "";
-                      if (phraseInput.current) phraseInput.current.value = "";
                       setRemoving(null);
                       setLabel(service.label || `XR18-${service.name}`);
                       setError("");
@@ -179,11 +178,10 @@ export function CloudConnections({
                   {service.configured && (
                     <button
                       type="button"
-                      disabled={!unlocked || busy}
+                      disabled={!canManage || busy}
                       onClick={() => {
                         setRemoving(service);
                         if (keyInput.current) keyInput.current.value = "";
-                        if (phraseInput.current) phraseInput.current.value = "";
                         setEditing(null);
                         setError("");
                       }}
@@ -252,18 +250,6 @@ export function CloudConnections({
               at the provider.
             </p>
           )}
-          <label>
-            Song lookup passphrase
-            <input
-              ref={phraseInput}
-              type="password"
-              autoComplete="current-password"
-              minLength={16}
-              maxLength={256}
-              required
-              disabled={busy}
-            />
-          </label>
           <div className="actions">
             <button className="primary" disabled={busy}>
               {busy
@@ -285,11 +271,6 @@ export function CloudConnections({
           </div>
         </form>
       )}
-      {!unlocked && (
-        <p className="hint">
-          Unlock Song lookup above to check or change connections.
-        </p>
-      )}
       <p className="hint">
         Fingerprints identify saved keys without exposing them. Replacement keys
         take effect on the next research job; no Pi restart is needed.
@@ -299,12 +280,6 @@ export function CloudConnections({
           <strong>{source.name}</strong> · {source.purpose} · No key required
         </p>
       ))}
-      {message && <p role="status">{message}</p>}
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
     </div>
   );
 }

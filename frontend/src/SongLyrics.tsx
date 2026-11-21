@@ -3,7 +3,6 @@ import type { Song } from "./song-types";
 import type { SongClockFeed } from "./song-clock";
 import { referenceLyricPosition, type ReferenceInfo } from './useReferencePlayback';
 import {
-  advanceLyricPosition,
   lyricAt,
   lyricTimeline,
   chordAt,
@@ -14,15 +13,13 @@ export const SongLyrics = memo(function SongLyrics({
   song,
   feed,
   runId,
-  offsetMs = 0,
   bypassSectionBpm = false,
   reference,
   initialFollow = true,
 }: {
   song: Song;
-  feed: Pick<SongClockFeed, "read" | "readDelayed">;
+  feed: Pick<SongClockFeed, "read">;
   runId?: string;
-  offsetMs?: number;
   bypassSectionBpm?: boolean;
   reference?: ReferenceInfo|null;
   initialFollow?: boolean;
@@ -54,15 +51,11 @@ export const SongLyrics = memo(function SongLyrics({
     let animation = 0,
       key = "";
     const tick = () => {
-      const audible = useReference ? referenceLyricPosition(song,referenceState.current||null) : feed.read(runId);
-      const position =
-        useReference ? referenceLyricPosition(song,referenceState.current||null,offsetMs) : offsetMs > 0
-          ? feed.readDelayed(runId, offsetMs)
-          : audible && advanceLyricPosition(timeline, audible, -offsetMs);
+      const position = useReference ? referenceLyricPosition(song, referenceState.current ?? null) : feed.read(runId);
       // Keep the last confirmed lyric on a stale connection; do not run ahead.
-      if (position || audible || useReference) {
+      if (position || useReference) {
         const line = position ? lyricAt(timeline, position) : null;
-        const chord = audible ? chordAt(timeline, audible) : null;
+        const chord = position ? chordAt(timeline, position) : null;
         const next = JSON.stringify([
           line,
           position?.section_id ?? "",
@@ -83,7 +76,7 @@ export const SongLyrics = memo(function SongLyrics({
     };
     tick();
     return () => cancelAnimationFrame(animation);
-  }, [feed, runId, timeline, offsetMs, useReference, song]);
+  }, [feed, runId, timeline, useReference, song]);
   useEffect(() => {
     if (!follow || !runId || !pane.current) return;
     const sectionChanged = lastSection.current !== current.section;

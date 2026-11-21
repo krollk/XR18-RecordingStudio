@@ -21,7 +21,7 @@ def now_ms():
 def chart(song):
     return {key: song[key] for key in (
         'id', 'title', 'artist', 'recording', 'bpm', 'key', 'meter', 'pulse',
-        'arrangement', 'lyric_offset_ms', 'first_downbeat_seconds',
+        'arrangement', 'first_downbeat_seconds',
     ) if key in song}
 
 
@@ -98,7 +98,6 @@ class Showtime:
         run_id, revision, _ = self.current_chart(session)
         engine = studio.engine_status
         common = {**base, 'run_id': run_id, 'chart_revision': revision,
-                  'offset_ms': session.get('lyric_offset_ms', 0),
                   'bypass_section_bpm': session.get('bypass_section_bpm', False),
                   'controllable': studio.state == 'songs', 'warnings': session['warnings'],
                   'sampled_ms': studio.engine_sample_at_ms}

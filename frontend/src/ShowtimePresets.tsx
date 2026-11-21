@@ -1,3 +1,4 @@
+import { useToast } from "./Feedback";
 import { useState } from "react";
 import { api } from "./api";
 
@@ -11,13 +12,13 @@ type Preset = {
 export function ShowtimePresets() {
   const [mode, setMode] = useState<Mode>("band");
   const [presets, setPresets] = useState<Record<Mode, Preset> | null>(null);
-  const [message, setMessage] = useState("");
+  const { show } = useToast();
   const [busy, setBusy] = useState(false);
   const preset = presets?.[mode];
   async function load() {
     setBusy(true);
-    try { setPresets(await api("showtime/v1/presets")); setMessage(""); }
-    catch (error) { setMessage(String(error)); }
+    try { setPresets(await api("showtime/v1/presets")); }
+    catch (error) { show(String(error), "error"); }
     finally { setBusy(false); }
   }
   async function save() {
@@ -25,13 +26,12 @@ export function ShowtimePresets() {
     try {
       const saved = await api<Preset>("showtime/v1/presets", { mode, options: preset });
       setPresets(previous => previous && { ...previous, [mode]: saved });
-      setMessage("Defaults saved");
-    } catch (error) { setMessage(String(error)); }
+      show("Defaults saved.", "success");
+    } catch (error) { show(String(error), "error"); }
     finally { setBusy(false); }
   }
   function change(patch: Partial<Preset>) {
     setPresets(previous => previous && { ...previous, [mode]: { ...previous[mode], ...patch } });
-    setMessage("");
   }
   return <details onToggle={event => { if (event.currentTarget.open && !presets && !busy) void load(); }}>
     <summary>Mobile Showtime defaults</summary>
@@ -57,7 +57,6 @@ export function ShowtimePresets() {
         })}
         <button disabled={busy} onClick={() => void save()}>Save defaults</button>
       </>}
-      {message && <p role="status">{message}</p>}
     </div>
   </details>;
 }

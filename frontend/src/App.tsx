@@ -43,7 +43,7 @@ import {
 } from "lucide-react";
 import { useApp } from "./store";
 import { Modal, Modal as Dialog } from "./Modal";
-import { ErrorNotice } from "./Feedback";
+import { useToastNotice } from "./Feedback";
 import { api, enc, file, time } from "./api";
 import { InputHardware } from "./InputHardware";
 import { SoundcheckDesk } from "./SoundcheckDesk";
@@ -132,7 +132,13 @@ function Empty() {
   );
 }
 export function App() {
-  const { status: s, connected, error, setError, busy, run } = useApp();
+  const { status: s, connected, busy, run } = useApp();
+  useToastNotice(s?.error, "error");
+  useToastNotice(s?.storage_error, "error");
+  useToastNotice(s?.soundcheck.error, "error");
+  useToastNotice(!connected && s
+    ? "Connection interrupted. The Pi keeps its current transport state. Controls reconnect automatically."
+    : undefined, "warning");
   const { pathname } = useLocation();
   const screenPath = pathname.startsWith("/songs/") ? "/songs" : pathname;
   const [screensOpen, setScreensOpen] = useState(false);
@@ -142,6 +148,8 @@ export function App() {
   const systemAttention =
     !connected ||
     !s?.engine_online ||
+    !!s?.error ||
+    !!s?.soundcheck.error ||
     !!s?.storage_error ||
     (s?.console.status || s?.console.state) !== "online";
   const systemLabel = !connected
@@ -244,32 +252,6 @@ export function App() {
           </button>
         </header>
         <main id="main-content" tabIndex={-1}>
-          {(error || s?.error || s?.storage_error || s?.soundcheck.error) && (
-            <div className="alert">
-              <ErrorNotice
-                message={
-                  error ||
-                  s?.error ||
-                  s?.storage_error ||
-                  s?.soundcheck.error ||
-                  ""
-                }
-              />
-              <button
-                className="icon"
-                aria-label="Dismiss notification"
-                onClick={() => setError("")}
-              >
-                <X size={16} />
-              </button>
-            </div>
-          )}
-          {!connected && (
-            <div className="notice">
-              Connection interrupted. The Pi keeps its current transport state.
-              Controls reconnect automatically.
-            </div>
-          )}
           <BackupNotice />
           <Routes>
             <Route path="/record" element={<Record />} />
@@ -319,6 +301,17 @@ export function App() {
             <dd>{s?.console.status || s?.console.state || "Checking…"}</dd>
             <dt>Input routing</dt>
             <dd>{s?.routing.mode || "Unknown"}</dd>
+            {s?.error && <><dt>Recorder issue</dt><dd>{s.error}</dd></>}
+            {s?.soundcheck.error && <><dt>Soundcheck issue</dt><dd>{s.soundcheck.error}</dd></>}
+            {s?.backups?.path && !s.backups.available && <>
+              <dt>Backup storage</dt>
+              <dd>
+                {s.backups.message}{" "}
+                <NavLink to="/setup?section=storage" onClick={() => setStatusOpen(false)}>
+                  Check backup settings
+                </NavLink>
+              </dd>
+            </>}
             <dt>Audio format</dt>
             <dd>
               {s?.sample_rate

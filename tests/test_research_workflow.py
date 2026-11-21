@@ -58,12 +58,12 @@ def test_named_sections_without_bar_counts_are_not_complete():
     value=song();value['arrangement']['sections'][0]['bars']=None
     assert 'section bar counts' in assessment(value)['missing']
 
-def test_complete_metadata_cannot_mask_failed_cloud_analysis_or_review():
+def test_complete_metadata_cannot_mask_failed_playback_and_model_review_is_advisory():
     value=song()
     assert not assessment(value)['missing']
-    assert completion_issues(value,{})==['cloud playback validation','agent review']
+    assert completion_issues(value,{})==['cloud playback validation']
     assert completion_issues(value,{'playback_valid':True,'agent_review':{
-        'acceptable_for_estimated_playback':False,'issues':['Boundary conflicts with vocal onset.']}})==['accepted agent review']
+        'acceptable_for_estimated_playback':False,'issues':['Boundary conflicts with vocal onset.']}})==[]
     assert completion_issues(value,{'playback_valid':True,'agent_review':{
         'acceptable_for_estimated_playback':True,'issues':['Ending bars are estimated.']}})==[]
 
@@ -111,12 +111,86 @@ async def test_deadline_preserves_metadata_and_logs_failure(tmp_path,monkeypatch
     assert runner.job['quality']['source_assessment']=={'status':'source'}
     assert len(runner.job['activity'])>=2
 
+
+@pytest.mark.parametrize("count", [8, None])
+async def test_score_recovery_runs_after_reference_failure(tmp_path, monkeypatch, count):
+    from studio.song_map import to_song
+    from test_songs import source_map
+
+    query = {"title": "Fixture song", "artist": "Fixture artist", "recording": "Original album release"}
+    (tmp_path / "job.json").write_text(json.dumps({"query": query, "results": [], "budget": {},
+                                                  "enforce_spend_cap": False}))
+    runner = worker.Runner("unused-fixture-key", tmp_path)
+    source = source_map()
+    original = source["sections"][0]
+    original.update(name="Verse 1", start_seconds=0, end_seconds=16, lyrics=[
+        {"text": "Fixture cue", "start_seconds": 2, "end_seconds": None, "start_bar": None,
+         "start_beat": None, "line_number": 1, "cue_bar": None},
+    ])
+    draft = to_song(source)
+    monkeypatch.setattr(research, "discover", AsyncMock(return_value={"song": draft}))
+    monkeypatch.setattr(research, "find_audio", AsyncMock(side_effect=ValueError("Public album audio unavailable.")))
+    monkeypatch.setattr(research, "load_playability", lambda: SimpleNamespace(
+        acquire=lambda: SimpleNamespace(close=lambda: None), install_budget_guard=lambda *args: None))
+    url = "https://publisher.example/score"
+    answer = {"sections": [{"name": original["name"], "bar_count": count, "source_url": url if count else None,
+                           "location": "Page 2, measures 1–8" if count else None}], "limitation": "Fixture only."}
+    request = AsyncMock(return_value={"status": "completed", "output": [
+        {"type": "web_search_call", "action": {"sources": [{"url": url}]}},
+        {"type": "message", "content": [{"type": "output_text", "text": json.dumps(answer)}]},
+    ]})
+    audio = SimpleNamespace(save=lambda path, value: path.write_text(json.dumps(value)), native_request=request)
+    await research.run(runner, audio)
+    request.assert_awaited_once()
+    assert request.await_args.args[1] == "music-score-bars-v2"
+    assert runner.job["status"] == "incomplete"
+    assert runner.job["failure"]["stage"] == "reference retrieval"
+    quality = runner.job["quality"]
+    assert quality["all_timings_verified"] is False
+    assert quality["score_bars"]["status"] == ("source_based" if count else "unresolved")
+    assert bool(quality.get("section_boundaries_need_review")) == bool(count)
+    assert quality["research"]["total_bars"] == count
+    exported = export_job(tmp_path)["files"]["draft.json"]
+    retained = exported["arrangement"]["sections"][0]
+    assert retained["bars"] == exported["source_map"]["sections"][0]["bar_count"] == count
+    assert (retained["start_bar"], retained["end_bar"]) == ((1, count) if count else (None, None))
+    assert retained["lyrics"] == original["lyrics"]
+    assert retained["start_seconds"] == original["start_seconds"]
+
+
+def test_score_results_require_search_evidence_and_do_not_overwrite_existing_bars():
+    from studio.song_score_bars import apply_score_bars
+
+    value = song()
+    original = copy.deepcopy(value)
+    url = "https://publisher.example/score"
+    answer = {"sections": [{"name": "Verse 1", "bar_count": 7, "source_url": url, "location": "Page 2, bars 1–7"}],
+              "limitation": ""}
+    with pytest.raises(ValueError, match="source URL"):
+        apply_score_bars(value, answer, set())
+    with pytest.raises(ValueError, match="existing bar counts"):
+        apply_score_bars(value, answer, {url})
+    assert value == original
+
+
+async def test_verified_album_can_continue_when_its_lyric_source_is_missing(monkeypatch):
+    reconcile = module("song_reconcile_metadata")
+    lyric_search = AsyncMock(return_value=[])
+    monkeypatch.setattr(reconcile, "search_lyrics", lyric_search)
+    value = song()
+    value["arrangement"]["sections"][0]["lyrics"] = []
+    value.update(title="Song", artist="Artist", recording="Album (2001)", duration_seconds=219)
+    runner = SimpleNamespace(job={"query": {}}, save=lambda message: None)
+    manifest = {"artist": "Artist", "title": "Song", "album": "Album", "decoded_duration_seconds": 219}
+    await reconcile.run(runner, None, value, manifest)
+    assert not value["arrangement"]["sections"][0]["lyrics"]
+    assert "Continuing with audio structure" in value["verification_notes"][-1]
+
 async def test_research_can_start_with_an_optional_provider_outage(config,monkeypatch):
-    from studio.ai_settings import AISettings,Session
+    from studio.ai_settings import AISettings
     from studio.storage import StudioError
-    monkeypatch.setattr('studio.ai_settings.agent_request',AsyncMock(return_value={}))
     models=AsyncMock(return_value={});monkeypatch.setattr('studio.ai_settings.openai_request',models)
     monkeypatch.setattr('studio.ai_settings.music_reachable',AsyncMock(side_effect=StudioError('Cloud service down',503)))
-    result=await AISettings(config).research_ready(Session('test',999999999,'https://test'))
+    result=await AISettings(config).research_ready('test')
     assert result['available'] and 'Replicate music analysis' in result['unavailable_providers']
-    assert models.await_args.args[2]=='/models/gpt-6.1-sol'
+    assert [call.args[2] for call in models.await_args_list]==['/models/gpt-6-luna','/models/gpt-6.1-sol']

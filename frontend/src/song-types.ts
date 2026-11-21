@@ -56,7 +56,6 @@ export type Song = {
   meter: string | null;
   pulse: "dotted" | "written";
   arrangement: Arrangement | null;
-  lyric_offset_ms?: number;
   duration_seconds?: number | null;
   first_downbeat_seconds?: number | null;
   sources?: { description: string; url: string }[];
@@ -74,8 +73,10 @@ export type Song = {
   unresolved_timing_changes?: unknown[];
   unresolved_structure?: string[];
 };
+export type SongAudioAvailability = "missing" | "reference" | "stems";
 export type SongLibrary = {
   version: number;
+  reference_audio?: Record<string, SongAudioAvailability>;
   songs: Song[];
   revision: string;
   can_undo: boolean;
@@ -115,7 +116,6 @@ export type SongSession = {
   capture: boolean;
   warnings: string[];
   capture_key?: string;
-  lyric_offset_ms?: number;
 };
 export type SongOptions = {
   reference_source?: "master" | "stems";

@@ -19,6 +19,18 @@ def test_bar_disagreement_is_not_silently_recounted():
     assert structure['downbeats']==[0,2,6]
 
 
+@pytest.mark.parametrize('meter,count', [('3/4',3),('6/8',2),('6/8',6),('4/4',4)])
+def test_meter_and_phase_are_independent_evidence(meter,count):
+    structure={'downbeats':[0,2,4,6]}
+    alternate={'beats':[2*i/count for i in range(3*count)],'downbeats':[0,2,4,6]}
+    assert review_bars(structure,alternate,meter)['status']=='model_agreement'
+    alternate['downbeats']=[.4,2.4,4.4,6.4]
+    report=review_bars(structure,alternate,meter)
+    assert report['status']=='disputed'
+    assert report['disputed_intervals']==[]
+    assert report['downbeat_phase']['disputed_seconds']==[2,4,6]
+
+
 def test_power_chord_survives_playback_mapping():
     from studio.song_playability import chord_symbol
     assert chord_symbol('C5')=='C5'

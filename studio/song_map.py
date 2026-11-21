@@ -9,15 +9,26 @@ from .storage import StudioError
 
 DEFAULT_RECORDING = "Original album release"
 REFERENCE_RECORDING = "Supplied audio reference"
+FILE_RECORDING = "Supplied audio file"
+MAX_SONG_LABEL_LENGTH = 240
+
+
+def recording_label(value):
+    if len(value) <= MAX_SONG_LABEL_LENGTH:
+        return value
+    title = value.split(";", 1)[0].strip()
+    if 0 < len(title) <= MAX_SONG_LABEL_LENGTH:
+        return title
+    return value[:MAX_SONG_LABEL_LENGTH - 1].rstrip() + "…"
 
 PROMPT = """Build a structured song map for the title, artist and optional recording detail appended by the app. Return one JSON object matching the app's schema.
 
 - Resolve the recording first. By default use the earliest album release of the artist's original studio recording. Identify its album, year and duration. Only use a different performance or edit when explicitly requested in the optional recording detail. A remaster is acceptable only with evidence of the same performance, arrangement and duration; disclose it. Never silently substitute a single edit, compilation, live version or re-recording.
 
-- Prefer the app's retrieved synced-lyrics evidence when it matches the resolved album recording. Select exactly one record by citing its exact URL. Preserve every supplied onset from its onset_group without rounding, shifting or adding lines. Explain the album/performance match, including a remaster and any catalogue duration rounding. Do not use duration alone to choose a version. If none matches, research an alternative and leave unsupported values null.
+- Prefer the app's retrieved synced-lyrics evidence when it matches the resolved album recording. Select exactly one record by citing its exact URL. Preserve every supplied onset from its onset_group without rounding, shifting or adding lines. Explain the album/performance match, including a remaster and any catalogue duration rounding. Keep remix timings separate from original-mix timings. If none matches, research an alternative and leave unsupported values null.
 - Prioritise usable basic research: original album identity, BPM, key, meter, named song sections and chord progression. Combine independent searches. When synced lyrics are supplied, spend searches on the missing musical information. A complete score is NOT a prerequisite for BPM, key, meter, section names or chord progression. Use recording-matched published charts and music catalogues; cite each source and distinguish a published estimate from an audio measurement. If sources disagree, choose the best recording match and report the alternatives; do not discard all the unrelated fields. Never infer major/minor mode from a bass root alone. Put a conventional label such as F major or B minor in song.key, or null if unsupported.
 - Represent the supported performed form, including intro, numbered verses/choruses, instrumental passages and outro. Keep named sections even when exact boundaries or bar counts are unknown: leave those coordinates null. Do not collapse a supported verse/chorus structure into one whole-song container merely because no complete bar-counted score is accessible. Use a whole-song container only if the form itself could not be established, and report that missing field explicitly. Read all available chart coverage and expand only supported repeats. Do not invent section boundaries from equal spacing of lyric lines.
-- Where supported, list section start/end seconds, contiguous one-based inclusive bar ranges and bar counts. Check end_bar-start_bar+1=bar_count and the summed duration. Calculate navigation section times from sourced BPM and bar counts if needed. A zero-origin grid is allowed as an ESTIMATE; first_downbeat_seconds stays null without measurement. State the grid origin and compare its ending against the release duration. Do not stretch vocal timestamps to fit the grid.
+- Where supported, list section start/end seconds, contiguous one-based inclusive bar ranges and bar counts. Cite the score and page or measure landmarks supporting the count, including performed repeats and endings. A chart listing alone supplies no counts. Never calculate a count by rounding duration divided by a nominal bar length or treating a lyric onset as a downbeat. Navigation times calculated from sourced bar counts and BPM are estimates. Keep first_downbeat_seconds null without measurement and state how the estimated grid compares with the release duration.
 - Keep one lyric row per sourced vocal onset, including repeats, even when text is unavailable. Set text to null if omitted. Number the rows from 1 in playback order. Keep each cue with its intended verse, chorus or other sung section, even if a pickup begins before the section.
 - Use the sourced onset in start_seconds. Use cue_bar for the estimated phrase bar. Reserve start_bar and start_beat for the actual onset when supported. Leave end_seconds, exact onset positions and first_downbeat_seconds null unless the evidence establishes them.
 - Include a chords array in every section. Each event contains chord (a conventional symbol), bar (SECTION-RELATIVE, starting at 1), beat (one-based click pulse), start_seconds, timing_basis, source_url and duration_beats. Use the published chart to establish the progression and its repeats, including instrumental passages and the outro. Emit changes only, not a duplicate chord every beat. Use timing_basis "transcription" only when a matching chart explicitly establishes those bar/beat positions; use "estimated" for a tempo-grid placement or an inferred beat within a bar. Leave unsupported coordinates null. Never derive chord changes from lyric line breaks, cue_bar or evenly spaced words. Cite the exact chart URL in sources; explain conflicts and uncovered sections. A progression without supported timing remains visible but must not claim synchronization. A null duration_beats sustains until the next change or section end. At the end of partial chart coverage, supply its supported duration in click pulses so the final chord does not falsely sustain into an unknown gap.
@@ -59,15 +70,25 @@ SCHEMA = obj(
 def research_input(payload):
     from .song_reference import canonical_audio_url
     reference=canonical_audio_url(payload.get('audio_reference_url',''))
+    uploaded = payload.get('upload_id')
+    if uploaded is not None:
+        from .song_reference_upload import upload_id
+        upload_id(uploaded)
+        if reference:
+            raise StudioError('Choose an audio file or a reference URL.', 400)
+        if type(payload.get('allow_cloud_audio', False)) is not bool:
+            raise StudioError('Choose whether to send the file for cloud analysis.', 400)
     result = {}
     for field in ("title", "artist", "recording"):
         value = payload.get(field, "" if field == "recording" else None)
         if field == "recording" and isinstance(value, str) and not value.strip():
-            value = REFERENCE_RECORDING if reference else DEFAULT_RECORDING
-        if not isinstance(value, str) or not 1 <= len(value.strip()) <= 240 or any(ord(c) < 32 for c in value):
+            value = FILE_RECORDING if uploaded else REFERENCE_RECORDING if reference else DEFAULT_RECORDING
+        if not isinstance(value, str) or not 1 <= len(value.strip()) <= MAX_SONG_LABEL_LENGTH or any(ord(c) < 32 for c in value):
             raise StudioError("Enter a title and artist (1–240 characters each). Recording detail is optional, up to 240 characters.", 400)
         result[field] = value.strip()
     if reference:result['audio_reference_url']=reference
+    if uploaded:
+        result.update(upload_id=uploaded,allow_cloud_audio=payload.get('allow_cloud_audio',False))
     return result
 
 
@@ -114,6 +135,7 @@ def to_song(source, *, allow_legacy_lyrics=True):
     if len(json.dumps(source, allow_nan=False).encode()) > 256*1024:
         raise StudioError("The song map is too large.", 400)
     song = copy.deepcopy(source["song"])
+    song["recording"] = recording_label(song["recording"])
     sections = [{**copy.deepcopy(s), "id": uuid4().hex, "bars": s["bar_count"],
                  "spoken_label": "", "bpm": None, "meter": None} for s in source["sections"]]
     # A source timing change carries forward until the next change. The editor

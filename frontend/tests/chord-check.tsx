@@ -22,18 +22,17 @@ const initial:Song = {
   ]}
 };
 function Check() {
-  const [song,setSong]=useState(initial),[offset,setOffset]=useState(0),[label,setLabel]=useState("Stopped"),[running,setRunning]=useState(false);
+  const [song,setSong]=useState(initial),[label,setLabel]=useState("Stopped"),[running,setRunning]=useState(false);
   const position=useRef<SongPosition>({phase:"song",song_bar:1,section_bar:1,beat:1,beats:4,bpm:120,meter:"4/4",offset:0,section_id:"verse",section_name:"Verse",section_bars:2,upcoming:"",total_bars:4,count_in_bar:0,count_in_bars:0,cue:""});
-  const feed=useMemo(()=>({read:()=>({...position.current,beat_fraction:0}),readDelayed:()=>null}) as unknown as SongClockFeed,[]);
+  const feed=useMemo(()=>({read:()=>({...position.current,beat_fraction:0})}) as unknown as SongClockFeed,[]);
   function seek(bar:number,beat=1) {position.current={...position.current,song_bar:bar,beat,section_id:bar>2?"solo":"verse",section_bar:bar>2?bar-2:bar};setLabel(`Bar ${bar}, beat ${beat}`);setRunning(true);}
   return <main style={{maxWidth:1000,margin:"24px auto",padding:16}}>
     <h1>Lyrics + chords</h1><p>Synthetic playback check · no audio or mixer connection</p>
     <div className="button-row">
       <button onClick={()=>seek(1)}>Bar 1 beat 1</button><button onClick={()=>seek(1,3)}>Bar 1 beat 3</button><button onClick={()=>seek(2)}>Bar 2</button><button onClick={()=>seek(2,3)}>Bar 2 beat 3</button><button onClick={()=>seek(3)}>Instrumental</button>
       <button onClick={()=>{setRunning(false);setLabel("Stopped");}}>Stop</button>
-      <button onClick={()=>setOffset(offset?0:1000)}>Lyric delay {offset} ms</button>
     </div><p role="status">{label}</p>
-    <SongLyrics song={song} feed={feed} runId={running?"fixture":undefined} offsetMs={offset}/>
+    <SongLyrics song={song} feed={feed} runId={running?"fixture":undefined}/>
     <ChordEditor chords={song.arrangement!.sections[0].chords} onChange={chords=>setSong({...song,arrangement:{...song.arrangement!,sections:song.arrangement!.sections.map((s,i)=>i? s:{...s,chords})}})}/>
   </main>;
 }

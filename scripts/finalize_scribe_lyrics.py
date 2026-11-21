@@ -25,7 +25,7 @@ async def main():
     library=await local_api({'action':'read'})
     original=next(s for s in library['songs'] if s['id']=='sympathy-lyrics-chords-20261111')
     song=copy.deepcopy(original)
-    song.update(id='sympathy-cloud-lyrics-20261112',title='Sympathy for the Devil — cloud lyric draft',lyric_offset_ms=0)
+    song.update(id='sympathy-cloud-lyrics-20261112',title='Sympathy for the Devil — cloud lyric draft')
     chord_sha=digest(chords(original))
     for container in (song['source_map'],song['arrangement']):
         rows=[r for sec in container['sections'] for r in sec['lyrics']]
