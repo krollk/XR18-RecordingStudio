@@ -68,6 +68,8 @@ Chromium over trusted HTTPS checked all 14 songs at 1,440 and 390 pixels. It fou
 
 The production build passed. The focused Ubuntu suite passed 69 tests with eight skips. The full Songs browser fixture passed the new icon, navigation and BPM checks and stopped later at the Song lookup provider-charge copy assertion. The same assertion failed on the clean pre-change baseline.
 
+The test was updated to expect the dialog’s wording, “Provider charges can apply.” The full Songs browser suite then passed on desktop and mobile Chromium.
+
 ### Song book status on the Pi
 
 On 17 November 2026, the guarded updater installed `studio-20261117-song-book-status`. All seven served UI files and the updated `studio/songs.py` matched the staged package. The engine and other backend files matched `studio-20261117-timeline-mixer-r2`, which passed its manifest check and is available for rollback. The saved library, undo history, timing jobs and existing reference maps and alignments matched their pre-deployment hashes after the browser check. [Deployed source](https://github.com/krollk/XR18-RecordingStudio/commit/834870296a188f69c42e4ed0161db96d16fb37e2)

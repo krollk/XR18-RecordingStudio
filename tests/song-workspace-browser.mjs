@@ -1888,7 +1888,7 @@ try {
   assert.equal(await byButton(settings, "Lock").count(), 0);
   await settings.getByRole("link", { name: "Open Songs · research and arrange" }).click();
   await byButton(lookup, "Research song").click();
-  await lookup.getByText("Provider charges apply.", { exact: false }).waitFor();
+  await lookup.getByText("Provider charges can apply.", { exact: false }).waitFor();
   assert.equal(await lookup.getByText("shared trial limit", { exact: false }).count(), 0);
   await lookup.close();
 
