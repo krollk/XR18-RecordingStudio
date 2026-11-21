@@ -1,0 +1,19 @@
+[Unit]
+Description=XR18 Recovery diagnostics API
+Wants=xr18-appliance.socket
+After=xr18-appliance.socket network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/libexec/xr18-recovery-api.py
+User=xr18-studio
+Group=xr18-studio
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=multi-user.target

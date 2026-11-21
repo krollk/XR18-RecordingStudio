@@ -1,0 +1,22 @@
+[Unit]
+Description=XR18 Studio and Recovery HTTPS gateway
+After=network.target
+
+[Service]
+Type=exec
+RuntimeDirectory=xr18-gateway
+ExecStartPre=/usr/sbin/nginx -t -c /etc/xr18-studio/recovery-nginx.conf
+ExecStart=/usr/sbin/nginx -c /etc/xr18-studio/recovery-nginx.conf -g 'daemon off;'
+ExecReload=/usr/sbin/nginx -c /etc/xr18-studio/recovery-nginx.conf -s reload
+KillSignal=SIGQUIT
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

@@ -7,11 +7,13 @@ from pathlib import Path
 import pwd
 import re
 import socket
+import stat
 import struct
 import subprocess
 import threading
 import time
 import tomllib
+import urllib.error
 import urllib.request
 
 BASE = Path("/opt/xr18-studio")
@@ -19,6 +21,8 @@ RELEASES = BASE / "releases"
 STATE = Path("/var/lib/xr18-appliance")
 LOCK = threading.Lock()
 JOB = {"state": "idle", "message": ""}
+RECOVERY_RETRY_AFTER = 0.0
+RECOVERY_UNITS = {"web": "xr18-web.service", "engine": "xr18-engine.service", "sharing": "smbd.service"}
 
 
 def run(*args):
@@ -141,7 +145,7 @@ def status():
 
 
 def require_idle(allow_stopped_engine=False):
-    config = tomllib.loads(Path("/etc/xr18-studio.toml").read_text())["studio"]
+    config = studio_config()
     with urllib.request.urlopen(f'http://127.0.0.1:{config.get("port",8080)}/api/status', timeout=3) as reply:
         state = json.load(reply)
     if state.get("state") != "maintenance" or state.get("soundcheck", {}).get("return_available"):
@@ -160,6 +164,122 @@ def require_idle(allow_stopped_engine=False):
     if engine.get("mode") != "idle":
         raise ValueError("Audio engine is not idle")
     return config
+
+
+def unit_properties(unit, *names):
+    arguments = [f"--property={name}" for name in names]
+    return dict(line.split("=", 1) for line in run("systemctl", "show", *arguments, unit).splitlines() if "=" in line)
+
+
+def recording_mount(config):
+    drive, uuid = config.get("drive", ""), config.get("drive_uuid", "")
+    if (config.get("require_mount", True) is not True or not re.fullmatch(r"/mnt/[A-Za-z0-9_-]+", drive)
+            or not re.fullmatch(r"[A-Za-z0-9-]+", uuid) or Path(drive).resolve() != Path(drive)):
+        raise ValueError("The configured recording mount cannot be verified.")
+    device = Path("/dev/disk/by-uuid") / uuid
+    unit = run("systemd-escape", "--path", "--suffix=mount", drive)
+    properties = unit_properties(unit, "What", "Where", "Type", "Options")
+    options = {item.split("=", 1)[0] for item in properties.get("Options", "").split(",")}
+    if (properties.get("What") != str(device) or properties.get("Where") != drive
+            or properties.get("Type") not in {"ntfs3", "ext4"}
+            or options & {"force", "remove_hiberfile", "ro", "loop", "bind", "rbind", "remount"}):
+        raise ValueError("The systemd mount does not match the configured recording volume and safe mount options.")
+    return Path(drive), device, unit, properties["Type"]
+
+
+def mount_problem(device, filesystem):
+    if not device.exists():
+        return "missing", "Recording drive not detected. Check its USB cable and power."
+    if filesystem == "ntfs3":
+        # Read only matching boot events. Return our own messages, never raw journal text.
+        name = re.escape(device.resolve().name)
+        events = subprocess.run(
+            ["journalctl", "--boot", "--dmesg", "--no-pager", "--output=cat", "-n", "1",
+             f"--grep=ntfs3\\({name}\\):.*(dirty|hibernat|I/O error|chkdsk)"],
+            text=True, capture_output=True, timeout=4).stdout.lower()
+        if "dirty" in events or "hibernat" in events or "chkdsk" in events:
+            return "needs-repair", "NTFS refused the mount. Connect the drive directly to Windows for a filesystem check, then safely eject and reconnect it."
+        if "i/o error" in events:
+            return "drive-error", "The recording drive reported an I/O error. Check the drive and its USB connection."
+    return "unmounted", "The expected recording drive is connected but is not mounted."
+
+
+def inspect_mount(drive, device, filesystem):
+    if not drive.is_mount():
+        return mount_problem(device, filesystem)
+    if not device.exists() or drive.stat().st_dev != device.stat().st_rdev:
+        return "wrong-volume", "A different filesystem is mounted at the recording path."
+    details = run("findmnt", "--mountpoint", str(drive), "--noheadings", "--output=FSTYPE,OPTIONS").split()
+    if len(details) != 2 or details[0] != filesystem or "rw" not in details[1].split(","):
+        return "read-only", "The recording volume is not mounted read-write with its configured driver."
+    writable = subprocess.run(["runuser", "-u", "xr18-studio", "--", "/usr/bin/test", "-w", str(drive)], timeout=4)
+    if writable.returncode:
+        return "read-only", "The Recorder service does not have write permission on the mounted drive."
+    return "ready", "The expected recording volume is mounted read-write."
+
+
+def recovery_status():
+    services = {key: unit_properties(unit, "ActiveState").get("ActiveState", "unknown")
+                for key, unit in RECOVERY_UNITS.items()}
+    try:
+        drive, device, _, filesystem = recording_mount(studio_config())
+        state, message = inspect_mount(drive, device, filesystem)
+        present = device.exists() and stat.S_ISBLK(device.stat().st_mode)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        state, present = "unverified", False
+        message = str(error) if isinstance(error, ValueError) else "The configured recording mount could not be inspected."
+    return {"ok": True, "services": services, "drive": {"state": state, "message": message},
+            "can_retry": present and state in {"unmounted", "needs-repair", "drive-error"}
+            and all(services[key] in {"inactive", "failed"} for key in ("engine", "sharing"))
+            and not LOCK.locked(), "job": dict(JOB)}
+
+
+def studio_config():
+    return tomllib.loads(Path("/etc/xr18-studio.toml").read_text())["studio"]
+
+
+def retry_drive():
+    config = studio_config()
+    drive, device, unit, filesystem = recording_mount(config)
+    state, message = inspect_mount(drive, device, filesystem)
+    if state == "ready":
+        return "Recording drive is already mounted."
+    if state not in {"unmounted", "needs-repair", "drive-error"} or not stat.S_ISBLK(device.stat().st_mode):
+        raise ValueError(message)
+    for key in ("engine", "sharing"):
+        if unit_properties(RECOVERY_UNITS[key], "ActiveState").get("ActiveState") not in {"inactive", "failed"}:
+            raise ValueError("Stop the recording engine and file share before retrying the drive.")
+    port = config.get("port", 8080)
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=2) as response:
+            studio = json.load(response)
+    except urllib.error.URLError as error:
+        if not isinstance(error.reason, ConnectionRefusedError):
+            raise ValueError("Studio did not respond to the idle check. Retry when its controller is stopped.") from None
+    else:
+        if (studio.get("state") != "idle" or studio.get("armed") or studio.get("active")
+                or studio.get("soundcheck", {}).get("return_available")
+                or studio.get("render", {}).get("state") in {"queued", "rendering"}):
+            raise ValueError("Stop Studio activity and return the mixer to Live before retrying the drive.")
+    # Start exactly the configured mount unit, with its existing options.
+    try:
+        run("systemctl", "start", unit)
+    except (OSError, subprocess.SubprocessError):
+        _, message = mount_problem(device, filesystem)
+        raise ValueError(message) from None
+    state, message = inspect_mount(drive, device, filesystem)
+    if state != "ready":
+        raise ValueError(message)
+    # Refresh the web service's private mount namespace before it can use the volume.
+    try:
+        run("systemctl", "restart", RECOVERY_UNITS["web"])
+        run("systemctl", "start", RECOVERY_UNITS["engine"])
+        share = subprocess.run(["systemctl", "is-enabled", "--quiet", RECOVERY_UNITS["sharing"]], timeout=4)
+        if share.returncode == 0:
+            run("systemctl", "start", RECOVERY_UNITS["sharing"])
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("Drive mounted. A Studio service could not start. Check the service statuses below.") from None
+    return "Recording drive mounted. Check the Studio and audio engine status before recording."
 
 
 def select_release(name):
@@ -230,6 +350,9 @@ def eject_drive(config):
 def perform(op, name="", config=None):
     global JOB
     try:
+        if op == "retry_drive":
+            JOB = {"state": "complete", "message": retry_drive()}
+            return
         if op == "shutdown":
             run("systemctl", "poweroff")
         elif op == "eject":
@@ -239,15 +362,32 @@ def perform(op, name="", config=None):
         message = "Shutdown requested" if op == "shutdown" else "Recording drive safely ejected. It can now be unplugged." if op == "eject" else f"Release {name} installed"
         JOB = {"state": "complete", "message": message}
     except Exception as error:
-        JOB = {"state": "failed", "message": str(error)}
+        message = str(error) if op != "retry_drive" or isinstance(error, ValueError) else "The Pi could not complete the drive retry. Check the recording drive and try again."
+        JOB = {"state": "failed", "message": message}
     finally:
         LOCK.release()
 
 
 def handle(request):
+    global RECOVERY_RETRY_AFTER
     if not isinstance(request, dict):
         raise ValueError("Invalid appliance request")
     op = request.get("op")
+    if request == {"op": "recovery_status"}:
+        return recovery_status()
+    if request == {"op": "retry_drive"}:
+        if time.monotonic() < RECOVERY_RETRY_AFTER:
+            raise ValueError("Wait a few seconds before another drive retry.")
+        if not LOCK.acquire(blocking=False):
+            raise ValueError("Another maintenance operation is running.")
+        try:
+            RECOVERY_RETRY_AFTER = time.monotonic() + 8
+            JOB.update(state="running", message="Checking the recording drive…")
+            threading.Thread(target=perform, args=(op,), daemon=True).start()
+            return {"ok": True, "job": dict(JOB)}
+        except BaseException:
+            LOCK.release()
+            raise
     if set(request) - ({"op", "unix_ms", "requested_ns"} if op == "clock" else {"op", "release"}):
         raise ValueError("Invalid appliance request")
     if op == "status":

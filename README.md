@@ -173,6 +173,8 @@ sudo systemctl restart xr18-engine.service
 
 On the installed Pi, open `https://xr18-soundengineer.local:8443` after trusting its local certificate. Plain HTTP on port 8080 is blocked on network interfaces and retained only through loopback for appliance checks and SSH-protected setup. Use a trusted local network; any device with HTTPS network access can operate the shared transport. HTTPS configuration, certificate installation and the separately locked OpenAI connection are described in [Song lookup and local HTTPS](docs/openai-and-https.md). Browser commands require same-origin JSON and a custom request header. The studio interface uses no third-party scripts, fonts or online assets; explicit song lookups require internet access and separately billed OpenAI API usage.
 
+On appliances with the [Recovery gateway](docs/xrsm-72-recovery-page.md) installed, open `/recovery/` for startup diagnostics and **Retry Drive**. If the main web controller is down, the normal Studio URL opens Recovery automatically.
+
 #### Local hostname on a Pi with two network connections
 
 When Ethernet and Wi-Fi connect to different networks, advertising both addresses can send a browser to an unreachable interface. On this project's Pi, the recording LAN uses Wi-Fi. Configure Avahi to advertise `xr18-soundengineer.local` on that interface using IPv4, which matches the web service listener:
