@@ -115,3 +115,39 @@ production song document matched preflight. Preservation checks finished at
 active at that point and was left running. The isolated WAV workspace was
 removed after verification. Raw comparison evidence is under
 `artifacts/xrsm-70/` outside Git.
+
+## Android playback follow-up
+
+On 21 November 2026, XR Personal Mix `0.2.8-dev` (version code 10) was
+copied from the Samsung to an isolated Android emulator with WebView
+`145.0.7632.218`. Studio assembled the same ten seconds of synthetic stereo
+signals twice, once from float WAV and once from 320 kbps tagless MP3.
+Both used the production FFmpeg stem assembler and Showtime pack builder.
+Each pack covered 480,000 frames at 48 kHz, in two chunks starting at frames 0
+and 384,000. Cloud calls and production song data were outside this test.
+
+| Replicate output simulated | Normal Practice download, v3 Opus | Practice download with Opus support disabled, v2 PCM |
+| --- | --- | --- |
+| Float WAV | Pass | Pass |
+| Tagless MP3 | Pass | Pass |
+
+The Android app verified and saved each download. After a reload with
+networking disabled, both formats delivered nonzero samples on all 12
+channels to the worklet, which rendered a non-silent mix. Toggling vocals
+updated the mix, and playback crossed the eight-second chunk boundary with no
+reported buffering. Pause held the same frame, picking the first section
+landed at frame zero, and resume advanced the shared cursor. The 34 Studio
+tests in `tests/test_reference_stems.py` and `tests/test_showtime.py` passed.
+
+The installed store APK `0.2.8` (version code 10) contains a different Practice
+interface bundle and the same audio worklet by SHA-256. Its extracted bundle
+passed the same WAV and MP3 Opus playback checks in desktop Chromium with a
+test pairing and Studio requests blocked after download. That check covered
+the bundled web player. The Android runtime check above used the dev APK.
+
+Connected Showtime sends transport and mix commands to Studio. The Pi plays
+the normalized WAV assets, as exercised on the retained Pulp recording in the
+earlier native engine checks above. This follow-up exercised actual Android
+Practice playback in the emulator with synthetic clips. The physical phone
+and the XR18 audio output were outside the playback test. The app and Pi
+required no deployment or code change for this check.
