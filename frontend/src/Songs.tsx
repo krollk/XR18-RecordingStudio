@@ -30,6 +30,7 @@ import { equalSongValue, invalidSongTempo, invalidWholeBars, songDifferences } f
 import type { Status } from "./types";
 import { useApp } from "./store";
 import { ResearchSong } from "./ResearchSong";
+import { SongRepairButton } from "./SongRepair";
 import { useResearchConnection } from "./useResearchConnection";
 import { Modal } from "./Modal";
 import { SongProgress, useSongPosition } from "./SongClock";
@@ -945,6 +946,12 @@ export function Songs() {
     }
   }
 
+  function applyAIRepair(value: SongLibrary) {
+    applyTimingLibrary(value);
+    notify("AI repair applied. You can recover the previous song from Version history.");
+  }
+  const aiRepairDisabled = blocked || running || pendingSongEdits || pendingReferenceEdits || !!busy;
+
   const reviewIndex = view === "detail" && draft?.id === sectionReview?.songId
     ? entries.findIndex(({ section }) => section.id === sectionReview?.sectionId)
     : -1;
@@ -1016,6 +1023,8 @@ export function Songs() {
             }}
             onSaved={applyTimingLibrary}
             onDraftChange={onSectionTimelineDraft}
+            repairDisabled={aiRepairDisabled}
+            onRepairSaved={applyAIRepair}
           />
         </TimelineDialog>
       )}
@@ -1386,6 +1395,10 @@ export function Songs() {
                     </span>
                   )}
                   <div className="song-title-actions">
+                    {library?.songs.some(song => song.id === draft.id) && (
+                      <SongRepairButton key={draft.id} songId={draft.id} revision={library.revision}
+                        disabled={aiRepairDisabled || !draft.arrangement?.sections.length} onSaved={applyAIRepair} />
+                    )}
                     <button ref={detailsButton} aria-haspopup="dialog" onClick={() => setDetailsSongId(draft.id)}>
                       Song details
                     </button>
@@ -1936,6 +1949,8 @@ export function Songs() {
                         }}
                         onSaved={applyTimingLibrary}
                         onDraftChange={onToolsTimelineDraft}
+                        repairDisabled={aiRepairDisabled}
+                        onRepairSaved={applyAIRepair}
                       />
                     ) : (
                       <p className="hint">

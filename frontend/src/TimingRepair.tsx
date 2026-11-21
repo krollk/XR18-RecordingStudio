@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { SongRepairButton } from "./SongRepair";
 import { TimingTimeline, type TimelineDraftChange } from "./TimingTimeline";
 import { equalSongValue } from "./song-draft";
 import { ranges, type Song, type SongLibrary, type SongOptions } from "./song-types";
@@ -29,6 +30,8 @@ export function TimingRepair({
   mixerOptions,
   mixerStemsReady,
   mixerPreview = false,
+  repairDisabled = false,
+  onRepairSaved = onSaved,
 }: {
   song: Song;
   library: SongLibrary | null;
@@ -43,6 +46,8 @@ export function TimingRepair({
   mixerOptions?: SongOptions;
   mixerStemsReady?: boolean;
   mixerPreview?: boolean;
+  repairDisabled?: boolean;
+  onRepairSaved?: (value: SongLibrary) => void;
 }) {
   const [job, setJob] = useState<(Job & { openedFor?: string }) | null>(null),
     [error, setError] = useState(""),
@@ -245,6 +250,14 @@ export function TimingRepair({
   }
   return (
     <div className="timing-repair" role="region" aria-label="Section timeline">
+      {library && saved && sectionId && (
+        <div className="timeline-ai-repair">
+          <SongRepairButton key={sectionId} songId={song.id} revision={library.revision}
+            section={saved.arrangement?.sections.find(s => s.id === sectionId) ??
+              { id: sectionId, name: "Section" }}
+            disabled={disabled || dirty || mixerPreview || repairDisabled} onSaved={onRepairSaved} />
+        </div>
+      )}
       {choices.length === 1 && (
         <p className="hint timeline-bar-range">{choices[0].start == null || choices[0].end == null
           ? "Bar range unknown"

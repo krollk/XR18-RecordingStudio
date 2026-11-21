@@ -172,6 +172,16 @@ Results become an unsaved draft. Check Sources and verification notes, recording
 
 References: [Terra API model](https://developers.openai.com/api/docs/models/gpt-6.1-terra), [Sol API model](https://developers.openai.com/api/docs/models/gpt-6.1-sol), [Astra API model](https://developers.openai.com/api/docs/models/gpt-6-astra), [Reasoning efforts and Pro mode](https://developers.openai.com/api/docs/guides/reasoning), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs), [Responses web search](https://developers.openai.com/api/docs/guides/tools-web-search), [Light/Low and Ultra](https://learn.chatgpt.com/docs/models).
 
+### Ask AI to fix a saved song or section
+
+Open a saved song and choose **Ask AI to fix song**. In the waveform section editor, choose **Ask AI to fix this section** to limit changes to the selected section. Save pending song and timeline edits and stop playback first. The feature uses the existing managed OpenAI connection in Setup → Song lookup.
+
+Describe what to fix and what to preserve. For example, “The structure is correct. Use the saved lyric timestamps to remap the lines to the right sections.” OpenAI reads the request and basic song details to decide which research to run. The remap places the saved lines against the retained reference beat map and preserves their wording and repeats. It shows lines it could not place. A section request can correct positions in that section. Use the song prompt for moves between sections.
+
+Requests to check lyric onsets use the existing ElevenLabs forced-alignment connection. This can send a bounded reference excerpt and its saved lyrics to ElevenLabs and uses the existing included-credit check. Requests to analyse chords use the Studio acoustic worker on the retained recording. Audio research covers up to eight sections per request. The prompt can also request a section label or research the musical key from published evidence. Arrangement boundaries, section order, tempo, meter and lyric wording are edited through the existing song tools.
+
+Choose **Research fix**, then review the findings, methods, source links and before/after values. **Apply changes** saves the proposals shown in the review. **Dismiss proposal** clears the review. A saved edit or changed reference alignment can make a proposal stale. Proposals are kept in the requesting browser for up to 30 minutes. Applying creates a recovery entry in **Version history**.
+
 ## Arrangement and capture
 
 Sections have stable IDs, names, whole-bar lengths, optional short spoken labels and section-only tempo/meter overrides. Moving a section moves its custom cues by ID; duplication clones the cues with new IDs. Deleting a section removes its cues. Shortening a section flags stranded cues. Unknown/invalid musical values can be saved for correction, but the entire arrangement is rejected before playback; no section is silently dropped. A song without an arrangement remains an ordinary metronome.
