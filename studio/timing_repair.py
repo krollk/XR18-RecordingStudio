@@ -140,14 +140,9 @@ def flag_overlapping_proposals(song, mapping, results):
 
 async def research(reference, rows, bounds, folder):
     """Paired section alignment, then bounded phrase refinement for failures."""
-    from .provider_credentials import runtime_token, check_key
+    from .provider_credentials import runtime_token
+
     key = runtime_token('elevenlabs')
-    allowance = (await check_key('elevenlabs', key))['allowance']
-    if (allowance.get('tier') != 'free' or allowance.get('allowed_to_extend_character_limit') or
-        allowance.get('max_credit_limit_extension') != 0 or
-        float((allowance.get('current_overage') or {}).get('amount', 0)) != 0 or
-        allowance['character_limit']-allowance['character_count'] < 1000):
-        raise StudioError('Timing research requires included ElevenLabs credits with overages disabled and at least 1,000 credits available.', 422)
     folder.mkdir(parents=True,exist_ok=True)
     calls=0
     async with aiohttp.ClientSession(headers={'xi-api-key':key}, timeout=aiohttp.ClientTimeout(total=40), trust_env=False) as session:
@@ -162,7 +157,8 @@ async def research(reference, rows, bounds, folder):
             form.add_field('text','\n'.join(r['text'] or '' for r in wanted))
             async with session.post('https://api.elevenlabs.io/v1/forced-alignment',data=form,allow_redirects=False) as response:
                 raw=await read_limited(response.content)
-                if response.status!=200: raise StudioError(f'Timing provider returned HTTP {response.status}; song preserved.',422)
+                if response.status != 200:
+                    raise StudioError(f'ElevenLabs forced alignment returned HTTP {response.status}. The saved song was preserved.', 422)
                 result=json.loads(raw)
             atomic_json(folder/(label+'.json'),{'start':start,'end':end,'response':result})
             return assess(wanted,result,start,end-start,{})['lines']
