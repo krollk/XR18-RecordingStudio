@@ -60,6 +60,14 @@ The library book opens the song's **Sections**. It is green when all saved secti
 
 For XRSM-39, the production build, 40 JavaScript tests, 38 catalog and timing tests on Ubuntu WSL, and the Songs and timeline browser suites in Windows Chrome passed. The browser checked both book colors, the Lyrics shortcut at 390 pixels, alignment from Sections, and timeline edits and saves against fixtures.
 
+### Songs library audio and BPM on the Pi
+
+On 21 November 2026, the guarded updater installed `studio-20261121-song-audio-icons` from [feaabf5](https://github.com/krollk/XR18-RecordingStudio/commit/feaabf5e5c70a61b013bae1a06c781641564c403). The recorder returned to idle with its hardware engine online. Checks verified 15 served UI assets, the unchanged engine binary, and 168 protected library, history and reference metadata files. The previous release, `studio-20261120-research-connection`, remains available for rollback and passed manifest verification.
+
+Chromium over trusted HTTPS checked all 14 songs at 1,440 and 390 pixels. It found one red, three amber and ten green icons and verified their text descriptions. Plug in Baby displayed 136 BPM in the list and song header, with 136.364 still in the tempo field. No playback or stem job was started during verification.
+
+The production build passed. The focused Ubuntu suite passed 69 tests with eight skips. The full Songs browser fixture passed the new icon, navigation and BPM checks and stopped later at the Song lookup provider-charge copy assertion. The same assertion failed on the clean pre-change baseline.
+
 ### Song book status on the Pi
 
 On 17 November 2026, the guarded updater installed `studio-20261117-song-book-status`. All seven served UI files and the updated `studio/songs.py` matched the staged package. The engine and other backend files matched `studio-20261117-timeline-mixer-r2`, which passed its manifest check and is available for rollback. The saved library, undo history, timing jobs and existing reference maps and alignments matched their pre-deployment hashes after the browser check. [Deployed source](https://github.com/krollk/XR18-RecordingStudio/commit/834870296a188f69c42e4ed0161db96d16fb37e2)
