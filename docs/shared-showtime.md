@@ -43,6 +43,12 @@ On 21 November 2026, XR Personal Mix 0.2.8-dev was installed on the connected Sa
 
 Paired Showtime opened the live Pi at `/showtime?layout=phone` and received all three audio availability values across 14 songs. The picker kept Signal and Exit together on the title row, with the two playback actions side by side. A long-title playback fixture verified the active header and native Exit on the same phone. Practice downloads opened in the management layout. The Pi stayed idle during the device checks. This run measured layout and navigation, with live XR18 playback and multi-viewer synchronization still open.
 
+### Showtime inside Personal Mixer
+
+Android bundles the embedded Showtime view and connects it to the paired Pi using the existing Showtime API. The app keeps its output and Settings header and its navigation tabs visible. The Studio connection signal sits beside Settings. The embedded pane keeps Showtime's blue palette and its own playback actions, with centred labels. Use the app tabs or Android Back to leave Showtime. The Pi continues the current song.
+
+Long-press a row to add or remove a favourite. Favourites appear first, with the current sort order inside each group. The two pickers save independent favourite lists on the device. A keyboard can use Shift+F10 on a focused song row.
+
 ## Offline practice
 
 While connected, open **Songs → Practice downloads** in your browser or

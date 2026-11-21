@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { once } from "node:events";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const bundle = new URL("../studio/static/ui/", import.meta.url);
+const embeddedPath = "/xr-personal-mix-native/showtime/";
+const embeddedBundle = process.env.EMBEDDED_SHOWTIME_BUNDLE &&
+  pathToFileURL(resolve(process.env.EMBEDDED_SHOWTIME_BUNDLE) + "/");
 const api = "/api/showtime/v1/";
 const requests = [];
 const clients = new Set();
@@ -86,12 +91,13 @@ const server = createServer(async (request, response) => {
     publish();
     return json(response, { state });
   }
-  const file = path === "/showtime" ? "index.html" : path === "/practice-worker.js" ? "practice-worker.js"
+  const embeddedFile = embeddedBundle && path.startsWith(embeddedPath) && /^[/\w.-]+$/.test(path);
+  const file = embeddedFile ? path.slice(embeddedPath.length) : path === "/showtime" ? "index.html" : path === "/practice-worker.js" ? "practice-worker.js"
     : /^\/static\/ui\/[\w./-]+$/.test(path) ? path.slice("/static/ui/".length) : null;
   const types = { html: "text/html", js: "application/javascript", css: "text/css", json: "application/json" };
   if (file) {
     try {
-      const body = await readFile(new URL(file, bundle));
+      const body = await readFile(new URL(file, embeddedFile ? embeddedBundle : bundle));
       return response.writeHead(200, { "Content-Type": types[file.split(".").at(-1)] || "application/octet-stream" }).end(body);
     } catch {}
   }
@@ -114,7 +120,8 @@ try {
       const message = JSON.stringify({ type: "xr-personal-mix-binding",
         binding: { token: "fixture", studio_id: "fixture" } });
       window.postMessage(message, location.origin);
-    }, exit() { window.exitCalls = (window.exitCalls ?? 0) + 1; } };
+    }, exit() { window.exitCalls = (window.exitCalls ?? 0) + 1; },
+    connection(status) { window.reportedConnection = status; } };
   });
   await page.goto(origin + "/showtime");
   const color = locator => locator.evaluate(element => getComputedStyle(element).color.match(/\d+/g).map(Number));
@@ -350,6 +357,31 @@ try {
   await button("Download").first().waitFor();
   assert.equal(await page.locator(".showtime-phone").count(), 0);
   assert.equal(await band.count(), 0);
+  if (embeddedBundle) {
+    await page.goto(origin + embeddedPath + "index.html?layout=phone");
+    const embeddedPicker = page.getByRole("region", { name: "Song picker" });
+    const embeddedRows = embeddedPicker.getByRole("radio");
+    const fixture = embeddedPicker.getByRole("radio", { name: "Fixture reference · Fixture band" });
+    await fixture.waitFor();
+    await page.waitForFunction(() => window.reportedConnection === "connected");
+    assert.equal(await page.getByRole("heading", { name: "Showtime" }).count(), 0);
+    assert.equal(await exit.count(), 0);
+    assert.equal(await band.evaluate(element => getComputedStyle(element).justifyContent), "center");
+    const box = await fixture.locator("..").boundingBox();
+    await page.mouse.move(box.x + 60, box.y + box.height / 2);
+    await page.mouse.down();
+    await new Promise(resolve => setTimeout(resolve, 570));
+    await page.mouse.up();
+    assert.equal(await embeddedRows.first().getAttribute("aria-label"), "Fixture reference · Fixture band");
+    assert.equal(await fixture.isChecked(), false);
+    assert.equal(await reference.isDisabled(), true);
+    await page.reload();
+    await fixture.waitFor();
+    assert.equal(await embeddedRows.first().getAttribute("aria-label"), "Fixture reference · Fixture band");
+    await fixture.focus();
+    await page.keyboard.press("Shift+F10");
+    assert.equal(await embeddedRows.first().getAttribute("aria-label"), longSong.title + " · " + longSong.artist);
+  }
   const browserShowtime = await browser.newPage();
   await browserShowtime.goto(origin + "/showtime");
   await browserShowtime.getByRole("button", { name: "Exit Showtime" }).click();

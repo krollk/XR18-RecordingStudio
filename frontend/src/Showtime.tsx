@@ -230,6 +230,7 @@ export function Showtime({
   trailingControls,
   headerActions,
   phone = false,
+  allowFullscreen = true,
   tabletControls,
   transportPaused,
   onExit,
@@ -248,6 +249,7 @@ export function Showtime({
   trailingControls?: ReactNode;
   headerActions?: ReactNode;
   phone?: boolean;
+  allowFullscreen?: boolean;
   tabletControls?: (sectionId: string | undefined, browseAction: { label: string; toggle: () => void }) => ReactNode;
   transportPaused?: boolean;
   onExit: () => void;
@@ -471,7 +473,7 @@ export function Showtime({
       <header className="showtime-heading">
         <h1>{song.title}</h1>
         <span>{state}</span>
-        {document.fullscreenEnabled && (
+        {allowFullscreen && document.fullscreenEnabled && (
           <button
             type="button"
             className="showtime-fullscreen"

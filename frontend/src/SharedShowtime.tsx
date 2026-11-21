@@ -18,6 +18,10 @@ import { AppearanceSelect } from "./Appearance";
 
 const PAIRING = "xr-showtime-pairing";
 type ConnectionStatus = "connecting" | "connected" | "failed";
+type NativeStage = { ready?: () => void; exit?: () => void; connection?: (status: ConnectionStatus) => void };
+function nativeStage() {
+  return (window as Window & { XRPersonalMix?: NativeStage }).XRPersonalMix;
+}
 function readBinding(): Binding | null {
   try { return JSON.parse(localStorage.getItem(PAIRING) || "null"); }
   catch { return null; }
@@ -237,7 +241,7 @@ function useLive(binding: Binding | null, open: boolean) {
     reconnecting, timingUncertain, feed, referenceAtFrame, issue, expired };
 }
 
-export function SharedShowtime() {
+export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
   const [binding, setBinding] = useState(readBinding);
   const params = new URLSearchParams(location.search);
   const downloadsPage = params.get("view") === "practice";
@@ -275,6 +279,9 @@ export function SharedShowtime() {
   const packsRef = useRef<Pack[]>([]);
   const update = useRef<AbortController | null>(null);
   const live = useLive(binding, !downloadsPage);
+  useEffect(() => {
+    if (embedded) nativeStage()?.connection?.(live.connectionStatus);
+  }, [embedded, live.connectionStatus]);
   const state = live.state;
   const controller = state?.controller === true;
   const commandBusy = busy || Boolean(acknowledged && state && acknowledged.instance === state.instance &&
@@ -294,8 +301,7 @@ export function SharedShowtime() {
     };
     window.addEventListener("message", nativeBinding);
     document.addEventListener("message", nativeBinding as EventListener);
-    const bridge = (window as Window & { XRPersonalMix?: { ready?: () => void } }).XRPersonalMix;
-    bridge?.ready?.();
+    nativeStage()?.ready?.();
     return () => {
       window.removeEventListener("message", nativeBinding);
       document.removeEventListener("message", nativeBinding as EventListener);
@@ -417,8 +423,8 @@ export function SharedShowtime() {
     } finally { update.current = null; setDownloading(""); }
   }
   function exit() {
-    const bridge = (window as Window & { XRPersonalMix?: { exit: () => void } }).XRPersonalMix;
-    if (bridge) bridge.exit(); else location.assign("/");
+    const bridge = nativeStage();
+    if (bridge?.exit) bridge.exit(); else location.assign("/");
   }
   useToastNotice(live.issue ?? undefined, "error");
   if (practice) {
@@ -440,7 +446,8 @@ export function SharedShowtime() {
       timingStatus={live.timingUncertain ? "Following the Pi · network timing unverified" : "Following the Pi"}
       staleTimingStatus={live.connected ? "Resyncing · holding last confirmed position" : ""}
       connectionError={!!frozen} completed={false} onExit={exit}
-      headerActions={<ShowtimeActions connection={live.connectionStatus} onExit={exit} />}
+      headerActions={embedded ? undefined : <ShowtimeActions connection={live.connectionStatus} onExit={exit} />}
+      allowFullscreen={!embedded}
       transportPaused={referenceMode ? state.cursor?.paused : undefined}
       tabletControls={(sectionId, browseAction) => {
         const section = state.cursor?.count_in?.section_id || state.cursor?.anchor?.section_id || sectionId;
@@ -486,8 +493,8 @@ export function SharedShowtime() {
   }
   const available = (catalog ?? []).filter(song => (song.title + " " + (song.artist || "")).toLowerCase().includes(search.trim().toLowerCase()));
   const missing = available.filter(song => !packs.some(pack => pack.manifest.song.id === song.id));
-  return <main className={`shared-showtime${downloadsPage ? "" : " shared-showtime-menu"}${phone ? " showtime-phone" : ""}`}>
-    <header>
+  return <main className={`shared-showtime${downloadsPage ? "" : " shared-showtime-menu"}${phone ? " showtime-phone" : ""}${embedded ? " showtime-embedded" : ""}`}>
+    {!embedded && <header>
       <h1>{downloadsPage ? "Practice downloads" : "Showtime"}</h1>
       {downloadsPage ? <>
         <AppearanceSelect />
@@ -496,7 +503,7 @@ export function SharedShowtime() {
         {!phone && <AppearanceSelect />}
         <ShowtimeActions connection={live.connectionStatus} onExit={exit} />
       </div>}
-    </header>
+    </header>}
     {live.issue && live.expired && <p>{live.issue}</p>}
     {(!binding || live.expired || downloadsExpired) && <form onSubmit={pair}>
       <label>Studio pairing code <input value={code} inputMode="numeric" maxLength={6} onChange={event => setCode(event.target.value)} /></label>
@@ -508,7 +515,7 @@ export function SharedShowtime() {
           !state?.available && <p role="status">Studio must be idle and its audio engine online to start playback.</p>)}
       {controller && !state?.run_id && <ShowtimeSongPicker songs={catalog} selection={selection}
         onChange={setSelection} blocked={commandBusy || !state?.available || !live.connected}
-        preparing={busy} phone={phone} catalogFailed={catalogFailed}
+        preparing={busy} phone={phone} catalogFailed={catalogFailed} allowFavourites={embedded}
         onPlay={(mode, id) => void control("play", { mode, song_id: id, accept_unverified: mode === "reference" })} />}
     </>}
     {binding && downloadsPage && <>
