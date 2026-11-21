@@ -116,3 +116,6 @@ and confirmed that Studio still reported the original generation ready. The
 production recorder ended idle. The private MP3 playback workspace was removed
 after verification. Raw deployment, split, and playback logs are kept under
 `artifacts/xrsm-69/` outside Git.
+
+The [same-release WAV follow-up](xrsm-70-wav-mp3-comparison.md) compares the
+two output formats with FFmpeg packing in both runs.
