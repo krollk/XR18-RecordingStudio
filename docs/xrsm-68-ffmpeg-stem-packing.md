@@ -81,5 +81,5 @@ could not start `ffprobe`, which was absent from the Windows test PATH.
 
 The new packing function ran on the Pi against the existing published assets
 in a temporary benchmark. The Studio HTTPS API still reported the original
-Pulp generation ready with 12,615,680 frames. The branch is awaiting a managed
-deployment.
+Pulp generation ready with 12,615,680 frames. The follow-up records the
+[managed Pi deployment and live six-source MP3 qualification](xrsm-69-pi-mp3-qualification.md).
