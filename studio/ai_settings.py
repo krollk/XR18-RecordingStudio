@@ -224,7 +224,8 @@ class AISettings:
                 if not isinstance(resume_id, str) or len(resume_id) != 32:
                     raise StudioError('Choose a split to resume.', 400)
             result = (await jobs.cancel(payload.get('song_id')) if action == 'stems-cancel' else
-                      await jobs.start(payload.get('song_id'), retry=action == 'stems-retry', resume_id=resume_id))
+                      await jobs.start(payload.get('song_id'), retry=action == 'stems-retry', resume_id=resume_id,
+                                       output_format=payload.get('output_format')))
             return web.json_response(result)
         if action == 'research-ready': return web.json_response(await self.research_ready(key))
         if action == 'research-start':

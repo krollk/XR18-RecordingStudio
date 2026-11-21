@@ -32,12 +32,24 @@ CHUNK_SECONDS = 8
 PLAYBACK_VERIFICATION = 'playback-verification-v1.json'
 INPUT_RATE = 44100
 INPUT_ATTENUATION = .125
+# The pinned Demucs MP3 encoder uses LAME without gapless tags (576 + 529 samples).
+MP3_PRIMING_SAMPLES = 1105
+MP3_FRAME_SAMPLES = 1152
 # Leave room for the multipart envelope under Replicate's 100 MB input limit.
 UPLOAD_LIMIT_BYTES = 99_000_000
 
 
-def generation_key(sha):
-    return hashlib.sha256(json.dumps([sha, VERSION, SETTINGS, 1], sort_keys=True).encode()).hexdigest()
+def separation_settings(output_format):
+    if output_format == 'wav':
+        return SETTINGS
+    if output_format == 'mp3':
+        return {**SETTINGS, 'output_format': 'mp3', 'float32': False, 'mp3_bitrate': 320}
+    raise StudioError('Choose WAV or MP3 cloud stem output.', 400)
+
+
+def generation_key(sha, output_format='wav'):
+    return hashlib.sha256(json.dumps([sha, VERSION, separation_settings(output_format), 1],
+                                     sort_keys=True).encode()).hexdigest()
 
 
 def validate_binding(value):
@@ -161,6 +173,42 @@ def item(path, **extra):
     return {'name': path.name, 'sha256': digest(path), 'bytes': path.stat().st_size, **extra}
 
 
+def pack_pcm(output, sources, frames, gain, checkpoint, report):
+    """Interleave stereo sources and retain synced, frame-exact portable chunks."""
+    chunk_frames = RATE * CHUNK_SECONDS
+    starts = range(0, frames, chunk_frames)
+    message = 'Preparing offline playback audio.'
+    report(message, {'completed': 0, 'total': len(starts), 'unit': 'blocks'})
+    inputs = []
+    for source in sources:
+        inputs.extend(('-i', source))
+    scale = 32767 / 32768 / gain  # FFmpeg's signed 16-bit conversion scales by 32768.
+    filters = (f'amerge=inputs={len(sources)},volume={scale:.17g}:precision=double,'
+               f'asetnsamples=n={chunk_frames}:p=0')
+    chunks = []
+    with tempfile.TemporaryDirectory(prefix='stem-pcm-', dir=output.parent) as temporary:
+        stage = Path(temporary)
+        # One PCM packet per chunk keeps the segment boundaries on exact frames.
+        pattern = str(stage).replace('%', '%%') + os.sep + 'pcm-%04d.pcm'
+        ffmpeg(*inputs, '-filter_complex', filters, '-c:a', 'pcm_s16le', '-f', 'segment',
+               '-segment_time', CHUNK_SECONDS, '-segment_format', 's16le', pattern, checkpoint=checkpoint)
+        files = sorted(stage.glob('pcm-*.pcm'))
+        if len(files) != len(starts):
+            raise StudioError('Offline stem packing changed the audio frame count.', 422)
+        for path, start in zip(files, starts):
+            checkpoint()
+            count = min(chunk_frames, frames - start)
+            if path.stat().st_size != count * len(sources) * 4:
+                raise StudioError('Offline stem packing changed the audio frame count.', 422)
+            chunks.append(item(path, start_frame=start, frames=count))
+            with path.open('r+b') as stream:
+                os.fsync(stream.fileno())
+            path.replace(output / path.name)
+            report(message, {'completed': len(chunks), 'total': len(starts), 'unit': 'blocks'})
+        sync_dir(output)
+    return chunks
+
+
 def prepare_upload(reference, stage, checkpoint=None):
     master = stage / 'input.wav'
     ffmpeg('-i', reference, '-ar', INPUT_RATE, '-ac', 2, '-af', f'volume={INPUT_ATTENUATION}',
@@ -178,13 +226,15 @@ def prepare_upload(reference, stage, checkpoint=None):
     return compressed
 
 
-def assemble(stage, source_sha, checkpoint=lambda: None, report=lambda *_: None):
+def assemble(stage, source_sha, checkpoint=lambda: None, report=lambda *_: None, output_format='wav'):
     """Validate provider frames/reconstruction before publishing anything.
 
     input.wav is the exact reference decoded to 44.1 kHz at 1/8 gain.
     Returned float WAVs must not have hit the provider's clipping ceiling.
     """
     stage = Path(stage)
+    settings = separation_settings(output_format)
+    separation_key = generation_key(source_sha, output_format)
     def convert(*args):
         ffmpeg(*args, checkpoint=checkpoint)
     names = CLOUD_SOURCES
@@ -193,17 +243,31 @@ def assemble(stage, source_sha, checkpoint=lambda: None, report=lambda *_: None)
     expected = (stage / 'original.raw').stat().st_size
     if not expected or expected % 8:
         raise StudioError('Invalid separation input.', 422)
+    decoded_sizes = set()
+    decoder = ('-xerror', '-f', 'mp3') if output_format == 'mp3' else ()
     for name in names:
         checkpoint()
-        convert('-i', stage / (name + '.wav'), '-ar', 44100, '-ac', 2,
+        convert(*decoder, '-i', stage / (name + '.' + output_format), '-ar', INPUT_RATE, '-ac', 2,
                '-f', 'f32le', '-c:a', 'pcm_f32le', stage / (name + '.raw'))
-        if (stage / (name + '.raw')).stat().st_size != expected:
+        decoded_sizes.add((stage / (name + '.raw')).stat().st_size)
+    skip = 0
+    if decoded_sizes != {expected}:
+        # FFmpeg already removes priming and padding for tagged MP3s. For the
+        # provider's tagless LAME files, accept only complete, equally sized
+        # MPEG frames with plausible priming and end padding.
+        decoded = min(decoded_sizes)
+        padding = (decoded - expected) // 8 - MP3_PRIMING_SAMPLES
+        if (output_format != 'mp3' or len(decoded_sizes) != 1 or decoded % (8 * MP3_FRAME_SAMPLES)
+                or not 0 <= padding < 2 * MP3_FRAME_SAMPLES):
             raise StudioError('Separation changed the audio frame count. No stems were published.', 422)
+        skip = MP3_PRIMING_SAMPLES
     streams = {n: (stage / (n + '.raw')).open('rb') for n in names}
     report('Checking stem alignment against the reference.')
     energy = cross = rebuilt_energy = 0.
     peak = 0.
     try:
+        for stream in streams.values():
+            stream.seek(skip * 8)
         with (stage / 'original.raw').open('rb') as original, (stage / 'other-combined.raw').open('wb') as combined:
             while original.tell() < expected:
                 checkpoint()
@@ -235,10 +299,13 @@ def assemble(stage, source_sha, checkpoint=lambda: None, report=lambda *_: None)
     for name in SOURCES:
         checkpoint()
         raw = 'original' if name == 'master' else 'other-combined' if name == 'other' else name
+        gain_filter = 'volume=8'
+        if skip and name not in ('master', 'other'):
+            gain_filter = f'atrim=start_sample={skip}:end_sample={skip + expected // 8},asetpts=N/SR/TB,volume=8'
         convert('-f', 'f32le', '-ar', 44100, '-ac', 2, '-i', stage / (raw + '.raw'),
-               '-af', 'volume=8', '-ar', RATE, '-c:a', 'pcm_f32le', output / (name + '.wav'))
-    manifest = {'version': 1, 'audio_sha256': source_sha, 'generation': generation_key(source_sha),
-                'model': MODEL, 'model_version': VERSION, 'settings': SETTINGS,
+               '-af', gain_filter, '-ar', RATE, '-c:a', 'pcm_f32le', output / (name + '.wav'))
+    manifest = {'version': 1, 'audio_sha256': source_sha, 'separation_key': separation_key,
+                'model': MODEL, 'model_version': VERSION, 'settings': settings,
                 'sample_rate': RATE, 'files': {}, 'alignment_correlation': correlation,
                 'input_attenuation': .125, 'provider_peak': peak, 'chunks': []}
     peak = 0
@@ -260,41 +327,19 @@ def assemble(stage, source_sha, checkpoint=lambda: None, report=lambda *_: None)
         raise StudioError('Converted stem lengths differ.', 422)
     frames = sizes.pop() // 8
     manifest.update(frames=frames, pcm_gain=max(1., peak / .98))
-    chunk_frames = RATE * CHUNK_SECONDS
-    chunks = range(0, frames, chunk_frames)
-    report('Preparing offline playback audio.', {'completed': 0, 'total': len(chunks), 'unit': 'blocks'})
-    streams = [(stage / (name + '-48.raw')).open('rb') for name in SOURCES]
-    try:
-        for start in chunks:
-            checkpoint()
-            count = min(chunk_frames, frames - start)
-            samples = array('h', [0]) * (count * 12)
-            for channel, stream in enumerate(streams):
-                values = floats(stream, count * 2)
-                pcm = array('h', (max(-32768, min(32767, round(v / manifest['pcm_gain'] * 32767))) for v in values))
-                samples[channel*2::12] = pcm[0::2]
-                samples[channel*2+1::12] = pcm[1::2]
-            if sys.byteorder != 'little':
-                samples.byteswap()
-            path = output / f'pcm-{len(manifest["chunks"]):04d}.pcm'
-            path.write_bytes(samples.tobytes())
-            manifest['chunks'].append(item(path, start_frame=start, frames=count))
-            report('Preparing offline playback audio.', {
-                'completed': len(manifest['chunks']), 'total': len(chunks), 'unit': 'blocks'})
-    finally:
-        for stream in streams:
-            stream.close()
+    sources = [output / manifest['files'][name]['name'] for name in SOURCES]
+    manifest['chunks'] = pack_pcm(output, sources, frames, manifest['pcm_gain'], checkpoint, report)
     # A generation names the actual assets, not just model parameters. The
     # provider can use random shifts, so a later paid run must never silently
     # replace the stems referenced by an earlier song version.
-    manifest['separation_key'] = generation_key(source_sha)
     manifest['generation'] = hashlib.sha256(json.dumps([
-        manifest['separation_key'], manifest['files'], manifest['chunks'], manifest['pcm_gain']
+        separation_key, manifest['files'], manifest['chunks'], manifest['pcm_gain']
     ], sort_keys=True).encode()).hexdigest()
     atomic_json(output / 'manifest.json', manifest)
     write_cache(output / PLAYBACK_VERIFICATION, playback_verification)
-    for path in output.iterdir():
-        with path.open('rb') as stream:
+    for path in sources:
+        checkpoint()
+        with path.open('r+b') as stream:
             os.fsync(stream.fileno())
     sync_dir(output)
     return output, manifest

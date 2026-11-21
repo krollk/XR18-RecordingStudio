@@ -83,9 +83,14 @@ async def test_stem_controls_use_the_launching_apps_jobs(config, fake_engine, mo
         for value, status in ((None, 400), (resume_id, 200)):
             response = await client.post("/api/openai/stems-retry", json={**payload, "resume_job_id": value}, headers=HEADERS)
             assert response.status == status, await response.text()
-        assert [call.args for call in start.await_args_list] == [("saved-song",)] * 3
+        response = await client.post("/api/openai/stems-start", json={**payload, "output_format": "mp3"}, headers=HEADERS)
+        assert response.status == 200, await response.text()
+        assert [call.args for call in start.await_args_list] == [("saved-song",)] * 4
         assert [call.kwargs for call in start.await_args_list] == [
-            {"retry": False, "resume_id": None}, {"retry": True, "resume_id": None}, {"retry": True, "resume_id": resume_id}]
+            {"retry": False, "resume_id": None, "output_format": None},
+            {"retry": True, "resume_id": None, "output_format": None},
+            {"retry": True, "resume_id": resume_id, "output_format": None},
+            {"retry": False, "resume_id": None, "output_format": "mp3"}]
         cancel.assert_awaited_once_with("saved-song")
         start.side_effect = RuntimeError("private failure detail")
         response = await client.post("/api/openai/stems-start", json=payload, headers=HEADERS)

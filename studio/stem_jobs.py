@@ -84,8 +84,10 @@ class StemJobs:
                     else:
                         self.launch(job)
 
-    async def start(self, song_id, retry=False, *, resume_id=None):
+    async def start(self, song_id, retry=False, *, resume_id=None, output_format=None):
         async with self.lock:
+            if output_format is not None:
+                audio.separation_settings(output_format)
             song = self.songs.saved_song(song_id)
             folder, source = self.store.asset(song)
             reference = folder / 'reference.webm'
@@ -95,6 +97,8 @@ class StemJobs:
             if resume_id is not None and (not current or current['id'] != resume_id
                     or current['audio_sha256'] != source['audio_sha256']):
                 raise StudioError('This split no longer matches the saved reference. Check its current status.', 409)
+            if resume_id is not None and output_format not in (None, current.get('output_format', 'wav')):
+                raise StudioError('A resumed split must keep its original cloud output format.', 409)
             if current and current['audio_sha256'] == source['audio_sha256']:
                 if current['status'] == 'ready':
                     probe = {**song, '_reference_stems': {k: current[k] for k in ('audio_sha256', 'generation')}}
@@ -124,8 +128,10 @@ class StemJobs:
                 return current
             from .provider_credentials import runtime_token
             runtime_token('replicate')  # Preflight before publishing any job.
+            output_format = output_format or 'wav'
             job = {'id': uuid4().hex, 'song_id': song_id, 'audio_sha256': source['audio_sha256'],
-                   'generation': audio.generation_key(source['audio_sha256']), 'status': 'queued',
+                   'generation': audio.generation_key(source['audio_sha256'], output_format),
+                   'output_format': output_format, 'status': 'queued',
                    'created_at': utcnow(), 'message': 'Waiting for Studio to be idle.',
                    'budget_target_usd': .25, 'rate_usd_per_second': RATE_USD, 'deadline_seconds': DEADLINE}
             self.save(job)
@@ -221,7 +227,7 @@ class StemJobs:
             loop.call_soon_threadsafe(update, message, progress)
 
         output, manifest = await asyncio.to_thread(audio.assemble, stage, job['audio_sha256'],
-                                                   lambda: self.checkpoint(job), report)
+                                                   lambda: self.checkpoint(job), report, job.get('output_format', 'wav'))
         self.save(job, message='Saving the finished stems to the song.', progress=None)
         await self.idle(job)
         destination = destination.parent / manifest['generation']
@@ -241,7 +247,8 @@ class StemJobs:
 
     async def download_outputs(self, job, stage, duration, outputs):
         names = audio.CLOUD_SOURCES
-        remaining = [name for name in names if not (stage / (name + '.wav')).is_file()]
+        suffix = '.' + job.get('output_format', 'wav')
+        remaining = [name for name in names if not (stage / (name + suffix)).is_file()]
         completed = len(names) - len(remaining)
         size_limit = duration * audio.INPUT_RATE * 2 * 8 + 1024 * 1024
         if any(not isinstance(outputs.get(name), str) for name in remaining):
@@ -252,7 +259,7 @@ class StemJobs:
             async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as download:
                 for name in remaining:
                     self.check_cancelled(job)
-                    path = stage / (name + '.wav')
+                    path = stage / (name + suffix)
                     partial = path.with_suffix('.partial')
                     progress = {'completed': completed, 'total': len(names), 'unit': 'files',
                                 'source': name, 'bytes': 0}
@@ -292,6 +299,8 @@ class StemJobs:
         stage = None
         try:
             self.check_cancelled(job)
+            output_format = job.get('output_format', 'wav')
+            settings = audio.separation_settings(output_format)
             song = self.songs.saved_song(job['song_id'])
             folder, source = self.store.asset(song)
             if source['audio_sha256'] != job['audio_sha256']:
@@ -307,7 +316,7 @@ class StemJobs:
             if existing:
                 await self.publish(job, existing[1])
                 return
-            if (stage / 'input.wav').is_file() and all((stage / (name + '.wav')).is_file()
+            if (stage / 'input.wav').is_file() and all((stage / (name + '.' + output_format)).is_file()
                     for name in audio.CLOUD_SOURCES):
                 # Completed local downloads survive the provider's retention
                 # deadline; recovery must not query expired output URLs first.
@@ -338,7 +347,7 @@ class StemJobs:
                     # cause a second paid prediction on restart or network retry.
                     prediction = await self.request(session, 'POST', '/predictions',
                         headers={'Cancel-After': str(DEADLINE) + 's'},
-                        json={'version': audio.VERSION, 'input': {**audio.SETTINGS, 'audio': uploaded['urls']['get']}})
+                        json={'version': audio.VERSION, 'input': {**settings, 'audio': uploaded['urls']['get']}})
                     self.save(job, status='running', prediction_id=prediction['id'], message='Separating reference audio in the cloud.')
                 while True:
                     if (self.status(job['song_id']) or {}).get('cancel_requested'):
