@@ -838,6 +838,7 @@ try {
   const fixture = button(song.title);
   const libraryRow = page.getByRole("row").filter({ has: fixture });
   await fixture.scrollIntoViewIfNeeded();
+  assert.equal(await page.getByRole("link", { name: /Shared Showtime|Practice downloads/ }).count(), 0);
   assert.deepEqual(commands.slice(beforeList).filter(cmd=>['read','read-song'].includes(cmd.action)).map(cmd=>[cmd.action, cmd.view]), [['read', 'catalog']]);
   const bookFor = (scope, title, status) => scope.filter({ has: button(title) })
     .getByRole("button", { name: `Open sections: ${status}`, exact: true });
