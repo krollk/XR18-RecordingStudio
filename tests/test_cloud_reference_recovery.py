@@ -50,6 +50,24 @@ async def test_refreshed_upload_reuses_prediction_id_for_the_same_fingerprinted_
         await t.predict(None,budget,'song','chords',{'audio':'refreshed','vocabulary':'different'},285,100)
 
 
+async def test_research_can_submit_above_trial_cap_and_reuses_saved_provider_id(tmp_path, monkeypatch):
+    transport = module(tmp_path).transport
+    path = transport.ROOT / 'budget.json'
+    transport.save(path, {'limit_usd': 5, 'prior_guard_usd': 5, 'results': []})
+    transport.save(transport.ROOT/'chords-model.json', {'latest_version': {'id': 'version'}})
+    request = AsyncMock(return_value={'id':'fixture','status':'aborted'})
+    monkeypatch.setattr(transport, 'request', request)
+    inputs = {'audio':'fixture'}
+    with pytest.raises(ValueError, match='Remaining shared budget'):
+        await transport.predict(None, transport.ledger(), 'song', 'chords', inputs, 285, 100)
+    await transport.predict(None, transport.ledger(uncapped=True), 'song', 'chords', inputs, 285, 100)
+    await transport.predict(None, transport.ledger(), 'song', 'chords', inputs, 285, 100)
+    assert [call.args[1] for call in request.await_args_list] == ['POST', 'GET']
+    saved = json.loads(path.read_text())
+    assert '_uncapped' not in saved
+    assert saved['results'][0]['prediction_id'] == 'fixture'
+
+
 async def test_retries_only_known_prestart_expiry_and_with_enough_time(tmp_path,monkeypatch):
     worker=module(tmp_path);t=worker.transport
     aborted={'status':'aborted','started_at':None}
@@ -66,6 +84,112 @@ async def test_retries_only_known_prestart_expiry_and_with_enough_time(tmp_path,
     runner.remaining=lambda:160
     await worker.measure(runner,None,{},'song','chords',{},285)
     assert predict.await_count==1
+
+
+async def test_verified_retry_wins_over_aborted_primary_even_at_deadline(tmp_path, monkeypatch):
+    worker = module(tmp_path)
+    transport = worker.transport
+    transport.save(transport.ROOT/'beatcheck-model.json', {'latest_version': {'id':'version'}})
+    transport.save(transport.ROOT/'song'/'measurement-identity.json', {'audio_sha256':'fixture'})
+    budget = {'limit_usd':5, 'prior_guard_usd':0, 'results':[]}
+    request = AsyncMock(side_effect=[{'id':'original','status':'aborted'},
+                                    {'id':'retry','status':'succeeded','output':'1\t1\n2\t2\n3\t1\n'}])
+    monkeypatch.setattr(transport, 'request', request)
+    inputs = {'audio':'original upload'}
+    for attempt in (0, 1):
+        await transport.predict(None,budget,'song','beatcheck',inputs,218,100,attempt=attempt)
+    request.reset_mock(side_effect=True)
+    runner = SimpleNamespace(remaining=lambda:3, save=lambda _: None)
+    recovered = await worker.measure(runner,None,budget,'song','beatcheck',{'audio':None},218)
+    assert recovered['id']=='retry' and recovered['selected_attempt']==1
+    assert recovered['measurement']=={'beats':[1,2,3],'downbeats':[1,3],'beat_positions':[1,2,1]}
+    request.assert_not_awaited()
+
+
+@pytest.mark.parametrize('text', ['NaN\t1\n2\t2','2\t1\n1\t2','1\t0\n2\t1','1\t1\t0\n2\t2'])
+def test_malformed_beat_tsv_is_not_accepted(tmp_path, text):
+    worker = module(tmp_path)
+    assert worker.transport.beat_tsv(text) is None
+
+
+def test_plug_in_baby_outro_keeps_both_beat_disagreements_open(tmp_path):
+    from studio.song_evidence_review import review_bars
+
+    # Cached Beat This positions and All-In-One boundaries from the pinned Pi job.
+    # The waveform supports a missed onset around 206.88 s. Incomplete coverage
+    # in the second interval leaves both disputes visible alongside the grid.
+    pairs = (
+        (204.66, 1), (205.12, 2), (205.56, 3), (206.00, 4),
+        (206.58, 1), (207.44, 1), (207.88, 2), (208.32, 1),
+        (208.78, 2), (209.24, 1), (209.70, 1), (210.12, 1), (210.62, 1),
+    )
+    alternate = module(tmp_path).transport.beat_tsv('\n'.join(f'{seconds}\t{position}' for seconds, position in pairs))
+    primary = {'downbeats':[204.71, 206.50, 208.30, 210.14, 212.32]}
+    report = review_bars(primary, alternate, '4/4')
+
+    assert report['status'] == 'disputed' and report['verified'] is False
+    assert report['four_beat_intervals'] == 2
+    assert report['disputed_intervals'] == [
+        {'start':206.50, 'end':208.30, 'independent_beat_count':3},
+        {'start':210.14, 'end':212.32, 'independent_beat_count':2},
+    ]
+    assert primary['downbeats'] == [204.71, 206.50, 208.30, 210.14, 212.32]
+
+
+def test_plug_in_baby_outro_keeps_harmony_disputes_and_coverage_separate(tmp_path):
+    from studio.song_evidence_review import reconcile_chords
+
+    # Small excerpt from the two saved pitch-label streams on the checked audio.
+    # The waveform has pitched content in both disputed spans, with unresolved quality.
+    recording = 'ab2a36eebac3b45253c9e597c336c6116cc6fca1c2a044a566588bfdb502fa5f'
+    first_gap = 205.4269387755102
+    agreed_again = 207.51673469387757
+    fade = 216.34031746031746
+
+    def evidence(segments):
+        return {'reference_sha256': recording, 'chord_segments':[
+            {'start_time':start, 'end_time':end, 'chord':label} for start, end, label in segments]}
+
+    cloud = evidence([(first_gap, agreed_again, 'N'), (agreed_again, fade, 'G:maj'),
+                      (fade, 218.01215419501133, 'N')])
+    local = evidence([(first_gap, 205.605, 'G:maj'), (205.605, 207.40, 'A5'),
+                      (207.40, 218.0, 'G:maj')])
+    reconciled = reconcile_chords(cloud, local)
+    assert [(row['start_time'],row['end_time'],row['chord'],row['supported'])
+            for row in reconciled['chord_segments']] == [
+        (first_gap, 205.605, 'X', False), (205.605, 207.40, 'X', False),
+        (207.40, agreed_again, 'X', False), (agreed_again, fade, 'G:maj', True),
+        (fade, 218.0, 'X', False),
+    ]
+    assert reconciled['independently_verified'] is False
+    gaps = module(tmp_path).chord_gaps(reconciled, 218.021)
+    assert gaps[-2:] == [
+        {'start_seconds':fade, 'end_seconds':218.0, 'reason':'uncertain harmony'},
+        {'start_seconds':218.0, 'end_seconds':218.021, 'reason':'no measurement'},
+    ]
+
+
+async def test_legacy_delivery_requires_unambiguous_receipt(tmp_path, monkeypatch):
+    transport = module(tmp_path).transport
+    transport.save(transport.ROOT/'beatcheck-model.json', {'latest_version': {'id':'version'}})
+    budget = {'limit_usd':5, 'prior_guard_usd':0, 'results':[]}
+    url = 'https://replicate.delivery/example/measure.json'
+    request = AsyncMock(side_effect=[{'id':'first','status':'aborted'},
+                                    {'id':'second','status':'succeeded','output':{'file':url}}])
+    monkeypatch.setattr(transport, 'request', request)
+    monkeypatch.setattr(transport, 'collect_output', AsyncMock())
+    inputs = {'audio':'fixture'}
+    await transport.predict(None,budget,'song','beatcheck',inputs,218,100)
+    with pytest.raises(ValueError, match='output unavailable'):
+        await transport.predict(None,budget,'song','beatcheck',inputs,218,100,attempt=1)
+    folder = transport.ROOT/'song'
+    transport.save(folder/'beatcheck'/'file-0.json', {'beats':[1,2]})
+    assert transport.cached_measurement(budget,'song','beatcheck',inputs)['id']=='second'
+    budget['results'][0]['status']='processing'
+    assert transport.cached_measurement(budget,'song','beatcheck',inputs) is None
+    transport.save(folder/'beatcheck-retry1-artifacts'/'file-0.json', {'beats':[3,4]})
+    assert transport.cached_measurement(budget,'song','beatcheck',inputs)['measurement']=={'beats':[3,4]}
+    assert transport.cached_measurement(budget,'song','beatcheck',{'audio':'different'}) is None
 
 
 def test_unaccepted_cloud_cue_is_labelled_and_never_promoted(tmp_path):
@@ -85,6 +209,20 @@ def test_completed_cache_requires_identical_reference_and_source_text(tmp_path):
     assert worker.completed_fingerprint(song,{'audio_sha256':'two'})!=first
     song['arrangement']['sections'][0]['lyrics'][0]['text']='Edited lyric'
     assert worker.completed_fingerprint(song,manifest)!=first
+
+def test_invalid_chords_cannot_discard_a_valid_measured_section_grid(tmp_path):
+    worker = module(tmp_path)
+    song = {"id": "fixture", "title": "Fixture", "artist": "Fixture", "recording": "Fixture", "meter": "4/4",
+            "arrangement": {"sections": [{"id": "intro", "name": "Intro", "lyrics": [], "chords": []}], "cues": []}}
+    structure = {"downbeats": list(range(0, 18, 2))}
+    chords = {"chord_segments": [{"chord": "C:maj", "start_time": 2, "end_time": 1}]}
+    plan = {"sections": [{"id": "intro", "start_index": 0}]}
+    updated, quality = worker.project_playback(song, structure, chords, {}, {"decoded_duration_seconds": 18}, plan)
+    section = updated["arrangement"]["sections"][0]
+    assert section["bars"] == 9 and not section["chords"]
+    assert quality["chord_gaps_need_review"] and any("Chord projection" in issue for issue in quality["issues"])
+    assert song["arrangement"]["sections"][0].get("bars") is None
+
 
 def test_reference_cache_never_substitutes_a_different_song_or_audio(tmp_path):
     import hashlib

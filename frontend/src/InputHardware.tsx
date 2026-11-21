@@ -18,7 +18,7 @@ import {
 import { api } from "./api";
 import { useApp } from "./store";
 import { Modal } from "./Modal";
-import { FeedbackToast, type ToastNotice } from "./Feedback";
+import { useToast } from "./Feedback";
 
 type Settings = InputSettings;
 type Field = InputField;
@@ -40,17 +40,11 @@ export function InputHardwareProvider({ children }: { children: ReactNode }) {
     pending: new Set(),
     ready: false,
   });
-  const [notice, setNotice] = useState<ToastNotice | null>(null);
-  const noticeId = useRef(0);
-  const dismissNotice = useCallback(() => setNotice(null), []);
+  const { show, dismiss } = useToast();
+  const readError = useRef("");
   const reportError = useCallback((error: Error) => {
-    const message = `Input change could not be confirmed. ${error.message}`;
-    setNotice((current) =>
-      current?.kind === "error" && current.message === message
-        ? current
-        : { id: ++noticeId.current, kind: "error", message },
-    );
-  }, []);
+    show(`Input change could not be confirmed. ${error.message}`, "error");
+  }, [show]);
   const reading = useRef(false),
     readAgain = useRef(false),
     alive = useRef(false),
@@ -120,6 +114,7 @@ export function InputHardwareProvider({ children }: { children: ReactNode }) {
         serial === version.current &&
         !queue.busy
       ) {
+        readError.current = "";
         if (data.available === false) queue.reset();
         else queue.replace(data.channels);
       }
@@ -130,7 +125,11 @@ export function InputHardwareProvider({ children }: { children: ReactNode }) {
         serial === version.current
       ) {
         queue.reset();
-        reportError(e as Error);
+        const message = (e as Error).message;
+        if (readError.current !== message) {
+          readError.current = message;
+          show(`Input settings could not be read. ${message}`, "error");
+        }
       }
     } finally {
       reading.current = false;
@@ -147,7 +146,7 @@ export function InputHardwareProvider({ children }: { children: ReactNode }) {
     generation.current++;
     queue.reset(previousIdentity.current !== identity);
     previousIdentity.current = identity;
-    setNotice(null);
+    readError.current = "";
     if (online) void refresh.current();
     const timer = setInterval(() => void refresh.current(), 2500);
     const visible = () => {
@@ -165,24 +164,17 @@ export function InputHardwareProvider({ children }: { children: ReactNode }) {
   // Fast saves are quiet. A slow burst gets one progress notice and one completion.
   useEffect(() => {
     if (!snapshot.pending.size) return;
-    const id = ++noticeId.current;
-    let shown = false;
+    let id: number | undefined;
     const timer = setTimeout(() => {
-      shown = true;
-      setNotice({ id, kind: "pending", message: "Confirming input changes…" });
+      id = show("Confirming input changes…", "pending");
     }, 650);
     return () => {
       clearTimeout(timer);
-      if (shown && alive.current)
-        setNotice((current) =>
-          current?.id === id
-            ? queue.snapshot.ready
-              ? { id, kind: "success", message: "Input changes confirmed." }
-              : null
-            : current,
-        );
+      if (id === undefined) return;
+      dismiss(id);
+      if (alive.current && queue.snapshot.ready) show("Input changes confirmed.", "success");
     };
-  }, [snapshot.pending.size > 0, queue]);
+  }, [snapshot.pending.size > 0, queue, show, dismiss]);
   const write = useCallback(
     async (before: Settings, field: Field, value: number | boolean) => {
       try {
@@ -210,18 +202,7 @@ export function InputHardwareProvider({ children }: { children: ReactNode }) {
     () => ({ ...snapshot, read: readInputs, write, adjust }),
     [snapshot, readInputs, write, adjust],
   );
-  return (
-    <Inputs.Provider value={store}>
-      {children}
-      {notice && (
-        <FeedbackToast
-          key={notice.id}
-          notice={notice}
-          onDismiss={dismissNotice}
-        />
-      )}
-    </Inputs.Provider>
-  );
+  return <Inputs.Provider value={store}>{children}</Inputs.Provider>;
 }
 
 const db = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(1)} dB`;

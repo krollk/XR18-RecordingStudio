@@ -171,29 +171,6 @@ main {
 .alert {
   align-items: start;
 }
-.alert > .action-error {
-  flex: 1;
-}
-.action-error {
-  background: var(--warning-surface);
-  color: #ffdfb2;
-  border: 1px solid var(--warning-line);
-  border-radius: 6px;
-  padding: 12px;
-  margin-bottom: 16px;
-  overflow-wrap: anywhere;
-}
-.action-error p {
-  color: inherit;
-  margin: 8px 0 0;
-}
-.action-error pre {
-  white-space: pre-wrap;
-  font-size: 12px;
-}
-.action-error summary {
-  font-size: 13px;
-}
 .transport {
   padding: 8px 20px calc(8px + env(safe-area-inset-bottom));
   gap: 16px;

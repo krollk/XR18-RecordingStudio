@@ -1,3 +1,4 @@
+import { useToast } from "./Feedback";
 import { useEffect, useState } from "react";
 import {
   FolderOpen,
@@ -89,7 +90,7 @@ export function RoomScenes({
     }
   }, [selectionKey, scenarioId, sceneId]);
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [message, setMessage] = useState("");
+  const { show } = useToast();
   const scenarios = [
     { id: "", name: "Unfiled" },
     ...(room.value.scenarios || []),
@@ -110,7 +111,6 @@ export function RoomScenes({
       ? "Main LR"
       : `Aux ${room.destination} · ${room.labels[room.destination]}`;
   function open(action: string, scene?: RoomPreset) {
-    setMessage("");
     setEditor({
       action,
       title: titles[action],
@@ -152,11 +152,6 @@ export function RoomScenes({
         and pictures for this destination. Preview before applying; the output
         master stays where it is.
       </p>
-      {message && (
-        <p className="scene-feedback" role="status">
-          {message}
-        </p>
-      )}
       <div
         className={`library-layout scene-library mobile-step-${step === "detail" && !selected ? "takes" : step}`}
       >
@@ -454,7 +449,7 @@ export function RoomScenes({
                 setSceneId("");
                 setStep("takes");
               }
-              setMessage(
+              show(
                 isUpdate
                   ? `“${editor.name}” updated from the current mix.`
                   : isDelete

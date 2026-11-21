@@ -85,12 +85,11 @@ export function referenceSongPosition(song:Song,info:ReferenceInfo|null):SongPos
 }
 
 // Reference lyrics follow confirmed recording time, never the ordinary click clock.
-export function referenceLyricPosition(song:Song,info:ReferenceInfo|null,offsetMs=0):(SongPosition & {beat_fraction:number})|null {
+export function referenceLyricPosition(song:Song,info:ReferenceInfo|null):(SongPosition & {beat_fraction:number})|null {
   const cursor=info?.position;
   if(!cursor||cursor.song_id!==song.id||cursor.pending||cursor.count_in?.isolated)return null;
   // Native seeks round to samples; trust its confirmed anchor at that boundary.
-  const confirmed=cursor.anchor&&Math.abs(cursor.seconds-cursor.anchor.seconds)<0.00005 ? cursor.anchor.seconds : cursor.seconds;
-  const seconds=confirmed-offsetMs/1000;
+  const seconds=cursor.anchor&&Math.abs(cursor.seconds-cursor.anchor.seconds)<0.00005 ? cursor.anchor.seconds : cursor.seconds;
   const anchors=info!.anchors;
   const origin=(anchors[0]?.seconds||0)-(info?.alignment?.offset_seconds||0);
   const scale=(info?.base_bpm||song.bpm||1)/(info?.alignment?.bpm||song.bpm||1);

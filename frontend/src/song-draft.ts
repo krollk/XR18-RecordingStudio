@@ -30,7 +30,6 @@ const songFields = {
   key: "Key",
   meter: "Base meter",
   pulse: "Compound pulse",
-  lyric_offset_ms: "Lyric offset (ms)",
 } as const;
 const sectionFields = {
   name: "Name",

@@ -1,3 +1,4 @@
+import { useToastNotice } from "./Feedback";
 import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { api, enc } from "./api";
@@ -31,6 +32,7 @@ export function RoomExport({
     s?.room_export || { state: "idle" },
   );
   const [error, setError] = useState("");
+  useToastNotice(error, "error");
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     if (!s?.room_export) return;
@@ -108,11 +110,6 @@ export function RoomExport({
         console’s processing, effects and master level.
       </p>
       {loading && <p role="status">Reading the selected Soundcheck section…</p>}
-      {error && (
-        <p className="notice" role="alert">
-          {error}
-        </p>
-      )}
       {!passage ? (
         <p className="notice">Choose a take and section in Soundcheck first.</p>
       ) : (

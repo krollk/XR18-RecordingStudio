@@ -210,15 +210,37 @@ class ReferenceStore:
         if not sections:
             return False
         anchors = []
+        from .song_playability import finite
+        evidence = quality.get('beat_anchors')
+        if not isinstance(evidence,dict):
+            evidence = {}
+        boundaries, measured = evidence.get('boundaries'), evidence.get('bars')
+        total = sum(section['bars'] for section in sections)
+        if not (isinstance(boundaries,list) and len(boundaries)==total+1 and all(finite(t) for t in boundaries)
+                and all(a < b for a,b in zip(boundaries,boundaries[1:]))
+                and isinstance(measured,list) and len(measured)==total):
+            boundaries = measured = None
+        cursor = model_bars = 0
         for section in sections:
             start, end = section['start_seconds'], section['end_seconds']
-            count = section['bars'] * 4
-            anchors.extend({'seconds': start+(end-start)*i/count, 'section_id': section['id'],
-                            'bar': i//4+1, 'beat': i%4+1} for i in range(count))
+            count = section['bars']
+            use_anchors = boundaries and boundaries[cursor]==start and boundaries[cursor+count]==end
+            for index in range(count):
+                left,right = (boundaries[cursor+index:cursor+index+2] if use_anchors else
+                              (start+(end-start)*index/count,start+(end-start)*(index+1)/count))
+                times = measured[cursor+index] if use_anchors else None
+                if (isinstance(times,list) and len(times)==4 and all(finite(t) for t in times)
+                        and times[0]==left and all(a < b for a,b in zip(times,[*times[1:],right]))):
+                    model_bars += 1
+                else:
+                    times = [left+(right-left)*i/4 for i in range(4)]
+                anchors.extend({'seconds':t,'section_id':section['id'],'bar':index+1,'beat':beat}
+                               for beat,t in enumerate(times,1))
+            cursor += count
         self.import_map(song, {'audio_sha256': manifest['audio_sha256'], 'structure_sha256': structure(song),
             'anchors': anchors, 'review': {
                 'summary': 'Estimated review grid from the research section boundaries and bar counts.',
-                'limitations': ['Beats are evenly spaced within each section. Check downbeats, tempo drift and any extrapolated bars against the recording.'],
+                'limitations': [f'{model_bars} of {total} bars use audio-model beat times. The remaining beats are interpolated. Check timing against the recording.'],
             }})
         return True
 

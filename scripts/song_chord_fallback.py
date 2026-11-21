@@ -77,12 +77,14 @@ async def analyse(runner,transport,reference,manifest,grid):
         runner.save('Reusing the OpenAI cloud chord measurement for this exact recording; no repeat charge.')
         return {'id':state['response_id'],'status':'succeeded','output':result}
     if state:raise ValueError('Previous cloud chord fallback is unresolved; duplicate paid submission blocked. '+str(state.get('error','')))
-    if not getattr(runner,'key',None):raise ValueError('OpenAI chord fallback requires the existing Song lookup unlock.')
+    if not getattr(runner,'key',None):raise ValueError('OpenAI chord fallback requires Song lookup to be configured.')
     if runner.remaining()<45:raise ValueError('Not enough time remains for the cloud chord fallback; retry reuses saved measurements.')
-    budget=transport.ledger();reserve=.03
+    uncapped = runner.job.get('enforce_spend_cap') is False
+    budget = transport.job_budget(runner)
+    reserve=.03
     # Reserve both container and the maximum documented Luna input/output guard.
     token_reserve=(922000*.25+1800*.75)/1e6
-    if transport.committed(budget)+reserve+token_reserve>budget['limit_usd']:
+    if not uncapped and transport.committed(budget)+reserve+token_reserve>budget['limit_usd']:
         raise ValueError('Remaining shared budget cannot cover the cloud chord fallback; no request submitted.')
     proc=await asyncio.create_subprocess_exec('ffmpeg','-nostdin','-v','error','-y','-i',str(reference),'-ar','22050','-ac','1','-c:a','pcm_s16le',str(wav),stderr=asyncio.subprocess.PIPE)
     try:_,err=await asyncio.wait_for(proc.communicate(),20)

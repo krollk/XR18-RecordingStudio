@@ -21,7 +21,6 @@ export class SongClockFeed {
   private frame: Frame | null = null;
   private received = 0;
   private projected = 0;
-  private history: Frame[] = [];
   private samples: { offset: number; rtt: number }[] = [];
   private pings = new Set<number>();
   constructor(private now = () => performance.now()) {}
@@ -65,7 +64,6 @@ export class SongClockFeed {
     if (m.run_id === null) {
       this.frame = null;
       this.projected = 0;
-      this.history = [];
       return true;
     }
     const f = message as Frame;
@@ -99,22 +97,7 @@ export class SongClockFeed {
       return true;
     if (this.frame?.run_id !== f.run_id) {
       this.projected = 0;
-      this.history = [];
     }
-    const previous = this.history.at(-1);
-    if (previous?.position.bar_frame === p.bar_frame)
-      this.history[this.history.length - 1] = f;
-    else this.history.push(f);
-    // Keep actual bar anchors for delayed lyrics, including past tempo nudges.
-    this.history = this.history
-      .filter(
-        (h) =>
-          p.audible_frame -
-            (h.position.bar_frame +
-              h.position.beat_frames * h.position.beats) <=
-          f.sample_rate * 12,
-      )
-      .slice(-128);
     this.frame = f;
     this.received = this.now();
     return true;
@@ -155,47 +138,7 @@ export class SongClockFeed {
   reset = () => {
     this.frame = null;
     this.projected = 0;
-    this.history = [];
     this.samples = [];
     this.pings.clear();
   };
-
-  readDelayed(
-    runId: string | undefined,
-    delayMs: number,
-  ): DisplayPosition | null {
-    const current = this.read(runId);
-    if (
-      !current ||
-      !this.frame ||
-      !Number.isFinite(delayMs) ||
-      delayMs < 0 ||
-      delayMs > 10000
-    )
-      return null;
-    if (!delayMs) return current;
-    const target =
-      current.audible_frame! - (delayMs * this.frame.sample_rate) / 1000;
-    let anchor: Frame | undefined;
-    for (let i = this.history.length - 1; i >= 0; i--) {
-      const h = this.history[i];
-      if (
-        h.position.bar_frame <= target &&
-        target <
-          h.position.bar_frame + h.position.beat_frames * h.position.beats
-      ) {
-        anchor = h;
-        break;
-      }
-    }
-    if (!anchor) return null;
-    const p = anchor.position;
-    const beat = (target - p.bar_frame) / p.beat_frames;
-    return {
-      ...p,
-      audible_frame: target,
-      beat: Math.floor(beat) + 1,
-      beat_fraction: beat % 1,
-    };
-  }
 }

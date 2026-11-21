@@ -1,9 +1,31 @@
-.feedback-toast {
+.feedback-toasts {
   position: fixed;
-  inset: 12px auto auto 50%;
-  transform: translateX(-50%);
+  inset: auto max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) auto;
   margin: 0;
-  width: min(400px, calc(100vw - 24px));
+  width: min(380px, calc(100% - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right))));
+  max-height: min(60dvh, 480px);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 1000;
+}
+body:has(.workspace > .transport) > .feedback-toasts-page {
+  bottom: calc(var(--transport-height, 0px) + 12px);
+}
+.feedback-toasts[popover]:not(:popover-open) {
+  display: none;
+}
+.feedback-toasts::backdrop {
+  background: transparent;
+  pointer-events: none;
+}
+.feedback-toast {
   padding: 8px 8px 8px 16px;
   display: flex;
   align-items: center;
@@ -15,20 +37,36 @@
   box-shadow: 0 8px 28px #0008;
   font-size: 13px;
   line-height: 1.4;
+  min-height: 60px;
+  min-width: 0;
+  overflow: auto;
   pointer-events: none;
-  z-index: 100;
+  animation: feedback-toast-in 160ms ease-out;
 }
-.feedback-toast[popover]:not(:popover-open) {
-  display: none;
-}
-.feedback-toast::backdrop {
-  background: transparent;
-  pointer-events: none;
-}
-.feedback-toast > span {
+.feedback-toast-content {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+  max-height: 18dvh;
+  overflow: auto;
+}
+.feedback-toast small {
+  display: block;
+  margin-top: 4px;
+}
+.feedback-toast pre {
+  white-space: pre-wrap;
+  user-select: text;
+}
+.feedback-toast details {
+  pointer-events: auto;
+}
+@keyframes feedback-toast-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .feedback-toast { animation: none; }
 }
 .feedback-toast button {
   width: 44px;
@@ -40,6 +78,9 @@
 }
 .feedback-toast-error {
   border-color: var(--danger);
+}
+.feedback-toast-warning {
+  border-color: var(--warning-line);
 }
 .input-hardware {
   min-width: 0;

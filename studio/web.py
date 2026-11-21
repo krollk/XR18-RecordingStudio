@@ -49,8 +49,11 @@ async def boundaries(request, handler):
         if origin and urlsplit(origin).netloc != request.host:
             raise StudioError("Cross-origin requests are not permitted", 403)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
-            if request.content_type != "application/json" or request.headers.get("X-Studio-Client") != "1":
-                raise StudioError("Send same-origin JSON with X-Studio-Client: 1", 403)
+            audio_upload = request.path == '/api/openai/research-upload'
+            content_type = 'application/octet-stream' if audio_upload else 'application/json'
+            if request.content_type != content_type or request.headers.get("X-Studio-Client") != "1":
+                body = 'audio bytes' if audio_upload else 'JSON'
+                raise StudioError(f"Send same-origin {body} with X-Studio-Client: 1", 403)
         response = await handler(request)
     except StudioError as error:
         response = web.json_response({"error": str(error), "code": "edit_conflict" if isinstance(error, EditConflict) else "request_failed"}, status=error.status)

@@ -143,13 +143,11 @@ def check_record(song):
     """Validate container shape, retaining unknown/invalid musical values for review."""
     if not isinstance(song, dict): raise StudioError("Each song must be an object.", 400)
     from .reference_stems import validate_binding
+    from .song_map import MAX_SONG_LABEL_LENGTH
     validate_binding(song.get('_reference_stems'))
-    offset = song.get('lyric_offset_ms', 0)
-    if type(offset) is not int or not -10000 <= offset <= 10000:
-        raise StudioError('Lyric offset must be whole milliseconds between -10000 and 10000.', 400)
     song.setdefault("pulse", "dotted")
     for field in ("id", "title", "artist", "recording"):
-        if not isinstance(song.get(field), str) or len(song[field]) > 240:
+        if not isinstance(song.get(field), str) or len(song[field]) > MAX_SONG_LABEL_LENGTH:
             raise StudioError("Songs need an ID, title, artist and recording version.", 400)
     if not song["id"] or not song["title"].strip(): raise StudioError("Give the song a title.", 400)
     if song.get("pulse", "dotted") not in ("dotted", "written"): raise StudioError("Invalid click pulse.", 400)
@@ -391,7 +389,7 @@ class Songs:
             result['songs'] = []
             for song in current['songs']:
                 item = {key: song[key] for key in ('id', 'title', 'artist', 'recording', 'bpm', 'key', 'meter',
-                    'pulse', 'lyric_offset_ms', 'first_downbeat_seconds') if key in song}
+                    'pulse', 'first_downbeat_seconds') if key in song}
                 item.update(_catalog=True, arrangement=None)
                 if song.get('arrangement'):
                     sections = []
@@ -408,7 +406,30 @@ class Songs:
                     _catalog_timing_evidence(song, item)
                 result['songs'].append(item)
             self._catalog_cache = result
-        return copy.deepcopy(self._catalog_cache)
+        return self._with_reference_audio(copy.deepcopy(self._catalog_cache), current['songs'])
+
+    def _with_reference_audio(self, result, songs):
+        from .reference_stems import load as load_stems
+
+        store = self.reference.store
+        availability = {}
+        for song in songs:
+            status = 'missing'
+            try:
+                folder, _ = store.asset(song)
+                if self.studio.storage.safe(folder / 'reference.webm').is_file():
+                    status = 'reference'
+                    if load_stems(store, song, playback_only=True):
+                        status = 'stems'
+            except (StudioError, OSError):
+                pass
+            availability[song['id']] = status
+        result['reference_audio'] = availability
+        return result
+
+    def _read_with_reference_audio(self):
+        result = self.read()
+        return self._with_reference_audio(result, result['songs'])
 
     def brief(self):
         if not self.session: return None
@@ -416,14 +437,8 @@ class Songs:
                 "reference": self.session.get('reference', False), "bypass_section_bpm": self.session.get("bypass_section_bpm", False),
                 **({"timeline_preview": True} if self.session.get('timeline_preview') else {}),
                 "title": self.session["song"]["title"], "capture": self.session["capture"], "preview": self.session.get('preview', False), "warnings": self.session["warnings"],
-                "lyric_offset_ms": self.session.get('lyric_offset_ms', self.session['song'].get('lyric_offset_ms', 0)),
                 "click_enabled": self.session.get('click_enabled'), "voice_enabled": self.session.get('voice_enabled'),
                 "stop_at_end": self.session.get('stop_at_end', False), "record_tail_seconds": self.session.get('record_tail_seconds', 5)}
-
-    def sync_lyric_offset(self, library):
-        if self.session:
-            saved = next((s for s in library['songs'] if s['id'] == self.session['song']['id']), None)
-            if saved is not None: self.session['lyric_offset_ms'] = saved.get('lyric_offset_ms', 0)
 
     def remember_reference_start(self, request_id):
         """Claim or cancel a reference start on the service event loop."""
@@ -442,15 +457,14 @@ class Songs:
 
     def playback_metadata(self, song):
         saved = next((item for item in self.read()['songs'] if item['id'] == song['id']), None)
-        # Lyric offset has its own save path and is applied to a run independently.
+        # Ignore obsolete offsets preserved in older library records.
         def arrangement_version(value):
             return {key: item for key, item in value.items() if key != 'lyric_offset_ms'}
         return {
             "draft": saved is None or arrangement_version(saved) != arrangement_version(song),
-            "lyric_offset_ms": (saved if saved is not None else song).get("lyric_offset_ms", 0),
         }
 
-    def save(self, payload, *, sync_session=True):
+    def save(self, payload):
         current = self.document.read()
         if payload.get('revision') != current['revision']:
             raise EditConflict()
@@ -499,28 +513,12 @@ class Songs:
                 # The arrangement has already committed. Timeline open can retry map preparation.
                 with contextlib.suppress(StudioError, OSError):
                     self.reference.store.prepare_research_grid(song)
-        if sync_session: self.sync_lyric_offset(result)
-        return result
-
-    def save_lyric_offset(self, payload, *, sync_session=True):
-        offset, expected = payload.get('offset_ms'), payload.get('expected_offset_ms')
-        if any(type(n) is not int or not -10000 <= n <= 10000 for n in (offset, expected)):
-            raise StudioError('Lyric offset must be whole milliseconds between -10000 and 10000.', 400)
-        self.studio.storage.check()
-        current = self.document.read()
-        value = current['value']
-        song = next((s for s in value['songs'] if s['id'] == payload.get('song_id')), None)
-        if song is None: raise StudioError('Save this song to the library before saving its lyric offset.', 404)
-        if song.get('lyric_offset_ms', 0) != expected: raise EditConflict()
-        song['lyric_offset_ms'] = offset
-        check_record(song)
-        self.versions.commit(current, label='Adjust lyric timing')
-        result = self.read()
-        if sync_session: self.sync_lyric_offset(result)
         return result
 
     async def command(self, payload, *, showtime_guard=None):
         action = payload.get("action", "read")
+        if action == 'lyric-offset':
+            raise StudioError('Song-wide lyric timing offsets have been retired.', 410)
         if isinstance(action, str) and action.startswith('timing-repair-'):
             return await self.timing_repair.command(payload)
         if isinstance(action, str) and action.startswith('reference-'):
@@ -538,7 +536,8 @@ class Songs:
                         raise StudioError('Song version storage could not be read or written.', 503) from error
         if action == "read":
             async with self.io_lock:
-                return await asyncio.to_thread(self.catalog if payload.get('view') == 'catalog' else self.read)
+                read = self.catalog if payload.get('view') == 'catalog' else self._read_with_reference_audio
+                return await asyncio.to_thread(read)
         if action == "read-song":
             identifier = payload.get('song_id')
             if not isinstance(identifier, str) or not identifier:
@@ -578,7 +577,7 @@ class Songs:
             for song in songs: check_record(song)
             if len({s["id"] for s in songs}) != len(songs): raise StudioError("Imported song IDs must be unique.", 400)
             return {"songs": songs, "issues": {s["id"]: issues(s) for s in songs}}
-        if action in ("save", "undo", "redo", "lyric-offset"):
+        if action in ("save", "undo", "redo"):
             async with self.studio.lock:
                 if self.studio.state in ("backing-up", "maintenance"): raise StudioError("Wait for maintenance to finish.")
                 if action == 'save' and self.studio.state == 'idle':
@@ -587,10 +586,8 @@ class Songs:
                             with contextlib.suppress(StudioError):
                                 await asyncio.to_thread(self.reference.store.retain, song)
                 async with self.io_lock:
-                    function = self.save_lyric_offset if action == 'lyric-offset' else self.save
-                    result = await asyncio.to_thread(function, payload, sync_session=False)
-                self.sync_lyric_offset(result)
-                return result
+                    result = await asyncio.to_thread(self.save, payload)
+                    return await asyncio.to_thread(self._with_reference_audio, result, result['songs'])
         if action == "prepare":
             if self.preparing: raise StudioError("Another song is being prepared.")
             self.preparing = True

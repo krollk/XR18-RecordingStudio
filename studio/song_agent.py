@@ -178,7 +178,7 @@ class SongAgentJobs:
         public = {k: v for k, v in job.items() if k not in ("input", "message", "message_key")}
         if job["status"] not in TERMINAL and job_id not in self.tasks:
             public["status"] = "resume_required"
-            public["message"] = job.get("message", "") + " Resume the existing hosted session after unlocking Song lookup."
+            public["message"] = job.get("message", "") + " Resume the existing hosted session from Songs."
         else: public["message"] = job.get("message", "")
         if job["status"] == "ready":
             public["song"] = json.loads((self.folder(job_id) / "draft.json").read_text(encoding="utf-8"))

@@ -1,16 +1,18 @@
 """One bounded source reconciliation after observing the official audio identity."""
 import json
 import copy
-from studio.song_map import obj,array,TEXT,NUMBER
-from studio.song_sources import search_lyrics
+from studio.song_map import DEFAULT_RECORDING, obj,array,TEXT,NUMBER
+from studio.song_sources import is_remix_edition, normalized, same_artist, search_lyrics
 from studio.song_source_reconcile import candidate_for_audio,reconcile_map
 from studio.song_research_budget import WEB_MODEL,web_reservation
 
 
 async def run(runner,audio,song,manifest):
-    if manifest.get('selection')=='user_url':
+    if manifest.get('selection') in ('user_url','user_file'):
         await reconcile_explicit(runner,audio,song,manifest)
         return
+    if runner.job["query"].get("recording") == DEFAULT_RECORDING and is_remix_edition(manifest["album"]):
+        raise ValueError("The public audio is a remix. The original album recording is still needed.")
     from studio.song_research_quality import assessment
     check=assessment(song)
     expected=song.get('duration_seconds')
@@ -18,7 +20,19 @@ async def run(runner,audio,song,manifest):
         and not any(v in check['missing'] for v in ('lyrics','musical key','time signature'))):return
     runner.save('Reconciling source metadata with the retrieved official album; importing every source lyric cue directly.')
     candidates=await search_lyrics(runner.job['query'])
-    candidate=candidate_for_audio(candidates,manifest)
+    try:
+        candidate = candidate_for_audio(candidates, manifest)
+    except ValueError:
+        album = " " + normalized(manifest["album"]) + " "
+        recording = " " + normalized(song["recording"]) + " "
+        if (album.strip() and album in recording and normalized(manifest["title"]) == normalized(song["title"])
+                and same_artist(manifest["artist"], song["artist"]) and type(expected) in (int, float)
+                and abs(expected - manifest["decoded_duration_seconds"]) <= 2):
+            note = "No matching synced lyric source. Continuing with audio structure and transcription."
+            song.setdefault("verification_notes", []).append(note)
+            runner.save(note)
+            return
+        raise
     schema=obj(album_recording_confirmed={'type':'boolean'},recording=TEXT,duration_seconds=NUMBER,bpm=NUMBER,
         key={'type':['string','null']},meter={'type':['string','null']},sources=array(obj(description=TEXT,url=TEXT)),issues=array(TEXT))
     prompt=('Resolve a recording mismatch using public primary album evidence. The Pi verified provider track/artist/album metadata and decoded the audio. '
@@ -45,17 +59,21 @@ async def reconcile_explicit(runner,audio,song,manifest):
     """Use source text as an alignment hypothesis, never transfer album timings."""
     from studio.song_sources import same_artist,normalized
     query=runner.job['query']
-    if manifest['url']!=query['audio_reference_url']:
+    if manifest.get('url')!=query.get('audio_reference_url') or manifest.get('upload_id')!=query.get('upload_id'):
         raise ValueError('Analysed reference differs from the URL supplied by the user.')
     source=song['source_map']
     if not same_artist(source['song']['artist'],query['artist']) or normalized(source['song']['title'])!=normalized(query['title']):
         raise ValueError('Research returned a different song from the supplied reference request.')
     duration=manifest['decoded_duration_seconds']
     source['song']['duration_seconds']=duration;song['duration_seconds']=duration
-    label=manifest.get('video_title') or manifest['title']
+    label=manifest.get('video_title') or manifest.get('title') or query['recording']
     source['song']['recording']=song['recording']=label+' (user-selected reference)'
     from studio.song_playability import lyric_rows
     rows=[copy.deepcopy(r) for r in lyric_rows(song) if r.get('text')]
+    song['first_downbeat_seconds']=None
+    for section in song['arrangement']['sections']:
+        section.update(start_seconds=None,end_seconds=None,start_bar=None,end_bar=None,bars=None,bar_count=None)
+        section['chords']=[]
     candidate=None
     if not rows:
         try:
@@ -80,8 +98,12 @@ async def reconcile_explicit(runner,audio,song,manifest):
             section['lyrics']=[]
         song['unplaced_lyrics']=rows
         song['lyric_candidate_requires_audio_match']=True
+    else:
+        for section in song['arrangement']['sections']:
+            section['lyrics']=[]
+        song.pop('unplaced_lyrics',None)
     song['cloud_form_required']=True
-    note='The supplied video is the timing reference. Album/source lyric timings were discarded; cloud alignment and structure measurement are required.'
+    note='The supplied audio is the timing reference. Album lyric timings were discarded; alignment and structure measurement are required.'
     source['verification_notes'].append(note);song.setdefault('verification_notes',[]).append(note)
-    audio.save(runner.folder/'music-source-reconciliation.json',{'selection':'user_url','reference':manifest,'lyric_candidate_url':candidate['url'] if candidate else None,'cue_count':len(rows),'source_timings_discarded':True})
+    audio.save(runner.folder/'music-source-reconciliation.json',{'selection':manifest['selection'],'reference':manifest,'lyric_candidate_url':candidate['url'] if candidate else None,'cue_count':len(rows),'source_timings_discarded':True})
     runner.save(f'Using the supplied recording duration. {len(rows)} sourced lyric lines retained as text only; cloud alignment will establish their timings.' if rows else 'No usable source lyrics found for the supplied recording; cloud transcription will be used.')

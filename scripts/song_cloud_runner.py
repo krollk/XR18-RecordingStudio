@@ -79,7 +79,9 @@ class Runner:
         return max(0,self.deadline-time.monotonic()) if self.deadline else 180
 
     def safe(self, value):
-        raw = json.dumps(value, ensure_ascii=False).replace(self.key, '[REDACTED]')
+        raw = json.dumps(value, ensure_ascii=False)
+        if self.key:
+            raw = raw.replace(self.key, '[REDACTED]')
         return json.loads(re.sub(r'(?:sk-|r8_)[A-Za-z0-9_-]{12,}', '[REDACTED]', raw))
 
     async def request(self, method, path, payload=None, file=None, fields=None):
@@ -156,7 +158,7 @@ class Runner:
                 input_bound=len(prompt.encode('utf8'))+4096+(922000 if tools else 0)
                 reservation=(input_bound*rate_in+payload['max_output_tokens']*rate_out)/1_000_000
                 committed=sum(r.get('cost_guard_usd',0) for r in self.job['results'] if r.get('budget_id')==budget['id'])
-                if committed+budget['compute_reserve_usd']+reservation>budget['limit_usd']:
+                if self.job.get('enforce_spend_cap', True) and committed+budget['compute_reserve_usd']+reservation>budget['limit_usd']:
                     raise CloudFailure('The remaining $5 budget cannot safely cover another request. Nothing submitted.')
             row = {'model': model, 'stage': stage, 'status': 'running', 'request_sha256':fingerprint,
                    'started_unix':time.time()}

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { NavLink } from "react-router-dom";
 import { useApp } from "./store";
 import { api } from "./api";
 import { Modal } from "./Modal";
+import { useToastNotice } from "./Feedback";
 import type { Take } from "./types";
 type Snapshot = {
   id: string;
@@ -16,12 +16,10 @@ export function BackupNotice() {
   useEffect(() => {
     void api("backup-check", {}).catch(() => {});
   }, []);
-  return b?.path && !b.available ? (
-    <div className="notice" role="status">
-      Saved backup storage is unavailable: {b.message}.{" "}
-      <NavLink to="/setup?section=storage">Check backup settings</NavLink>
-    </div>
-  ) : null;
+  useToastNotice(b?.path && !b.available
+    ? `Saved backup storage is unavailable. ${b.message} Check Setup → Storage.`
+    : undefined, "warning");
+  return null;
 }
 export function BackupsPanel() {
   const { status: s, busy, connected, run } = useApp();

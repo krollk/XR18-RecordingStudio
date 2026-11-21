@@ -9,7 +9,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from studio.ai_settings import SETTINGS
 from studio.song_lookup import EFFORTS, MODES, LookupFailure, lookup_song, trace_entry
 from studio.web import create_app
-from test_openai_settings import KEY, PHRASE, HEADERS, save_payload
+from test_openai_settings import KEY, HEADERS, save_payload
 from test_songs import source_map
 
 QUERY = {"title": "Song", "artist": "Artist", "recording": "Studio"}
@@ -88,8 +88,9 @@ async def test_wire_response_debug_errors_redacted_bounded_and_not_logged(status
     assert len(raw["body"].encode()) <= 1024 * 1024
     assert raw.get("truncated", False) == (len(body) > 1024 * 1024)
 
-async def test_debug_failure_is_session_scoped_and_not_broadcast(config, fake_engine, monkeypatch):
+async def test_debug_failure_is_request_scoped_and_not_broadcast(config, fake_engine, monkeypatch):
     app = create_app(config, fake_engine)
+    app[SETTINGS].providers._master = b"x" * 32
     started, finish = asyncio.Event(), asyncio.Event()
     async def research(key, query):
         assert query["debug"] is True
@@ -102,11 +103,11 @@ async def test_debug_failure_is_session_scoped_and_not_broadcast(config, fake_en
         await client.post('/api/openai/save', json=save_payload(), headers=HEADERS)
         task = asyncio.create_task(client.post('/api/openai/lookup', json={**QUERY, 'debug': True}, headers=HEADERS))
         await asyncio.wait_for(started.wait(), 3)
-        await client.post('/api/openai/lock', json={}, headers=HEADERS)
+        await client.post('/api/openai/remove', json={'confirm': True}, headers=HEADERS)
         finish.set()
         response = await task
         assert response.status == 401 and 'debug' not in await response.json()
-        await client.post('/api/openai/unlock', json={'passphrase': PHRASE}, headers=HEADERS)
+        await client.post('/api/openai/save', json=save_payload(), headers=HEADERS)
         app[SETTINGS].lookup_attempts.clear()
         response = await client.post('/api/openai/lookup', json={**QUERY, 'debug': True}, headers=HEADERS)
         assert response.status == 502

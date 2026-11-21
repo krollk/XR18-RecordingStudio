@@ -91,7 +91,6 @@ export type Status = {
     stop_at_end?: boolean;
     record_tail_seconds?: number;
     warnings: string[];
-    lyric_offset_ms?: number;
     click_enabled?: boolean | null;
     voice_enabled?: boolean | null;
   } | null;

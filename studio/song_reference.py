@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 import re
 import sys
+import tempfile
 from urllib.parse import parse_qs, urlsplit
 
 import aiohttp
@@ -18,6 +19,70 @@ from .storage import StudioError, atomic_json
 MAX_BYTES = 30 * 1024 * 1024
 DOWNLOADER = Path(__file__).parent / "vendor" / "yt-dlp"
 LOGGER = logging.getLogger(__name__)
+
+
+class ReferenceCommandError(StudioError):
+    def __init__(self, reason, message):
+        super().__init__(message, 422)
+        self.reason = reason
+
+
+def downloader_failure(stderr):
+    text = stderr.decode("utf-8", errors="replace").casefold()
+    if "sign in" in text or "login required" in text or "members-only" in text:
+        return "sign_in_required", "YouTube requires sign-in for this reference."
+    if "not available in your country" in text or "not made this video available in your country" in text:
+        return "region_unavailable", "YouTube reports this reference is unavailable in the Pi's region."
+    if "video unavailable" in text or "this video is not available" in text:
+        return "video_unavailable", "YouTube reports this video is unavailable to the Pi."
+    if "requested format is not available" in text or "no video formats found" in text:
+        return "audio_format_unavailable", "YouTube did not provide the requested audio format."
+    return "command_failed", "The Pi could not retrieve this public reference."
+
+
+def public_metadata(metadata):
+    fields = ("id", "title", "track", "artist", "album", "channel_id",
+              "channel", "availability", "is_live", "duration")
+    return {field: value[:500] if isinstance(value, str) else value
+            for field in fields if ((value := metadata.get(field)) is None
+                                    or type(value) in (str, bool, int)
+                                    or type(value) is float and math.isfinite(value))}
+
+
+@contextlib.contextmanager
+def reference_trace(folder, url, video, title, artist, *, album=None):
+    request = {"url": url, "video_id": video, "title": title, "artist": artist, "operation": "metadata_only"}
+    if album is not None:
+        request["album"] = album
+    trace = {"provider": "YouTube via yt-dlp", "request": request, "stage": "metadata_lookup"}
+    try:
+        yield trace
+    except Exception as error:
+        trace.update(outcome="failed", error_type=type(error).__name__)
+        if isinstance(error, StudioError):
+            trace["error"] = str(error)
+        if isinstance(error, ReferenceCommandError):
+            trace["failure_reason"] = error.reason
+        raise
+    finally:
+        try:
+            atomic_json(folder / "provider-lookup.json", redact(trace))
+        except OSError:
+            LOGGER.warning("Could not save reference lookup diagnostics", exc_info=True)
+
+
+async def reference_metadata(common, url, trace, *, timeout=90):
+    raw = await command([*common, "--skip-download", "--dump-single-json", url],
+                        timeout=timeout, diagnostics=trace.setdefault("metadata_probe", {}))
+    try:
+        metadata = json.loads(raw)
+        if not isinstance(metadata, dict):
+            raise ValueError()
+    except (ValueError, UnicodeError):
+        raise StudioError("The reference provider returned an unexpected metadata response.", 422) from None
+    trace.update(stage="metadata_validation", response=public_metadata(metadata))
+    return metadata
+
 
 def canonical_audio_url(value):
     if not isinstance(value,str) or len(value)>2048 or any(ord(c)<32 for c in value):
@@ -82,27 +147,10 @@ async def retrieve_explicit(query,folder):
             and hashlib.sha256(audio.read_bytes()).hexdigest()==manifest.get('audio_sha256')):
             return audio,manifest
     common=[sys.executable,str(DOWNLOADER),'--ignore-config','--no-playlist','--no-plugin-dirs','--socket-timeout','15','--retries','0','--no-progress']
-    flags = ['--skip-download', '--dump-single-json']
     video_id = parse_qs(urlsplit(url).query)['v'][0]
-    trace = {'provider': 'YouTube via yt-dlp',
-             'request': {'url': url, 'video_id': video_id, 'title': query['title'],
-                         'artist': query['artist'], 'operation': 'metadata_only'},
-             'stage': 'metadata_lookup'}
-    try:
+    with reference_trace(folder, url, video_id, query["title"], query["artist"]) as trace:
         if not DOWNLOADER.is_file():raise StudioError('The Pi reference downloader is not installed.',503)
-        metadata = json.loads(await command([*common, *flags, url], timeout=30))
-        if not isinstance(metadata, dict):
-            raise StudioError('The reference provider returned an unexpected metadata response.', 422)
-        # Downloader output can include signed media URLs and request headers.
-        public_fields = ('id', 'title', 'track', 'artist', 'album', 'channel_id',
-                         'channel', 'availability', 'is_live', 'duration')
-        trace['response'] = {
-            field: value[:500] if isinstance(value, str) else value
-            for field in public_fields
-            if ((value := metadata.get(field)) is None or type(value) in (str, bool, int)
-                or type(value) is float and math.isfinite(value))
-        }
-        trace['stage'] = 'metadata_validation'
+        metadata = await reference_metadata(common, url, trace, timeout=30)
         checks = trace['checks'] = {
             'video_id_matches': metadata.get('id') == video_id,
             'public': metadata.get('availability') == 'public',
@@ -116,20 +164,9 @@ async def retrieve_explicit(query,folder):
         basis, matches = identity_checks(metadata, query)
         trace.update(identity_basis=basis, identity_matches=matches)
         spec=explicit_identity(metadata,{**query,'audio_reference_url':url},evaluation=(basis, matches))
-        trace['outcome'] = 'metadata_accepted'
-    except Exception as error:
-        trace.update(outcome='failed', error_type=type(error).__name__)
-        if isinstance(error, StudioError):
-            trace['error'] = str(error)
-        raise
-    finally:
-        try:
-            atomic_json(folder/'provider-lookup.json', redact(trace))
-        except OSError:
-            LOGGER.warning('Could not save supplied reference lookup diagnostics', exc_info=True)
-    audio,manifest=await download_reference(spec,metadata,folder,common)
-    manifest.update(requested_title=query['title'],requested_artist=query['artist'])
-    atomic_json(cached,manifest)
+        audio,manifest=await download_reference(spec,metadata,folder,common,trace=trace)
+        manifest.update(requested_title=query['title'],requested_artist=query['artist'])
+        atomic_json(cached,manifest)
     return audio,manifest
 
 
@@ -146,29 +183,46 @@ def youtube_reference(spec, *, resolve_channel=False):
     return video, "https://www.youtube.com/watch?v=" + video
 
 
-async def command(args, *, timeout=90, limit=2 * 1024 * 1024):
+async def command(args, *, timeout=90, limit=2 * 1024 * 1024, diagnostics=None):
     process = await asyncio.create_subprocess_exec(*map(str, args), stdout=asyncio.subprocess.PIPE,
-                                                   stderr=asyncio.subprocess.DEVNULL)
+                                                   stderr=asyncio.subprocess.PIPE)
+
+    async def read_stderr():
+        captured = bytearray()
+        while chunk := await process.stderr.read(8192):
+            captured.extend(chunk)
+            del captured[:-16384]
+        return captured
+
+    stderr_task = asyncio.create_task(read_stderr())
+
     async def read():
         output = bytearray()
         while chunk := await process.stdout.read(65536):
             output.extend(chunk)
             if len(output) > limit: raise StudioError("Reference metadata exceeded the size limit.", 422)
-        if await process.wait() != 0:
-            raise StudioError("The Pi could not retrieve this public reference. No login or access-control bypass was attempted.", 422)
+        status = await process.wait()
+        stderr = await stderr_task
+        if diagnostics is not None:
+            diagnostics.update(exit_code=status, missing_js_runtime=b"no supported javascript runtime" in stderr.lower())
+        if status:
+            reason, message = downloader_failure(stderr)
+            raise ReferenceCommandError(reason, message)
         return bytes(output)
     try: return await asyncio.wait_for(read(), timeout)
     finally:
         if process.returncode is None:
             with contextlib.suppress(ProcessLookupError): process.kill()
-            await process.wait()
+        await process.stdout.read()
+        await stderr_task
+        await process.wait()
 
 
 def norm(value):
     return re.sub(r"[^\w]+", "", value.casefold())
 
 
-async def retrieve(spec, folder, *, resolve_channel=False):
+async def retrieve(spec, folder, *, resolve_channel=False, expected_duration=None):
     video, url = youtube_reference(spec, resolve_channel=resolve_channel)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -178,42 +232,52 @@ async def retrieve(spec, folder, *, resolve_channel=False):
         audio = folder / "reference.webm"
         if manifest.get("url") == url and audio.exists() and hashlib.sha256(audio.read_bytes()).hexdigest() == manifest.get("audio_sha256"):
             return audio, manifest
-    if not DOWNLOADER.is_file(): raise StudioError("The Pi reference downloader is not installed.", 503)
     common = [sys.executable, str(DOWNLOADER), "--ignore-config", "--no-playlist", "--no-plugin-dirs",
               "--socket-timeout", "20", "--retries", "1", "--fragment-retries", "1", "--no-progress"]
-    metadata = json.loads(await command([*common, "--skip-download", "--dump-single-json", url]))
-    channel = spec.get('channel_id')
-    if not channel and resolve_channel:
-        # Only music-provider metadata may establish a channel; the title alone cannot.
-        if not all(metadata.get(k) for k in ('track','artist','album','channel_id')):
-            raise StudioError('The reference has no complete provider music metadata.',422)
-        channel = metadata['channel_id']
-    if metadata.get("id") != video or metadata.get("channel_id") != channel or metadata.get("is_live"):
-        raise StudioError("Reference channel/video identity does not match the agent's evidence.", 422)
-    for field, actual in (("title", metadata.get("track") or metadata.get("title")),
-                          ("artist", metadata.get("artist")), ("album", metadata.get("album"))):
-        if not actual or norm(actual) != norm(spec[field]):
-            raise StudioError("Public reference metadata does not match the selected album recording.", 422)
-    duration = metadata.get("duration")
-    if type(duration) not in (int, float) or not 0 < duration <= 1800:
-        raise StudioError("Reference duration exceeds the supported range.", 422)
-    return await download_reference({**spec,'url':url},metadata,folder,common)
+    with reference_trace(folder, url, video, spec["title"], spec["artist"], album=spec["album"]) as trace:
+        if not DOWNLOADER.is_file(): raise StudioError("The Pi reference downloader is not installed.", 503)
+        metadata = await reference_metadata(common, url, trace)
+        channel = spec.get('channel_id')
+        if not channel and resolve_channel:
+            if not metadata.get("channel_is_verified") or not all(
+                    metadata.get(k) for k in ("track", "artist", "album", "channel_id")):
+                raise StudioError("The reference lacks verified official music metadata.", 422)
+            channel = metadata['channel_id']
+        if (metadata.get("availability") != "public" or metadata.get("id") != video
+                or metadata.get("channel_id") != channel or metadata.get("is_live")):
+            raise StudioError("The video is not a public match for the selected album reference.", 422)
+        for field, actual in (("title", metadata.get("track") or metadata.get("title")),
+                              ("artist", metadata.get("artist")), ("album", metadata.get("album"))):
+            if not actual or norm(actual) != norm(spec[field]):
+                raise StudioError("Public reference metadata does not match the selected album recording.", 422)
+        duration = metadata.get("duration")
+        if (type(expected_duration) in (int, float) and type(duration) in (int, float)
+                and abs(duration - expected_duration) > 3):
+            raise StudioError("Public reference duration conflicts with the requested album track.", 422)
+        return await download_reference({**spec,'url':url},metadata,folder,common,trace=trace)
 
 
-async def download_reference(spec,metadata,folder,common):
+async def download_reference(spec,metadata,folder,common, *, trace):
     url=spec['url'];duration=metadata.get('duration')
     if type(duration) not in (int,float) or not 0<duration<=1800:
         raise StudioError('Reference duration exceeds the supported range.',422)
-    # Opus/WebM avoids a local re-encode and uploads the exact provider audio bytes.
     audio = folder / "reference.webm"
-    await command([*common, "--max-filesize", str(MAX_BYTES), "--format", "bestaudio[ext=webm]",
-                   "--output", str(audio), url], timeout=300)
-    if not audio.exists() or not 0 < audio.stat().st_size <= MAX_BYTES:
-        raise StudioError("The public audio is missing or exceeds the upload limit.", 422)
-    raw = await command(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(audio)])
-    decoded = float(json.loads(raw)["format"]["duration"])
-    if not math.isfinite(decoded) or not 0 < decoded <= 1800 or abs(decoded - duration) > 3:
-        raise StudioError("Downloaded reference duration conflicts with provider metadata.", 422)
+    trace["stage"] = "audio_download"
+    with tempfile.TemporaryDirectory(prefix=".reference-", dir=folder) as temporary:
+        downloaded = Path(temporary) / audio.name
+        await command([*common, "--max-filesize", str(MAX_BYTES), "--format", "bestaudio[ext=webm]",
+                       "--output", str(downloaded), url], timeout=300, diagnostics=trace.setdefault("download_probe", {}))
+        if not downloaded.is_file() or not 0 < downloaded.stat().st_size <= MAX_BYTES:
+            raise StudioError("The public audio is missing or exceeds the upload limit.", 422)
+        trace["stage"] = "audio_validation"
+        raw = await command(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(downloaded)])
+        try:
+            decoded = float(json.loads(raw)["format"]["duration"])
+        except (ValueError, KeyError, TypeError):
+            raise StudioError("The downloaded reference could not be decoded.", 422) from None
+        if not math.isfinite(decoded) or not 0 < decoded <= 1800 or abs(decoded - duration) > 3:
+            raise StudioError("Downloaded reference duration conflicts with provider metadata.", 422)
+        downloaded.replace(audio)
     manifest = {"url": url, "video_id": metadata['id'], "title": spec['title'],
                 "artist": spec['artist'], "album": spec['album'], "channel_id": metadata["channel_id"],
                 "audio_sha256": hashlib.sha256(audio.read_bytes()).hexdigest(), "decoded_duration_seconds": decoded,
@@ -221,6 +285,7 @@ async def download_reference(spec,metadata,folder,common):
     if spec.get('selection')=='user_url':
         manifest.update({k:spec[k] for k in ('selection','identity_basis','video_title')})
     atomic_json(folder/'reference-manifest.json', manifest)
+    trace.update(stage="complete", outcome="accepted")
     return audio, manifest
 
 

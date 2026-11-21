@@ -1,3 +1,4 @@
+import { useToastNotice } from "./Feedback";
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { Modal } from "./Modal";
@@ -38,6 +39,7 @@ export function SongVersionHistory({ songId, canRestore, onRestore, onClose }: {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useToastNotice(error, "error");
   const [confirm, setConfirm] = useState(false);
 
   useEffect(() => {
@@ -70,7 +72,6 @@ export function SongVersionHistory({ songId, canRestore, onRestore, onClose }: {
 
   return <Modal title="Version history" onClose={() => { if (!busy) onClose(); }}>
     <p>Restore a checkpoint to this song only. The current saved song will also be kept in history.</p>
-    {error && <p role="alert" className="notice">{error}</p>}
     {!versions && !error && <p role="status">Loading version history…</p>}
     {versions?.length === 0 && <p>No checkpoints yet.</p>}
     {versions?.length ? <ul className="song-version-list">

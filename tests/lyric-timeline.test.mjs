@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import ts from '../frontend/node_modules/typescript/lib/typescript.js';
 const js=ts.transpileModule(readFileSync(new URL('../frontend/src/lyric-timeline.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
 const timelineModule='data:text/javascript;base64,'+Buffer.from(js).toString('base64');
-const {lyricAt,lyricTimeline,advanceLyricPosition,chordAt,chordsForLine}=await import(timelineModule);
+const {lyricAt,lyricTimeline,chordAt,chordsForLine}=await import(timelineModule);
 const warningJs=ts.transpileModule(readFileSync(new URL('../frontend/src/section-timing-warnings.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
 const moduleUrl=source=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
 const compile=name=>ts.transpileModule(readFileSync(new URL('../frontend/src/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
@@ -151,29 +151,7 @@ test('building a playback index never changes saved lyric data',()=>{
   const before=JSON.stringify(value);lyricTimeline(value);assert.equal(JSON.stringify(value),before);
 });
 
-test('earlier lyric offset advances only lyrics in real milliseconds across a meter/tempo change',()=>{
-  const value=song([section('intro',1),section('verse',2,{bpm:60,meter:'3/4',lyrics:[{text:'Line',start_bar:2,start_beat:1.5}]})]);
-  const t=lyricTimeline(value),p=at(1,4,0,{section_id:'intro',bpm:120,offset:0});
-  const before=JSON.stringify([value,p]);
-  assert.equal(lyricAt(t,advanceLyricPosition(t,p,999)),null);
-  const next=advanceLyricPosition(t,p,1100);
-  assert.equal(lyricAt(t,next),'verse:0');assert.equal(next.section_id,'verse');
-  assert.ok(Math.abs(next.beat_fraction-.6)<1e-10);
-  assert.equal(JSON.stringify([value,p]),before);
-});
-test('earlier offset honors live BPM offset, count-in and completion',()=>{
-  const t=lyricTimeline(song([section('verse',2,{lyrics:[{text:'Line',start_bar:1,start_beat:1},{text:'Second',start_bar:1,start_beat:2}]})]));
-  let p=at(0,4,.9,{phase:'count-in',count_in_bar:4,count_in_bars:4,bpm:120,offset:0});
-  assert.equal(lyricAt(t,advanceLyricPosition(t,p,0)),null);
-  assert.equal(lyricAt(t,advanceLyricPosition(t,p,100)),'verse:0');
-  p=at(1,1,0,{section_id:'verse',bpm:150,offset:30});
-  assert.equal(lyricAt(t,advanceLyricPosition(t,p,399)),'verse:0');
-  assert.equal(lyricAt(t,advanceLyricPosition(t,p,400)),'verse:1');
-  assert.equal(lyricAt(t,advanceLyricPosition(t,p,10000)),null);
-  p={...p,phase:'completed'};assert.equal(advanceLyricPosition(t,p,100),p);
-});
-
-test('bypass changes projection tempo but preserves source lyric and chord coordinates',()=>{
+test('bypass changes the playback tempo but preserves source lyric and chord coordinates',()=>{
   const value=song([section('intro',1),section('verse',2,{bpm:60,meter:'3/4',
     lyrics:[{text:'Line',start_seconds:4,end_seconds:5}],
     chords:[{chord:'A',bar:1,beat:2}]})],{first_downbeat_seconds:1});
@@ -181,10 +159,5 @@ test('bypass changes projection tempo but preserves source lyric and chord coord
   assert.deepEqual(bypass.sections.map(s=>s.bpm),[120,120]);
   assert.deepEqual(bypass.lines,normal.lines);
   assert.deepEqual(bypass.chords,normal.chords);
-  const position=at(1,4,0,{section_id:'intro',bpm:120,offset:0});
-  assert.equal(advanceLyricPosition(bypass,position,1100).beat,2);
-  assert.equal(advanceLyricPosition(normal,position,1100).beat,1);
-  const nudged=advanceLyricPosition(bypass,at(2,1,0,{section_id:'verse',beats:3,bpm:121,offset:1}),500);
-  assert.equal(nudged.beat,2);
   assert.equal(JSON.stringify(value),original);
 });

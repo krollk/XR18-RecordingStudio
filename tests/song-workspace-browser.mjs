@@ -76,6 +76,8 @@ let library = {
     timingSong,
   ],
 };
+library.songs[0].bpm = 149.568;
+const referenceAudio = { "copy-0": "reference", "copy-1": "stems" };
 const acceptedSection = library.songs[0].arrangement.sections[1];
 acceptedSection.lyrics = [...acceptedSection.lyrics, { text: "Accepted without an onset" }];
 acceptedSection.timing_acceptance = { lyrics: { snapshot: {
@@ -93,6 +95,7 @@ const status = {
   routing: { mode: "recording" },
   soundcheck: { active: false },
   mixer: { channels: [] },
+  sharing: { enabled: false },
 };
 const reference = {
   asset: "retained",
@@ -113,6 +116,8 @@ const gridAnchors = [
 const initialAlignment = { offset_seconds: .35, bpm: song.bpm };
 let savedAlignment = initialAlignment, workingAlignment = savedAlignment, referencePosition, referenceOptions;
 let rejectWaveform = true;
+let delayReferenceStopStatus = false;
+let songLookupReady = true;
 const sockets = new Set();
 let prepared,
   session,
@@ -216,7 +221,9 @@ try {
       const json = (value) => route.fulfill({ json: value });
       if (path === "/api/songs") {
         commands.push(body);
-        const catalog = () => ({...library, songs: library.songs.map(song => {
+        const catalog = () => ({...library, reference_audio: Object.fromEntries(
+          library.songs.map(song => [song.id, referenceAudio[song.id] ?? "missing"])
+        ), songs: library.songs.map(song => {
           const { source_map, ...summary } = structuredClone(song);
           for (const section of summary.arrangement?.sections ?? []) {
             section._timing_accepted = Object.keys(section.timing_acceptance ?? {});
@@ -366,7 +373,8 @@ try {
             referencePosition = { song_id: body.song.id, run_id, seconds: -1, anchor: null, paused: false, pending: false,
               count_in: { bar: 1, bars: 1, beat: 1, beats: 4, bpm: song.bpm } };
             status.state = "songs";
-            status.songs = { run_id, song_id: body.song.id, title: body.song.title, reference: true, warnings: [] };
+            status.songs = { run_id, song_id: body.song.id, title: body.song.title, reference: true,
+              warnings: ["Unverified reference timing map", "Fixture playback warning"] };
             broadcast();
             return json({ run_id });
           }
@@ -403,7 +411,7 @@ try {
             workingAlignment = savedAlignment;
             status.state = "idle";
             delete status.songs;
-            broadcast();
+            if (!delayReferenceStopStatus) broadcast();
             return json({ ok: true });
           case "timing-repair-inspect":
             return json({ affected_ids: [], sections: [], latest:
@@ -506,9 +514,6 @@ try {
               run_id: session.run_id,
               song_id: session.song.id,
               title: session.song.title,
-              lyric_offset_ms:
-                library.songs.find((entry) => entry.id === session.song.id)
-                  ?.lyric_offset_ms ?? 0,
               warnings: [],
             };
             if (recording)
@@ -563,13 +568,25 @@ try {
       if (["stems-start", "stems-cancel", "stems-retry"].some(action => path === "/api/openai/" + action)) {
         assert.equal(body.song_id, song.id);
         const action = path.split("/").at(-1);
-        stemActions.push(action);
+        if (body.resume_job_id !== undefined) {
+          assert.equal(action, "stems-retry");
+          assert.equal(body.resume_job_id, "fixture-split");
+        }
+        stemActions.push(body.resume_job_id ? "stems-resume" : action);
         stemJob = action === "stems-cancel"
           ? { id: "fixture-split", status: "cancelled", message: "Split cancelled." }
           : { id: "fixture-split", status: "running", message: "Separating reference audio in the cloud." };
         return json(stemJob);
       }
-      if (path === "/api/openai/status") return json({ unlocked: true });
+      const lookupStatus = () => ({ configured: true, ready: songLookupReady,
+        migration_required: !songLookupReady, protected_connection: true, local_setup: false });
+      if (path === "/api/openai/status") return json(lookupStatus());
+      if (path === "/api/openai/connections") return json({ services: [], public_sources: [] });
+      if (path === "/api/openai/migrate") {
+        assert.deepEqual(body, { passphrase: "Fixture passphrase for migration" });
+        songLookupReady = true;
+        return json(lookupStatus());
+      }
       if (path === "/api/openai/research-ready")
         return json({ available: true, message: "Ready" });
       if (path === "/api/openai/research-start") {
@@ -710,7 +727,8 @@ try {
     await live(page).filter({ hasText: "Playing draft. Section 2, Verse." }).waitFor({ state: "attached" });
     const stop = stopButton(page);
     await tabTo(page, stop);
-    await page.locator(".song-operation-message").evaluate((el) => { window.songOperationMessage = el; });
+    const workspace = page.locator(".song-workspace");
+    const workspaceTop = () => workspace.evaluate(el => el.getBoundingClientRect().top + window.scrollY);
     const events = [];
     await live(page).evaluate((el) => {
       window.songAnnouncements = [];
@@ -727,10 +745,24 @@ try {
     assert.deepEqual(events, ["Playing draft. Section 1, Percussion intro."]);
     assert.ok(await focused(stop));
     if (screenReader) await new Promise((resolve) => setTimeout(resolve, 700));
+    const beforeStop = await workspaceTop();
     await page.keyboard.press("Enter");
-    await page.getByText("Playback stopped.", { exact: true }).waitFor();
-    assert.ok(await page.locator(".song-operation-message").evaluate((el) =>
-      el === window.songOperationMessage && el.getAttribute("role") === "status" && el.textContent.trim() === "Playback stopped."));
+    const stopped = page.locator(".feedback-toast").filter({ hasText: "Playback stopped." });
+    await stopped.getByRole("status").getByText("Playback stopped.", { exact: true }).waitFor();
+    assert.equal(await workspaceTop(), beforeStop);
+    assert.ok(await focused(stop));
+    const offsets = await page.locator(".feedback-toasts").evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const transport = document.querySelector(".transport").getBoundingClientRect();
+      return {
+        right: document.documentElement.clientWidth - box.right,
+        aboveTransport: transport.top - box.bottom,
+      };
+    });
+    assert.ok(offsets.right >= 11 && offsets.right <= 13, JSON.stringify(offsets));
+    assert.ok(offsets.aboveTransport >= 10, JSON.stringify(offsets));
+    await stopped.waitFor({ state: "hidden", timeout: 8000 });
+    assert.equal(await workspaceTop(), beforeStop);
     const save = byButton(page, "Save song");
     await tabTo(page, save);
     await page.keyboard.press("Enter");
@@ -750,7 +782,9 @@ try {
     assert.equal(session.song.arrangement.sections[0].bars, 11);
     await tabTo(page, stop);
     await page.keyboard.press("Enter");
-    await page.getByText("Playback stopped.", { exact: true }).waitFor();
+    await stopped.waitFor();
+    await stopped.getByRole("button", { name: "Dismiss notification" }).click();
+    await stopped.waitFor({ state: "hidden" });
     await noOverflow(page);
     if (screenReader) await new Promise((resolve) => setTimeout(resolve, 1000));
     await page.close();
@@ -825,14 +859,39 @@ try {
   assert.equal(await warningBook.evaluate(el => getComputedStyle(el).color), palette.warning);
   assert.equal(await page.getByRole("button", { name: /Open reference alignment/ }).count(), 0);
   assert.equal(commands.slice(beforeList).filter(cmd=>cmd.action === "reference-summaries").length, 0);
+  const audioStatuses = [
+    [song.title, "missing", "No reference audio", "rgb(255, 176, 187)"],
+    ["Fixture copy 0", "reference", "Reference audio available. No stems", palette.warning],
+    ["Fixture copy 1", "stems", "Reference audio and stems available", "rgb(131, 214, 156)"],
+  ];
+  async function checkAudioIcons() {
+    for (const [title, state, label, color] of audioStatuses) {
+      const open = button(title);
+      const icon = open.locator('.song-audio-icon');
+      assert.equal(await icon.getAttribute("data-audio"), state);
+      assert.equal(await icon.getAttribute("title"), label);
+      assert.equal(await icon.locator("svg").evaluate(el => getComputedStyle(el).stroke), color);
+      const description = await open.evaluate(el => el.getAttribute("aria-describedby").split(" ")
+        .map(id => document.getElementById(id)?.textContent).join(" "));
+      assert.ok(description.includes(label));
+    }
+  }
+  await checkAudioIcons();
+  assert.equal(await page.getByRole("row").filter({ has: button("Fixture copy 0") })
+    .getByRole("cell").nth(2).textContent(), "150");
   await page.setViewportSize({ width: 390, height: 844 });
+  await checkAudioIcons();
+  assert.match(await button("Fixture copy 0").textContent(), /150 BPM/);
   const mobileBook = bookFor(page.locator(".song-card"), "Fixture copy 0", "No section timing warnings");
   assert.equal(await mobileBook.evaluate(el => getComputedStyle(el).color), palette.clear);
   await mobileBook.click();
   await page.getByRole("heading", { name: "Fixture copy 0", exact: true }).waitFor();
   await expectSections("Fixture copy 0");
+  await page.locator(".song-titlebar").getByText("150 BPM", { exact: true }).waitFor();
+  referenceAudio["copy-0"] = "stems";
   await button("Back to songs").click();
   assert.equal(await mobileBook.evaluate(el => document.activeElement === el), true);
+  await button("Fixture copy 0").locator('.song-audio-icon[data-audio="stems"]').waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
   await fixture.scrollIntoViewIfNeeded();
   const scroll = await page.evaluate(() => scrollY);
@@ -856,7 +915,7 @@ try {
     ['Previous section', 'Play song', 'Stop', 'Next section']);
   assert.equal(await primaryTransport.locator('button svg').count(), 4);
   assert.equal(await icons.allTextContents().then(text => text.join('')), '');
-  assert.equal(await page.locator(".song-tool[open]").count(), 0);
+  assert.equal(await page.getByRole("dialog", { name: "Playback settings" }).count(), 0);
   await page.screenshot({
     path: fileURLToPath(new URL("desktop-sections.png", output)),
   });
@@ -989,20 +1048,28 @@ try {
     true,
   );
 
-  await disclosure("Playback settings").click();
-  await page
+  const playbackSettings = byButton(transport, "Playback settings");
+  const playbackDialog = page.getByRole("dialog", { name: "Playback settings", exact: true });
+  assert.equal((await playbackSettings.textContent()).trim(), "");
+  assert.equal(await playbackSettings.locator("svg").count(), 1);
+  assert.equal(await page.locator("summary").filter({ hasText: "Playback settings" }).count(), 0);
+  await playbackSettings.press("Enter");
+  await playbackDialog.waitFor();
+  assert.equal(await playbackDialog.getByText("Lyric timing offset",{exact:true}).count(),0);
+  assert.ok(await playbackDialog.evaluate(el => el.contains(document.activeElement)));
+  await playbackDialog
     .getByText("Use song default BPM (bypass section tempos)", { exact: true })
     .click();
   assert.match(
     await verseRow.locator(":scope > summary").innerText(),
     /116 BPM.*3\/4/,
   );
-  await button("Preview cue").click();
+  await byButton(playbackDialog, "Preview cue").click();
+  await playbackDialog.waitFor({ state: "detached" });
   await verseRow.locator("summary[aria-current=step]").waitFor();
   assert.equal(prepared.preview, true);
   assert.equal(prepared.options.bypass_section_bpm, true);
   await transport.getByRole("button", { name: "Stop", exact: true }).click();
-  await disclosure("Playback settings").click();
   loseStartReply = true;
   await transport
     .getByRole("button", { name: "Record song from beginning" })
@@ -1120,9 +1187,23 @@ try {
   const splitProgress = splitDialog.getByRole("progressbar", { name: "Stem split progress" });
   await splitDialog.getByText("Separating reference audio in the cloud.").waitFor();
   await splitProgress.waitFor();
-  assert.equal(await splitProgress.getAttribute("value"), null, "The provider reports no percentage");
+  assert.equal(await splitProgress.getAttribute("aria-valuenow"), null, "The provider reports no percentage");
+  assert.ok(await splitProgress.locator("span").evaluate(el => el.getBoundingClientRect().width > 0));
+  assert.equal(await splitDialog.getByText(/Song lookup in Setup/).count(), 0);
   await byButton(splitDialog, "Hide progress").click();
   await byButton(transport, "View split progress").click();
+  stemJob = { id: "fixture-split", status: "downloading", message: "Cloud split finished. Saving stems to the recording drive.",
+    progress: { completed: 2, total: 6, unit: "files", source: "bass", bytes: 3_200_000 } };
+  await splitDialog.getByText("2 of 6 stem files saved · Downloading bass (3.2 MB received)").waitFor();
+  assert.equal(await splitProgress.getAttribute("aria-valuenow"), "2");
+  assert.equal(await splitProgress.getAttribute("aria-valuemax"), "6");
+  stemJob = { id: "fixture-split", status: "failed", resume_available: true, message: "The stem download timed out." };
+  await splitDialog.getByRole("alert").filter({ hasText: "The stem download timed out." }).waitFor();
+  await byButton(splitDialog, "Resume split").click();
+  await splitDialog.getByText("Separating reference audio in the cloud.").waitFor();
+  stemJob = { id: "fixture-split", status: "converting", message: "Preparing offline playback audio.",
+    progress: { completed: 5, total: 12, unit: "blocks" } };
+  await splitDialog.getByText("5 of 12 offline audio blocks prepared").waitFor();
   await byButton(splitDialog, "Cancel split").click();
   await splitDialog.getByText("Split cancelled.").waitFor();
   await byButton(splitDialog, "Retry split").click();
@@ -1130,11 +1211,11 @@ try {
   fixtureHasStems = true;
   stemJob = { id: "fixture-split", status: "ready", message: "Five aligned stem groups are ready." };
   await splitDialog.getByText("Reference stems are ready.").waitFor();
-  assert.equal(await splitProgress.getAttribute("value"), "1");
+  assert.equal(await splitProgress.getAttribute("aria-valuenow"), "1");
   await byButton(splitDialog, "Done").click();
   assert.equal(await byButton(transport, "Stems ready").isDisabled(), true);
   assert.ok(await waitForFocus(byButton(transport, "Stems ready")));
-  assert.deepEqual(stemActions, ["stems-start", "stems-cancel", "stems-retry"]);
+  assert.deepEqual(stemActions, ["stems-start", "stems-resume", "stems-cancel", "stems-retry"]);
   await page.setViewportSize({ width: 1440, height: 900 });
   const stemToolbar = transport.getByRole("group", { name: "Reference stems" });
   await stemToolbar.waitFor();
@@ -1159,12 +1240,36 @@ try {
   assert.equal(await referenceToggle.isChecked(), false, "Opening the alignment dialog leaves the audio preference alone");
   await referenceToggle.check();
   assert.equal(await page.locator(".reference-wave").count(), 0, "Reference playback does not mount the editor on the main screen");
-  await disclosure("Playback settings").click();
-  const volume = page.getByRole("slider", { name: "Reference volume" });
+  await playbackSettings.click();
+  const volume = playbackDialog.getByRole("slider", { name: "Reference volume" });
   await volume.waitFor();
-  await page.getByRole("slider", { name: "guitar stem volume" }).waitFor();
+  await playbackDialog.getByRole("slider", { name: "guitar stem volume" }).waitFor();
   assert.ok(await volume.evaluate(el => el.closest("label")?.previousElementSibling?.textContent?.includes("Voice")));
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const layout = await playbackDialog.evaluate(el => ({
+      sliders: [...el.querySelectorAll('input[type="range"]')].map(input => {
+        const { x, width, height } = input.getBoundingClientRect();
+        return [x, width, height];
+      }),
+      overflow: el.querySelector(".modal-body").scrollWidth > el.querySelector(".modal-body").clientWidth,
+    }));
+    assert.equal(layout.sliders.length, 8);
+    assert.ok(layout.sliders[0][1] >= 100);
+    assert.ok(layout.sliders[0][2] >= 44);
+    assert.ok(layout.sliders.every(row => row.every((value, i) => Math.abs(value - layout.sliders[0][i]) <= 1)));
+    assert.equal(layout.overflow, false);
+  }
   await volume.fill("0.35");
+  assert.equal(await volume.getAttribute("aria-valuetext"), "35%");
+  await byButton(playbackDialog, "Done").click();
+  assert.ok(await waitForFocus(playbackSettings));
+  await playbackSettings.click();
+  assert.equal(await volume.inputValue(), "0.35");
+  await page.keyboard.press("Escape");
+  await playbackDialog.waitFor({ state: "detached" });
+  assert.ok(await waitForFocus(playbackSettings));
+  await page.setViewportSize({ width: 1440, height: 900 });
   await referenceToggle.uncheck();
   await editAlignment.click();
   await alignmentDialog.waitFor();
@@ -1227,7 +1332,7 @@ try {
   assert.ok(await waitForFocus(editAlignment));
   assert.equal(status.state, "songs", "Closing the dialog leaves playback running");
   assert.equal(await page.locator(".reference-wave").count(), 0);
-  assert.ok(await page.getByRole("region", { name: "Reference playback position" }).isVisible());
+  assert.equal(await page.getByRole("region", { name: "Reference playback position" }).count(), 0);
   await editAlignment.click();
   await referenceTool.getByText("Unsaved alignment", { exact: true }).waitFor();
   assert.ok(Math.abs(Number(await offsetField.inputValue()) - afterDrag.at(-1).offset_seconds) < .001);
@@ -1278,10 +1383,36 @@ try {
   assert.equal(referencePosition.paused, true);
   await byButton(referenceTool, "Resume").click();
   await byButton(referenceTool, "Pause").waitFor();
-  await referenceTool.getByLabel("Go to bar or beat").selectOption("8");
-  await byButton(referenceTool, "Go").click();
-  assert.equal(referencePosition.anchor.bar, 3);
-  await byButton(referenceTool, "Stop").click();
+  assert.equal(await page.getByLabel("Go to bar or beat").count(), 0);
+  await page.keyboard.press("Escape");
+  await alignmentDialog.waitFor({ state: "detached" });
+  await transport.getByRole("button", {name:"Pause", exact:true}).waitFor();
+  assert.equal(await page.getByLabel("Go to bar or beat").count(), 0);
+  assert.equal(await page.getByText("Unverified reference timing map", {exact:true}).count(), 0);
+  await page.getByText("Fixture playback warning", {exact:true}).waitFor();
+  const oldBackups = status.backups;
+  status.backups = { path: "/fixture/backups", available: false, message: "Fixture backup unavailable." };
+  broadcast();
+  await editAlignment.click();
+  await alignmentDialog.waitFor();
+  const dialogToast = text => alignmentDialog.locator(".feedback-toast").filter({ hasText: text });
+  const confirmation = dialogToast("Playback stopped.");
+  if (await confirmation.isVisible())
+    await confirmation.getByRole("button", { name: "Dismiss notification" }).click();
+  await dialogToast("Fixture playback warning").waitFor();
+  await dialogToast("Fixture backup unavailable.").waitFor();
+  delayReferenceStopStatus = true;
+  try {
+    await byButton(referenceTool, "Stop").click();
+    await confirmation.waitFor();
+    assert.equal(await dialogToast("Fixture playback warning").count(), 0);
+    assert.equal(await dialogToast("Fixture backup unavailable.").count(), 1);
+  } finally {
+    delayReferenceStopStatus = false;
+    status.backups = oldBackups;
+    broadcast();
+  }
+  await dialogToast("Fixture backup unavailable.").getByRole("button", { name: "Dismiss notification" }).click();
   await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "false");
   assert.equal(await offsetField.inputValue(), "0.420");
   await page.keyboard.press("Escape");
@@ -1423,6 +1554,7 @@ try {
   await byButton(phoneDetails, "Save song").tap();
   await phoneDetails.waitFor({ state: "hidden" });
   await phone.locator(".song-save-state").getByText("Saved", { exact: true }).waitFor();
+  await phone.locator(".feedback-toasts-page").getByText("Song saved.", { exact: true }).waitFor();
   await byButton(phone, "Play song").tap();
   await live(phone).filter({ hasText: "Playing saved song. Section 1, Intro." }).waitFor({ state: "attached" });
   await stopButton(phone).tap();
@@ -1719,7 +1851,10 @@ try {
   assert.ok(await closeReview.isVisible());
   rejectMajor = true;
   await byButton(closeReview, 'Save major revision').click();
-  await closeReview.getByRole('alert').filter({hasText: 'The song edits were saved, but the major revision'}).waitFor();
+  const reviewToast = closeReview.locator('.feedback-toast').filter({hasText: 'The song edits were saved, but the major revision'});
+  await reviewToast.getByRole('alert').waitFor();
+  await reviewToast.getByRole('button', { name: 'Dismiss notification' }).click();
+  await reviewToast.waitFor({state: 'hidden'});
   assert.equal(library.songs.find(song => song.id === timingSong.id).title, 'Edited after minor');
   await byButton(closeReview, 'Save major revision').click();
   await closeReview.waitFor({state: 'hidden'});
@@ -1742,6 +1877,20 @@ try {
   assert.equal(await lyricReview.getByLabel('Selected marker').inputValue(), 'lyric-0');
   await noOverflow(reviewPhone);
   await reviewPhone.close();
+
+  songLookupReady = false;
+  const lookup = await newClient();
+  await lookup.goto(new URL("#/setup?section=openai", url).href);
+  const settings = lookup.getByRole("region", { name: "OpenAI song lookup settings" });
+  await settings.getByLabel("Existing passphrase").fill("Fixture passphrase for migration");
+  await byButton(settings, "Migrate saved key").click();
+  await settings.getByLabel("Existing passphrase").waitFor({ state: "hidden" });
+  assert.equal(await byButton(settings, "Lock").count(), 0);
+  await settings.getByRole("link", { name: "Open Songs · research and arrange" }).click();
+  await byButton(lookup, "Research song").click();
+  await lookup.getByText("Provider charges can apply.", { exact: false }).waitFor();
+  assert.equal(await lookup.getByText("shared trial limit", { exact: false }).count(), 0);
+  await lookup.close();
 
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);

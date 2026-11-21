@@ -1,3 +1,4 @@
+import { useToastNotice } from "./Feedback";
 import { useEffect, useState } from "react";
 import { integration } from "./openai-client";
 
@@ -10,6 +11,7 @@ export function CloudAudioResearch() {
   const [id, setId] = useState(() => localStorage.getItem(STORAGE) || "");
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState("");
+  useToastNotice(error, "error");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!id) return;
@@ -52,6 +54,5 @@ export function CloudAudioResearch() {
         <tbody>{job.results.map((row, i) => <tr key={i}><td>{row.model}</td><td>{row.stage}</td>
           <td>{row.status}</td><td>{row.usage?.total_tokens ?? "—"}</td></tr>)}</tbody></table>}
     </>}
-    {error && <p role="alert">{error}</p>}
   </section>;
 }
