@@ -16,6 +16,27 @@ if the Pi state stream fails or goes stale. Clock synchronisation still drives
 the chart position. The Pi checks the current revision and the device's
 permission before starting a song.
 
+## Phone Showtime
+
+The Android phone embeds the paired stage at `/showtime?layout=phone`. It opens with search above a title-sorted song list that scrolls on its own. Select a row, then use **Live band** or **Reference** at the bottom. The signal and **Exit Showtime** stay on the right of the title in both views. Tablets and browsers use the existing picker unless they explicitly opt in. Practice download management keeps its own layout.
+
+The paired `GET /api/showtime/v1/catalog` response retains its existing song fields and may include `audio_availability` on each song:
+
+| Value | Existing file-audio icon | Meaning |
+| --- | --- | --- |
+| `none` | Red | Studio knows there is no retained reference. |
+| `reference` | Amber | Studio has a retained reference and no compatible, complete stem generation. |
+| `reference_and_stems` | Green | Studio has the retained reference and compatible stem files for that recording. |
+| Omitted | Neutral | Studio could not determine the status, or the server predates this field. |
+
+The file-audio icon has a spoken description on the song option. Catalog status uses song source metadata, retained file metadata, and the source-bound stem manifest. Studio continues to verify audio when opening playback or assembling a Practice pack. Showing a reference in the catalog does not establish that the song has a playable timing map.
+
+The Studio production build, the Chromium Showtime regression, and 65 focused Ubuntu tests passed. Three optional tests were skipped. Chromium used a 360 × 640 viewport with enlarged text and exercised the native-bridge callback in a fixture.
+
+On 21 November 2026, the guarded updater installed `studio-20261121-phone-showtime` from [eab184d](https://github.com/krollk/XR18-RecordingStudio/commit/eab184d3f7b6820617a6dec9490fd27532642b75). The candidate was rebuilt on the latest installed Songs release after the Pi advanced during staging. The updater completed with Live routing restored, playback idle, the audio engine online, and web, engine and appliance services active. The 117-file installed manifest and all 18 served UI files matched the candidate. The unchanged engine and 114-file `studio-20261121-song-audio-icons` rollback manifest verified. Previous hashed browser assets remain available for cached clients. No rollback was exercised.
+
+Trusted HTTPS loaded the phone, default and Practice entry points with the new bundle. A temporary paired viewer fetched 14 live catalog entries: one `none`, three `reference` and ten `reference_and_stems`. Unpaired access returned HTTP 401. The verification profile was removed. Neither playback mode was started on the Pi during this release check. Physical Android acceptance belongs to the Personal Mixer rollout.
+
 ## Offline practice
 
 While connected, open **Songs → Practice downloads** in your browser or

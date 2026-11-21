@@ -229,6 +229,7 @@ export function Showtime({
   controls,
   trailingControls,
   headerActions,
+  phone = false,
   tabletControls,
   transportPaused,
   onExit,
@@ -246,6 +247,7 @@ export function Showtime({
   controls?: ReactNode;
   trailingControls?: ReactNode;
   headerActions?: ReactNode;
+  phone?: boolean;
   tabletControls?: (sectionId: string | undefined, browseAction: { label: string; toggle: () => void }) => ReactNode;
   transportPaused?: boolean;
   onExit: () => void;
@@ -436,7 +438,7 @@ export function Showtime({
       role="dialog"
       aria-modal="true"
       aria-label="Showtime"
-      className={`showtime-stage${tabletControls ? " showtime-stage-tablet" : ""}`}
+      className={`showtime-stage${tabletControls ? " showtime-stage-tablet" : ""}${phone ? " showtime-phone" : ""}`}
       onKeyDown={(e) => {
         if (e.defaultPrevented || (e.target instanceof Element && e.target.closest("dialog"))) return;
         if (e.key === "Escape") {

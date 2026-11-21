@@ -84,13 +84,15 @@ def load(store, song, *, verify=False, playback_only=False):
             name = item['name']
             if not re.fullmatch(r'(master|vocals|guitar|bass|drums|other|pcm-[0-9]{4})\.(wav|pcm)', name):
                 raise ValueError()
+            expected = item['sha256']
+            if not isinstance(expected, str) or not re.fullmatch('[a-f0-9]{64}', expected):
+                raise ValueError()
             path = store.storage.safe(root / name)
             stat = path.stat()
             if not path.is_file() or stat.st_size != item['bytes']:
                 raise ValueError()
             if verify:
                 stamp = file_stamp(stat)
-                expected = item['sha256']
                 key = (str(path), *stamp, expected)
                 cache = getattr(store, '_stem_verified_files', set())
                 if key not in cache and previous.get(name) != [stamp, expected]:
@@ -104,8 +106,8 @@ def load(store, song, *, verify=False, playback_only=False):
         if cache_path and verify and verified != previous:
             write_cache(cache_path, verified)
         return root, manifest
-    except (OSError, KeyError, ValueError, TypeError):
-        raise StudioError('The retained stem generation is incomplete or damaged. Retry splitting to recover it.', 422) from None
+    except (OSError, KeyError, ValueError, TypeError, OverflowError, RecursionError) as error:
+        raise StudioError('The retained stem generation is incomplete or damaged. Retry splitting to recover it.', 422) from error
 
 
 def ffmpeg(*args, checkpoint=None):
