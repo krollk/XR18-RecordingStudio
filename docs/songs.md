@@ -192,7 +192,11 @@ If a section still needs beats, choose **Recover section timing** in its timelin
 
 Choose **Apply recovery** to save the preview and reopen the selected section's timeline. Studio preserves the current bar counts and lyric allocations. Fully mapped provisional sections can be edited and still need a listening check. **Version history** keeps a checkpoint from before recovery. The saved offset and Grid BPM are carried forward when the same recording and compatible calibration are available.
 
-[XRSM-77](https://kelvinkroll.atlassian.net/browse/XRSM-77) covers the section recovery. The focused Ubuntu suite checked exact beat reuse, bounded estimates, duplicate-and-trim edits across saves, approval preservation, and recovery after a simulated interrupted journal write. The live Pi readback for *Do You Remember the First Time?* found one mapped beat in Instrumental 1 (bars 87–102) and none in Chorus 3 or Outro 1. The installed XRSM-76 release passed its 130-file checksum check as the rollback baseline. The live song remains pending recovery preview and approval.
+[XRSM-77](https://kelvinkroll.atlassian.net/browse/XRSM-77) covers the section recovery. The focused Ubuntu suite checked exact beat reuse, bounded estimates, duplicate-and-trim edits across saves, approval preservation, and recovery after a simulated interrupted journal write. The live Pi readback for *Do You Remember the First Time?* found one mapped beat in Instrumental 1 (bars 87–102) and none in Chorus 3 or Outro 1.
+
+On 22 November 2026, Studio's guarded updater activated `studio-20261122-xrsm-77-section-timing`. The 133-file release and the 130-file XRSM-76 rollback package passed manifest verification. All 30 served UI files matched the active manifest. The engine returned online and idle. The 15-song library and the Pulp reference status matched their pre-update fingerprints.
+
+The live recovery preview reuses 64 archived beat positions for Instrumental 1 from 157.235 s to the Chorus 3 downbeat at 186.305 s. It includes the archived recording positions for Chorus 3 (bars 103–136) and Outro 1. Apply is available from Instrumental 1 for this combined recovery. The preview readback matched the same saved song revision and reference status. Owner approval and a listening check are pending.
 
 ### Pi rollout · 21 November 2026
 
