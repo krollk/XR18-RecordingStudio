@@ -914,28 +914,33 @@ function Workbench({
     </button>;
   }
   function down(e: PointerEvent<SVGSVGElement>) {
-    if (locked || cardGesture.current || e.button !== 0 || (e.target as Element).closest("input")) return;
+    const target = e.target as Element;
+    if (locked || cardGesture.current || e.button !== 0 || target.closest("input")) return;
     if (inlineChordId) {
       waveform.current?.focus({ preventScroll: true });
       return;
     }
-    const marker = (e.target as Element).closest("[data-marker]");
+    const recording = target.classList.contains("tw-recording-hit");
+    const marker = target.closest("[data-marker]");
     const value = pointerTime(e),
       id = marker?.getAttribute("data-marker") || undefined;
     if (researchPreview) {
+      if (!recording) return;
       seek(value);
       waveform.current?.focus({ preventScroll: true });
       return;
     }
-    if (editingLocked) return;
+    if (editingLocked || (!recording && !id)) return;
     if (e.shiftKey && id && draft.chords.some(chord => chord.id === id)) {
       e.preventDefault();
       selectThrough(id);
       return;
     }
-    if (id) setRangeStart(undefined);
-    if (id) setSelected(id);
-    else waveform.current?.focus({ preventScroll: true });
+    if (id) {
+      setRangeStart(undefined);
+      setSelected(id);
+    }
+    waveform.current?.focus({ preventScroll: true });
     dragRef.current = {
       id,
       edge: marker?.getAttribute("data-edge") === "end" ? "end" : "start",
@@ -1268,6 +1273,7 @@ function Workbench({
           </g>
         ))}
         <path d={wave} className="tw-peaks" />
+        <rect width={width} height="175" className="tw-recording-hit" aria-hidden="true" />
         {cardPreview && cardLane && (
           <rect className={`tw-drop-lane ${cardPreview.marker.lane}${cardPreview.result?.error ? " is-invalid" : ""}`}
             width={width} y={cardLane.top} height={cardLane.height} />
@@ -1387,7 +1393,7 @@ function Workbench({
                 />
                 <line x1={x(l.start)} x2={x(l.start)} y1="295" y2="355" />
                 <svg x={x(l.start) + 5} y={i % 2 ? 331 : 301}
-                  width={labelWidth(shown.lyrics, i)} height="20" className="tw-marker-label">
+                  width={labelWidth(shown.lyrics, i)} height="20" className="tw-marker-label tw-lyric-label">
                   <text x="0" y="14">{l.index + 1}. {l.text.slice(0, 30)}</text>
                 </svg>
                 <title>
@@ -1465,7 +1471,8 @@ function Workbench({
       )}
       <p className="hint" id={shortcutsId}>
         <kbd>Space</kbd> plays or pauses. <kbd>Insert</kbd> adds at the playhead. <kbd>Delete</kbd> unplaces the selection.
-        Focus the waveform and use <kbd>←</kbd> <kbd>→</kbd> to seek. Right-click a marker to listen.
+        Click the recording lane to seek or drag there to loop. Use <kbd>←</kbd> <kbd>→</kbd> with the waveform focused.
+        Click a chord or lyric to select it. Right-click a marker to listen.
       </p>
       {placementNotice && <p className="tw-placement" role="alert">{placementNotice}</p>}
       <div className="tw-panels">

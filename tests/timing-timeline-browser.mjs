@@ -65,6 +65,7 @@ async function checkEditingControls(page, fixtureUrl) {
   const zoomIn = page.getByRole("button", { name: "Zoom in", exact: true });
   const zoomOut = page.getByRole("button", { name: "Zoom out", exact: true });
   const controls = page.getByRole("region", { name: "Playback and navigation" });
+  const clock = controls.locator(".tw-clock");
   const play = controls.getByRole("button", { name: "Play", exact: true });
   const pause = controls.getByRole("button", { name: "Pause", exact: true });
   const marker = page.getByLabel("Selected marker");
@@ -75,6 +76,26 @@ async function checkEditingControls(page, fixtureUrl) {
   await waveform.waitFor();
   assert.ok(await zoomOut.isDisabled());
   assert.equal(await page.getByText("Go to bar and beat", { exact: true }).count(), 0);
+  await page.waitForFunction(() => Number.isFinite(document.querySelector(".timing-workbench audio")?.duration));
+  await seekWave(page, waveform, 1, 4.25);
+  const originalTime = await clock.textContent();
+  await waveform.locator('.tw-chord[data-marker="chord-1"] .tw-chord-fill').click();
+  assert.equal(await marker.inputValue(), "chord-1");
+  assert.equal(await clock.textContent(), originalTime);
+  const lyricLabel = await waveform.locator('.tw-lyric[data-marker="lyric-0"] text').boundingBox();
+  await page.mouse.click(lyricLabel.x + lyricLabel.width * .8, lyricLabel.y + lyricLabel.height / 2);
+  assert.equal(await marker.inputValue(), "lyric-0", "Clicking the lyric text selects its marker");
+  assert.equal(await lyrics.inputValue(), "Repeat");
+  assert.equal(await clock.textContent(), originalTime);
+  for (const y of [215, 320]) {
+    const emptyLane = await wavePoint(waveform, .98, y);
+    await page.mouse.click(emptyLane.x, emptyLane.y);
+    assert.equal(await marker.inputValue(), "lyric-0", "Clicking a gap in an editing lane keeps the selection");
+    assert.equal(await clock.textContent(), originalTime);
+  }
+  await seekWave(page, waveform, 1, 4.5);
+  assert.match(await clock.textContent(), /4\.50s in recording/);
+  assert.equal(await marker.inputValue(), "");
   await setZoom(page, 128);
   assert.ok(await zoomIn.isDisabled());
   await setZoom(page, 8);
@@ -147,6 +168,11 @@ async function checkEditingControls(page, fixtureUrl) {
   await cancel.waitFor();
   assert.deepEqual(await symbols(), ["Dm"]);
   assert.ok(await page.getByRole("button", { name: "Accept and save both lanes" }).isDisabled());
+  const previewTime = await clock.textContent();
+  await waveform.locator(".tw-chord-fill").click();
+  assert.equal(await clock.textContent(), previewTime);
+  await seekWave(page, waveform, 1, 6.25);
+  assert.match(await clock.textContent(), /6\.25s in recording/);
   await cancel.click();
   assert.deepEqual(await symbols(), ["A", "Dm", "A"]);
   assert.equal(await marker.inputValue(), priorSelection);
@@ -1005,6 +1031,7 @@ try {
       "chord add/remove",
       "draft undo/redo",
       "10-action draft history, separate lyric edit and cancel, playhead insertion, and keyboard range unplacement",
+      "chord regions and lyric text select markers, with seeking confined to the recording lane",
       "1×–128× zoom and playback follow through the opening, centre, and ending of the waveform",
       "research preview replaces the visible chord lane, cancels to a dirty draft, and applies as one undoable action",
       "audible fixture playback and loop",

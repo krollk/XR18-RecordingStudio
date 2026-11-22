@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "file": "assets/index-BhjRqolv.js",
+    "file": "assets/index--ueyzrGm.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -16,7 +16,7 @@
     ]
   },
   "src/Songs.tsx": {
-    "file": "assets/Songs-BTjDRf4g.js",
+    "file": "assets/Songs-BN6DispA.js",
     "name": "Songs",
     "src": "src/Songs.tsx",
     "isDynamicEntry": true,
@@ -24,7 +24,7 @@
       "index.html"
     ],
     "css": [
-      "assets/Songs-tJ3p0rlA.css"
+      "assets/Songs-xs_YQvd3.css"
     ]
   },
   "src/assets/InterVariable.woff2": {

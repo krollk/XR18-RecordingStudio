@@ -8,7 +8,7 @@ Drag chord starts and endings or move lyric onsets. Moving a shared chord bounda
 
 The **Unplaced markers** panel below the timeline shows one card per unplaced chord or lyric line. Hover over or focus a lyric card to read the full line. Drag a card into its matching lane to preview and place it. On a touch screen, swipe along a row to scroll it or drag a card up to its lane. A chord dropped inside an existing chord takes the rest of that chord’s interval. Dropping at an occupied start or outside mapped timing leaves the card in the panel. **Undo edit** reverses a drop and its split together.
 
-Click or tap a card to select it for playhead placement. The start icon sets the onset. The end icon sets the ending of an unplaced chord with a start. Drag a placed marker or its chord edge to adjust it. Click the waveform to seek, drag across it to select a loop, or use **Loop this bar**. [Timeline playback](#playback-through-the-mixer) goes to the mixer by default.
+Click or tap a card to select it for playhead placement. The start icon sets the onset. The end icon sets the ending of an unplaced chord with a start. Click a chord region or lyric label to select it, and drag a placed marker or chord edge to adjust it. Click the **Recording** lane to seek or drag there to select a loop. [Timeline playback](#playback-through-the-mixer) goes to the mixer by default.
 
 **Undo edit** and **Redo edit** cover the last 10 draft actions across both lanes. An accepted text edit, drag, range removal, applied paste or applied research preview counts as one action. The browser draft survives reopening when local storage is available. Saving starts a fresh draft history. Use **Save both lanes**, **Save chords** or **Save lyrics** to publish the draft. Saving chords discards unplaced chords. A lyrics-only save can also discard unplaced chords unless the recovered grid preserves that lane. Unplaced lyric text is saved without an onset. Saved acceptance persists across reopening, and saved-song **Undo** restores an applied version. The section length and original research evidence are preserved.
 
@@ -16,9 +16,11 @@ Open **Copy chords from another section**, choose a saved source section and the
 
 The server checks idle transport, song revision, frozen arrangement and reference mapping before reading or applying a timeline. Save pending song edits and align a reference first. Drafts from another revision are not automatically applied. Waveform peaks come from the same bounded mono WAV used for listening. Audio preparation is cached only after a complete WAV is validated. No provider call is needed to open or edit a saved section.
 
-The **Chord symbol** and **Lyric text** boxes show the selected marker. Use the pencil to edit, then the tick to accept or the cross to cancel. **Insert** pauses playback and opens a chord-or-lyric choice at the playhead. The lane’s + also starts an insertion. **Delete** or − sends a marker or selected chord range to **Unplaced markers**. Click empty waveform space to clear the selection.
+The **Chord symbol** and **Lyric text** boxes show the selected marker. Use the pencil to edit, then the tick to accept or the cross to cancel. **Insert** pauses playback and opens a chord-or-lyric choice at the playhead. The lane’s + also starts an insertion. **Delete** or − sends a marker or selected chord range to **Unplaced markers**. Clicking the recording lane clears the selection and moves the playhead.
 
 **Space** plays or pauses anywhere in the active editor while no text field is being edited. With the waveform focused, the arrow keys step through mapped beats. The magnifying-glass buttons step from 1× to 128×. At higher zoom the playhead moves to the centre, stays centred during the middle of playback, and moves towards the right edge near the end. Manual panning is available while paused. Reference alignment uses the same zoom and playback follow.
+
+The timeline lane regression reproduced the missed lyric selection and verified that chord regions and lyric text select their markers. Clicks in gaps in the editing lanes keep the playhead in place. The recording lane still seeks, including during research preview. [XRSM-79](https://kelvinkroll.atlassian.net/browse/XRSM-79)
 
 XRSM-79 verification used a disposable API with synthetic audio and a simulated mixer. The Timeline and Songs Chromium suites passed, along with 39 JavaScript checks, 83 Python checks and the production build. One Python check requires a native Linux engine and was skipped. Saved-song Undo restored the fixture's arrangement after the review was saved. [XRSM-79](https://kelvinkroll.atlassian.net/browse/XRSM-79)
 
@@ -111,7 +113,7 @@ The production build and nine timeline unit tests passed. The disposable Chromiu
 
 ## Placement and lane review
 
-Click the waveform to seek, including within mapped pickups. Unmapped positions and edits that would create invalid or overlapping regions show an explanation above the waveform. A rejected move leaves the draft and neighboring chords intact. Placing an unplaced chord uses its existing ending when valid or the next mapped boundary, shortened if needed to fit before the following chord.
+Click the recording lane to seek, including within mapped pickups. Unmapped positions and edits that would create invalid or overlapping regions show an explanation above the waveform. A rejected move leaves the draft and neighboring chords intact. Placing an unplaced chord uses its existing ending when valid or the next mapped boundary, shortened if needed to fit before the following chord.
 
 Open the unplaced count under Marker editing or choose **Next unplaced chord** to select one. At an occupied start, **Edit [chord] at playhead** focuses the existing symbol. Adding a research suggestion at that start names the chord it would replace. When only one lane needs review, that lane has the primary save action. When both need review, you can save them together or individually. The save area shows how many unplaced chords the save will discard and how many lyric lines will remain without an onset.
 

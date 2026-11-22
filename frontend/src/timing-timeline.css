@@ -202,6 +202,14 @@ dialog.timeline-dialog > .modal-body {
   cursor: text;
   pointer-events: auto;
 }
+.tw-wave .tw-lyric-label text {
+  cursor: pointer;
+  pointer-events: auto;
+}
+.tw-recording-hit {
+  fill: transparent;
+  cursor: crosshair;
+}
 .tw-inline-chord input {
   width: 100%;
   box-sizing: border-box;
