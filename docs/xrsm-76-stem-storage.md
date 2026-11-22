@@ -226,3 +226,24 @@ To use the archived environment again, first verify the checksum in the
 archive directory. If the original path is vacant, extract the archive
 as xradmin under `/home/xradmin/song-audio-worker`. The manual scripts'
 Python launchers expect that location.
+
+### XRSM-3 reference baseline archive
+
+On 22 November 2026, six XRSM-3 reference recordings and their manifests
+were independently verified and copied to
+`/mnt/xr18/.xr18-maintenance-archives/xrsm-3-test-files-20261122/baselines/`.
+Each recording matched the SHA-256 in its original directory name. The
+12 baseline files total 29,387,797 bytes. The sibling
+`baseline-report.json` preserves provenance, and verification of all 13
+files against the published `baselines.sha256` passed.
+
+The readable process, service and script audit found no current Studio
+consumer of `/home/xradmin/xrsm-3`. Historical XRSM-3 validation and
+deployment harnesses reference that path. A rerun of those tools would
+need the relevant historical files restored there.
+
+The full mixed-owner test archive, private job and scheduler audit, and
+system-card retirement are pending authenticated administrator access.
+The original tree is still present, so this copy reclaimed no space on
+the system card. The previous privileged inventory measured
+1,068,326,912 allocated bytes for the original tree.
