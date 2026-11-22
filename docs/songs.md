@@ -196,7 +196,9 @@ Choose **Apply recovery** to save the preview and reopen the selected section's 
 
 On 22 November 2026, Studio's guarded updater activated `studio-20261122-xrsm-77-section-timing`. The 133-file release and the 130-file XRSM-76 rollback package passed manifest verification. All 30 served UI files matched the active manifest. The engine returned online and idle. The 15-song library and the Pulp reference status matched their pre-update fingerprints.
 
-The live recovery preview reuses 64 archived beat positions for Instrumental 1 from 157.235 s to the Chorus 3 downbeat at 186.305 s. It includes the archived recording positions for Chorus 3 (bars 103–136) and Outro 1. Apply is available from Instrumental 1 for this combined recovery. The preview readback matched the same saved song revision and reference status. Owner approval and a listening check are pending.
+The live recovery preview proposed reusing 64 archived beat positions for Instrumental 1 from 157.235 s to the Chorus 3 downbeat at 186.305 s. It included the archived recording positions for Chorus 3 (bars 103–136) and Outro 1. The preview readback matched the saved song revision and reference status.
+
+After owner approval, Studio applied that exact preview from Instrumental 1. The saved grid contains 64 beats for Instrumental 1, 136 for Chorus 3, and 32 for Outro 1. The existing alignment, first five sections' beat positions, bar counts, lyric allocations, and cues matched the pre-recovery values. Both requested timelines opened in the live HTTPS browser with waveforms. Their API checks returned readable WAV headers. **Version history** retained the **Before reference timing recovery** checkpoint with the previous map, alignment, and listening checks. A listening check of the restored timing is still pending.
 
 ### Pi rollout · 21 November 2026
 
