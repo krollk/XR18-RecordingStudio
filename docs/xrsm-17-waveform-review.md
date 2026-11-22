@@ -38,6 +38,12 @@ The open Edit alignment dialog now keeps its zoom while reference data refreshes
 
 On 22 November 2026, the guarded updater activated `studio-20261122-xrsm-79-alignment-zoom` from `a80d8c5`. All 149 manifest entries and 46 served UI files matched. The native engine and Python runtime matched the verified 147-file rollback release, `studio-20261122-xrsm-79-timeline-editing`. In live Chrome, selecting 16× before Play kept 16× through Play, Pause and Resume. The playhead centred during playback and **Show playhead** worked while paused. The test stopped playback and Studio returned idle with the engine online. The saved alignment and song library matched their earlier readbacks. [Deployed fix](https://github.com/krollk/XR18-RecordingStudio/commit/a80d8c5fafac61430e215ab0ef2d4a5fc60cf567)
 
+#### Timeline marker selection on the Pi
+
+On 22 November 2026, the guarded updater activated `studio-20261122-xrsm-79-timeline-selection` from `475d8f6`. All 152 manifest entries and 49 served UI files passed verification. The engine and Python runtime matched the verified 149-file `studio-20261122-xrsm-79-alignment-zoom` rollback release. [Deployed fix](https://github.com/krollk/XR18-RecordingStudio/commit/475d8f63d04c3399e94a8349bc9515bbe6f4c81d)
+
+In live Chrome on Chorus 3 of *Do You Remember the First Time?*, a chord bar and the lyric text each selected a marker and kept the playhead in place. Clicks in the Recording lane moved the playhead, and a gap in the lyric lane kept the selection. Phone-sized touch emulation passed the same checks at 4×. Studio finished idle with the engine online and the recording drive mounted read-write. The 17-song library, its 17 stem bindings and existing timing jobs matched the pre-activation snapshot.
+
 ## Validation
 
 - TypeScript and Vite production build passed.
