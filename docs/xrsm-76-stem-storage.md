@@ -189,3 +189,30 @@ aside as xradmin, Studio health was checked, and their contents were
 then removed. Studio reported idle with its engine online. The USB
 drive reported 1,972,796,715,008 free bytes at both checkpoints.
 Future Rust package builds may need to download the cache again.
+
+### Home audio-worker environment archive
+
+On 22 November 2026, the Pi wrote a 488,979,211-byte archive and checksum
+sidecar under `/mnt/xr18/.xr18-maintenance-archives/`. The archive is named
+`xradmin-audio-worker-venv-20261122.tar.zst`. Zstandard's integrity test,
+tar's comparison with the source, sample extraction of `pyvenv.cfg`,
+`bin/python` and `bin/pip`, and verification of the published SHA-256
+checksum all passed.
+
+The readable process and configuration checks found no current Studio
+consumer. The installed Studio services have home-directory isolation,
+and the local audio and timing-repair modules name
+`/opt/xr18-studio/song-audio-venv`. A NumPy and PyTorch calculation ran
+from that environment. The home copy is referenced by the manual
+`install-runtime.py` installer, the dated `start-sympathy.py` test and
+three old pip build scratch files.
+
+Retiring the original requires administrator access to finish checking
+private scheduled and job paths. At the last check, the home environment
+occupied 1,721,511,936 allocated bytes and the system card had
+4,383,076,352 free bytes. The archive copy released no system-card space.
+
+To use the archived environment again, first verify the checksum in the
+archive directory. If the original path is vacant, extract the archive
+as xradmin under `/home/xradmin/song-audio-worker`. The manual scripts'
+Python launchers expect that location.
