@@ -25,6 +25,7 @@ JOB = {"state": "idle", "message": ""}
 RECOVERY_AFTER = {}
 RECOVERY_UNITS = {"web": "xr18-web.service", "engine": "xr18-engine.service", "sharing": "smbd.service"}
 OFFLINE = {"inactive", "failed"}
+POWER_COMMANDS = {"shutdown": "poweroff", "restart": "reboot"}
 UNMOUNTED = {"unmounted", "needs-repair", "drive-error"}
 DRIVE_ACTIONS = {"retry_drive": "Retrying the recording drive…", "check_drive": "Running a read-only filesystem check…"}
 DRIVE_CHECKERS = {"ntfs3": ("/usr/bin/ntfsfix", "--no-action"), "ext4": ("/usr/sbin/e2fsck", "-f", "-n")}
@@ -166,7 +167,7 @@ def require_idle(allow_stopped_engine=False):
             with client.makefile("rb") as f:
                 engine = json.loads(f.readline(65536))
     except (FileNotFoundError, ConnectionRefusedError):
-        if not allow_stopped_engine or subprocess.run(["systemctl", "is-active", "--quiet", "xr18-engine"]).returncode == 0:
+        if not allow_stopped_engine or unit_properties(RECOVERY_UNITS["engine"], "ActiveState").get("ActiveState") not in OFFLINE:
             raise
         engine = {"mode": "idle"}
     if engine.get("mode") != "idle":
@@ -429,13 +430,15 @@ def perform(op, name="", config=None):
             message = retry_drive() if op == "retry_drive" else check_drive()
             JOB = {"state": "complete", "message": message}
             return
-        if op == "shutdown":
-            run("systemctl", "poweroff")
+        if op in POWER_COMMANDS:
+            run("systemctl", POWER_COMMANDS[op])
+            message = "Restart requested" if op == "restart" else "Shutdown requested"
         elif op == "eject":
             eject_drive(config)
+            message = "Recording drive safely ejected. It can now be unplugged."
         else:
             switch_release(name)
-        message = "Shutdown requested" if op == "shutdown" else "Recording drive safely ejected. It can now be unplugged." if op == "eject" else f"Release {name} installed"
+            message = f"Release {name} installed"
         JOB = {"state": "complete", "message": message}
     except Exception as error:
         message = str(error) if op not in DRIVE_ACTIONS or isinstance(error, ValueError) else "The Pi could not complete the drive operation. Check the connection and try again."
@@ -467,7 +470,7 @@ def handle(request):
         raise ValueError("Invalid appliance request")
     if op == "status":
         return status()
-    if op not in ("shutdown", "eject", "update", "rollback", "clock"):
+    if op not in ("restart", "shutdown", "eject", "update", "rollback", "clock"):
         raise ValueError("Unsupported appliance operation")
     if op == "clock":
         validate_clock(request.get("unix_ms"))
@@ -475,7 +478,7 @@ def handle(request):
         raise ValueError("Another maintenance operation is running")
     deferred = False
     try:
-        config = require_idle(allow_stopped_engine=op == "shutdown")
+        config = require_idle(allow_stopped_engine=op in POWER_COMMANDS)
         if op == "clock":
             set_clock(request["unix_ms"], request.get("requested_ns"))
             JOB.update(state="complete", message="Pi clock set from your device")

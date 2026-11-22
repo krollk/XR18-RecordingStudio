@@ -687,7 +687,7 @@ class Studio:
                 if self.render_request or self.storage.pins:
                     raise StudioError("Wait for rendering and downloads before maintenance")
                 action = payload.get("action")
-                if action not in ("shutdown", "eject", "update", "rollback") or payload.get("confirmed") is not True:
+                if action not in ("restart", "shutdown", "eject", "update", "rollback") or payload.get("confirmed") is not True:
                     raise StudioError("Review and confirm the appliance action", 400)
                 if self._live_candidate() or self.stereo_return.active:
                     raise StudioError("Use Return Live before appliance maintenance")

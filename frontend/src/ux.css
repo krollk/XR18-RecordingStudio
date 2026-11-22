@@ -128,6 +128,18 @@ main {
   border-color: var(--amber);
   color: var(--amber);
 }
+.pi-power-button {
+  flex: none;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  justify-content: center;
+}
+@media (max-width: 400px) {
+  .topbar .system-status.status-warning span {
+    display: none;
+  }
+}
 .overwrite-button {
   flex-direction: column;
   gap: 2px;
@@ -1193,7 +1205,7 @@ input.db-entry {
   }
   .topbar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
     padding: 8px 12px;
     gap: 4px 8px;
   }
