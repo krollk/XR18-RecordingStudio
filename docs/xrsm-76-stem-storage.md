@@ -396,3 +396,44 @@ vacant. Use GNU tar with `--zstd --numeric-owner --acls --xattrs -xpf`
 and specify the `<job-name>/separation-chunks` members to preserve
 the live job metadata. The full archive also contains the job
 records and original reference audio.
+
+### Timing-repair analysis WAV archive
+
+On 22 November 2026, the Pi measured 832,610,304 allocated bytes in
+`/var/lib/xr18-studio/timing-repairs`. The initial inventory showed 344
+ready jobs, including 159 with applied timing history. The largest
+groups were 350 listening-review WAVs at 346,918,912 bytes, 344 job
+records at 131,358,720 bytes, and 334,843,904 bytes of chord and lyric
+analysis WAVs.
+
+The installed worker uses the analysis excerpts while processing a
+repair. Completed results, review choices and applied timing live in
+the job records and song version history. The listening-review WAVs
+remain directly available at their existing URLs. Those clips, repair
+records, evidence, saved timing and version history are outside the
+archive's removal scope.
+
+The Pi wrote a 308,404,288-byte archive to
+`/mnt/xr18/.xr18-maintenance-archives/timing-repair-analysis-wavs-20261122/xr18-timing-repair-analysis-wavs-20261122.tar.zst`.
+It contains 344 reviewed paths: 112 chord analysis WAVs, 130 section
+alignment WAVs and 102 phrase alignment WAVs. Compressed integrity,
+original-source comparison, the complete member list and sample
+restores from all three groups passed. The archive SHA-256 is
+`457225d3f7e5651021a8d5d9f31c7bdf030c9064e6cbc955a2d8480f857fc727`.
+
+Two sampled repair records and their existing review-audio links were
+read successfully. A saved historical version preview verified its
+retained audio and returned its beat map, alignment and listening
+checks. Ongoing playback and timing edits interrupted final removal
+verification. The Pi restored the temporarily held files without
+deleting them. The last check found all 344 original WAVs on the
+system card, **0 bytes reclaimed**, 14,250,881,024 bytes free, and
+both Studio services active. The timing-repair directory then used
+842,563,584 allocated bytes.
+
+Reclamation is pending a quiet maintenance window. Verify the
+published `.sha256`, compare the exact archive members against the
+originals, check that both Studio and its audio engine are idle, and
+record preserved timing and version evidence immediately before and
+after the test hold. Additional repair files created since the
+archive need their own qualification.
