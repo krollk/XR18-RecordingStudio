@@ -26,9 +26,15 @@ XRSM-79 verification used a disposable API with synthetic audio and a simulated 
 
 On 22 November 2026, the guarded updater activated `studio-20261122-xrsm-79-timeline-editing` with the timing API and built UI from commit `5e72d0b`. All 147 manifest entries and all 44 served UI files passed checksum verification. The native engine matched the previous release. The 143-file `studio-20261122-xrsm-77-tail-recovery` package passed its manifest check and remains the rollback target. [Deployed commit](https://github.com/krollk/XR18-RecordingStudio/commit/5e72d0b9eb3a2c2cabec7bb9c6d49abae6e15432)
 
-Chrome opened the live HTTPS app and used the retained recording for *Do You Remember the First Time?*. In Chorus 3, the timeline showed the consolidated heading and checked zoom from 1× to 128×, playback follow, Space, draft chord edits, Delete, Insert, Undo and Redo, and the phone layout. Edit alignment passed zoom, playback follow, paused panning and **Show playhead**. Starting reference playback reset the alignment zoom to 1×. Zooming once playback started worked, and Pause and Resume retained 8×.
+Chrome opened the live HTTPS app and used the retained recording for *Do You Remember the First Time?*. In Chorus 3, the timeline showed the consolidated heading and checked zoom from 1× to 128×, playback follow, Space, draft chord edits, Delete, Insert, Undo and Redo, and the phone layout. Edit alignment passed zoom, playback follow, paused panning and **Show playhead**. In this initial release, starting reference playback reset alignment zoom to 1×.
 
 The live library had no current research result. A disposable browser response exercised preview Apply, Cancel and Undo on the served UI, and the installed backend resolved overlapping in-memory chord candidates on a retained grid. The checks used existing audio and fixture evidence. Studio returned idle with the engine online, all three services active, and the recording volume mounted read-write. The 16-song library, its 15 stem bindings, saved calibration, and all pre-existing timing jobs matched the earlier checks. Opening the timeline created one manual session.
+
+#### Keep zoom when starting reference playback
+
+The open Edit alignment dialog now keeps its zoom while reference data refreshes at playback start. Opening a new dialog starts at 1×. The Chromium regression reproduced the 8× to 1× reset on the original build and passed at 8× after the fix. The Songs browser suite, 39 JavaScript checks, TypeScript and the production build passed.
+
+On 22 November 2026, the guarded updater activated `studio-20261122-xrsm-79-alignment-zoom` from `a80d8c5`. All 149 manifest entries and 46 served UI files matched. The native engine and Python runtime matched the verified 147-file rollback release, `studio-20261122-xrsm-79-timeline-editing`. In live Chrome, selecting 16× before Play kept 16× through Play, Pause and Resume. The playhead centred during playback and **Show playhead** worked while paused. The test stopped playback and Studio returned idle with the engine online. The saved alignment and song library matched their earlier readbacks. [Deployed fix](https://github.com/krollk/XR18-RecordingStudio/commit/a80d8c5fafac61430e215ab0ef2d4a5fc60cf567)
 
 ## Validation
 
