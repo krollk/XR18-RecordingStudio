@@ -250,3 +250,9 @@ Installed `studio-20261117-timeline-mixer-r2`. The Pi built the ARM engine from 
 Windows Chrome played a short loop in Lonely Boy Intro 1 using the installed timeline. The XR18 Aux meter showed signal during the mix and during separate click-only and announcement-only runs. Pause froze the recording cursor. Stop and the ends of the bounded runs restored the return. These checks measured the native output and the mixer meter. Speaker listening remains to be checked.
 
 The saved library and pre-existing timing and alignment files matched the starting hashes. A concurrent major checkpoint updated the undo journal, whose current song data still matched the saved library. New timing jobs were preserved. The final check found the Pi idle with all three services active, and temporary staging was removed.
+
+## Unplaced marker cards installed on the Pi
+
+On 22 November 2026, Studio's guarded updater installed `studio-20261122-xrsm-78-marker-drag`. All 35 served UI files matched the 138-file release manifest. The 103 files outside the UI, including the native engine, matched the previous release. The 133-file `studio-20261122-xrsm-77-section-timing` manifest passed verification and remains the rollback target. The web, engine, and appliance units returned active, with Studio idle and its engine online. The 15-song library matched its pre-update fingerprint. [Deployed commit c035c48](https://github.com/krollk/XR18-RecordingStudio/commit/c035c4897a98d5ac62754c606f613b317221a402) · [XRSM-78](https://kelvinkroll.atlassian.net/browse/XRSM-78)
+
+Chromium opened Chorus 3 of *Do You Remember the First Time?* on the installed HTTPS app. **Snap to** opened on **Free**. Temporarily unplacing one lyric in the browser draft showed both card rows below the waveform and the full lyric on hover. Undo removed the card, and the saved library matched its earlier readback. Dragging, splitting, and saving were exercised in the disposable timeline fixture.
