@@ -148,14 +148,57 @@ def discard_unplaced_chords(song, section, pulses, segments, recovered_segments=
         section['timing_acceptance']['chords']['snapshot'] = acceptance_snapshot(song, section, 'chords')
 
 
-def model(job, sid):
+def research_preview(job, sid):
+    section, pulses, segments = section_grid(job, sid)
+    result = next((row for row in job.get('sections', []) if row['section_id'] == sid), {})
+    history = [row for row in job.get('timeline_history', []) if row['section_id'] == sid]
+    chart = {'bars': section['bars'], 'chords': []}
+    suggestions = []
+    if not any(row['chords'] for row in history):
+        evidence = result.get('chords', {})
+        # Start with an empty lane. Supported results take precedence over
+        # uncertain candidates when the two cover the same time.
+        for row in evidence.get('unresolved', []) + evidence.get('events', []):
+            start = row.get('start_seconds')
+            end = row.get('end_seconds')
+            if end is None:
+                end = at_position((row.get('repair_position') or {}).get('end'), segments)
+            span = mapped_chord_span(start, end, segments, section['bars'])
+            symbol = (row.get('chord') or row.get('candidate') or '?').replace(':maj', '').replace(':min', 'm').strip()
+            note = row.get('reason') or 'Research proposal'
+            if span and symbol and symbol != '?' and len(symbol) <= 32:
+                a, b = span
+                overlay(chart, {'chord': symbol, 'repair_position': {'start': a, 'end': b},
+                                'review_note': note}, pulses)
+            else:
+                suggestions.append({'chord': symbol, 'reason': row.get('reason') or
+                                    'No usable chord with continuous reference timing.'})
+    chords = []
+    for row, a, b in chord_regions(chart, pulses):
+        start, end = at_position(a, segments), at_position(b, segments)
+        span = mapped_chord_span(start, end, segments, section['bars'])
+        if span and span[1] - span[0] > 1e-8:
+            chords.append({'id': f"research-{job['id']}-{len(chords)}", 'chord': row['chord'],
+                           'start': start, 'end': end, 'note': row['review_note']})
+    lyrics = []
+    if not any(row['lyrics'] for row in history):
+        for row in result.get('rows', []):
+            index, start = row['index'], row.get('start_seconds')
+            pos = at_time(start, segments)
+            if 0 <= index < len(section['lyrics']) and pos is not None and -1 <= pos < section['bars']:
+                lyrics.append({'index': index, 'text': section['lyrics'][index]['text'] or '', 'start': start,
+                               'note': ' '.join(row.get('reasons', [])) or 'Research proposal'})
+    return {'chords': chords or None, 'lyrics': lyrics, 'suggestions': suggestions}
+
+
+def model(job, sid, *, saved_only=False):
     section, pulses, segments = section_grid(job, sid)
     recovered_segments = segments if in_edited_grid(job, sid, 'reused') else None
     chart = copy.deepcopy(section)
     result = next((r for r in job.get('sections', []) if r['section_id'] == sid), {})
     suggestions = []
     history = [h for h in job.get('timeline_history', []) if h['section_id'] == sid]
-    if not any(h['chords'] for h in history):
+    if not saved_only and not any(h['chords'] for h in history):
         for row in result.get('chords', {}).get('events', []) + result.get('chords', {}).get('unresolved', []):
             start = row.get('start_seconds')
             end = row.get('end_seconds') or at_position((row.get('repair_position') or {}).get('end'), segments)
@@ -177,7 +220,7 @@ def model(job, sid):
             'preserved': unplaced})
     lyrics = []
     for i, line in enumerate(section['lyrics']):
-        proposal = next((r for r in result.get('rows', []) if r['index'] == i), {}) if not any(h['lyrics'] for h in history) else {}
+        proposal = next((r for r in result.get('rows', []) if r['index'] == i), {}) if not saved_only and not any(h['lyrics'] for h in history) else {}
         pos = (line.get('repair_position') or {}).get('start')
         if pos is None and line.get('start_bar') and line.get('start_beat'):
             offsets, _ = grid(job['song'], job['mapping'])
@@ -193,7 +236,7 @@ def model(job, sid):
         'segments': segments, 'chords': chords, 'lyrics': lyrics, 'suggestions': suggestions,
         'preserve_other_lane': preserve_other_lane(job),
         'copy_sources': [chord_pattern(job['song'], s) for s in job['song']['arrangement']['sections'] if s['id'] != sid],
-        'accepted': {kind: lane_accepted(job['song'], section, kind) and (not result or any(h[kind] for h in history))
+        'accepted': {kind: lane_accepted(job['song'], section, kind) and (saved_only or not result or any(h[kind] for h in history))
                      for kind in ('chords', 'lyrics')}}
 
 
@@ -208,7 +251,7 @@ def apply(job, song, payload):
         rows = payload['chords']
         if not isinstance(rows, list) or len(rows) > 512: raise StudioError('Use at most 512 chord changes.', 422)
         output = []
-        baseline = {c['id']: c for c in model(job, sid)['chords'] if c['preserved']}
+        baseline = {c['id']: c for c in model(job, sid, saved_only=payload.get('view') == 'saved')['chords'] if c['preserved']}
         identifiers = [r.get('id') for r in rows if isinstance(r, dict) and r.get('id') is not None]
         if any(not isinstance(i, str) for i in identifiers) or len(set(identifiers)) != len(identifiers):
             raise StudioError('Chord marker identities must be unique.', 422)
@@ -237,19 +280,36 @@ def apply(job, song, payload):
         discard_unplaced_chords(song, section, pulses, segments, recovered_segments)
     if payload.get('lyrics') is not None:
         rows = payload['lyrics']
-        if (not isinstance(rows, list) or len(rows) != len(section['lyrics']) or
+        original = section['lyrics']
+        text_edit = payload.get('view') == 'saved'
+        if (not isinstance(rows, list) or len(rows) > 512 or
                 any(not isinstance(r, dict) or type(r.get('index')) is not int for r in rows) or
                 sorted(r['index'] for r in rows) != list(range(len(rows)))):
             raise StudioError('Keep every lyric line in its original order.', 422)
-        for row in rows:
+        ordered = sorted(rows, key=lambda row: row['index'])
+        sources = [row.get('source_index', row['index']) if text_edit else row['index'] for row in ordered]
+        if (any(index is not None and type(index) is not int for index in sources) or
+                [index for index in sources if index is not None] != list(range(len(original)))):
+            raise StudioError('Keep every lyric line in its original order.', 422)
+        output = []
+        for row, index in zip(ordered, sources):
             t = row.get('start')
             pos = at_time(t, segments)
             if t is not None and (pos is None or not -1 <= pos < frozen['bars']):
                 raise StudioError('Place lyrics on mapped beats within this section or its one-bar pickup.', 422)
-            line = section['lyrics'][row['index']]
+            line = copy.deepcopy(original[index]) if index is not None else {'text': ''}
+            if text_edit and ('text' in row or index is None):
+                value = row.get('text')
+                if (not isinstance(value, str) or len(value) > 4000 or
+                        (not value.strip() and (index is None or (line['text'] or '') != value))):
+                    raise StudioError('Enter lyric text of up to 4,000 characters.', 422)
+                if value != (line['text'] or ''):
+                    line['text'] = value
             line.update(start_seconds=t, end_seconds=None, start_bar=None, start_beat=None, cue_bar=None,
                 repair_position={'start': pos, 'end': None},
                 timing_review=copy.deepcopy(review) if pos is not None else {'status': 'unresolved', 'reasons': ['Unplaced in listening review.'], 'job_id': job['id']})
+            output.append(line)
+        section['lyrics'] = output
     for kind in ('chords', 'lyrics'):
         if payload.get(kind) is not None:
             section.setdefault('timing_acceptance', {})[kind] = {'basis': 'human listening review',

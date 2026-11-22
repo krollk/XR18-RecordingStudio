@@ -1,8 +1,10 @@
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import { api } from "./api";
 import { ranges, type Song, type SongLibrary } from "./song-types";
 import type { ReferenceInfo } from "./useReferencePlayback";
+import { WaveformZoom } from "./WaveformZoom";
+import { MAX_WAVEFORM_ZOOM, waveformStart } from "./waveform-view";
 
 type Peaks = { duration: number; step: number; peaks: number[] };
 type Drag = { pointer: number; x: number; width: number; span: number; offset: number };
@@ -30,7 +32,6 @@ type RecoveryPreview = {
     does_not_fit?: boolean;
   }[];
 };
-const zoomLevels = [1, 2, 4, 8, 16, 32, 64, 128];
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 const height = 144;
 
@@ -120,14 +121,28 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
   const grid = useMemo(() => info.anchors.map((anchor) => ({
     ...anchor, seconds: anchor.seconds - offset,
   })), [info.anchors, offset]);
+  const audioStart = -offset;
+  const audioEnd = (peaks?.duration || 1) - offset;
   const end = Math.max(peaks?.duration || 1, grid.at(-1)?.seconds || 0);
   const margin = Math.max(0.5, Math.min(2, end / 50));
   const min = -margin;
   const max = end + margin;
-  const span = Math.min(max - min, Math.max(1, (max - min) / zoom));
-  const start = zoom === 1 ? min : clamp(left, min, max - span);
-  const scale = width / span;
+  const span = (max - min) / zoom;
   const playhead = position && !position.count_in ? position.seconds - offset : null;
+  const follow = zoom > 1 && !position?.paused && !position?.pending && !dragging && !picking &&
+    preview === undefined && playhead !== null;
+  const followedStart = useRef<number | undefined>(undefined);
+  const start = follow
+    ? waveformStart(left, audioStart, Math.max(audioStart + span, audioEnd), span, playhead)
+    : waveformStart(followedStart.current ?? left, min, max, span);
+  useLayoutEffect(() => {
+    if (follow) followedStart.current = start;
+  }, [follow, start]);
+  function pan(next: number) {
+    followedStart.current = undefined;
+    setLeft(next);
+  }
+  const scale = width / span;
   const path = useMemo(() => peaks ? waveformPath(peaks, start, span, width, offset) : "",
     [peaks, start, span, width, offset]);
   const markers = useMemo(() => {
@@ -152,9 +167,9 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
     });
   }, [grid, start, scale, width, sections]);
 
-  function adjustZoom(next: number, focus = zoom === 1 ? playhead ?? grid[0]?.seconds ?? 0 : start + span / 2) {
-    const nextSpan = Math.min(max - min, Math.max(1, (max - min) / next));
-    setLeft(focus - nextSpan / 2);
+  function adjustZoom(next: number, focus = playhead ?? (zoom === 1 ? grid[0]?.seconds ?? 0 : start + span / 2)) {
+    const nextSpan = (max - min) / next;
+    pan(focus - nextSpan / 2);
     setZoom(next);
   }
   function pickDownbeat(pick?: DownbeatPick) {
@@ -163,7 +178,7 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
     const previous = pickedSection === pick.sectionId ? downbeats[pick.sectionId]?.trim() : "";
     const focus = previous ? Number(previous) : pick.previewStart;
     if (focus === null || !Number.isFinite(focus)) return;
-    const closeZoom = zoomLevels.find(level => (max - min) / level <= 12) ?? zoomLevels.at(-1)!;
+    const closeZoom = Math.min(MAX_WAVEFORM_ZOOM, 2 ** Math.max(0, Math.ceil(Math.log2((max - min) / 12))));
     adjustZoom(Math.max(zoom, closeZoom), focus - offset);
   }
   function pointerDown(event: PointerEvent<SVGSVGElement>) {
@@ -226,17 +241,12 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
       {peaks ? (
         <div ref={waveEditor} className="reference-wave-editor">
           <div className="reference-wave-toolbar">
-            <label>Zoom{" "}
-              <select aria-label="Alignment zoom" value={zoom} disabled={dragging}
-                onChange={(event) => adjustZoom(Number(event.target.value))}>
-                {zoomLevels.filter((level) => level === 1 || (max - min) / (level / 2) > 1).map((level) =>
-                  <option key={level} value={level}>{level === 1 ? "Whole song" : `${level}×`}</option>)}
-              </select>
-            </label>
-            <button disabled={dragging || zoom === 1 || playhead === null}
-              onClick={() => setLeft((playhead ?? 0) - span / 2)}>Show playhead</button>
+            <button disabled={dragging || follow || zoom === 1 || playhead === null}
+              onClick={() => pan((playhead ?? 0) - span / 2)}>Show playhead</button>
             {picking && <button type="button" onClick={() => setPicking(undefined)}>Cancel picking</button>}
             <span>{span.toFixed(span < 10 ? 1 : 0)} s in view</span>
+            <WaveformZoom zoom={zoom} disabled={dragging || preview !== undefined}
+              onChange={next => adjustZoom(next, picking ? start + span / 2 : undefined)} />
           </div>
           <p className="hint" id={hint}>
             {picking ? `Click or tap the waveform at beat 1 of ${sectionLabel(song, picking.sectionId)}.`
@@ -277,7 +287,7 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
           </p>}
           {zoom > 1 && <label className="reference-wave-pan">Scroll timeline
             <input aria-label="Scroll alignment timeline" type="range" min={min} max={max - span}
-              step="any" value={start} disabled={dragging} onChange={(event) => setLeft(Number(event.target.value))} />
+              step="any" value={start} disabled={dragging || follow} onChange={(event) => pan(Number(event.target.value))} />
           </label>}
         </div>
       ) : waveError ? (

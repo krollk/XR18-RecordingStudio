@@ -329,9 +329,9 @@ class TimingRepair:
             raise EditConflict()
         return job, song
 
-    async def timeline_data(self, job, song, section_id):
+    async def timeline_data(self, job, song, section_id, *, saved_only=False):
         from .timing_timeline import model, peaks, review_peaks
-        data = model(job, section_id)
+        data = model(job, section_id, saved_only=saved_only)
         store = self.songs.reference.store
         beginning, ending = self.timeline_bounds(song, data['segments'])
         clip_id = digest({'timeline': data['section_id'], 'mapping': job['mapping'], 'start': beginning, 'end': ending})
@@ -430,10 +430,18 @@ class TimingRepair:
                     path.mkdir(parents=True)
                     atomic_json(path/'job.json', job)
                 if payload.get('include_timeline') is True:
-                    return {
+                    saved_only = payload.get('view') == 'saved'
+                    response = {
                         'id': job['id'], 'status': job['status'], 'section_ids': job['section_ids'],
-                        'timeline': await self.timeline_data(job, song, sid),
+                        'timeline': await self.timeline_data(job, song, sid, saved_only=saved_only),
                     }
+                    if saved_only:
+                        from .timing_timeline import model
+                        response['has_research'] = any(row['section_id'] == sid for row in job['sections'])
+                        if response['has_research']:
+                            prior = model(job, sid)
+                            response['legacy_draft_baseline'] = {lane: prior[lane] for lane in ('chords', 'lyrics')}
+                    return response
                 return job
             if action == 'timing-repair-start':
                 if self.tasks: raise StudioError('Timing research is already running.', 409)
@@ -456,7 +464,11 @@ class TimingRepair:
             if action not in ('timing-repair-apply','timing-repair-review','timing-repair-listen','timing-repair-apply-selected', 'timing-repair-timeline', 'timing-repair-timeline-apply'): raise StudioError('Unknown timing research operation.', 400)
             job, song = self.ready_job(payload, current)
             if action == 'timing-repair-timeline':
-                return await self.timeline_data(job, song, payload.get('section_id'))
+                if payload.get('view') == 'preview':
+                    from .timing_timeline import research_preview
+                    return research_preview(job, payload.get('section_id'))
+                return await self.timeline_data(job, song, payload.get('section_id'),
+                                                saved_only=payload.get('view') == 'saved')
             if action == 'timing-repair-timeline-apply':
                 from .timing_timeline import apply, model
                 from .timing_review import items
@@ -484,7 +496,7 @@ class TimingRepair:
                 await asyncio.to_thread(atomic_json, self.path(job['id'])/'job.json', job)
                 library = await asyncio.to_thread(self.songs.read)
                 if payload.get('include_timeline'):
-                    return {'library': library, 'timeline': model(job, sid)}
+                    return {'library': library, 'timeline': model(job, sid, saved_only=payload.get('view') == 'saved')}
                 return library
             if action != 'timing-repair-apply':
                 from .timing_review import items, apply_selected

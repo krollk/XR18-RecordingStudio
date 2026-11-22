@@ -140,11 +140,10 @@ let researchStatus = "running";
 let researchCount = 0;
 function timelineData(sectionId, job = timingJob) {
   const section = job.song.arrangement.sections.find(s => s.id === sectionId);
-  const suggestedChords = job.sections?.find(s => s.section_id === sectionId)?.chords?.events;
   return { section_id: section.id, name: section.name, bars: section.bars, pulses: 4, bpm: 120, meter: '4/4',
     segments: Array.from({ length: section.bars*4 }, (_, i) => ({ start: i*.5, end: (i+1)*.5, from: i/4, to: (i+1)/4 })),
     start_seconds: 0, end_seconds: section.bars*2, peaks: Array(100).fill(.3), audio: '', suggestions: [],
-    chords: (suggestedChords || section.chords || []).map((c,i) => ({ id: 'chord-'+i, chord: c.chord, start: i*2, end: (i+1)*2, note: 'Fixture chord' })),
+    chords: (section.chords || []).map((c,i) => ({ id: 'chord-'+i, chord: c.chord, start: i*2, end: (i+1)*2, note: 'Fixture chord' })),
     lyrics: section.lyrics.map((l,i) => ({ id: 'lyric-'+i, index: i, text: l.text, start: i*2, note: 'Fixture lyric' })) };
 }
 let pendingReferenceRefresh;
@@ -464,6 +463,7 @@ try {
             if (body.include_timeline) return json({
               id: timingJob.id, status: timingJob.status, section_ids: timingJob.section_ids,
               timeline: timelineData(body.section_id),
+              has_research: timingJob.sections?.some(section => section.section_id === body.section_id),
             });
             return json(timingJob);
           }
@@ -471,9 +471,15 @@ try {
             assert.equal(body.revision, library.revision);
             assert.equal(body.id, researchJob.id);
             assert.equal(researchJob.status, 'ready');
-            return json(timelineData(body.section_id, researchJob));
+            assert.equal(body.view, 'preview');
+            const chords = researchJob.sections.find(section => section.section_id === body.section_id)?.chords.events;
+            return json({ chords: chords?.map((chord, index) => ({
+              id: "research-" + index, chord: chord.chord, start: index * 2, end: (index + 1) * 2,
+              note: "Research proposal",
+            })) ?? null, lyrics: [], suggestions: [] });
           case 'timing-repair-timeline-apply': {
             assert.equal(body.revision, library.revision);
+            timingJob = body.id === researchJob?.id ? researchJob : timingJob;
             const result = structuredClone(timingJob.song);
             const section = result.arrangement.sections.find(s => s.id === body.section_id);
             if (body.chords) section.chords = body.chords.map(c => ({ chord: c.chord, bar: 1, beat: 1, timing_basis: 'transcription' }));
@@ -517,6 +523,7 @@ try {
           case "timing-repair-apply-selected": {
             assert.equal(body.id, timingJob.id);
             assert.deepEqual(timingJob.choices, { "edited:chord:0": "accept" });
+            timingJob = body.id === researchJob?.id ? researchJob : timingJob;
             const result = structuredClone(timingJob.song);
             Object.assign(result.arrangement.sections[1].chords[0], { bar: 1, beat: 1 });
             library = { ...library, revision: String(Number(library.revision) + 1),
@@ -1348,7 +1355,16 @@ try {
   await alignmentDialog.waitFor();
   const alignmentWave = referenceTool.getByRole("img", { name: "Reference waveform with bar and beat grid" });
   const offsetField = referenceTool.getByRole("spinbutton", { name: "Alignment offset in seconds" });
-  const alignZoom = referenceTool.getByRole("combobox", { name: "Alignment zoom" });
+  const alignZoom = referenceTool.getByLabel("Zoom level", { exact: true });
+  const alignmentZoomIn = byButton(referenceTool, "Zoom in");
+  const alignmentZoomOut = byButton(referenceTool, "Zoom out");
+  async function zoomAlignment(level) {
+    let current = Number((await alignZoom.textContent()).replace("×", ""));
+    while (current !== level) {
+      await (current < level ? alignmentZoomIn : alignmentZoomOut).click();
+      current = Number((await alignZoom.textContent()).replace("×", ""));
+    }
+  }
   const alignPan = referenceTool.getByRole("slider", { name: "Scroll alignment timeline" });
   const saveAlignment = byButton(referenceTool, "Save alignment");
   await alignmentWave.waitFor();
@@ -1372,10 +1388,23 @@ try {
   referencePosition = { ...referencePosition, seconds: 2, anchor: gridAnchors[3], count_in: null };
   await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "true");
   const gridBeforeZoom = await alignmentWave.locator(".reference-wave-section line").first().getAttribute("x1");
-  await alignZoom.selectOption("8");
+  await zoomAlignment(8);
   await alignPan.waitFor();
   await page.waitForFunction((prior) => document.querySelector(".reference-wave-section line")?.getAttribute("x1") !== prior, gridBeforeZoom);
   assert.ok(await alignmentWave.locator(".reference-wave-beat").count(), "Zoom shows beat lines");
+  for (const [seconds, min, max] of [[0.5, 0, .35], [15, .49, .51], [33.9, .8, 1]]) {
+    referencePosition = { ...referencePosition, seconds };
+    await page.waitForFunction(({ min, max }) => {
+      const line = document.querySelector(".reference-wave-playhead");
+      const fraction = line.x1.baseVal.value / line.ownerSVGElement.viewBox.baseVal.width;
+      return fraction >= min && fraction <= max;
+    }, { min, max });
+  }
+  await zoomAlignment(128);
+  assert.ok(await alignmentZoomIn.isDisabled());
+  await zoomAlignment(8);
+  referencePosition = { ...referencePosition, seconds: 2, paused: true };
+  await page.waitForFunction(() => !document.querySelector('input[aria-label="Scroll alignment timeline"]').disabled);
   await alignPan.press("End");
   assert.equal(await alignmentWave.locator(".reference-wave-playhead").evaluate(el => Number(el.getAttribute("x1")) < 0), true);
   await byButton(referenceTool, "Show playhead").click();
@@ -1424,7 +1453,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await noOverflow(page);
   assert.equal(await alignmentDialog.locator(".modal-body").evaluate(el => el.scrollWidth > el.clientWidth), false);
-  await alignZoom.selectOption("8");
+  await zoomAlignment(8);
   await alignmentWave.scrollIntoViewIfNeeded();
   const mobileWave = await alignmentWave.boundingBox();
   const touch = await page.context().newCDPSession(page);
@@ -1451,6 +1480,7 @@ try {
   await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await touch.detach();
   await page.setViewportSize({ width: 1440, height: 900 });
+  await byButton(referenceTool, "Resume").click();
   await byButton(referenceTool, "Pause").click();
   await byButton(referenceTool, "Resume").waitFor();
   assert.equal(referencePosition.paused, true);
@@ -1768,7 +1798,7 @@ try {
   // Clean sections expose both lanes, too.
   assert.equal(await reviewPage.getByRole("button", { name: /Edit .* timing for section 4/ }).count(), 2);
   await lyricWarning.press("Enter");
-  const review = reviewPage.getByRole("dialog", { name: "Timeline · section 2, Edited verse" });
+  const review = reviewPage.getByRole("dialog", { name: /^Timeline · / });
   await review.getByText(/current arrangement needs a matching timing map/).waitFor();
   assert.equal(await review.getByRole("button", { name: "Research this section", exact: true }).count(), 0);
   await review.getByRole("button", { name: "Recover section timing" }).click();
@@ -1800,9 +1830,25 @@ try {
   const mixerWaveform = await wave.elementHandle();
   assert.equal(await playback.getByLabel("Listening output").inputValue(), "mixer");
   assert.equal(await review.locator("audio").count(), 0);
+  for (let step = 0; step < 3; step++) await byButton(review, "Zoom in").click();
   await byButton(playback, "Play").click();
   await byButton(playback, "Pause").waitFor();
-  await byButton(playback, "Pause").click();
+  for (const [seconds, min, max] of [[.15, .1, .2], [3, .49, .51], [7.85, .8, .9], [.15, .1, .2]]) {
+    timelinePlayback.position.seconds = seconds;
+    await reviewPage.waitForFunction(({ min, max }) => {
+      const line = document.querySelector(".tw-playhead");
+      const fraction = line.x1.baseVal.value / line.ownerSVGElement.viewBox.baseVal.width;
+      return fraction >= min && fraction <= max;
+    }, { min, max });
+  }
+  await byButton(review, "Zoom in").focus();
+  await reviewPage.keyboard.press("Insert");
+  const insert = reviewPage.getByRole("dialog", { name: "Insert at playhead" });
+  await insert.waitFor();
+  assert.equal(timelinePlayback.position.paused, true);
+  await reviewPage.keyboard.press("Escape");
+  await insert.waitFor({ state: "detached" });
+  for (let step = 0; step < 3; step++) await byButton(review, "Zoom out").click();
   await byButton(playback, "Play").waitFor();
   await wave.press("ArrowRight");
   await playback.getByText("0.50s in recording", { exact: true }).waitFor();
@@ -1847,7 +1893,9 @@ try {
   await research.getByRole("status").filter({ hasText: "Listening to the fixture recording." }).waitFor();
   assert.ok(await singleResearch.isDisabled());
   assert.ok(await waveformBeforeResearch.evaluate(node => node.isConnected));
+  await byButton(review, "Edit selected chord").click();
   await symbol.fill("F#");
+  await symbol.press("Enter");
   await byButton(research, "Cancel research").click();
   await research.getByRole("status").filter({ hasText: "Research cancelled." }).waitFor();
   assert.equal(await symbol.inputValue(), "F#");
@@ -1860,28 +1908,38 @@ try {
 
   researchStatus = "ready";
   await combinedResearch.click();
-  await research.getByText("Undo your timeline edits", { exact: false }).waitFor();
-  assert.ok(await reviewSuggestions.isDisabled());
+  await reviewSuggestions.waitFor();
+  assert.ok(await reviewSuggestions.isEnabled());
   assert.equal(await symbol.inputValue(), "F#");
   assert.ok(await waveformBeforeResearch.evaluate(node => node.isConnected));
   assert.equal(await review.locator(".modal-body").evaluate(body => body.scrollWidth > body.clientWidth), false);
   assert.equal(commands.filter(command => command.action === "timing-repair-timeline").length, 0);
-  assert.deepEqual(library, beforeResearch);
-  await byButton(review, "Undo edit").click();
-  assert.equal(await symbol.inputValue(), "D");
   await reviewSuggestions.click();
-  await reviewPage.waitForFunction(() => document.querySelector(".timeline-dialog .tw-editor input")?.value === "Dm");
-  assert.ok(await review.isVisible());
-  assert.equal(await symbol.inputValue(), "Dm");
-  assert.equal(await waveformBeforeResearch.evaluate(node => node.isConnected), false);
+  await byButton(research, "Cancel preview").waitFor();
+  assert.deepEqual(await wave.locator(".tw-chord-label text").allTextContents(), ["Dm"]);
+  assert.ok(await byButton(review, "Accept and save chords").isDisabled());
+  await byButton(research, "Cancel preview").click();
+  assert.equal(await symbol.inputValue(), "F#");
+  await reviewSuggestions.click();
+  await byButton(research, "Apply preview").click();
+  assert.ok(await waveformBeforeResearch.evaluate(node => node.isConnected));
+  assert.deepEqual(await wave.locator(".tw-chord-label text").allTextContents(), ["Dm"]);
+  await byButton(review, "Undo edit").click();
+  assert.deepEqual(await wave.locator(".tw-chord-label text").allTextContents(), ["F#"]);
+  await byButton(review, "Undo edit").click();
+  assert.deepEqual(await wave.locator(".tw-chord-label text").allTextContents(), ["D"]);
   assert.deepEqual(library, beforeResearch);
   await reviewPage.keyboard.press('Escape');
   assert.ok(await waitForFocus(chordWarning));
   await byButton(reviewPage, 'Review chord timing for section 3, Chorus').click();
-  const resumed = reviewPage.getByRole('dialog', { name: 'Timeline · section 3, Chorus' });
+  const resumed = reviewPage.getByRole('dialog', { name: /^Timeline · / });
   await resumed.locator('.tw-wave').waitFor();
   await resumed.getByLabel('Timeline section').selectOption('edited');
-  await resumed.getByText('Listening workbench · Edited verse', { exact: true }).waitFor();
+  await resumed.getByRole("heading", { name: /section 2, Edited verse/ }).waitFor();
+  await resumed.locator(".tw-wave").waitFor();
+  const resumedResearch = resumed.getByRole("region", { name: "Research new suggestions" });
+  await byButton(resumedResearch, "Review suggestions").click();
+  await byButton(resumedResearch, "Apply preview").click();
   const waveformBeforeSave = await resumed.locator('.tw-wave').elementHandle();
   const resumedPlayback = resumed.getByRole("region", { name: "Playback and navigation" });
   await byButton(resumedPlayback, "Play").click();
@@ -1904,7 +1962,7 @@ try {
   const corrected = library.songs.find(item => item.id === timingSong.id);
   assert.deepEqual(corrected.arrangement.sections.map(section => [section.id, section.bars, section.lyrics]), timingSong.arrangement.sections.map(section => [section.id, section.bars, section.lyrics]));
   await byButton(reviewPage, 'Edit chord timing for section 4, Outro').click();
-  const clean = reviewPage.getByRole('dialog', { name: 'Timeline · section 4, Outro' });
+  const clean = reviewPage.getByRole('dialog', { name: /^Timeline · / });
   await clean.locator('.tw-wave').waitFor();
   assert.equal(await clean.getByLabel('Chord symbol').inputValue(), 'G');
   assert.equal(commands.filter(command => command.action === 'timing-repair-start').length, 3);
@@ -1938,14 +1996,14 @@ try {
   await reviewPhone.goto(url);
   await byButton(reviewPhone, 'Edited after minor').tap();
   await byButton(reviewPhone, 'Edit chord timing for section 4, Outro').tap();
-  const phoneTimeline = reviewPhone.getByRole('dialog', { name: 'Timeline · section 4, Outro' });
+  const phoneTimeline = reviewPhone.getByRole('dialog', { name: /^Timeline · / });
   await phoneTimeline.locator('.tw-wave').waitFor();
   await checkResearchCard(phoneTimeline);
   await noOverflow(reviewPhone);
   await reviewPhone.screenshot({ path: fileURLToPath(new URL('default-timeline-phone.png', output)) });
   await reviewPhone.keyboard.press('Escape');
   await byButton(reviewPhone, 'Review lyric timing for section 2, Edited verse').tap();
-  const lyricReview = reviewPhone.getByRole('dialog', { name: 'Timeline · section 2, Edited verse' });
+  const lyricReview = reviewPhone.getByRole('dialog', { name: /^Timeline · / });
   await lyricReview.locator('.tw-wave').waitFor();
   assert.equal(await lyricReview.getByLabel('Selected marker').inputValue(), 'lyric-0');
   await noOverflow(reviewPhone);
@@ -1994,7 +2052,7 @@ try {
     await page.goto(url);
     await byButton(page, repaired.title).click();
     await byButton(page, "Review lyric timing for section 2, Edited verse").click();
-    const timeline = page.getByRole("dialog", { name: "Timeline · section 2, Edited verse" });
+    const timeline = page.getByRole("dialog", { name: /^Timeline · / });
     await timeline.getByRole("alert").filter({ hasText: /beat map rebuilt/ }).waitFor();
     await byButton(timeline, "Recover section timing").click();
     const editGrid = page.getByRole("dialog", { name: "Edit alignment" });
@@ -2022,13 +2080,13 @@ try {
       if (recoveryPreviewStart !== null) {
         await guide.waitFor({ state: "attached" });
         await editGrid.getByText(/Guide at 22\.250 s/).waitFor();
-        assert.equal(await editGrid.getByLabel("Alignment zoom").inputValue(), "4");
+        assert.equal(await editGrid.getByLabel("Zoom level", { exact: true }).textContent(), "4×");
         await byButton(editGrid, "Cancel picking").click();
         assert.equal(await waveform.getAttribute("data-picking"), "false");
         await pick.click();
       } else {
         assert.equal(await guide.count(), 0);
-        assert.equal(await editGrid.getByLabel("Alignment zoom").inputValue(), "1");
+        assert.equal(await editGrid.getByLabel("Zoom level", { exact: true }).textContent(), "1×");
       }
       const point = await waveform.evaluate(svg => {
         const guide = svg.querySelector(".reference-wave-downbeat");

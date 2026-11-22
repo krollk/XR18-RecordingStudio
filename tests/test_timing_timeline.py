@@ -6,7 +6,7 @@ import pytest
 
 from studio.edits import EditConflict
 from studio.storage import StudioError, atomic_json
-from studio.timing_timeline import model, apply, section_grid, at_time, at_position, interval, peaks, lane_accepted, chord_pattern, acceptance_snapshot
+from studio.timing_timeline import model, apply, section_grid, at_time, at_position, interval, peaks, lane_accepted, chord_pattern, acceptance_snapshot, research_preview
 from test_timing_repair import manager
 
 
@@ -33,6 +33,51 @@ def test_candidates_preserve_saved_chart_outside_uncertain_passage(tmp_path):
     assert data['lyrics'][0]['start'] == 3.5  # Pickup
     assert data['lyrics'][2]['start'] is None  # Out of mapped recording
     assert job == original
+
+
+def test_research_preview_starts_empty_and_resolves_research_conflicts(tmp_path):
+    _, job, _ = ready(tmp_path)
+    job['sections'][0]['chords']['events'] = [
+        {'chord': 'F:maj', 'start_seconds': 5.5, 'end_seconds': 7},
+        {'chord': 'E', 'start_seconds': 6.5, 'end_seconds': 7.5},
+        {'chord': 'B', 'start_seconds': 7.5, 'end_seconds': 99},
+    ]
+    original = copy.deepcopy(job)
+    saved = model(job, 'verse', saved_only=True)
+    preview = research_preview(job, 'verse')
+    assert [row['chord'] for row in saved['chords']] == ['A']
+    assert [(row['chord'], row['start'], row['end']) for row in preview['chords']] == [
+        ('Dm', 5, 5.5), ('F', 5.5, 6.5), ('E', 6.5, 7.5)]
+    assert [row['chord'] for row in preview['suggestions']] == ['B']
+    assert job == original
+    job['sections'][0]['chords'] = {'events': [{'chord': 'C', 'start_seconds': 99, 'end_seconds': 100}]}
+    assert research_preview(job, 'verse')['chords'] is None
+
+
+async def test_lyric_text_and_insert_survive_save_and_version_undo(tmp_path):
+    repair, job, document = ready(tmp_path)
+    before = document.read()
+    rows = model(job, 'verse', saved_only=True)['lyrics']
+    for row in rows:
+        row['source_index'] = row['index']
+    rows[0]['text'] = 'Changed pickup'
+    rows.insert(1, {'source_index': None, 'text': 'New line', 'start': 4.25})
+    for index, row in enumerate(rows):
+        row['index'] = index
+    request = {'action': 'timing-repair-timeline-apply', 'id': job['id'], 'section_id': 'verse',
+               'revision': before['revision'], 'view': 'saved', 'lyrics': rows, 'include_timeline': True}
+    invalid = {**request, 'lyrics': [dict(row) for row in rows]}
+    invalid['lyrics'][1]['source_index'] = 0
+    with pytest.raises(StudioError, match='original order'):
+        await repair.command(invalid)
+    assert document.read() == before
+    value = await repair.command(request)
+    assert [line['text'] for line in value['timeline']['lyrics'][:2]] == ['Changed pickup', 'New line']
+    assert value['timeline']['lyrics'][1]['start'] == 4.25
+    assert value['timeline']['lyrics'][-1]['start'] is None
+    after = document.read()
+    restored = document.change(after['revision'], action='undo')
+    assert restored['value'] == before['value']
 
 
 def test_unmapped_hole_is_never_bridged_even_when_endpoints_are_supported(tmp_path):
@@ -131,7 +176,8 @@ async def test_stale_mapping_and_playback_lock_block_timeline_writes(tmp_path):
     before = document.read()
     repair.context = lambda song: {'anchors': []}
     with pytest.raises(EditConflict):
-        await repair.command({'action': 'timing-repair-timeline', 'id': job['id'], 'revision': before['revision'], 'section_id': 'verse'})
+        await repair.command({'action': 'timing-repair-timeline', 'id': job['id'], 'revision': before['revision'],
+                              'section_id': 'verse', 'view': 'preview'})
     repair.context = lambda song: job['mapping']
     def active(): raise StudioError('Stop playback', 409)
     repair.songs.studio._require_idle = active

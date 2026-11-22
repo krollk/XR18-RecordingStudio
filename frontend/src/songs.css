@@ -1259,7 +1259,6 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   gap: 8px 12px;
 }
 .reference-wave-toolbar { align-items: center; }
-.reference-wave-toolbar label { display: flex; align-items: center; gap: 8px; }
 .reference-wave-controls label { display: grid; gap: 4px; width: 8rem; }
 .reference-wave-controls input { width: 100%; }
 .reference-wave-toolbar span,
@@ -1694,9 +1693,6 @@ button.transport-icon { width: 44px; min-height: 44px; padding: 0; }
 .song-volume-value { text-align: end; font-variant-numeric: tabular-nums; }
 .reference-stems small { display: block; max-width: 40em; }
 
-.timeline-ai-repair {
-  margin-block-end: .5rem;
-}
 .song-repair-dialog {
   max-width: min(46rem, calc(100vw - 1.5rem));
 }

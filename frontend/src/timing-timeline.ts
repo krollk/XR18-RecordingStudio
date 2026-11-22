@@ -10,13 +10,22 @@ export type TimelineChord = {
 export type TimelineLyric = {
   id: string;
   index: number;
+  source_index?: number | null;
   text: string;
   start: number | null;
   note: string;
 };
+type ChordSuggestion = { chord: string; reason: string };
 export type TimelineDraft = {
   chords: TimelineChord[];
   lyrics: TimelineLyric[];
+  researchJobId?: string;
+  suggestions?: ChordSuggestion[];
+};
+export type TimelineResearch = {
+  chords: TimelineChord[] | null;
+  lyrics: { index: number; text: string; start: number; note: string }[];
+  suggestions: ChordSuggestion[];
 };
 export type ChordPattern = {
   name: string; bars: number; meter: string; pulses: number;
@@ -24,7 +33,7 @@ export type ChordPattern = {
 };
 export type ChordCopySource = ChordPattern & { id: string; skipped: number };
 export type ChordCopyPreview = { chords: TimelineChord[]; start: number; end: number; error?: string };
-export type TimelineData = TimelineDraft & {
+export type TimelineData = Pick<TimelineDraft, "chords" | "lyrics"> & {
   copy_sources?: ChordCopySource[];
   accepted?: { chords: boolean; lyrics: boolean };
   preserve_other_lane?: boolean;
@@ -39,10 +48,41 @@ export type TimelineData = TimelineDraft & {
   start_seconds: number;
   end_seconds: number;
   peaks: number[];
-  suggestions: { chord: string; reason: string }[];
+  suggestions: ChordSuggestion[];
 };
 type TimingGrid = Pick<TimelineData, "segments" | "bars">;
 export type UnplacedMarker = { id: string; lane: "chords" | "lyrics" };
+
+export function addLyric(draft: TimelineDraft, id: string, text: string, start: number): TimelineDraft {
+  const lyrics = draft.lyrics.map(line => ({ ...line, source_index: lyricSource(line) }));
+  const following = lyrics.findIndex(line => line.start !== null && line.start > start);
+  lyrics.splice(following === -1 ? lyrics.length : following, 0,
+    { id, index: 0, source_index: null, text, start, note: "Added in listening review" });
+  return { ...draft, lyrics: lyrics.map((line, index) => ({ ...line, index })) };
+}
+
+export function lyricSource(line: TimelineLyric) {
+  return line.source_index === undefined ? line.index : line.source_index;
+}
+
+export function unplaceMarkers(draft: TimelineDraft, ids: ReadonlySet<string>): TimelineDraft {
+  return {
+    ...draft,
+    chords: draft.chords.map(chord => ids.has(chord.id) ? { ...chord, start: null, end: null } : chord),
+    lyrics: draft.lyrics.map(line => ids.has(line.id) ? { ...line, start: null } : line),
+  };
+}
+
+export function draftWithResearch(draft: TimelineDraft, research: TimelineResearch, jobId: string): TimelineDraft {
+  const byIndex = new Map(research.lyrics.map(line => [line.index, line]));
+  const lyrics = draft.lyrics.map(line => {
+    const source = lyricSource(line);
+    const proposal = source === null ? undefined : byIndex.get(source);
+    return proposal?.text === line.text ? { ...line, start: proposal.start, note: proposal.note } : line;
+  });
+  if (!research.chords?.length && lyrics.every((line, index) => line.start === draft.lyrics[index].start)) return draft;
+  return { chords: research.chords ?? draft.chords, lyrics, researchJobId: jobId, suggestions: research.suggestions };
+}
 
 function positionInSegment(time: number, segment: Segment) {
   return segment.from + ((time - segment.start) / (segment.end - segment.start)) * (segment.to - segment.from);
@@ -252,25 +292,6 @@ export function addChord(
     ],
   };
 }
-export function removeChord(draft: TimelineDraft, id: string, grid?: TimingGrid): TimelineDraft {
-  const item = draft.chords.find((c) => c.id === id);
-  if (!item) return draft;
-  const join = !grid || !!chordSpan(item, grid);
-  return {
-    ...draft,
-    chords: draft.chords
-      .filter((c) => c.id !== id)
-      .map((c) =>
-        join && item.start !== null &&
-        item.end !== null &&
-        c.end !== null &&
-        Math.abs(c.end - item.start) < 0.001 && (!grid || chordSpan(c, grid))
-          ? { ...c, end: item.end }
-          : c,
-      ),
-  };
-}
-
 export function previewChordCopy(source: ChordCopySource, data: TimelineData, bar: number): ChordCopyPreview {
   if (!Number.isInteger(bar) || bar < 1 || bar - 1 + source.bars > data.bars)
     return { chords: [], start: 0, end: 0, error: `The ${source.bars}-bar pattern does not fit from bar ${bar}. Choose an earlier bar or a shorter section.` };

@@ -178,6 +178,21 @@ export function useTimelineMixer(
     });
   }
 
+  async function pause() {
+    const current = run.current;
+    if (!current || !playing) return;
+    let seconds: number | undefined;
+    await transport(async () => {
+      const reply = await api<Reply>("songs", {
+        action: "reference-timeline-pause", request_id: current.id,
+      });
+      if (run.current !== current) return;
+      readPosition(reply);
+      if (reply.position && !reply.position.pending) seconds = reply.position.seconds;
+    }, true);
+    return seconds;
+  }
+
   function move(seconds: number, range: ListeningRange) {
     const current = run.current;
     if (!current) return;
@@ -195,5 +210,5 @@ export function useTimelineMixer(
     if (run.current) await transport(() => stopRun(true), true);
   }
 
-  return { active, playing, busy, warnings, listen, toggle, move, stop, stemMix, changeMix, stemsAvailable };
+  return { active, playing, busy, warnings, listen, toggle, pause, move, stop, stemMix, changeMix, stemsAvailable };
 }

@@ -14,7 +14,7 @@ const js = ts.transpileModule(
     },
   },
 ).outputText;
-const { snapTime, musicalLabel, moveMarker, addChord, removeChord, previewChordCopy, applyChordCopy,
+const { snapTime, musicalLabel, moveMarker, addChord, unplaceMarkers, previewChordCopy, applyChordCopy,
   captureChordPattern, previewChordPattern, previewUnplacedMarker, selectChordRange, chordSpan, placementIssue, formatChordProgression, parseChordProgression } =
   await import(
     "data:text/javascript;base64," + Buffer.from(js).toString("base64")
@@ -121,12 +121,17 @@ test("moving a shared chord change adjusts the adjoining boundary without mutati
   assert.equal(before.chords[0].end, 4);
   assert.equal(after.chords[1].end, 6);
 });
-test("add splits an interval, remove joins it, lyric drag leaves chord chart unchanged", () => {
+test("add splits an interval, unplacement preserves its neighbors, and lyric drag leaves chords unchanged", () => {
   const before = draft(),
     added = addChord(before, "c", "E", 3, { segments, bars: 2 });
   assert.equal(added.chords.find((c) => c.id === "a").end, 3);
   assert.equal(added.chords.find((c) => c.id === "c").end, 4);
-  assert.deepEqual(removeChord(added, "c"), before);
+  const unplaced = unplaceMarkers(added, new Set(["c", "l"]));
+  assert.equal(unplaced.chords.find(c => c.id === "a").end, 3);
+  assert.deepEqual(unplaced.chords.find(c => c.id === "c"), {
+    ...added.chords.find(c => c.id === "c"), start: null, end: null,
+  });
+  assert.equal(unplaced.lyrics[0].start, null);
   assert.deepEqual(moveMarker(before, "l", "start", 3.5).chords, before.chords);
 });
 

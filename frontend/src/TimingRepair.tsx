@@ -1,10 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { SongRepairButton } from "./SongRepair";
-import { TimingTimeline, type TimelineDraftChange } from "./TimingTimeline";
+import { TimingTimeline, type TimelineDraftChange, type TimelineResearchControls } from "./TimingTimeline";
+import { TimelineHeadingTarget } from "./TimelineDialog";
 import { equalSongValue } from "./song-draft";
 import { ranges, type Song, type SongLibrary, type SongOptions } from "./song-types";
-import type { TimelineData } from "./timing-timeline";
+import type { TimelineData, TimelineDraft, TimelineResearch } from "./timing-timeline";
 
 type Job = {
   id: string;
@@ -13,6 +14,8 @@ type Job = {
   section_ids: string[];
   stale?: boolean;
   timeline?: TimelineData;
+  has_research?: boolean;
+  legacy_draft_baseline?: TimelineDraft;
 };
 type SectionScope = { sectionId: string; combinedIds: string[] };
 
@@ -58,6 +61,7 @@ export function TimingRepair({
   const [researchAction, setResearchAction] = useState<"start" | "cancel" | "review" | null>(null);
   const [researchError, setResearchError] = useState("");
   const researchHeading = useId();
+  const setHeading = useContext(TimelineHeadingTarget);
   const [chosen, setChosen] = useState(
     sectionScope?.sectionId || song.arrangement?.sections[0]?.id || "",
   );
@@ -68,6 +72,15 @@ export function TimingRepair({
     : song.arrangement?.sections[0]?.id || "";
   const saved = library?.songs.find((s) => s.id === song.id),
     dirty = !equalSongValue(saved, song);
+  const entries = ranges(song);
+  const index = entries.findIndex(entry => entry.section.id === sectionId);
+  const entry = entries[index];
+  const meter = entry?.section.meter || song.meter;
+  const bpm = entry?.section.bpm || song.bpm;
+  const heading = entry ? `Timeline · ${song.title}, section ${index + 1}, ${entry.section.name || "Unnamed section"} · ` +
+    `${entry.start != null && entry.end != null ? `Bars ${entry.start}–${entry.end}` : "Bar range unknown"} · ` +
+    `${meter || "Meter unknown"} · ${bpm == null ? "Tempo unknown" : `${Math.round(bpm)} BPM`}` : `Timeline · ${song.title}`;
+  useLayoutEffect(() => { setHeading?.(heading); }, [setHeading, heading]);
   // Saving updates the parent song, which briefly rechecks its reference.
   // Keep our just-saved workbench mounted until the check resolves.
   const openKey = `${song.id}:${sectionId}:${library?.revision}:${attempt}`;
@@ -90,6 +103,7 @@ export function TimingRepair({
       section_id: sectionId,
       revision: library.revision,
       include_timeline: true,
+      view: "saved",
     })
       .then((value) => {
         if (!stopped) setJob({ ...value, openedFor: openKey });
@@ -178,20 +192,22 @@ export function TimingRepair({
       setResearchAction(null);
     }
   }
-  async function reviewSuggestions() {
-    if (!researchJob || !library) return;
+  const readyJob = researchJob?.status === "ready" ? researchJob
+    : job?.has_research ? { ...job, revision: library?.revision } : null;
+  async function reviewSuggestions(show: TimelineResearchControls["show"]) {
+    if (!readyJob || !library) return;
     setResearchAction("review");
     setResearchError("");
     try {
-      const timeline = await api<TimelineData>("songs", {
+      const proposal = await api<TimelineResearch>("songs", {
         action: "timing-repair-timeline",
-        id: researchJob.id,
+        id: readyJob.id,
         section_id: sectionId,
         revision: library.revision,
+        view: "preview",
       });
       if (currentOpen.current === openKey) {
-        setJob({ ...researchJob, timeline, openedFor: openKey });
-        setResearchJob(null);
+        setResearchError(show(proposal, readyJob.id));
       }
     } catch (e) {
       setResearchError(e instanceof Error ? e.message : String(e));
@@ -199,27 +215,26 @@ export function TimingRepair({
       setResearchAction(null);
     }
   }
-  const entries = ranges(song),
-    combined = sectionScope?.combinedIds || [sectionId];
+  const combined = sectionScope?.combinedIds || [sectionId];
   const choices = sectionScope
     ? entries.filter(
         (e) =>
           combined.includes(e.section.id) ||
-          job?.section_ids.includes(e.section.id),
+          job?.section_ids.includes(e.section.id) || researchJob?.section_ids.includes(e.section.id),
       )
     : entries;
-  function renderResearch(draftChanged: boolean, editingLocked: boolean) {
+  function renderResearch({ draftChanged, locked: editingLocked, preview, show, apply, cancel: cancelPreview }: TimelineResearchControls) {
     const running = researchJob?.status === "running";
-    const ready = researchJob?.status === "ready" && researchJob.id !== job?.id;
-    const stale = researchJob?.stale || researchJob?.revision !== library?.revision;
-    const covered = researchJob?.section_ids.includes(sectionId);
-    const startDisabled = editingLocked || mixerPreview || !!researchAction || running;
+    const ready = !!readyJob && !running;
+    const stale = readyJob?.stale || readyJob?.revision !== library?.revision;
+    const covered = readyJob?.section_ids.includes(sectionId);
+    const startDisabled = editingLocked || preview || mixerPreview || !!researchAction || running;
     const message = researchAction === "start" ? "Starting research…"
       : researchAction === "cancel" ? "Cancelling research…"
       : researchAction === "review" ? "Preparing suggestions for review…"
       : ready && stale ? "The saved song changed. Run research again for the current version."
       : ready && !covered ? "Research is ready for another section. Choose that section to review it."
-      : ready && draftChanged ? "Undo your timeline edits to review these suggestions, or save your edits and run research again."
+      : preview ? "Listen to the preview, then apply it to the draft or cancel."
       : ready ? "Suggestions are ready to review."
       : researchJob?.status !== "ready" ? researchJob?.message : undefined;
     return (
@@ -235,36 +250,33 @@ export function TimingRepair({
               Research these sections together
             </button>
           )}
+          {library && saved && sectionId && (
+            <SongRepairButton key={sectionId} songId={song.id} revision={library.revision}
+              section={saved.arrangement?.sections.find(s => s.id === sectionId) ?? { id: sectionId, name: "Section" }}
+              disabled={startDisabled || draftChanged || repairDisabled} onSaved={onRepairSaved} />
+          )}
         </div>
         {message && <p role={researchJob?.status === "failed" || researchJob?.status === "interrupted" ? "alert" : "status"}>{message}</p>}
         {researchError && <p role="alert">{researchError}</p>}
         {running && (
           <button type="button" disabled={!!researchAction} onClick={() => void cancel()}>Cancel research</button>
         )}
-        {ready && !stale && covered && (
-          <button type="button" disabled={editingLocked || mixerPreview || !!researchAction || draftChanged}
-            onClick={() => void reviewSuggestions()}>
+        {ready && !stale && covered && !preview && (
+          <button type="button" disabled={editingLocked || !!researchAction}
+            onClick={() => void reviewSuggestions(show)}>
             Review suggestions
           </button>
         )}
+        {preview && <div className="tw-tools">
+          <button type="button" className="primary" disabled={editingLocked} onClick={apply}>Apply preview</button>
+          <button type="button" onClick={cancelPreview}>Cancel preview</button>
+        </div>}
       </section>
     );
   }
   return (
     <div className="timing-repair" role="region" aria-label="Section timeline">
-      {library && saved && sectionId && (
-        <div className="timeline-ai-repair">
-          <SongRepairButton key={sectionId} songId={song.id} revision={library.revision}
-            section={saved.arrangement?.sections.find(s => s.id === sectionId) ??
-              { id: sectionId, name: "Section" }}
-            disabled={disabled || dirty || mixerPreview || repairDisabled} onSaved={onRepairSaved} />
-        </div>
-      )}
-      {choices.length === 1 && (
-        <p className="hint timeline-bar-range">{choices[0].start == null || choices[0].end == null
-          ? "Bar range unknown"
-          : `Bars ${choices[0].start}–${choices[0].end}`}</p>
-      )}
+      {!setHeading && <h3 className="timeline-track-heading" title={heading}>{heading}</h3>}
       {choices.length > 1 && (
         <label>
           Timeline section
@@ -317,13 +329,19 @@ export function TimingRepair({
         (!referenceChecking || ownRevision) &&
         !referenceIssue && (
           <TimingTimeline
+            songId={song.id}
             jobId={job.id}
             sectionId={sectionId}
             revision={library.revision}
             disabled={locked || researchAction === "review"}
             initialData={job.openedFor === openKey ? job.timeline : undefined}
-            onSaved={(value) => {
+            legacyDraftBaseline={job.legacy_draft_baseline}
+            onSaved={(value, usedJobId) => {
               ownSave.current = `${song.id}:${sectionId}:${value.revision}:${attempt}`;
+              if (usedJobId === researchJob?.id) {
+                setJob({ ...researchJob, has_research: true });
+                setResearchJob(current => current?.id === usedJobId ? { ...current, revision: value.revision } : current);
+              }
               onSaved(value);
             }}
             initialLane={initialLane}
