@@ -308,3 +308,47 @@ the archive directory. If the original `hub` path is vacant, extract the
 archive as administrator to `/home/xradmin/.cache/huggingface` using GNU
 tar with `--zstd --numeric-owner --acls --xattrs -xpf` to preserve
 the original ownership, metadata and paths.
+
+### Cloud model transfer bundle archive
+
+On 22 November 2026, the administrator checked installed services and
+workflow code, scheduled configuration, private job records, process
+arguments, open files and mappings. No running or configured job
+referenced either transfer directory. The sole saved job reference was
+an uploaded part's filename in a completed research job's API receipt.
+The manual `package_cloud_models.py` script can write the 32 MiB
+layout. The installed hosted workflow uses native cloud analysis and
+the on-device worker uses `/var/lib/xr18-studio/audio-models`.
+
+The Pi preserved two historical model-bootstrap layouts from
+`/var/lib/xr18-studio`. The `cloud-model-transfer` directory held
+32 parts split at 64 MiB. The `cloud-model-transfer-32m` directory
+held 63 parts split at 32 MiB. Both manifests describe the same ten
+pinned files for HTDemucs, Whisper medium.en and Whisper small.en.
+The directories occupied 2,100,744,192 and 2,100,633,600 allocated bytes,
+respectively.
+
+The USB archive at `/mnt/xr18/.xr18-maintenance-archives/cloud-model-transfer-bundles-20261122/xr18-cloud-model-transfer-bundles-20261122.tar`
+is 4,201,410,560 bytes. Verification matched the original manifests,
+checked SHA-256 for all 95 parts and verified the complete set of
+99 archive paths and their ownership, modes and timestamps.
+Both manifests and the final part of each layout were extracted to USB
+scratch and matched their checksums. Both layouts reassembled to the same tar SHA-256.
+The published archive's SHA-256 is `b89f4c7c23142f30e1963ea241d4041f518948007ba4b9eeb05ebaf906ceb085`.
+
+The Pi repeated the dependency audit before moving the sources aside.
+Studio was idle with the engine online on `studio-20261122-xrsm-77-section-timing` with the
+bundles held aside and after retirement. Both Studio services were
+active afterward. No paid cloud job was started for this check.
+
+Removing the verified bundles reclaimed **4,201,377,792 bytes**.
+System-card free space rose from 9,171,349,504 to 13,372,727,296 bytes, with
+54% used. USB free space went from 1,969,101,070,336 to 1,964,899,553,280
+bytes over the maintenance run.
+
+For a historical bootstrap, first verify the adjacent `.sha256`
+file. When the original directory is vacant, extract the required
+top-level bundle from the archive as administrator under
+`/var/lib/xr18-studio` using GNU tar with
+`--numeric-owner --acls --xattrs -xpf`. Each restored directory
+contains the original chunk layout and its own part manifest.
