@@ -197,6 +197,8 @@ export function Songs() {
   const [playbackSettingsSongId, setPlaybackSettingsSongId] = useState<string>();
   const playbackSettingsOpen = view === "detail" && !!draft && draft.id === playbackSettingsSongId;
   const [alignmentSongId, setAlignmentSongId] = useState<string>();
+  // Starting playback refreshes the reference and can remount the waveform.
+  const [alignmentZoom, setAlignmentZoom] = useState(1);
   const [alignmentSection, setAlignmentSection] = useState<{ sectionId: string; kind: TimingKind; recover: boolean }>();
   const alignmentButton = useRef<HTMLButtonElement>(null);
   const alignmentOpen = view === "detail" && !!draft && draft.id === alignmentSongId;
@@ -210,10 +212,12 @@ export function Songs() {
   const [options, setOptions] = useState(readOptions);
   const openAlignment = useCallback((songId: string) => {
     setAlignmentSection(undefined);
+    setAlignmentZoom(1);
     setAlignmentSongId(songId);
   }, []);
   function openTimingAlignment(songId: string, sectionId: string, kind: TimingKind, recover: boolean) {
     setAlignmentSection({ sectionId, kind, recover });
+    setAlignmentZoom(1);
     setAlignmentSongId(songId);
   }
   function closeAlignment() {
@@ -2677,6 +2681,8 @@ export function Songs() {
                 alignment={reference.info.alignment ?? editedGrid?.calibration ??
                   { offset_seconds: 0, bpm: referenceSong.bpm ?? 120 }}
                 position={reference.position}
+                zoom={alignmentZoom}
+                onZoomChange={setAlignmentZoom}
                 disabled={blocked || referenceBusy || geometryDraft}
                 onAlign={(value) => perform("Adjusting alignment", () => reference.send("align", value))}
                 onSave={() => void perform("Saving alignment", () => reference.send("save-alignment"))}

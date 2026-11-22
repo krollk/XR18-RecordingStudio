@@ -54,11 +54,13 @@ function waveformPath({ peaks, step, duration }: Peaks, start: number, span: num
   return segments.join("");
 }
 
-export function ReferenceAlignment({ song, info, alignment, position, disabled, onAlign, onSave, onRevert, recovery }: {
+export function ReferenceAlignment({ song, info, alignment, position, zoom, onZoomChange, disabled, onAlign, onSave, onRevert, recovery }: {
   song: Song;
   info: ReferenceInfo;
   alignment: NonNullable<ReferenceInfo["alignment"]>;
   position: ReferenceInfo["position"];
+  zoom: number;
+  onZoomChange: (zoom: number) => void;
   disabled: boolean;
   onAlign: (value: { offset_seconds?: number; bpm?: number }) => Promise<void>;
   onSave: () => void;
@@ -82,7 +84,6 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
   }, [audio, attempt]);
   const peaks = loaded && "peaks" in loaded ? loaded.peaks : null;
   const waveError = loaded && "error" in loaded ? loaded.error : "";
-  const [zoom, setZoom] = useState(1);
   const [left, setLeft] = useState(0);
   const [width, setWidth] = useState(900);
   const [preview, setPreview] = useState<number>();
@@ -170,7 +171,7 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
   function adjustZoom(next: number, focus = playhead ?? (zoom === 1 ? grid[0]?.seconds ?? 0 : start + span / 2)) {
     const nextSpan = (max - min) / next;
     pan(focus - nextSpan / 2);
-    setZoom(next);
+    onZoomChange(next);
   }
   function pickDownbeat(pick?: DownbeatPick) {
     setPicking(pick);

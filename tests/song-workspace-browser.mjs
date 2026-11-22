@@ -1371,8 +1371,11 @@ try {
   assert.equal(await offsetField.isDisabled(), true, "Idle reference is view only");
   assert.ok((await alignmentWave.textContent()).includes("Percussion intro"));
   assert.ok((await alignmentWave.textContent()).includes(`Bar ${savedBars() + 1}`), "Bar numbers continue across the meter change");
+  const gridBeforeZoom = await alignmentWave.locator(".reference-wave-section line").first().getAttribute("x1");
+  await zoomAlignment(8);
   await byButton(referenceTool, "Play reference").click();
   await referenceTool.getByText("Wait for the count-in to finish before adjusting alignment.").waitFor();
+  assert.equal(await alignZoom.textContent(), "8×", "Starting playback keeps the preselected alignment zoom");
   assert.equal(referenceOptions.reference_source, "stems");
   assert.equal(referenceOptions.stems.vocals.enabled, false);
   const referenceRun = referencePosition.run_id;
@@ -1387,8 +1390,6 @@ try {
   assert.equal(await offsetField.isDisabled(), true);
   referencePosition = { ...referencePosition, seconds: 2, anchor: gridAnchors[3], count_in: null };
   await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "true");
-  const gridBeforeZoom = await alignmentWave.locator(".reference-wave-section line").first().getAttribute("x1");
-  await zoomAlignment(8);
   await alignPan.waitFor();
   await page.waitForFunction((prior) => document.querySelector(".reference-wave-section line")?.getAttribute("x1") !== prior, gridBeforeZoom);
   assert.ok(await alignmentWave.locator(".reference-wave-beat").count(), "Zoom shows beat lines");
@@ -1437,6 +1438,7 @@ try {
   assert.equal(await page.getByRole("region", { name: "Reference playback position" }).count(), 0);
   await editAlignment.click();
   await referenceTool.getByText("Unsaved alignment", { exact: true }).waitFor();
+  assert.equal(await alignZoom.textContent(), "1×", "Reopening alignment starts a fresh view");
   assert.ok(Math.abs(Number(await offsetField.inputValue()) - afterDrag.at(-1).offset_seconds) < .001);
   await byButton(referenceTool, "Revert").click();
   await referenceTool.getByText("Saved alignment", { exact: true }).waitFor();
