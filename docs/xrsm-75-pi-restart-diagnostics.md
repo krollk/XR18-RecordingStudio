@@ -2,6 +2,8 @@
 
 On 22 November 2026 the owner reported an intermittent hang after the rainbow splash. The investigation used the running Pi over SSH and the Studio HTTPS gateway. The root cause of the reported failed attempt remains unknown. [XRSM-75](https://kelvinkroll.atlassian.net/browse/XRSM-75)
 
+The owner confirmed that Studio was unreachable from a second device during the incident and returned after a physical power cycle. That makes an HDMI-only fault less likely. The observation leaves open whether Linux stalled during startup or booted without reaching the network. SSH confirmed that the Pi was still on the recovered boot during the follow-up.
+
 ## Observed boot
 
 - The Raspberry Pi 4 Model B Rev 1.1 booted Linux from its microSD card. The boot FAT check completed. The kernel and initramfs in `/boot/firmware` matched their installed copies under `/boot`. The root filesystem was mounted read-write. The current kernel log showed normal microSD discovery and the firmware returned `throttled=0x0` for this boot. This snapshot covers the successful boot.
