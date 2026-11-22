@@ -27,6 +27,7 @@ export type ChordCopyPreview = { chords: TimelineChord[]; start: number; end: nu
 export type TimelineData = TimelineDraft & {
   copy_sources?: ChordCopySource[];
   accepted?: { chords: boolean; lyrics: boolean };
+  preserve_other_lane?: boolean;
   section_id: string;
   name: string;
   bars: number;

@@ -242,6 +242,42 @@ class ReferenceTransport:
                 self.songs.transport_revision = getattr(self.songs, 'transport_revision', 0) + 1
             if action in ('timeline-stop', 'timeline-seek', 'timeline-pause', 'timeline-resume', 'timeline-mix'):
                 return await self._timeline_command(action, payload)
+            if action in ('recovery-preview', 'recovery-apply'):
+                from .edits import EditConflict
+                from .reference_recovery import command
+
+                self.studio._require_idle()
+                if action == 'recovery-apply' and (self.studio.armed or self.studio._live_candidate()):
+                    raise StudioError('Disarm and Return Live before applying reference timing.', 409)
+                async with self.songs.io_lock:
+                    current = self.songs.document.read()
+                    if current['revision'] != payload.get('revision'):
+                        raise EditConflict()
+                    song = self.songs.saved_song(payload.get('song_id'))
+                    saved = await asyncio.to_thread(self._saved_status, {'song_id': song['id']})
+                    if saved['status_revision'] != payload.get('status_revision'):
+                        raise StudioError('The reference changed. Reopen alignment and preview again.', 409)
+                    return await asyncio.to_thread(command, self.songs, payload, current, song)
+            if action == 'estimate-edited-grid':
+                from .edits import EditConflict
+                from .reference_song_save import estimate
+
+                self.studio._require_idle()
+                if self.studio.armed or self.studio._live_candidate():
+                    raise StudioError('Disarm and Return Live before estimating reference timing.', 409)
+                current = self.songs.document.read()
+                if current['revision'] != payload.get('revision'):
+                    raise EditConflict()
+                song = self.songs.saved_song(payload.get('song_id'))
+                saved = await asyncio.to_thread(self._saved_status, {'song_id': song['id']})
+                if saved['status_revision'] != payload.get('status_revision'):
+                    raise StudioError('The reference changed. Reopen alignment before estimating.', 409)
+                await asyncio.to_thread(
+                    estimate, self.store, song, payload.get('seconds'),
+                    self.songs.versions.recent_reference_maps(current, song['id']),
+                    reuse_only=payload.get('reuse_only') is True,
+                )
+                return await asyncio.to_thread(self._saved_status, {'song_id': song['id']})
             if action=='verify-section':
                 song=check_record(copy.deepcopy(payload.get('song')))
                 mapping=self.store.status(song)

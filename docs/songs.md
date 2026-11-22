@@ -172,6 +172,34 @@ Results become an unsaved draft. Check Sources and verification notes, recording
 
 References: [Terra API model](https://developers.openai.com/api/docs/models/gpt-6.1-terra), [Sol API model](https://developers.openai.com/api/docs/models/gpt-6.1-sol), [Astra API model](https://developers.openai.com/api/docs/models/gpt-6-astra), [Reasoning efforts and Pro mode](https://developers.openai.com/api/docs/guides/reasoning), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs), [Responses web search](https://developers.openai.com/api/docs/guides/tools-web-search), [Light/Low and Ultra](https://learn.chatgpt.com/docs/models).
 
+### Ask AI to fix a saved song or section
+
+Open a saved song and choose **Ask AI to fix song**. In the waveform section editor, choose **Ask AI to fix this section** to limit changes to the selected section. Save pending song and timeline edits and stop playback first. The feature uses the existing managed OpenAI connection in Setup → Song lookup.
+
+Describe what to fix and what to preserve. For example, “The structure is correct. Use the saved lyric timestamps to remap the lines to the right sections.” OpenAI reads the request and basic song details to decide which research to run. The remap places the saved lines against the retained reference beat map and preserves their wording and repeats. It shows lines it could not place. A section request can correct positions in that section. Use the song prompt for moves between sections.
+
+Requests to check lyric onsets use the existing ElevenLabs forced-alignment connection. This can send a bounded reference excerpt and its saved lyrics to ElevenLabs. Usage follows the connected account’s credits and billing settings. Requests to analyse chords use the Studio acoustic worker on the retained recording. Audio research covers up to eight sections per request. The prompt can also request a section label or research the musical key from published evidence. Arrangement boundaries, section order, tempo, meter and lyric wording are edited through the existing song tools.
+
+Choose **Research fix**, then review the findings, methods, source links and before/after values. **Apply changes** saves the proposals shown in the review. **Dismiss proposal** clears the review. A saved edit or changed reference alignment can make a proposal stale. Proposals are kept in the requesting browser for up to 30 minutes. Applying creates a recovery entry in **Version history**.
+
+### Review timing after editing section bars
+
+While bar edits are still a draft, **Edit alignment** shows the saved reference. Save the song to use the edited structure. Studio keeps earlier timing and approvals where their basis still matches the recording. A change to section bars, tempo, meter or order reopens timing review from the changed point onward. A lyrics-only edit reopens the lyric lane in that section.
+
+When you change a bar count or duplicate and trim a section, Studio keeps supported recording positions in unchanged sections. It reuses saved beats inside the edited span when they fit the new bar counts. The section list shows the new bar numbers after saving.
+
+If a section still needs beats, choose **Recover section timing** in its timeline or in **Edit alignment**. The editor shows the section and bar range even when it has no beat markers. Choose **Preview recovery** to see which beats Studio can reuse or estimate, and which sections keep their saved recording positions. If Studio asks for a first downbeat, pick it on the waveform or enter its recording time, then preview again.
+
+Choose **Apply recovery** to save the preview and reopen the selected section's timeline. Studio preserves the current bar counts and lyric allocations. Fully mapped provisional sections can be edited and still need a listening check. **Version history** keeps a checkpoint from before recovery. The saved offset and Grid BPM are carried forward when the same recording and compatible calibration are available.
+
+[XRSM-77](https://kelvinkroll.atlassian.net/browse/XRSM-77) covers the section recovery. The focused Ubuntu suite checked exact beat reuse, bounded estimates, duplicate-and-trim edits across saves, approval preservation, and recovery after a simulated interrupted journal write. The live Pi readback for *Do You Remember the First Time?* found one mapped beat in Instrumental 1 (bars 87–102) and none in Chorus 3 or Outro 1. The installed XRSM-76 release passed its 130-file checksum check as the rollback baseline. The live song remains pending recovery preview and approval.
+
+### Pi rollout · 21 November 2026
+
+**XRSM-61** installed as `studio-20261121-xrsm-61-ai-repair` from [cb011db](https://github.com/krollk/XR18-RecordingStudio/commit/cb011db2d4cfdde99d51e3b7f4d88cfac89113ac). The production build, 86 focused Ubuntu tests and the Chromium Songs fixture passed. Chromium verified both entry points on the Pi over HTTPS. The first inventory attempt restored the prior release when its broad tree comparison flagged an unidentified change. The retry verified the prior manifest, installed AI repair and matched Studio’s committed backup inventory.
+
+**XRSM-64** followed as `studio-20261121-xrsm-64-alignment` from [9a38b60](https://github.com/krollk/XR18-RecordingStudio/commit/9a38b60c980afd7a68cc4ca54beb28526698beef). The production build, 95 focused Ubuntu tests and the Chromium waveform estimate fixture passed. One Python check was skipped. The prior AI repair release was verified and retained for rollback. Both installs matched 1,345 committed file entries, including SHA-256 matches for 688 metadata files. Audio was compared by file identity, size and timestamps under the owner’s selected verification. The audio engine matched its baseline, and the final Pi served all 23 expected UI assets. The rollout made no paid provider requests and did not establish musical accuracy.
+
 ## Arrangement and capture
 
 Sections have stable IDs, names, whole-bar lengths, optional short spoken labels and section-only tempo/meter overrides. Moving a section moves its custom cues by ID; duplication clones the cues with new IDs. Deleting a section removes its cues. Shortening a section flags stranded cues. Unknown/invalid musical values can be saved for correction, but the entire arrangement is rejected before playback; no section is silently dropped. A song without an arrangement remains an ordinary metronome.

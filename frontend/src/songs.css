@@ -1690,3 +1690,47 @@ button.transport-icon { width: 44px; min-height: 44px; padding: 0; }
 .song-volume-slider input[type="range"] { inline-size: 100%; min-inline-size: 0; margin: 0; padding: 0; }
 .song-volume-value { text-align: end; font-variant-numeric: tabular-nums; }
 .reference-stems small { display: block; max-width: 40em; }
+
+.timeline-ai-repair {
+  margin-block-end: .5rem;
+}
+.song-repair-dialog {
+  max-width: min(46rem, calc(100vw - 1.5rem));
+}
+.song-repair-dialog form textarea {
+  width: 100%;
+  resize: vertical;
+}
+.song-repair-results {
+  margin-top: 1rem;
+}
+.repair-changes {
+  list-style: none;
+  padding: 0;
+}
+.repair-changes > li {
+  padding: .75rem 0;
+  border-block-start: 1px solid var(--line);
+}
+.repair-changes dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+  margin: .4rem 0 0;
+}
+.repair-changes dt {
+  font-weight: 600;
+}
+.repair-changes dd {
+  margin: .2rem 0 0;
+  overflow-wrap: anywhere;
+}
+.repair-chords {
+  padding-inline-start: 1.1rem;
+}
+@media (max-width: 540px) {
+  .repair-changes dl {
+    grid-template-columns: 1fr;
+    gap: .4rem;
+  }
+}

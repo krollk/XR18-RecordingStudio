@@ -765,8 +765,9 @@ function Workbench({
         ...(saveChords ? { chords: placedChords } : {}),
         ...(saveLyrics ? { lyrics: draft.lyrics } : {}),
       });
-      const placedBaseline = initial.chords.filter(chord => chordSpan(chord, data));
-      const nextChords = saveChords ? timeline.chords : carryChordDraft(placedChords, placedBaseline, timeline.chords);
+      const chordDraft = data.preserve_other_lane ? draft.chords : placedChords;
+      const chordBaseline = data.preserve_other_lane ? initial.chords : initial.chords.filter(chord => chordSpan(chord, data));
+      const nextChords = saveChords ? timeline.chords : carryChordDraft(chordDraft, chordBaseline, timeline.chords);
       // Keep any unaccepted edits under the canonical revision.
       if (
         saveChords !== saveLyrics
@@ -860,7 +861,7 @@ function Workbench({
           )}
           {!acceptedLyrics && (
             <button type="button" className={!pendingChords ? "primary" : undefined} disabled={locked || mixer.busy}
-              aria-label="Accept and save lyrics" aria-describedby={describedBy}
+              aria-label="Accept and save lyrics" aria-describedby={data.preserve_other_lane ? undefined : describedBy}
               onClick={() => apply("lyrics")}>Save lyrics</button>
           )}
         </div>
@@ -872,7 +873,8 @@ function Workbench({
             acceptedLyrics ? "Chord lane awaiting acceptance. Lyrics accepted and saved." :
             "Chords and lyrics pending."}${changed ? " Unsaved edits." : ""}`}</p>
         {unplacedChords.length > 0 && (
-          <p className="hint" id={discardWarningId}>Any save here discards {unplacedChords.length} unplaced {unplacedChords.length === 1 ? "chord" : "chords"} in this section.</p>
+          <p className="hint" id={discardWarningId}>{data.preserve_other_lane ? "Saving chords discards" : "Any save here discards"}{" "}
+            {unplacedChords.length} unplaced {unplacedChords.length === 1 ? "chord" : "chords"} in this section.</p>
         )}
         {!acceptedLyrics && unplacedLyrics > 0 && (
           <p className="hint">Unplaced lyrics: {unplacedLyrics}. Accepting saves these lines without an onset.</p>

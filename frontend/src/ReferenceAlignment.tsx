@@ -1,11 +1,31 @@
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import { api } from "./api";
-import type { Song } from "./song-types";
+import { ranges, type Song, type SongLibrary } from "./song-types";
 import type { ReferenceInfo } from "./useReferencePlayback";
 
 type Peaks = { duration: number; step: number; peaks: number[] };
 type Drag = { pointer: number; x: number; width: number; span: number; offset: number };
+type RecoveryOptions = {
+  sectionId?: string;
+  open?: boolean;
+  revision: string;
+  disabled: boolean;
+  onApplied: (library: SongLibrary, sectionId: string) => void;
+};
+type RecoveryPreview = {
+  basis: string;
+  can_apply: boolean;
+  preserved_section_ids: string[];
+  spans: {
+    section_ids: string[];
+    state: "pending" | "provisional" | "reused";
+    before_beats: number;
+    after_beats: number;
+    start_seconds: number | null;
+    end_seconds: number | null;
+  }[];
+};
 const zoomLevels = [1, 2, 4, 8, 16, 32, 64, 128];
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 const height = 144;
@@ -29,7 +49,7 @@ function waveformPath({ peaks, step, duration }: Peaks, start: number, span: num
   return segments.join("");
 }
 
-export function ReferenceAlignment({ song, info, alignment, position, disabled, onAlign, onSave, onRevert }: {
+export function ReferenceAlignment({ song, info, alignment, position, disabled, onAlign, onSave, onRevert, recovery }: {
   song: Song;
   info: ReferenceInfo;
   alignment: NonNullable<ReferenceInfo["alignment"]>;
@@ -38,6 +58,7 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
   onAlign: (value: { offset_seconds?: number; bpm?: number }) => Promise<void>;
   onSave: () => void;
   onRevert: () => void;
+  recovery?: RecoveryOptions;
 }) {
   const { offset_seconds: offset, bpm } = alignment;
   const audio = info.audio_sha256;
@@ -63,6 +84,10 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
   const [offsetInput, setOffsetInput] = useState<string>();
   const [bpmInput, setBpmInput] = useState<string>();
   const [dragging, setDragging] = useState(false);
+  const [downbeats, setDownbeats] = useState<Record<string, string>>({});
+  const [picking, setPicking] = useState<string>();
+  const [recoveryOpen, setRecoveryOpen] = useState(!!recovery?.open);
+  const edited = info.review?.edited_grid;
   const drag = useRef<Drag | null>(null);
   const surface = useRef<SVGSVGElement>(null);
   const hint = useId();
@@ -125,6 +150,14 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
     setZoom(next);
   }
   function pointerDown(event: PointerEvent<SVGSVGElement>) {
+    if (picking && recovery && !recovery.disabled && peaks && event.isPrimary && event.button === 0) {
+      event.preventDefault();
+      const rect = event.currentTarget.getBoundingClientRect();
+      const at = clamp(start + offset + (event.clientX - rect.left) * span / rect.width, 0, peaks.duration);
+      setDownbeats(current => ({ ...current, [picking]: at.toFixed(3) }));
+      setPicking(undefined);
+      return;
+    }
     if (!canEdit || drag.current || !event.isPrimary || event.button !== 0) return;
     event.preventDefault();
     drag.current = { pointer: event.pointerId, x: event.clientX,
@@ -159,6 +192,10 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
   return (
     <fieldset className="reference-alignment-editor">
       <legend>Align clicks and cues to the recording</legend>
+      {recovery?.sectionId && <p>{sectionLabel(song, recovery.sectionId)}</p>}
+      {recovery && !recoveryOpen && (edited?.state === "pending" || info.timing !== "unverified") && (
+        <button type="button" onClick={() => setRecoveryOpen(true)}>Recover section timing</button>
+      )}
       {peaks ? (
         <div className="reference-wave-editor">
           <div className="reference-wave-toolbar">
@@ -174,7 +211,8 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
             <span>{span.toFixed(span < 10 ? 1 : 0)} s in view</span>
           </div>
           <p className="hint" id={hint}>
-            {!position ? "Start reference playback to adjust the alignment."
+            {picking ? "Select the first downbeat of the affected section on the waveform."
+              : !position ? "Start reference playback to adjust the alignment."
               : position.count_in ? "Wait for the count-in to finish before adjusting alignment."
               : "Drag the recording left or right under the bar lines. Zoom in for finer adjustments."}
           </p>
@@ -209,6 +247,12 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
       ) : waveError ? (
         <p role="alert">{waveError} <button onClick={() => setAttempt((n) => n + 1)}>Retry waveform</button></p>
       ) : <p role="status">{audio ? "Loading the recording waveform…" : "No retained recording waveform available."}</p>}
+      {recoveryOpen && recovery && info.status_revision && (
+        <SectionRecovery key={`${recovery.revision}:${info.status_revision}`}
+          song={song} info={info} statusRevision={info.status_revision} options={recovery}
+          waveformDuration={peaks?.duration} picking={picking} onPick={setPicking}
+          downbeats={downbeats} onDownbeats={setDownbeats} />
+      )}
       <div className="reference-wave-controls">
         <label>Grid offset (s)
           <input aria-label="Alignment offset in seconds" type="number" step="0.001"
@@ -244,7 +288,119 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
         <button className="primary" disabled={!editing || !info.alignment_dirty} onClick={onSave}>Save alignment</button>
         <button disabled={!editing} onClick={onRevert}>Revert</button>
         <span role="status">{preview !== undefined && !dragging ? "Applying alignment…"
-          : info.alignment_dirty ? "Unsaved alignment" : "Saved alignment"}</span>
+          : info.alignment_dirty ? "Unsaved alignment" : info.alignment ? "Saved alignment"
+            : edited?.calibration ? "Previous calibration" : "Alignment requires a beat map"}</span>
+      </div>
+    </fieldset>
+  );
+}
+
+function sectionLabel(song: Song, sectionId: string) {
+  const entry = ranges(song).find(({ section }) => section.id === sectionId);
+  if (!entry) return "Section";
+  const name = entry.section.name || "Unnamed section";
+  return entry.start == null || entry.end == null ? name : `${name} · bars ${entry.start}–${entry.end}`;
+}
+
+function SectionRecovery({ song, info, statusRevision, options, waveformDuration, picking, onPick,
+  downbeats, onDownbeats }: {
+  song: Song;
+  info: ReferenceInfo;
+  statusRevision: string;
+  options: RecoveryOptions;
+  waveformDuration?: number;
+  picking?: string;
+  onPick: (id?: string) => void;
+  downbeats: Record<string, string>;
+  onDownbeats: (value: Record<string, string>) => void;
+}) {
+  const rows = song.arrangement?.sections ?? [];
+  const edited = info.review?.edited_grid;
+  const [sectionId, setSectionId] = useState(options.sectionId ?? edited?.section_id ?? rows[0]?.id);
+  const [reviewed, setReviewed] = useState<{ result: RecoveryPreview; downbeats: Record<string, number> }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const affected = reviewed?.result.spans.flatMap(span => span.section_ids) ??
+    (edited?.sections ? Object.keys(edited.sections) : rows.map(row => row.id));
+  const disabled = options.disabled || busy || !sectionId;
+  const times = Object.fromEntries(Object.entries(downbeats)
+    .filter(([, value]) => value.trim()).map(([sid, value]) => [sid, Number(value)]));
+  const changed = !reviewed || JSON.stringify(times) !== JSON.stringify(reviewed.downbeats);
+
+  async function recover(apply: boolean) {
+    if (disabled || !sectionId) return;
+    setError("");
+    setBusy(true);
+    onPick(undefined);
+    const identity = { song_id: song.id, section_id: sectionId, revision: options.revision,
+      status_revision: statusRevision, downbeats: times };
+    try {
+      if (apply && reviewed && !changed) {
+        const value = await api<SongLibrary>("songs", {
+          ...identity, action: "reference-recovery-apply", basis: reviewed.result.basis,
+        });
+        options.onApplied(value, sectionId);
+      } else {
+        const result = await api<RecoveryPreview>("songs", { ...identity, action: "reference-recovery-preview" });
+        setReviewed({ result, downbeats: times });
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <fieldset className="reference-wave-controls">
+      <legend>Recover section timing</legend>
+      <label>Section to recover
+        <select value={sectionId} disabled={busy} onChange={(event) => {
+          setSectionId(event.currentTarget.value);
+          setReviewed(undefined);
+          setError("");
+          onDownbeats({});
+          onPick(undefined);
+        }}>
+          {rows.filter(row => row.id === sectionId || affected.includes(row.id))
+            .map(row => <option key={row.id} value={row.id}>{sectionLabel(song, row.id)}</option>)}
+        </select>
+      </label>
+      {reviewed?.result.spans.map((span) => {
+        const first = span.section_ids[0];
+        return (
+          <div key={first}>
+            <p>{span.section_ids.map(id => sectionLabel(song, id)).join(" / ")}.{" "}
+              {span.state === "reused" ? "Reuse saved beats." : span.state === "provisional"
+                ? "Estimate beats. Check these by ear." : "Choose the first downbeat to continue."}{" "}
+              {span.state !== "pending" && `${span.before_beats} → ${span.after_beats} mapped beats. `}
+              {span.start_seconds !== null && `Start ${span.start_seconds.toFixed(2)} s. `}
+              {span.end_seconds !== null && `Next saved downbeat ${span.end_seconds.toFixed(2)} s.`}
+            </p>
+            {span.state === "pending" && (
+              <div className="reference-wave-controls">
+                <label>First downbeat of {sectionLabel(song, first)} (s)
+                  <input type="number" min="0" max={waveformDuration} step="0.001" value={downbeats[first] ?? ""}
+                    disabled={disabled} onChange={event => onDownbeats({ ...downbeats, [first]: event.currentTarget.value })} />
+                </label>
+                <button type="button" aria-pressed={picking === first} disabled={disabled || !waveformDuration}
+                  onClick={() => onPick(picking === first ? undefined : first)}>Pick downbeat on waveform</button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {!!reviewed?.result.preserved_section_ids.length && (
+        <p>Keep saved recording positions for {reviewed.result.preserved_section_ids.map(id => sectionLabel(song, id)).join(", ")}.</p>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {busy && <p role="status">Working on reference timing…</p>}
+      <div className="actions">
+        <button type="button" disabled={disabled} onClick={() => void recover(false)}>Preview recovery</button>
+        {reviewed?.result.can_apply && (
+          <button type="button" className="primary" disabled={disabled || changed}
+            onClick={() => void recover(true)}>Apply recovery</button>
+        )}
       </div>
     </fieldset>
   );

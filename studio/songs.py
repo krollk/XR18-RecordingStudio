@@ -509,14 +509,20 @@ class Songs:
                 else:
                     song.pop('_reference_workspace', None)
             if len({s["id"] for s in songs}) != len(songs): raise StudioError("Song IDs must be unique.", 400)
-            from .timing_health import invalidate
+            from .timing_health import geometry, invalidate
+            from .reference_recovery import before_save, stage
             index = self.versions.begin(current)
             for song in songs:
                 old = previous.get(song['id'])
                 if old is not None:
-                    cleared = invalidate(old, song)
-                    if cleared or old.get('bpm') != song.get('bpm'):
+                    planned = before_save(self, current, old, song)
+                    fixed = planned[2] if planned else ()
+                    cleared = invalidate(old, song, fixed)
+                    if cleared or geometry(old) != geometry(song) or any(
+                            old.get(key) != song.get(key) for key in ('bpm', 'meter', 'pulse')):
                         self.versions.stage(index, old, 'recovery', at=utcnow(), reason='Before timing change')
+                    if planned:
+                        stage(self, song, planned)
             self.versions.commit({**current, 'value': {'version': 1, 'songs': songs}}, index=index)
         result = self.read()
         from .reference_song_save import preserve
@@ -570,13 +576,26 @@ class Songs:
                 return self.studio.snapshot()
         if action == "save-recover":
             async with self.studio.lock:
+                from .reference_recovery import before_save, restore_lanes
                 from .timing_health import invalidate
-                library = self.read()
-                expected = check_record(copy.deepcopy(payload.get("song")))
-                if payload.get("original") is not None:
-                    invalidate(check_record(copy.deepcopy(payload["original"])), expected)
-                saved = next((song for song in library["songs"] if song["id"] == expected["id"]), None)
-                return {"library": library, "saved": saved == expected}
+                async with self.io_lock:
+                    def recover_save():
+                        library = self.read()
+                        expected = check_record(copy.deepcopy(payload.get("song")))
+                        if payload.get("original") is not None:
+                            original = check_record(copy.deepcopy(payload["original"]))
+                            planned = before_save(self, self.document.read(), original, expected)
+                            invalidate(original, expected, planned[2] if planned else ())
+                            if planned:
+                                restore_lanes(expected, planned[4], planned[2])
+                        saved = next((song for song in library["songs"] if song["id"] == expected["id"]), None)
+                        if saved:
+                            expected["_reference_workspace"] = saved.get("_reference_workspace")
+                            expected["_reference_stems"] = saved.get("_reference_stems")
+                            saved = {**saved, "_reference_workspace": saved.get("_reference_workspace"),
+                                     "_reference_stems": saved.get("_reference_stems")}
+                        return {"library": library, "saved": saved == expected}
+                    return await asyncio.to_thread(recover_save)
         if action == "map": return {"song": to_song(payload.get("source_map"))}
         if action == "import":
             document = payload.get("document")

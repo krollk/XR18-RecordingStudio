@@ -4,6 +4,7 @@ from collections import deque
 import hashlib
 import ipaddress
 import json
+import secrets
 import time
 from urllib.parse import urlsplit
 
@@ -19,9 +20,11 @@ from .song_cloud import CloudAudioJobs
 from .music_provider import reachable as music_reachable
 from .provider_credentials import ProviderStore,PROVIDERS,check_key,validate_key
 from .stem_jobs import StemJobs
+from .song_repair import SongRepair
 from .song_research_budget import WEB_MODEL
 
 STEM_JOBS = web.AppKey("stem_jobs", StemJobs)
+REPAIR_COOKIE = "xr18_song_repair"
 
 
 def local_connection(request):
@@ -44,7 +47,7 @@ def require_key_admin(request):
 
 
 class AISettings:
-    def __init__(self, config):
+    def __init__(self, config, songs=None):
         self.store = CredentialStore(config.routing_backup.parent, config.drive)
         self.providers = ProviderStore(config.routing_backup.parent, config.drive)
         self.provider_checks = {}
@@ -57,6 +60,7 @@ class AISettings:
         self.local_jobs = LocalAudioJobs(config.routing_backup.parent)
         self.cloud_jobs = CloudAudioJobs(config.routing_backup.parent)
         self.research_connections = {}
+        self.repair = SongRepair(songs) if songs is not None else None
 
     async def research_ready(self, key, force=False):
         fingerprint = hashlib.sha256(key.encode()).hexdigest()
@@ -83,6 +87,29 @@ class AISettings:
         now = time.monotonic()
         while self.auth_attempts and self.auth_attempts[0] <= now - 60: self.auth_attempts.popleft()
         while self.lookup_attempts and self.lookup_attempts[0] <= now - 3600: self.lookup_attempts.popleft()
+
+    def lookup_limit(self):
+        self.purge()
+        now = time.monotonic()
+        if len(self.lookup_attempts) >= 20 or (self.lookup_attempts and now - self.lookup_attempts[-1] < 10):
+            raise StudioError("Song lookup is limited to one request per 10 seconds and 20 per hour on this Pi.", 429)
+        self.lookup_attempts.append(now)
+
+    async def handle_repair(self, request, action, payload, key):
+        if self.repair is None:
+            raise StudioError("Song repair is unavailable.", 503)
+        cookie = request.cookies.get(REPAIR_COOKIE, "")
+        new_owner = not cookie or len(cookie) != 43
+        if new_owner:
+            cookie = secrets.token_urlsafe(32)
+        owner = hashlib.sha256(cookie.encode() + b"\0" + key.encode()).hexdigest()
+        self.repair.purge()
+        result = await self.repair.command(action, payload, owner, key, self.lookup_limit)
+        response = web.json_response(result)
+        if new_owner:
+            response.set_cookie(REPAIR_COOKIE, cookie, httponly=True, secure=request.secure,
+                                samesite="Strict", path="/api/openai")
+        return response
 
     def lookup_key(self):
         return self.store.load_managed(self.providers.master)
@@ -187,6 +214,8 @@ class AISettings:
                         await openai_request(key,'GET','/models/'+MODEL)
                     await asyncio.to_thread(self.store.save_managed, key, self.providers.master)
                 self.research_connections.clear()
+                if self.repair is not None:
+                    await self.repair.close()
                 return web.json_response(self.status(request))
         if action in ('connection-test','connection-save','connection-remove'):
             if action == 'connection-test':
@@ -216,6 +245,8 @@ class AISettings:
         if action == 'research-start' and payload.get('upload_id') and payload.get('allow_cloud_audio', False) is False:
             return web.json_response(await self.cloud_jobs.start('', {**payload,'mode':'research'}))
         key = self.lookup_key()
+        if action.startswith('repair-'):
+            return await self.handle_repair(request, action, payload, key)
         if action in ('stems-start', 'stems-retry', 'stems-cancel'):
             jobs = request.app[STEM_JOBS]
             resume_id = None
@@ -255,11 +286,7 @@ class AISettings:
             if action == "lookup":
                 from .song_map import research_input
                 query = {**research_input(payload), **lookup_options(payload), "debug": payload.get("debug", False)}
-                self.purge()
-                now = time.monotonic()
-                if len(self.lookup_attempts) >= 20 or (self.lookup_attempts and now - self.lookup_attempts[-1] < 10):
-                    raise StudioError("Song lookup is limited to one request per 10 seconds and 20 per hour on this Pi.", 429)
-                self.lookup_attempts.append(now)
+                self.lookup_limit()
                 try:
                     result = await lookup_song(key, query)
                 except LookupFailure as error:
@@ -286,12 +313,12 @@ async def handle_ai(request):
         raise StudioError("The OpenAI settings operation failed. Check the private store and connection on the Pi.", 503) from None
 
 
-def register_ai(app, config, stem_jobs):
-    manager = AISettings(config)
+def register_ai(app, config, stem_jobs, *, songs=None):
+    manager = AISettings(config, songs)
     app[SETTINGS] = manager
     app[STEM_JOBS] = stem_jobs
     app.router.add_get("/api/openai/{action:status|options}", handle_ai)
-    app.router.add_post("/api/openai/{action:save|migrate|remove|test|lookup|agent-start|agent-status|agent-resume|agent-cancel|local-options|local-start|local-status|local-resume|local-cancel|cloud-start|cloud-status|research-ready|research-start|research-log|connections|connection-test|connection-save|connection-remove|stems-start|stems-retry|stems-cancel}", handle_ai)
+    app.router.add_post("/api/openai/{action:save|migrate|remove|test|lookup|agent-start|agent-status|agent-resume|agent-cancel|local-options|local-start|local-status|local-resume|local-cancel|cloud-start|cloud-status|research-ready|research-start|research-log|connections|connection-test|connection-save|connection-remove|stems-start|stems-retry|stems-cancel|repair-start|repair-status|repair-cancel|repair-apply}", handle_ai)
     app.router.add_post('/api/openai/{action:research-upload}', handle_ai)
 
     async def lifetime(app):
@@ -312,4 +339,6 @@ def register_ai(app, config, stem_jobs):
             await manager.agent_jobs.close()
             await manager.local_jobs.close()
             await manager.cloud_jobs.close()
+            if manager.repair is not None:
+                await manager.repair.close()
     app.cleanup_ctx.append(lifetime)

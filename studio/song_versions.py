@@ -2,6 +2,7 @@
 import copy
 import json
 import re
+from itertools import islice
 from uuid import uuid4
 
 from . import reference_alignment, reference_verification
@@ -173,6 +174,22 @@ class SongVersions:
             entry = read_json(self._entry(song_id, key))
             yield entry
             key = entry['previous']
+
+    def recent_reference_maps(self, current, song_id, *, include_sidecars=False):
+        index = self.document.version_index(current['revision'])
+        for entry in islice(self._history(index, song_id), 32):
+            key = (entry.get('reference') or {}).get('beat_map')
+            if key:
+                try:
+                    mapping = self.store.validate_map(entry['song'], read_json(self._blob(key)))
+                    if include_sidecars:
+                        sidecars = {name: read_json(self._blob(blob)) for name, blob in entry['reference'].items()
+                                    if name != 'beat_map'}
+                        yield entry['song'], mapping, sidecars
+                    else:
+                        yield entry['song'], mapping
+                except (StudioError, ValueError, OSError):
+                    continue
 
     @staticmethod
     def _summary(entry):
