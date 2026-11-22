@@ -20,7 +20,15 @@ The **Chord symbol** and **Lyric text** boxes show the selected marker. Use the 
 
 **Space** plays or pauses anywhere in the active editor while no text field is being edited. With the waveform focused, the arrow keys step through mapped beats. The magnifying-glass buttons step from 1× to 128×. At higher zoom the playhead moves to the centre, stays centred during the middle of playback, and moves towards the right edge near the end. Manual panning is available while paused. Reference alignment uses the same zoom and playback follow.
 
-XRSM-79 verification used a disposable API with synthetic audio and a simulated mixer. The Timeline and Songs Chromium suites passed, along with 39 JavaScript checks, 83 Python checks and the production build. One Python check requires a native Linux engine and was skipped. Saved-song Undo restored the fixture's arrangement after the review was saved. Delivery ends at the pushed branch. The API and UI changes should travel together in a release. [XRSM-79](https://kelvinkroll.atlassian.net/browse/XRSM-79)
+XRSM-79 verification used a disposable API with synthetic audio and a simulated mixer. The Timeline and Songs Chromium suites passed, along with 39 JavaScript checks, 83 Python checks and the production build. One Python check requires a native Linux engine and was skipped. Saved-song Undo restored the fixture's arrangement after the review was saved. [XRSM-79](https://kelvinkroll.atlassian.net/browse/XRSM-79)
+
+### XRSM-79 Pi rollout
+
+On 22 November 2026, the guarded updater activated `studio-20261122-xrsm-79-timeline-editing` with the timing API and built UI from commit `5e72d0b`. All 147 manifest entries and all 44 served UI files passed checksum verification. The native engine matched the previous release. The 143-file `studio-20261122-xrsm-77-tail-recovery` package passed its manifest check and remains the rollback target. [Deployed commit](https://github.com/krollk/XR18-RecordingStudio/commit/5e72d0b9eb3a2c2cabec7bb9c6d49abae6e15432)
+
+Chrome opened the live HTTPS app and used the retained recording for *Do You Remember the First Time?*. In Chorus 3, the timeline showed the consolidated heading and checked zoom from 1× to 128×, playback follow, Space, draft chord edits, Delete, Insert, Undo and Redo, and the phone layout. Edit alignment passed zoom, playback follow, paused panning and **Show playhead**. Starting reference playback reset the alignment zoom to 1×. Zooming once playback started worked, and Pause and Resume retained 8×.
+
+The live library had no current research result. A disposable browser response exercised preview Apply, Cancel and Undo on the served UI, and the installed backend resolved overlapping in-memory chord candidates on a retained grid. The checks used existing audio and fixture evidence. Studio returned idle with the engine online, all three services active, and the recording volume mounted read-write. The 16-song library, its 15 stem bindings, saved calibration, and all pre-existing timing jobs matched the earlier checks. Opening the timeline created one manual session.
 
 ## Validation
 
