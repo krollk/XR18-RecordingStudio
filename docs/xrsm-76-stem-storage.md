@@ -168,8 +168,24 @@ released 458,088,448. Studio stayed idle with its engine online on
 
 | Remaining home candidate | Allocated size | Evidence and follow-up |
 | --- | ---: | --- |
-| `.cache/puccinialin` | 768,344,064 bytes | Rust and Cargo build cache. Allow for downloading the toolchain again during future local builds. |
-| `song-audio-worker/tmp/tmp11kvvabn` | 241,438,720 bytes | Old ZIP with an unreadable central directory and a first entry of `functorch/`. Review alongside the remaining installer scratch. |
 | `song-audio-worker/venv` | 1,721,511,936 bytes | Both Python environments have the same 72 package metadata entries. The installed local audio and timing-repair code points to `/opt/xr18-studio/song-audio-venv`. Check any manual scripts and archived research before moving the home environment. |
 | `xrsm-3` | 1,068,326,912 bytes | Prior test material includes retained reference baselines. Verify an archive before reclaiming this space. |
 | `.cache/huggingface` | 2,101,063,680 bytes | Model cache. Confirm which offline jobs need these files before reclaiming space. |
+
+### Rust cache and incomplete installer archive
+
+The second pass on 22 November 2026 reclaimed **1,009,782,784 bytes**.
+The system card went from 3,373,330,432 to 4,383,113,216 free bytes, and
+use fell from 89% to 85%. Allocated space under `/home/xradmin` fell
+from 7,802,466,304 to 6,792,683,520 bytes.
+
+The two targets were the 768,344,064-byte `.cache/puccinialin` Rust
+and Cargo build cache and the 241,438,720-byte
+`song-audio-worker/tmp/tmp11kvvabn` installer artifact. The file had
+a ZIP entry for `functorch/` and its central directory was unreadable.
+The Pi checked running builds, open files, toolchain aliases and the
+installed Studio configuration before removal. The two paths were moved
+aside as xradmin, Studio health was checked, and their contents were
+then removed. Studio reported idle with its engine online. The USB
+drive reported 1,972,796,715,008 free bytes at both checkpoints.
+Future Rust package builds may need to download the cache again.
