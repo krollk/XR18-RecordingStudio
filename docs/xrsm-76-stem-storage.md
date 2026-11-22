@@ -102,7 +102,27 @@ practice playback fixture passed. A separate Chrome check downloaded new PCM
 and Opus packs and interrupted each refresh. IndexedDB still supplied both
 previous complete packs with networking disabled.
 
-Production deployment, saved-song pilot, private job inventory, physical
-XR18 checks and system-card cleanup require the authenticated Pi maintenance
-session. The SSH account required a password to run commands as
-`xr18-studio`.
+## Production deployment
+
+On 22 November 2026, the Pi activated `studio-20261122-xrsm-76-stem-storage`
+from [dbac5e1](https://github.com/krollk/XR18-RecordingStudio/commit/dbac5e1a2210688d76fbe6a43385862dd83a24f1)
+through Studio's guarded updater. The candidate used the installed
+`studio-20261122-xrsm-74-pi-power` package as its base. The six modified
+backend files matched their Git baselines after line-ending normalization.
+Eight backend files changed in the package. The other 122 runtime files,
+including the UI, research worker and engine, matched the installed base.
+
+The root-owned package passed all 130 file checksum checks. After
+activation Studio reported idle, the engine reported stem support, and
+the USB drive was mounted read-write. The served UI checksum matched the
+release. The Songs API returned the same full-library checksum before and
+after activation, with 15 songs and 12 stem bindings.
+After removing the temporary staging copy, the system card reported about
+2.42 GB free.
+
+`studio-20261122-xrsm-74-pi-power` remains the rollback target. All 128
+files in its release manifest passed checksum verification. The isolated
+fixture checks covered PCM rehydration.
+Production activation covered the software release. The saved-song
+reclamation pilot, private job inventory, physical XR18 playback
+qualification and system-card cleanup remain pending.
