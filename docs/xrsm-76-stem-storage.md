@@ -1,0 +1,108 @@
+# Stem storage maintenance and recovery
+
+[XRSM-76](https://kelvinkroll.atlassian.net/browse/XRSM-76)
+
+Studio keeps six 48 kHz float WAVs for live playback. New generations still
+calculate the checksums for the eight-second practice PCM blocks. A
+`pcm-recipe.json` beside the generation manifest records that the blocks can
+be rebuilt from the WAVs. The temporary PCM used by a successful split is
+released when it has been hashed. The song and version bindings continue to
+point at the original generation ID and its manifest.
+
+For a new practice download, Studio can rebuild the PCM on the USB drive while
+idle. Version 3 Opus encoding uses a temporary PCM copy unless a verified
+version 2 cache is already available. Version 2 downloads use a cache published
+after every block matches its original checksum. A later maintenance window
+can reclaim these caches. The download protocol and the device's existing
+verified-pack replacement behavior are the same.
+
+The split checks space for retained cloud downloads, local conversion scratch,
+final WAVs and temporary practice PCM, plus the recording reserve. Before
+conversion it checks again. A failed local conversion with a complete input and
+downloads can resume locally. Failed-job cleanup retains those paid downloads
+and their prediction ID.
+
+## Report and reclaim
+
+Run the command from the candidate release directory on the Pi. The default
+action reports allocated file bytes, free bytes on both filesystems, each
+generation's library binding, and qualifying caches and job workspaces.
+`pcm_candidate_bytes` reports legacy PCM that still needs a checksum comparison.
+Check the JSON `errors` array and the process exit status.
+
+```sh
+sudo -u xr18-studio /opt/xr18-studio/.venv/bin/python -B -m studio.stem_storage
+```
+
+For a pilot, select the full generation IDs from the report. Repeat
+`--generation` to select a current generation and a historical one. Verify the
+separate backup and leave enough USB space to rebuild one generation. At the
+approved maintenance window, stop both Studio services and run the change as
+the Studio user.
+
+```sh
+sudo systemctl stop xr18-web.service xr18-engine.service
+sudo -u xr18-studio /opt/xr18-studio/.venv/bin/python -B -m studio.stem_storage \
+  --apply --generation CURRENT_GENERATION --generation HISTORICAL_GENERATION
+sudo systemctl start xr18-engine.service xr18-web.service
+```
+
+Review any error before starting playback checks. A checksum mismatch leaves
+the original PCM in place. Omitting the ID filter also includes eligible stem
+workspaces. The command preserves unknown workspaces and the provider files
+needed to resume a failed split. It reports both the bytes of files removed and
+the change in filesystem free bytes. The small recipe files and concurrent
+filesystem activity can affect the latter.
+
+## Backup and release rollback
+
+Backups retain the six WAVs, generation manifest, and either the verified
+recipe or the original PCM. Keep any existing backup through the pilot. To
+recover from a compact snapshot, restore its generation files to the same
+reference and generation paths along with the saved song and version files.
+Studio verifies practice PCM against the saved manifest when it rebuilds it.
+
+Before switching to a release that requires PCM in the generation directories,
+stop both Studio services and run the rehydration command from the new
+release. Run it across the whole library. It uses the recording drive and may
+need space for both a temporary rebuild and the restored files. After it
+finishes successfully, restart the current release and use the guarded
+rollback control. Studio checks for missing legacy paths before switching to
+an older staged release.
+
+```sh
+sudo -u xr18-studio /opt/xr18-studio/.venv/bin/python -B -m studio.stem_storage --rehydrate
+```
+
+## Pi observations
+
+Before the pilot, the Pi reported about 1.97 TB free on the USB drive and
+2.44 GB free on the microSD system filesystem, which reported 92% use.
+The SSH account could read about 506 MB in the user's pip cache and 454 MB
+in a worker pip unpack directory. Both were dated 11 November 2026, and
+the process listing showed no installer process under that account at the
+time. These are candidates for review during system-card maintenance. The
+worker environment, model caches and private job state require an inventory
+and dependency check before reclamation.
+
+An isolated fixture on the Pi USB drive used two 9.25-second synthetic
+generations, one current and one historical. Compaction reclaimed
+21,315,584 allocated PCM bytes. Filesystem free space increased by 21,311,488
+bytes. Both Opus and PCM built and matched their expected checksums. A separate
+simulated native engine switched stems and sought to frame 60,000 before and
+after compaction. In this fixture the first advancing frame arrived in
+49–57 ms before compaction and about 35 ms after it. Cache and system load
+were uncontrolled. Rehydration restored both original PCM sets. The fixture
+used synthetic audio and simulated output.
+
+The final Linux pass reported 158 checks passed. Two drive-check cases
+were excluded after reproducing the same missing mock stat field on the
+untouched baseline. All four JavaScript PCM worklet checks and the Chrome
+practice playback fixture passed. A separate Chrome check downloaded new PCM
+and Opus packs and interrupted each refresh. IndexedDB still supplied both
+previous complete packs with networking disabled.
+
+Production deployment, saved-song pilot, private job inventory, physical
+XR18 checks and system-card cleanup require the authenticated Pi maintenance
+session. The SSH account required a password to run commands as
+`xr18-studio`.

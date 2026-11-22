@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shutil
 import secrets
 import time
@@ -691,6 +692,15 @@ class Studio:
                     raise StudioError("Review and confirm the appliance action", 400)
                 if self._live_candidate() or self.stereo_return.active:
                     raise StudioError("Use Return Live before appliance maintenance")
+                if action in ("update", "rollback"):
+                    releases = Path(self.config.engine).parent.parent / "releases"
+                    if releases.is_dir():
+                        target = payload.get("release", "")
+                        if action == "rollback":
+                            target = (await self.appliance.call("status")).get("previous", "")
+                        if isinstance(target, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", target):
+                            from .stem_storage import check_legacy_release
+                            await asyncio.to_thread(check_legacy_release, self.storage, releases / target)
                 self.state = "maintenance"
                 operation = asyncio.create_task(self.appliance.call(action, release=payload.get("release", "")))
                 try:

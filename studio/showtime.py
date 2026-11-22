@@ -11,6 +11,7 @@ from .edits import Document, digest
 from .reference_alignment import adjusted, load
 from .reference_stems import load as load_stems
 from .practice_opus import FORMAT as OPUS_FORMAT, chunks as opus_chunks
+from .practice_pcm import pcm_directory
 from .song_reference_store import digest as file_digest
 from .storage import StudioError
 
@@ -229,18 +230,24 @@ class Showtime:
             stems = load_stems(store, song, verify=True)
             if stems:
                 root, stem_manifest = stems
-                chunks = stem_manifest['chunks']
-                if audio_format == OPUS_FORMAT:
-                    def idle():
-                        if self.studio.state != 'idle':
-                            raise StudioError('Practice downloads will update when Studio is idle.', 409)
+                def idle():
+                    if self.studio.state != 'idle':
+                        raise StudioError('Practice downloads will update when Studio is idle.', 409)
 
-                    root, chunks = opus_chunks(store.storage, root, stem_manifest, idle)
-                timing_keys = ('start_frame', 'frames', 'trim_start', 'encoded_frames')
+                def include_chunks(pcm_root, chunks):
+                    timing_keys = ('start_frame', 'frames', 'trim_start', 'encoded_frames')
+                    return [{'asset': include(pcm_root / chunk['name'], 'application/octet-stream'),
+                             **{key: chunk[key] for key in timing_keys if key in chunk}} for chunk in chunks]
+
+                if audio_format == OPUS_FORMAT:
+                    opus_root, chunks = opus_chunks(store.storage, root, stem_manifest, idle)
+                    assets_for_chunks = include_chunks(opus_root, chunks)
+                else:
+                    with pcm_directory(store.storage, root, stem_manifest, idle, persist=True) as pcm_root:
+                        assets_for_chunks = include_chunks(pcm_root, stem_manifest['chunks'])
                 reference['pcm'] = {'generation': stem_manifest['generation'], 'sample_rate': stem_manifest['sample_rate'],
                     'frames': stem_manifest['frames'], 'gain': stem_manifest['pcm_gain'], 'channels': 12,
-                    'chunks': [{'asset': include(root / chunk['name'], 'application/octet-stream'),
-                                **{key: chunk[key] for key in timing_keys if key in chunk}} for chunk in chunks]}
+                    'chunks': assets_for_chunks}
                 if audio_format == OPUS_FORMAT:
                     reference['pcm']['encoding'] = OPUS_FORMAT
         manifest = {'version': 1, 'song': chart(song), 'voice': voice, 'reference': reference,

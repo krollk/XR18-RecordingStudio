@@ -89,9 +89,10 @@ cap. No automatic fallback provider or paid retry is used.
 
 Jobs live in private Pi state under `reference-stem-jobs`. Committed generations
 live alongside the reference in `recordings/.song-references/<audio-sha>/stems/`.
-They contain six float WAVs, portable PCM chunks and a manifest. Rate-specific
-twelve-channel native playback WAVs are derived caches. Backups include committed
-generation manifests and assets, and exclude job staging and derived caches.
+They contain six float WAVs and a manifest. Older generations also retain
+portable PCM until verified for reclamation. Rate-specific twelve-channel native
+playback WAVs are derived caches. Backups include committed generation manifests
+and assets. See [storage maintenance and rollback](xrsm-76-stem-storage.md).
 Local conversion waits for idle audio and checkpoints between bounded blocks;
 FFmpeg conversion processes pause while audio is active.
 

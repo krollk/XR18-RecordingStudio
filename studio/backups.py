@@ -11,6 +11,7 @@ import threading
 from uuid import uuid4
 
 from .storage import StudioError, atomic_json, component, read_json, sync_dir, track_filename, utcnow
+from .reference_stems import PCM_RECIPE, read_manifest, reproducible_pcm
 
 
 def mount_info(path):
@@ -220,8 +221,16 @@ class Backups:
         for manifest_path in references.glob('*/stems/*/manifest.json'):
             if not re.fullmatch('[a-f0-9]{64}', manifest_path.parent.name):
                 continue
-            manifest = read_json(self.storage.safe(manifest_path))
-            for entry in [*manifest['files'].values(), *manifest['chunks'], {'name': 'manifest.json'}]:
+            root = manifest_path.parent
+            try:
+                manifest = read_manifest(self.storage, root, {
+                    'audio_sha256': root.parent.parent.name, 'generation': root.name,
+                })
+                optional = ([{'name': PCM_RECIPE}] if reproducible_pcm(self.storage, root, manifest)
+                            else manifest['chunks'])
+            except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
+                raise StudioError('A retained stem generation is incomplete or damaged.', 422) from error
+            for entry in [*manifest['files'].values(), *optional, {'name': 'manifest.json'}]:
                 name = entry['name']
                 if Path(name).name != name:
                     raise StudioError('Invalid stem asset in backup.', 422)
