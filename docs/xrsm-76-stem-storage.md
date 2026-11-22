@@ -168,7 +168,6 @@ released 458,088,448. Studio stayed idle with its engine online on
 
 | Remaining home candidate | Allocated size | Evidence and follow-up |
 | --- | ---: | --- |
-| `xrsm-3` | 1,068,326,912 bytes | Prior test material includes retained reference baselines. Verify an archive before reclaiming this space. |
 | `.cache/huggingface` | 2,101,063,680 bytes | Model cache. Confirm which offline jobs need these files before reclaiming space. |
 
 ### Rust cache and incomplete installer archive
@@ -242,8 +241,30 @@ consumer of `/home/xradmin/xrsm-3`. Historical XRSM-3 validation and
 deployment harnesses reference that path. A rerun of those tools would
 need the relevant historical files restored there.
 
-The full mixed-owner test archive, private job and scheduler audit, and
-system-card retirement are pending authenticated administrator access.
-The original tree is still present, so this copy reclaimed no space on
-the system card. The previous privileged inventory measured
-1,068,326,912 allocated bytes for the original tree.
+The administrator audit completed after sudo sign-in. It found no running
+process, service, private job, scheduled entry or launch link referring
+to the old test directory. Four baseline recordings also matched copies
+in the production reference store. All six are available in the separate
+USB baseline directory, including the two historical recordings without
+a production copy.
+
+The Pi wrote `xrsm-3-test-files-20261122.tar.zst` in the same private
+USB bundle. The 459,177,313-byte archive contains 4,752 regular files.
+Its compressed integrity, source comparison, manifest of 5,232 paths,
+published SHA-256 and test extraction of all six baselines and their
+provenance passed. The archive's SHA-256 is
+`4e0de8dc7b5e0dbb052791fc7154317c8a1d25e8a6a242d79b08434f63361fa5`.
+
+The Pi set the source directory aside, verified the current Studio
+release and saved-library fingerprint, then removed the original.
+Studio's web service and audio engine were active afterward. The
+system card reclaimed **1,068,326,912 bytes**. Free space increased from
+6,025,306,112 to 7,093,633,024 bytes. The administrator-readable
+`/home/xradmin` inventory fell from 5,073,534,976 to 4,005,208,064
+allocated bytes.
+
+For a historical rerun, verify the archive checksum beside the USB
+archive. Extract it as administrator to `/home/xradmin` when the
+original `xrsm-3` path is vacant so the original ownership and paths
+can be restored. The independent `baselines.sha256` verifies the
+directly accessible baseline copy.
