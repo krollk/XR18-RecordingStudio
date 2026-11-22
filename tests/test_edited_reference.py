@@ -296,16 +296,19 @@ async def test_recover_legacy_tail_uses_archive_and_restores_only_unchanged_lane
     assert recovered['arrangement']['sections'][1]['timing_invalidated_lanes'] == ['lyrics', 'chords']
 
 
-async def test_new_section_without_an_anchor_requires_a_downbeat(config, fake_engine):
-    studio, store, song, saved, original, _ = dense(config, fake_engine)
+async def test_new_ending_estimates_the_next_downbeat_and_allows_an_override(config, fake_engine):
+    studio, store, song, saved, original, adjust = dense(config, fake_engine)
     draft = copy.deepcopy(song)
     draft['arrangement']['sections'].append({'id': 'new-ending', 'name': 'Ending', 'bars': 1})
     saved = studio.songs.save({'songs': [draft], 'revision': saved['revision']})
     status = await studio.songs.command({'action': 'reference-status', 'song_id': song['id']})
     request = {'song_id': song['id'], 'section_id': 'new-ending', 'revision': saved['revision'],
                'status_revision': status['status_revision'], 'action': 'reference-recovery-preview'}
-    pending = await studio.songs.command(request)
-    assert not pending['can_apply'] and pending['spans'][0]['start_seconds'] is None
+    auto = await studio.songs.command(request)
+    span = auto['spans'][0]
+    assert auto['can_apply'] and span['state'] == 'provisional'
+    assert span['start_basis'] == 'previous-beat' and not span['fit_to_recording_end']
+    assert span['start_seconds'] == pytest.approx(.2 + 12 / 1.01 + adjust['offset_seconds'])
     rejected = await studio.songs.command(request | {'downbeats': {'new-ending': 3}})
     assert not rejected['can_apply']
     downbeat = {'new-ending': 13}
@@ -316,3 +319,48 @@ async def test_new_section_without_an_anchor_requires_a_downbeat(config, fake_en
     result = store.status(recovered)
     assert result['anchors'][:len(original['anchors'])] == original['anchors']
     assert len(anchors_for(result, 'new-ending')) == 4
+
+
+@pytest.mark.parametrize('use_manual', [False, True])
+async def test_tail_recovery_fits_remaining_bars_to_calibrated_recording_end(config, fake_engine, use_manual):
+    studio, store, song, saved, original, adjust = dense(config, fake_engine)
+    draft = copy.deepcopy(song)
+    draft['arrangement']['sections'][-1]['bars'] = 12
+    draft['arrangement']['sections'].append({'id': 'noise', 'name': 'Noise', 'bars': 3})
+    library = studio.songs.save({'songs': [draft], 'revision': saved['revision']})
+    edited = library['songs'][0]
+    pending = store.status(edited)
+    status = await studio.songs.command({'action': 'reference-status', 'song_id': edited['id']})
+    saved_start = anchors_for(alignment.adjusted(original, adjust, song['bpm']), 'chorus')[0]['seconds']
+    start = saved_start + .2 if use_manual else saved_start
+    request = {'song_id': edited['id'], 'section_id': 'chorus', 'revision': library['revision'],
+               'status_revision': status['status_revision'], 'downbeats': {'chorus': start} if use_manual else {}}
+    preview = await studio.songs.command(request | {'action': 'reference-recovery-preview'})
+    span = preview['spans'][0]
+    assert preview['can_apply'] and preview['preserved_section_ids'] == ['intro', 'verse']
+    assert span['state'] == 'provisional' and span['fit_to_recording_end']
+    assert span['start_basis'] == ('manual' if use_manual else 'saved')
+    assert span['after_beats'] == 60
+    assert span['start_seconds'] == pytest.approx(start)
+    assert span['end_seconds'] == pytest.approx(30)
+    assert store.status(edited) == pending
+    assert studio.songs.read()['revision'] == library['revision']
+    impossible = await studio.songs.command(request | {
+        'action': 'reference-recovery-preview', 'downbeats': {'chorus': 29.5},
+    })
+    assert not impossible['can_apply'] and impossible['spans'][0]['does_not_fit']
+
+    recovered = (await studio.songs.command(request | {
+        'action': 'reference-recovery-apply', 'basis': preview['basis'],
+    }))['songs'][0]
+    mapping = store.status(recovered)
+    assert mapping['anchors'][:16] == original['anchors'][:16]
+    assert alignment.load(store, recovered, mapping)[0] == adjust
+    physical = alignment.adjusted(mapping, adjust, song['bpm'])
+    assert anchors_for(physical, 'chorus')[0]['seconds'] == pytest.approx(start)
+    noise = anchors_for(physical, 'noise')
+    assert len(noise) == 12
+    assert noise[0]['seconds'] == pytest.approx(start + (30 - start) * 48 / 60)
+    last, previous = noise[-1]['seconds'], noise[-2]['seconds']
+    assert last + (last - previous) == pytest.approx(30)
+    assert recovered['arrangement'] == edited['arrangement']

@@ -117,6 +117,7 @@ const initialAlignment = { offset_seconds: .35, bpm: song.bpm };
 let savedAlignment = initialAlignment, workingAlignment = savedAlignment, referencePosition, referenceOptions;
 let rejectWaveform = true;
 let recoveryPreviewStart = null;
+let recoveryFitsTail = false;
 let delayReferenceStopStatus = false;
 let songLookupReady = true;
 const sockets = new Set();
@@ -322,15 +323,18 @@ try {
             assert.equal(body.revision, library.revision);
             assert.equal(body.status_revision, reference.status_revision);
             const downbeat = body.downbeats.edited;
-            return json({basis: "recovery-preview", can_apply: !!downbeat,
+            const ready = !!downbeat || recoveryFitsTail;
+            return json({basis: "recovery-preview", can_apply: ready,
               preserved_section_ids: ["outro"], spans: [{section_ids: ["edited"],
-                state: downbeat ? "provisional" : "pending", before_beats: 0, after_beats: downbeat ? 12 : 0,
-                start_seconds: downbeat ?? recoveryPreviewStart, end_seconds: 24}]});
+                state: ready ? "provisional" : "pending", before_beats: 0, after_beats: ready ? 12 : 0,
+                start_seconds: downbeat ?? recoveryPreviewStart, end_seconds: recoveryFitsTail ? 34 : 24,
+                fit_to_recording_end: recoveryFitsTail, start_basis: recoveryFitsTail ? "saved" : null}]});
           }
           case "reference-recovery-apply":
             assert.equal(body.basis, "recovery-preview");
             assert.equal(body.revision, library.revision);
-            assert.ok(body.downbeats.edited > 0);
+            if (recoveryFitsTail) assert.deepEqual(body.downbeats, {});
+            else assert.ok(body.downbeats.edited > 0);
             reference.review.edited_grid.state = "provisional";
             reference.status_revision = "fixture-recovered-grid";
             library = {...library, revision: String(Number(library.revision) + 1)};
@@ -1980,8 +1984,9 @@ try {
   await reviewPhone.getByText('AI repair applied. You can recover the previous song from Version history.').waitFor();
   const repaired = library.songs.find(song => song.id === timingSong.id);
   assert.equal(repaired.arrangement.sections.find(section => section.id === 'edited').lyrics[0].start_seconds, 1);
-  for (const page of [reviewPhone, await newClient()]) {
-    recoveryPreviewStart = page === reviewPhone ? 22.25 : null;
+  for (const [index, page] of [reviewPhone, await newClient(), await newClient()].entries()) {
+    recoveryFitsTail = index === 2;
+    recoveryPreviewStart = index === 1 ? null : 22.25;
     reference.review = { edited_grid: { state: "pending", section_id: "edited",
       boundary_seconds: null, calibration: { offset_seconds: .621, bpm: 117 } } };
     reference.status_revision = "fixture-edited-grid";
@@ -1994,44 +1999,54 @@ try {
     await byButton(timeline, "Recover section timing").click();
     const editGrid = page.getByRole("dialog", { name: "Edit alignment" });
     assert.match(await editGrid.getByLabel("Section to recover").locator("option:checked").textContent(), /Edited verse · bars/);
-    await byButton(editGrid, "Preview recovery").click();
-    await editGrid.getByText(/Choose the first downbeat to continue/).waitFor();
-    assert.equal(await byButton(editGrid, "Apply recovery").count(), 0);
-    const pick = byButton(editGrid, "Pick downbeat on waveform");
-    await pick.click();
-    const waveform = editGrid.getByRole("img", { name: "Reference waveform with bar and beat grid" });
-    await editGrid.getByText(/Click or tap the waveform at beat 1 of Edited verse/).waitFor();
-    assert.equal(await waveform.getAttribute("data-picking"), "true");
-    assert.equal(await waveform.evaluate(svg => getComputedStyle(svg).cursor), "crosshair");
-    const guide = waveform.locator(".reference-wave-downbeat[data-preview=true]");
-    if (recoveryPreviewStart !== null) {
-      await guide.waitFor({ state: "attached" });
-      await editGrid.getByText(/Guide at 22\.250 s/).waitFor();
-      assert.equal(await editGrid.getByLabel("Alignment zoom").inputValue(), "4");
-      await byButton(editGrid, "Cancel picking").click();
-      assert.equal(await waveform.getAttribute("data-picking"), "false");
-      await pick.click();
-    } else {
-      assert.equal(await guide.count(), 0);
-      assert.equal(await editGrid.getByLabel("Alignment zoom").inputValue(), "1");
-    }
-    const point = await waveform.evaluate(svg => {
-      const guide = svg.querySelector(".reference-wave-downbeat");
-      const view = svg.viewBox.baseVal;
-      const position = new DOMPoint(guide?.x1.baseVal.value ?? view.width / 2, view.height / 2)
-        .matrixTransform(svg.getScreenCTM());
-      return { x: position.x, y: position.y, visible: svg.contains(document.elementFromPoint(position.x, position.y)) };
-    });
-    assert.ok(point.visible, "Picking must scroll the waveform into view before the pointer click");
-    if (page === reviewPhone) await page.touchscreen.tap(point.x, point.y);
-    else await page.mouse.click(point.x, point.y);
-    const selectedBoundary = await editGrid.getByLabel(/First downbeat of Edited verse/).inputValue();
-    assert.ok(Number(selectedBoundary) > 0);
-    if (recoveryPreviewStart !== null) assert.ok(Math.abs(Number(selectedBoundary) - recoveryPreviewStart) < 0.08);
-    await editGrid.getByText(/Downbeat selected at .* Preview recovery below/).waitFor();
-    assert.equal(await waveform.getAttribute("data-picking"), "false");
     const beforePreview = structuredClone(library);
     await byButton(editGrid, "Preview recovery").click();
+    if (recoveryFitsTail) {
+      await editGrid.getByText(/The remaining bars are fitted to the available recording time/).waitFor();
+      assert.ok(await byButton(editGrid, "Apply recovery").isEnabled());
+      assert.equal(await byButton(editGrid, "Pick downbeat on waveform").isVisible(), false);
+      const adjust = editGrid.getByText("Adjust downbeat", { exact: true });
+      await adjust.click();
+      assert.ok(await byButton(editGrid, "Pick downbeat on waveform").isVisible());
+      await adjust.click();
+    } else {
+      await editGrid.getByText(/Choose the first downbeat to continue/).waitFor();
+      assert.equal(await byButton(editGrid, "Apply recovery").count(), 0);
+      const pick = byButton(editGrid, "Pick downbeat on waveform");
+      await pick.click();
+      const waveform = editGrid.getByRole("img", { name: "Reference waveform with bar and beat grid" });
+      await editGrid.getByText(/Click or tap the waveform at beat 1 of Edited verse/).waitFor();
+      assert.equal(await waveform.getAttribute("data-picking"), "true");
+      assert.equal(await waveform.evaluate(svg => getComputedStyle(svg).cursor), "crosshair");
+      const guide = waveform.locator(".reference-wave-downbeat[data-preview=true]");
+      if (recoveryPreviewStart !== null) {
+        await guide.waitFor({ state: "attached" });
+        await editGrid.getByText(/Guide at 22\.250 s/).waitFor();
+        assert.equal(await editGrid.getByLabel("Alignment zoom").inputValue(), "4");
+        await byButton(editGrid, "Cancel picking").click();
+        assert.equal(await waveform.getAttribute("data-picking"), "false");
+        await pick.click();
+      } else {
+        assert.equal(await guide.count(), 0);
+        assert.equal(await editGrid.getByLabel("Alignment zoom").inputValue(), "1");
+      }
+      const point = await waveform.evaluate(svg => {
+        const guide = svg.querySelector(".reference-wave-downbeat");
+        const view = svg.viewBox.baseVal;
+        const position = new DOMPoint(guide?.x1.baseVal.value ?? view.width / 2, view.height / 2)
+          .matrixTransform(svg.getScreenCTM());
+        return { x: position.x, y: position.y, visible: svg.contains(document.elementFromPoint(position.x, position.y)) };
+      });
+      assert.ok(point.visible, "Picking must scroll the waveform into view before the pointer click");
+      if (page === reviewPhone) await page.touchscreen.tap(point.x, point.y);
+      else await page.mouse.click(point.x, point.y);
+      const selectedBoundary = await editGrid.getByLabel(/First downbeat of Edited verse/).inputValue();
+      assert.ok(Number(selectedBoundary) > 0);
+      if (recoveryPreviewStart !== null) assert.ok(Math.abs(Number(selectedBoundary) - recoveryPreviewStart) < 0.08);
+      await editGrid.getByText(/Downbeat selected at .* Preview recovery below/).waitFor();
+      assert.equal(await waveform.getAttribute("data-picking"), "false");
+      await byButton(editGrid, "Preview recovery").click();
+    }
     await editGrid.getByText(/0 → 12 mapped beats/).waitFor();
     assert.deepEqual(library, beforePreview);
     await noOverflow(page);

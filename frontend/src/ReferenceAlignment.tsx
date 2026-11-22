@@ -25,6 +25,9 @@ type RecoveryPreview = {
     after_beats: number;
     start_seconds: number | null;
     end_seconds: number | null;
+    start_basis?: "saved" | "previous-beat" | "manual" | null;
+    fit_to_recording_end?: boolean;
+    does_not_fit?: boolean;
   }[];
 };
 const zoomLevels = [1, 2, 4, 8, 16, 32, 64, 128];
@@ -401,27 +404,35 @@ function SectionRecovery({ song, info, statusRevision, options, waveformDuration
       </label>
       {reviewed?.result.spans.map((span) => {
         const first = span.section_ids[0];
+        const downbeatControls = <div className="reference-wave-controls">
+          <label>First downbeat of {sectionLabel(song, first)} (s)
+            <input type="number" min="0" max={waveformDuration} step="0.001" value={downbeats[first] ?? ""}
+              disabled={disabled} onChange={event => onDownbeats({ ...downbeats, [first]: event.currentTarget.value })} />
+          </label>
+          <button type="button" aria-pressed={picking === first} disabled={disabled || !waveformDuration}
+            onClick={() => onPick(picking === first ? undefined : { sectionId: first, previewStart: span.start_seconds })}>
+            Pick downbeat on waveform
+          </button>
+        </div>;
+        const message = span.state === "reused" ? "Reuse saved beats." : span.state === "provisional"
+          ? "Estimate beats. Check these by ear." : span.does_not_fit
+            ? "Check the bar counts, tempo, meter and downbeat against the available recording time."
+            : "Choose the first downbeat to continue.";
         return (
           <div key={first}>
-            <p>{span.section_ids.map(id => sectionLabel(song, id)).join(" / ")}.{" "}
-              {span.state === "reused" ? "Reuse saved beats." : span.state === "provisional"
-                ? "Estimate beats. Check these by ear." : "Choose the first downbeat to continue."}{" "}
+            <p>{span.section_ids.map(id => sectionLabel(song, id)).join(" / ")}. {message}{" "}
               {span.state !== "pending" && `${span.before_beats} → ${span.after_beats} mapped beats. `}
               {span.start_seconds !== null && `${span.state === "pending" ? "Preview start" : "Start"} ${span.start_seconds.toFixed(2)} s. `}
-              {span.end_seconds !== null && `Next saved downbeat ${span.end_seconds.toFixed(2)} s.`}
+              {span.start_basis === "previous-beat" && "Start estimated from the last saved beat. "}
+              {span.end_seconds !== null && (span.fit_to_recording_end
+                ? `Estimated end ${span.end_seconds.toFixed(2)} s. The remaining bars are fitted to the available recording time.`
+                : `Next saved downbeat ${span.end_seconds.toFixed(2)} s.`)}
             </p>
-            {span.state === "pending" && (
-              <div className="reference-wave-controls">
-                <label>First downbeat of {sectionLabel(song, first)} (s)
-                  <input type="number" min="0" max={waveformDuration} step="0.001" value={downbeats[first] ?? ""}
-                    disabled={disabled} onChange={event => onDownbeats({ ...downbeats, [first]: event.currentTarget.value })} />
-                </label>
-                <button type="button" aria-pressed={picking === first} disabled={disabled || !waveformDuration}
-                  onClick={() => onPick(picking === first ? undefined : { sectionId: first, previewStart: span.start_seconds })}>
-                  Pick downbeat on waveform
-                </button>
-              </div>
-            )}
+            {span.state === "pending" && downbeatControls}
+            {span.state === "provisional" && <details>
+              <summary>Adjust downbeat</summary>
+              {downbeatControls}
+            </details>}
           </div>
         );
       })}

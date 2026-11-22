@@ -54,7 +54,7 @@ def _gap(gaps, left, right):
         gaps.append({'start': left, 'end': right, 'reason': 'Reference timing needs review here.'})
 
 
-def _times(song, span, start, end, duration):
+def _times(song, span, start, end, duration, *, fit_end=False):
     from .songs import tempo
     if start is None:
         return None
@@ -68,12 +68,24 @@ def _times(song, span, start, end, duration):
         tempos.append(bpm)
         for _ in positions:
             elapsed.append(elapsed[-1] + 60 / bpm)
-    scale = (end - start) / elapsed[-1] if end is not None else 1
+    fitted_end = duration if fit_end and start + elapsed[-1] > duration else None
+    available_end = fitted_end if fitted_end is not None else end
+    scale = (available_end - start) / elapsed[-1] if available_end is not None else 1
     if scale <= 0 or any(not tempo(bpm / scale) for bpm in tempos):
         return None
     if start + elapsed[-1] * scale > duration + 1e-8:
         return None
-    return [start + t * scale for t in elapsed[:-1]]
+    return [start + t * scale for t in elapsed[:-1]], fitted_end
+
+
+def _next_downbeat(song, row, anchors):
+    from .songs import tempo
+    if len(anchors) > 1:
+        spacing = anchors[-1]['seconds'] - anchors[-2]['seconds']
+        if spacing > 0 and tempo(60 / spacing):
+            return anchors[-1]['seconds'] + spacing
+    bpm = row.get('bpm') or song.get('bpm')
+    return anchors[-1]['seconds'] + 60 / bpm if tempo(bpm) else None
 
 
 def _labels(song, rows, times):
@@ -97,6 +109,11 @@ def plan(store, old, song, source, saved, duration, *, estimate=False, downbeats
     if common != sorted(common):
         return None
     source_grid, full = _grid(old, source)
+    origin = source['anchors'][0]['seconds'] if source.get('anchors') else None
+    saved = saved if origin is not None and saved and not saved.get('stale') else None
+    # Raw anchors must fit both the manifest and the recording after calibration.
+    recording_limit = min(duration, origin + (duration - origin - saved['offset_seconds'])
+                          * saved['bpm'] / song['bpm']) if saved else duration
     old_shape = {row[0]: row for row in geometry(old)}
     new_shape = geometry(song)
     resized = {row[0] for row in new_shape if old_shape.get(row[0]) != row}
@@ -133,17 +150,22 @@ def plan(store, old, song, source, saved, duration, *, estimate=False, downbeats
         original = before[previous_old + 1:old_end]
         prior = [a for row in original for a in source_grid[row['id']]]
         right = source_grid[next_sid][0]['seconds'] if next_sid and source_grid[next_sid] else None
+        terminal = next_sid is None
         lower = math.nextafter(anchors[-1]['seconds'], math.inf) if anchors else 0
         if span:
             first = span[0]['id']
             left = (prior[0]['seconds'] if prior and prior[0]['section_id'] == original[0]['id']
                     and prior[0]['bar'] == prior[0]['beat'] == 1 else None)
+            start_basis = 'saved' if left is not None else None
             manual = downbeats.get(first)
             if manual is not None:
-                left = manual
-                if saved and source.get('anchors'):
-                    origin = source['anchors'][0]['seconds']
-                    left = origin + (left - origin - saved['offset_seconds']) * saved['bpm'] / song['bpm']
+                left = origin + (manual - origin - saved['offset_seconds']) * saved['bpm'] / song['bpm'] if saved else manual
+                start_basis = 'manual'
+            elif left is None and estimate and terminal and previous_new >= 0:
+                previous = after[previous_new]
+                if previous['id'] in full:
+                    left = _next_downbeat(song, previous, source_grid[previous['id']])
+                    start_basis = 'previous-beat'
             valid_start = left is not None and lower <= left < (right if right is not None else duration)
             compatible = (manual is None and valid_start and original
                           and all(row['id'] in full and edited_state(old, source, row['id']) not in ('pending', 'provisional')
@@ -153,8 +175,11 @@ def plan(store, old, song, source, saved, duration, *, estimate=False, downbeats
                           and all(_positions(song, row) for row in span)
                           and not any(g['start'] < (right if right is not None else prior[-1]['seconds'])
                                       and g['end'] > left for g in old_gaps))
-            times = [a['seconds'] for a in prior] if compatible else (
-                _times(song, span, left, right, duration) if estimate and valid_start else None)
+            expected = (_times(song, span, left, right, recording_limit if terminal else duration, fit_end=terminal)
+                        if estimate and valid_start and not compatible else None)
+            times, fitted_end = expected or (None, None)
+            if compatible:
+                times = [a['seconds'] for a in prior]
             state = 'reused' if compatible else 'provisional' if times else 'pending'
             states.update((row['id'], state) for row in span)
             if times:
@@ -167,7 +192,11 @@ def plan(store, old, song, source, saved, duration, *, estimate=False, downbeats
                     lower = math.nextafter(left, math.inf)
                 _gap(gaps, lower, right if right is not None else duration)
             previews.append({'section_ids': [row['id'] for row in span], 'state': state,
-                             'start_seconds': left if valid_start else None, 'end_seconds': right})
+                             'start_seconds': left if valid_start else None,
+                             'end_seconds': fitted_end if fitted_end is not None else right,
+                             'start_basis': start_basis if valid_start else None,
+                             'fit_to_recording_end': fitted_end is not None,
+                             'does_not_fit': estimate and valid_start and not times})
         elif original:
             _gap(gaps, lower, right if right is not None else duration)
         elif right is not None and not anchors:
@@ -189,8 +218,6 @@ def plan(store, old, song, source, saved, duration, *, estimate=False, downbeats
         return None
     state = next(s for s in ('pending', 'provisional', 'reused') if s in states.values())
     first = next(row['id'] for row in after if states.get(row['id']) == state)
-    origin = source['anchors'][0]['seconds'] if source.get('anchors') else None
-    saved = saved if origin is not None and saved and not saved.get('stale') else None
     boundary = next((a['seconds'] for a in anchors if a['section_id'] == first), None)
     notes = {'pending': 'Recover reference timing for this section.',
              'reused': 'Saved beats reused. Check the edited section boundaries by ear.',
