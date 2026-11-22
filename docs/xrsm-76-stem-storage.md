@@ -352,3 +352,47 @@ top-level bundle from the archive as administrator under
 `/var/lib/xr18-studio` using GNU tar with
 `--numeric-owner --acls --xattrs -xpf`. Each restored directory
 contains the original chunk layout and its own part manifest.
+
+### Cancelled local audio job archive
+
+On 22 November 2026, the Pi measured 1,059,565,568 allocated bytes in
+`/var/lib/xr18-studio/song-local-jobs`. Both records were cancelled.
+The `separation-chunks` directories accounted for 796,332,032 bytes
+in job `96c74017-4aa2-4c80-bcd4-168a830a2143` and 249,208,832
+bytes in `pi-trial-cache-20261112`. The largest files were the
+decoded input WAVs, per-chunk WAVs, and temporary HTDemucs output.
+
+The administrator audit found no active job, process, or configured
+service referencing either separation cache. The active Studio
+release retires local model start and resume. Installed cloud code
+still reads the UUID job's `reference.webm` and `song.json`.
+Both job directories retained their original audio, job status and
+other metadata. The saved reference under the recording drive matched
+the SHA-256 of both job references.
+
+The complete job directories were archived to
+`/mnt/xr18/.xr18-maintenance-archives/cancelled-local-audio-jobs-20261122/xr18-cancelled-local-audio-jobs-20261122.tar.zst`. The 983,206,673-byte archive passed Zstandard's
+integrity test, comparison with the original trees, a 132-path
+inventory check, and sample restore of six files. Each job's
+restored sample included its job record, reference audio and one
+separation WAV. The archive SHA-256 is `46d5d5f34bd847c6bd707626d32f27a8f678c06d6a8da407160730c13f27ebc6`.
+
+With the separation folders held aside, the service account checked
+the reference SHA-256 at the original job path and decoded the
+legacy preflight's 30–70 second interval locally. The cancelled
+job's status endpoint still responded, the saved song library and
+reference checksums matched, and the web and engine services were
+active on `studio-20261122-xrsm-77-tail-recovery`.
+
+The Pi removed just the two separation caches. It reclaimed
+**1,045,540,864 bytes** on the system card, taking free space from
+13,255,979,008 to 14,301,519,872 bytes. The job root then occupied 14,024,704
+allocated bytes.
+
+To restore the separation caches, verify the adjacent `.sha256`
+file and extract the two `separation-chunks` members as administrator
+under `/var/lib/xr18-studio/song-local-jobs` when those paths are
+vacant. Use GNU tar with `--zstd --numeric-owner --acls --xattrs -xpf`
+and specify the `<job-name>/separation-chunks` members to preserve
+the live job metadata. The full archive also contains the job
+records and original reference audio.
