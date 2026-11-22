@@ -1277,6 +1277,7 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 }
 .reference-wave[data-editable="true"] { cursor: grab; }
 .reference-wave[data-editable="true"][data-dragging="true"] { cursor: grabbing; }
+.reference-wave[data-picking="true"] { cursor: crosshair; border-color: var(--amber); }
 .reference-wave-audio { stroke: var(--accent); opacity: .8; }
 .reference-wave-grid line { stroke: var(--muted); opacity: .55; }
 .reference-wave-beat line { opacity: .25; }
@@ -1284,6 +1285,8 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 .reference-wave-grid text { fill: var(--text); font-size: 11px; }
 .reference-wave-section text:first-of-type { fill: var(--amber); }
 .reference-wave-playhead { stroke: var(--text); stroke-width: 2px; }
+.reference-wave-downbeat { stroke: var(--amber); stroke-width: 2px; pointer-events: none; }
+.reference-wave-downbeat[data-preview="true"] { stroke-dasharray: 5 3; }
 .reference-wave-pan { display: flex; align-items: center; gap: 8px; }
 .reference-wave-pan input { flex: 1; min-width: 0; }
 @media (max-width: 700px) {

@@ -6,6 +6,7 @@ import type { ReferenceInfo } from "./useReferencePlayback";
 
 type Peaks = { duration: number; step: number; peaks: number[] };
 type Drag = { pointer: number; x: number; width: number; span: number; offset: number };
+type DownbeatPick = { sectionId: string; previewStart: number | null };
 type RecoveryOptions = {
   sectionId?: string;
   open?: boolean;
@@ -85,11 +86,13 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
   const [bpmInput, setBpmInput] = useState<string>();
   const [dragging, setDragging] = useState(false);
   const [downbeats, setDownbeats] = useState<Record<string, string>>({});
-  const [picking, setPicking] = useState<string>();
+  const [picking, setPicking] = useState<DownbeatPick>();
+  const [pickedSection, setPickedSection] = useState<string>();
   const [recoveryOpen, setRecoveryOpen] = useState(!!recovery?.open);
   const edited = info.review?.edited_grid;
   const drag = useRef<Drag | null>(null);
   const surface = useRef<SVGSVGElement>(null);
+  const waveEditor = useRef<HTMLDivElement>(null);
   const hint = useId();
   const canEdit = !!position && !position.count_in && !position.pending && !disabled;
   useEffect(() => {
@@ -99,6 +102,9 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
     observer.observe(element);
     return () => observer.disconnect();
   }, [peaks]);
+  useEffect(() => {
+    if (picking) waveEditor.current?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [picking]);
 
   const sections = useMemo(() => {
     let bars = 0;
@@ -143,18 +149,30 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
     });
   }, [grid, start, scale, width, sections]);
 
-  function adjustZoom(next: number) {
-    const focus = zoom === 1 ? playhead ?? grid[0]?.seconds ?? 0 : start + span / 2;
+  function adjustZoom(next: number, focus = zoom === 1 ? playhead ?? grid[0]?.seconds ?? 0 : start + span / 2) {
     const nextSpan = Math.min(max - min, Math.max(1, (max - min) / next));
     setLeft(focus - nextSpan / 2);
     setZoom(next);
   }
+  function pickDownbeat(pick?: DownbeatPick) {
+    setPicking(pick);
+    if (!pick) return;
+    const previous = pickedSection === pick.sectionId ? downbeats[pick.sectionId]?.trim() : "";
+    const focus = previous ? Number(previous) : pick.previewStart;
+    if (focus === null || !Number.isFinite(focus)) return;
+    const closeZoom = zoomLevels.find(level => (max - min) / level <= 12) ?? zoomLevels.at(-1)!;
+    adjustZoom(Math.max(zoom, closeZoom), focus - offset);
+  }
   function pointerDown(event: PointerEvent<SVGSVGElement>) {
-    if (picking && recovery && !recovery.disabled && peaks && event.isPrimary && event.button === 0) {
+    if (picking) {
+      if (!recovery || recovery.disabled || !peaks || !event.isPrimary || event.button !== 0) return;
       event.preventDefault();
-      const rect = event.currentTarget.getBoundingClientRect();
-      const at = clamp(start + offset + (event.clientX - rect.left) * span / rect.width, 0, peaks.duration);
-      setDownbeats(current => ({ ...current, [picking]: at.toFixed(3) }));
+      const screen = event.currentTarget.getScreenCTM();
+      if (!screen) return;
+      const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(screen.inverse());
+      const at = clamp(start + offset + point.x / scale, 0, peaks.duration);
+      setDownbeats(current => ({ ...current, [picking.sectionId]: at.toFixed(3) }));
+      setPickedSection(picking.sectionId);
       setPicking(undefined);
       return;
     }
@@ -189,6 +207,12 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
   }
   const gridOffset = preview ?? offset;
   const editing = canEdit && !dragging;
+  const pickedValue = pickedSection && downbeats[pickedSection]?.trim();
+  const pickedTime = pickedValue ? Number(pickedValue) : null;
+  const guideTime = picking
+    ? picking.sectionId === pickedSection && pickedTime !== null ? pickedTime : picking.previewStart
+    : pickedTime;
+  const guideX = guideTime === null ? null : (guideTime - offset - start) * scale;
   return (
     <fieldset className="reference-alignment-editor">
       <legend>Align clicks and cues to the recording</legend>
@@ -197,7 +221,7 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
         <button type="button" onClick={() => setRecoveryOpen(true)}>Recover section timing</button>
       )}
       {peaks ? (
-        <div className="reference-wave-editor">
+        <div ref={waveEditor} className="reference-wave-editor">
           <div className="reference-wave-toolbar">
             <label>Zoom{" "}
               <select aria-label="Alignment zoom" value={zoom} disabled={dragging}
@@ -208,17 +232,18 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
             </label>
             <button disabled={dragging || zoom === 1 || playhead === null}
               onClick={() => setLeft((playhead ?? 0) - span / 2)}>Show playhead</button>
+            {picking && <button type="button" onClick={() => setPicking(undefined)}>Cancel picking</button>}
             <span>{span.toFixed(span < 10 ? 1 : 0)} s in view</span>
           </div>
           <p className="hint" id={hint}>
-            {picking ? "Select the first downbeat of the affected section on the waveform."
+            {picking ? `Click or tap the waveform at beat 1 of ${sectionLabel(song, picking.sectionId)}.`
               : !position ? "Start reference playback to adjust the alignment."
               : position.count_in ? "Wait for the count-in to finish before adjusting alignment."
               : "Drag the recording left or right under the bar lines. Zoom in for finer adjustments."}
           </p>
           <svg ref={surface} className="reference-wave" viewBox={`0 0 ${width} ${height}`}
             preserveAspectRatio="none" role="img" aria-label="Reference waveform with bar and beat grid"
-            aria-describedby={hint} data-editable={canEdit} data-dragging={dragging}
+            aria-describedby={hint} data-editable={canEdit} data-dragging={dragging} data-picking={!!picking}
             onPointerDown={pointerDown} onPointerMove={pointerMove}
             onPointerUp={(event) => finishPointer(event, true)}
             onPointerCancel={(event) => finishPointer(event, false)}
@@ -235,10 +260,18 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
                 </g>
               ))}
             </g>
+            {guideX !== null && guideX >= 0 && guideX <= width && <line className="reference-wave-downbeat"
+              data-preview={!!picking} x1={guideX} x2={guideX} y1={0} y2={height} />}
             {playhead !== null && <line className="reference-wave-playhead"
               x1={(playhead + offset - gridOffset - start) * scale}
               x2={(playhead + offset - gridOffset - start) * scale} y1={37} y2={height} />}
           </svg>
+          {picking ? <p className="hint">
+            Recording {clamp(start + offset, 0, peaks.duration).toFixed(1)}–{clamp(start + span + offset, 0, peaks.duration).toFixed(1)} s.
+            {guideTime !== null && ` Guide at ${guideTime.toFixed(3)} s.`}
+          </p> : pickedTime !== null && <p className="hint" role="status">
+            Downbeat selected at {pickedTime.toFixed(3)} s. Preview recovery below.
+          </p>}
           {zoom > 1 && <label className="reference-wave-pan">Scroll timeline
             <input aria-label="Scroll alignment timeline" type="range" min={min} max={max - span}
               step="any" value={start} disabled={dragging} onChange={(event) => setLeft(Number(event.target.value))} />
@@ -250,7 +283,7 @@ export function ReferenceAlignment({ song, info, alignment, position, disabled, 
       {recoveryOpen && recovery && info.status_revision && (
         <SectionRecovery key={`${recovery.revision}:${info.status_revision}`}
           song={song} info={info} statusRevision={info.status_revision} options={recovery}
-          waveformDuration={peaks?.duration} picking={picking} onPick={setPicking}
+          waveformDuration={peaks?.duration} picking={picking?.sectionId} onPick={pickDownbeat}
           downbeats={downbeats} onDownbeats={setDownbeats} />
       )}
       <div className="reference-wave-controls">
@@ -310,7 +343,7 @@ function SectionRecovery({ song, info, statusRevision, options, waveformDuration
   options: RecoveryOptions;
   waveformDuration?: number;
   picking?: string;
-  onPick: (id?: string) => void;
+  onPick: (pick?: DownbeatPick) => void;
   downbeats: Record<string, string>;
   onDownbeats: (value: Record<string, string>) => void;
 }) {
@@ -374,7 +407,7 @@ function SectionRecovery({ song, info, statusRevision, options, waveformDuration
               {span.state === "reused" ? "Reuse saved beats." : span.state === "provisional"
                 ? "Estimate beats. Check these by ear." : "Choose the first downbeat to continue."}{" "}
               {span.state !== "pending" && `${span.before_beats} → ${span.after_beats} mapped beats. `}
-              {span.start_seconds !== null && `Start ${span.start_seconds.toFixed(2)} s. `}
+              {span.start_seconds !== null && `${span.state === "pending" ? "Preview start" : "Start"} ${span.start_seconds.toFixed(2)} s. `}
               {span.end_seconds !== null && `Next saved downbeat ${span.end_seconds.toFixed(2)} s.`}
             </p>
             {span.state === "pending" && (
@@ -384,7 +417,9 @@ function SectionRecovery({ song, info, statusRevision, options, waveformDuration
                     disabled={disabled} onChange={event => onDownbeats({ ...downbeats, [first]: event.currentTarget.value })} />
                 </label>
                 <button type="button" aria-pressed={picking === first} disabled={disabled || !waveformDuration}
-                  onClick={() => onPick(picking === first ? undefined : first)}>Pick downbeat on waveform</button>
+                  onClick={() => onPick(picking === first ? undefined : { sectionId: first, previewStart: span.start_seconds })}>
+                  Pick downbeat on waveform
+                </button>
               </div>
             )}
           </div>
