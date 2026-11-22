@@ -147,4 +147,29 @@ matched their pre-cleanup hashes, including retained references, timing
 and version records, stem manifests and take metadata.
 
 The older-release guard correctly requested PCM rehydration. Physical
-XR18 playback qualification and system-card cleanup remain pending.
+XR18 playback qualification remains pending.
+
+## System-card cleanup and home directory audit
+
+On 22 November 2026, the system card gained **956,739,584 bytes** of free
+space. Free space went from 2,416,590,848 to 3,373,330,432 bytes, and
+reported use fell from 92% to 89%. The full administrator-readable
+`/home/xradmin` inventory went from 8,759,205,888 to 7,802,466,304
+allocated bytes.
+
+The Pi checked running installers, process paths and open files, then
+purged xradmin's pip cache through pip and removed 89 reviewed
+`pip-unpack-*` directories as xradmin. All 89 were at least ten days
+old and contained wheels, source archives or wheel metadata. The cache
+released 498,651,136 allocated bytes and the unpack directories
+released 458,088,448. Studio stayed idle with its engine online on
+`studio-20261122-xrsm-76-stem-storage`. The USB drive reported
+1,972,796,715,008 free bytes on both measurements.
+
+| Remaining home candidate | Allocated size | Evidence and follow-up |
+| --- | ---: | --- |
+| `.cache/puccinialin` | 768,344,064 bytes | Rust and Cargo build cache. Allow for downloading the toolchain again during future local builds. |
+| `song-audio-worker/tmp/tmp11kvvabn` | 241,438,720 bytes | Old ZIP with an unreadable central directory and a first entry of `functorch/`. Review alongside the remaining installer scratch. |
+| `song-audio-worker/venv` | 1,721,511,936 bytes | Both Python environments have the same 72 package metadata entries. The installed local audio and timing-repair code points to `/opt/xr18-studio/song-audio-venv`. Check any manual scripts and archived research before moving the home environment. |
+| `xrsm-3` | 1,068,326,912 bytes | Prior test material includes retained reference baselines. Verify an archive before reclaiming this space. |
+| `.cache/huggingface` | 2,101,063,680 bytes | Model cache. Confirm which offline jobs need these files before reclaiming space. |
