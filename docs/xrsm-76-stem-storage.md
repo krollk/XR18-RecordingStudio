@@ -123,6 +123,28 @@ After removing the temporary staging copy, the system card reported about
 `studio-20261122-xrsm-74-pi-power` remains the rollback target. All 128
 files in its release manifest passed checksum verification. The isolated
 fixture checks covered PCM rehydration.
-Production activation covered the software release. The saved-song
-reclamation pilot, private job inventory, physical XR18 playback
-qualification and system-card cleanup remain pending.
+
+## Production stem reclamation
+
+On 22 November 2026, the USB drive gained **4,119,625,728 bytes** of free
+space. Free space went from 1,968,677,089,280 to 1,972,796,715,008 bytes.
+The 12 saved stem generations yielded 3,840,372,736 allocated bytes in
+PCM and 279,171,072 allocated bytes in derived practice caches. The
+dry run found 12 current generations.
+
+An administrator ran the read-only inventory because an older root-owned
+job directory blocked the service-account report. The Studio service
+account then ran the installed compaction and cache checks on the 12
+reviewed generations. The backup service was unconfigured. Each set's
+retained PCM and six playback WAVs matched the committed checksums before
+reclamation, and regenerated PCM matched every committed chunk. The first
+production set also passed on-demand PCM regeneration after reclamation.
+
+The maintenance run took about seven minutes and 15 seconds. Studio
+returned idle with the audio engine online and XRSM-76 active. The saved
+library fingerprint matched across the restart. All 426 protected files
+matched their pre-cleanup hashes, including retained references, timing
+and version records, stem manifests and take metadata.
+
+The older-release guard correctly requested PCM rehydration. Physical
+XR18 playback qualification and system-card cleanup remain pending.
