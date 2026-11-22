@@ -17,8 +17,10 @@
     <section aria-labelledby="drive-title">
       <h2 id="drive-title">Recording drive</h2>
       <p id="drive">Checking the drive…</p>
+      <p id="drive-check-help">Check Drive runs a read-only filesystem check while the drive is unmounted.</p>
       <div class="actions">
-        <button id="retry" disabled>Retry Drive</button>
+        <button id="check-drive" aria-describedby="drive-check-help" disabled>Check Drive</button>
+        <button id="retry" class="secondary" disabled>Retry Drive</button>
         <button id="refresh" class="secondary">Check again</button>
       </div>
       <p id="feedback" role="status"></p>

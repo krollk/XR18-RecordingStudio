@@ -1,4 +1,4 @@
-"""Loopback-only diagnostics and drive retry for the independent Recovery page."""
+"""Loopback-only diagnostics and drive operations for the independent Recovery page."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import socket
@@ -6,6 +6,7 @@ import socket
 
 APPLIANCE = "/run/xr18-appliance.sock"
 STUDIO = "/run/xr18-gateway-web/studio.sock"
+DRIVE_POSTS = {"/recovery/api/retry-drive": "retry_drive", "/recovery/api/check-drive": "check_drive"}
 
 
 def appliance_call(operation):
@@ -53,10 +54,10 @@ class RecoveryHandler(BaseHTTPRequestHandler):
             if reply.get("ok"):
                 if operation == "recovery_status" and reply["services"]["web"] == "active" and not studio_responds():
                     reply["services"]["web"] = "unresponsive"
-                self.respond(202 if operation == "retry_drive" else 200, reply)
+                self.respond(200 if operation == "recovery_status" else 202, reply)
             else:
                 # Only return the helper's known user-facing refusal reasons.
-                refusals = {"Wait a few seconds before another drive retry.", "Another maintenance operation is running."}
+                refusals = {"Wait a few seconds before repeating this drive operation.", "Another maintenance operation is running."}
                 message = reply.get("error")
                 if message in refusals:
                     self.respond(409, {"error": message})
@@ -73,17 +74,18 @@ class RecoveryHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         host = self.headers.get("Host")
-        if self.path != "/recovery/api/retry-drive":
+        operation = DRIVE_POSTS.get(self.path)
+        if operation is None:
             self.respond(404, {"error": "Unknown recovery endpoint."})
         elif (not host or self.headers.get("Origin") != "https://" + host
               or self.headers.get("X-Studio-Client") != "1"):
-            self.respond(403, {"error": "Open Retry Drive from this Studio’s HTTPS Recovery page."})
+            self.respond(403, {"error": "Run drive operations from this Studio’s HTTPS Recovery page."})
         elif (self.headers.get("Content-Type") != "application/json"
               or self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length") != "2"
               or self.rfile.read(2) != b"{}"):
-            self.respond(400, {"error": "Retry Drive does not take any options."})
+            self.respond(400, {"error": "Drive operations do not take any options."})
         else:
-            self.call("retry_drive")
+            self.call(operation)
 
 
 if __name__ == "__main__":

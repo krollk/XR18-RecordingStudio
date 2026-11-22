@@ -114,7 +114,8 @@ def recovery_http(module):
             worker.join()
 
 
-def test_recovery_retry_is_same_origin_and_has_no_parameters(monkeypatch):
+@pytest.mark.parametrize(("action", "operation"), [("retry-drive", "retry_drive"), ("check-drive", "check_drive")])
+def test_recovery_drive_actions_require_same_origin_and_no_parameters(monkeypatch, action, operation):
     module = load(Path("recovery/recovery-api.py"))
     calls = []
 
@@ -132,11 +133,79 @@ def test_recovery_retry_is_same_origin_and_has_no_parameters(monkeypatch):
             ('{"force":true}', {}, 400),
             ("{}", {}, 202),
         ]:
-            connection.request("POST", "/recovery/api/retry-drive", body, {**headers, **override})
+            connection.request("POST", f"/recovery/api/{action}", body, {**headers, **override})
             response = connection.getresponse()
             assert response.status == expected
             json.loads(response.read())
-    assert calls == ["retry_drive"]
+    assert calls == [operation]
+
+
+def test_drive_check_reports_ntfs_metadata_mismatch_with_windows_steps(appliance):
+    with pytest.raises(ValueError, match=r"record 3.*chkdsk X: /f.*Retry Drive"):
+        appliance.drive_check_result("ntfs3", 1, "$MFTMirr does not match $MFT (record 3).\nInput/output error")
+
+
+def test_drive_check_distinguishes_ext4_problems_from_operational_failure(appliance):
+    assert "no filesystem errors" in appliance.drive_check_result("ext4", 0, "")
+    with pytest.raises(ValueError, match="found filesystem errors"):
+        appliance.drive_check_result("ext4", 4, "")
+    with pytest.raises(ValueError, match="could not finish"):
+        appliance.drive_check_result("ext4", 8, "")
+
+
+def test_drive_check_refuses_parameters_and_serializes_with_retry(appliance):
+    with pytest.raises(ValueError, match="Invalid appliance request"):
+        appliance.handle({"op": "check_drive", "device": "/dev/sda"})
+    with appliance.LOCK, pytest.raises(ValueError, match="Another maintenance operation"):
+        appliance.handle({"op": "check_drive"})
+
+
+@pytest.mark.parametrize("filesystem, detected, expected", [
+    ("ntfs3", "ntfs", ["/usr/bin/ntfsfix", "--no-action"]),
+    ("ext4", "ext4", ["/usr/sbin/e2fsck", "-f", "-n"]),
+])
+def test_drive_check_uses_an_exclusive_readonly_descriptor(appliance, monkeypatch, filesystem, detected, expected):
+    target = Path("/dev/expected")
+    device_info = SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=8)
+    device = SimpleNamespace(resolve=lambda **_: target, stat=lambda: device_info)
+    drive = SimpleNamespace(is_mount=lambda: False)
+    monkeypatch.setattr(appliance, "studio_config", lambda: {})
+    monkeypatch.setattr(appliance, "recording_mount", lambda _: (drive, device, "mnt-xr18.mount", filesystem))
+    monkeypatch.setattr(appliance, "require_storage_services_offline", lambda: None)
+    monkeypatch.setattr(appliance.Path, "is_file", lambda _: True)
+    monkeypatch.setattr(appliance.os, "fstat", lambda fd: device_info)
+    monkeypatch.setattr(appliance.os, "open", lambda path, flags: 18 if path == target and flags == (
+        appliance.os.O_RDONLY | appliance.os.O_EXCL | appliance.os.O_NOFOLLOW) else pytest.fail("Unsafe descriptor"))
+    closed = []
+    monkeypatch.setattr(appliance.os, "close", closed.append)
+    calls = []
+
+    def checker(args, **kwargs):
+        calls.append((args, kwargs["pass_fds"]))
+        return SimpleNamespace(returncode=0, stdout=None)
+
+    monkeypatch.setattr(appliance.subprocess, "run", checker)
+    for mounted in (True, False):
+        monkeypatch.setattr(appliance, "run", lambda *_: json.dumps({"blockdevices": [
+            {"fstype": detected, "mountpoints": ["/other"] if mounted else []},
+        ]}))
+        if mounted:
+            with pytest.raises(ValueError, match="mounted elsewhere"):
+                appliance.check_drive()
+            assert calls == []
+        else:
+            assert "read-only" in appliance.check_drive()
+    assert calls == [([*expected, "/proc/self/fd/18"], (18,))]
+    assert closed == [18, 18]
+
+
+def test_drive_check_refuses_mounted_recording_path(appliance, monkeypatch):
+    drive = SimpleNamespace(is_mount=lambda: True)
+    monkeypatch.setattr(appliance, "studio_config", lambda: {})
+    monkeypatch.setattr(appliance, "recording_mount", lambda _: (drive, None, "mnt-xr18.mount", "ntfs3"))
+    monkeypatch.setattr(appliance, "require_storage_services_offline", lambda: pytest.fail("Mounted volume was accepted"))
+    with pytest.raises(ValueError, match="requires the recording volume to be unmounted"):
+        appliance.check_drive()
 
 
 @pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="Needs Unix sockets")

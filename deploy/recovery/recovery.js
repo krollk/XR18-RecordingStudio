@@ -1,5 +1,6 @@
 const drive = document.getElementById('drive');
 const feedback = document.getElementById('feedback');
+const diskCheck = document.getElementById('check-drive');
 const retry = document.getElementById('retry');
 const refresh = document.getElementById('refresh');
 const services = ['web', 'engine', 'sharing'];
@@ -24,6 +25,7 @@ async function request(path, options) {
 async function check() {
   clearTimeout(nextCheck);
   refresh.disabled = true;
+  diskCheck.disabled = true;
   retry.disabled = true;
   try {
     const data = await request('status');
@@ -39,6 +41,7 @@ async function check() {
       ? { state: 'failed', message: 'The retry finished. The drive is still offline.' }
       : job);
     retry.disabled = !data.can_retry;
+    diskCheck.disabled = !data.can_check;
     if (data.job.state === 'running') nextCheck = setTimeout(check, 1600);
   } catch {
     drive.textContent = 'Pi diagnostics did not respond. Check again in a moment.';
@@ -52,12 +55,13 @@ async function check() {
   }
 }
 
-retry.addEventListener('click', async () => {
+async function runDriveOperation(action, pendingMessage) {
+  diskCheck.disabled = true;
   retry.disabled = true;
   refresh.disabled = true;
-  showJob({ state: 'running', message: 'Requesting drive retry…' });
+  showJob({ state: 'running', message: pendingMessage });
   try {
-    await request('retry-drive', {
+    await request(action, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Studio-Client': '1' },
       body: '{}',
@@ -67,7 +71,9 @@ retry.addEventListener('click', async () => {
     await check();
     showJob({ state: 'failed', message: error instanceof SyntaxError ? 'Pi recovery controls are unavailable.' : error.message });
   }
-});
+}
 
+diskCheck.addEventListener('click', () => runDriveOperation('check-drive', 'Starting the read-only filesystem check…'));
+retry.addEventListener('click', () => runDriveOperation('retry-drive', 'Requesting drive retry…'));
 refresh.addEventListener('click', check);
 void check();

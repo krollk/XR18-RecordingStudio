@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Root-owned, socket-activated controls for this recorder only. No shell or upload API."""
+import errno
 import hashlib
 import json
 import os
@@ -21,8 +22,15 @@ RELEASES = BASE / "releases"
 STATE = Path("/var/lib/xr18-appliance")
 LOCK = threading.Lock()
 JOB = {"state": "idle", "message": ""}
-RECOVERY_RETRY_AFTER = 0.0
+RECOVERY_AFTER = {}
 RECOVERY_UNITS = {"web": "xr18-web.service", "engine": "xr18-engine.service", "sharing": "smbd.service"}
+OFFLINE = {"inactive", "failed"}
+UNMOUNTED = {"unmounted", "needs-repair", "drive-error"}
+DRIVE_ACTIONS = {"retry_drive": "Retrying the recording drive…", "check_drive": "Running a read-only filesystem check…"}
+DRIVE_CHECKERS = {"ntfs3": ("/usr/bin/ntfsfix", "--no-action"), "ext4": ("/usr/sbin/e2fsck", "-f", "-n")}
+NTFS_REPAIR = ("Shut down the Pi before unplugging the drive. On Windows, back up readable recordings and run "
+               "chkdsk X: /f as administrator, using the drive’s letter. Safely eject the drive, reconnect it to the Pi, "
+               "and choose Retry Drive if it does not mount at startup.")
 
 
 def run(*args):
@@ -226,16 +234,85 @@ def recovery_status():
         state, message = inspect_mount(drive, device, filesystem)
         present = device.exists() and stat.S_ISBLK(device.stat().st_mode)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        state, present = "unverified", False
+        state, present, filesystem = "unverified", False, ""
         message = str(error) if isinstance(error, ValueError) else "The configured recording mount could not be inspected."
+    available = (present and state in UNMOUNTED and all(services[key] in OFFLINE for key in ("engine", "sharing"))
+                 and not LOCK.locked())
     return {"ok": True, "services": services, "drive": {"state": state, "message": message},
-            "can_retry": present and state in {"unmounted", "needs-repair", "drive-error"}
-            and all(services[key] in {"inactive", "failed"} for key in ("engine", "sharing"))
-            and not LOCK.locked(), "job": dict(JOB)}
+            "can_retry": available, "can_check": available and Path(DRIVE_CHECKERS[filesystem][0]).is_file(),
+            "job": dict(JOB)}
 
 
 def studio_config():
     return tomllib.loads(Path("/etc/xr18-studio.toml").read_text())["studio"]
+
+
+def require_storage_services_offline():
+    for key in ("engine", "sharing"):
+        if unit_properties(RECOVERY_UNITS[key], "ActiveState").get("ActiveState") not in OFFLINE:
+            raise ValueError("Stop the recording engine and file share before using drive maintenance.")
+
+
+def check_drive():
+    drive, device, _, filesystem = recording_mount(studio_config())
+    if drive.is_mount():
+        raise ValueError("Check Drive requires the recording volume to be unmounted. Stop using the drive and safely eject it first.")
+    require_storage_services_offline()
+    command = DRIVE_CHECKERS[filesystem]
+    if not Path(command[0]).is_file():
+        raise ValueError("The required read-only filesystem checker is unavailable on the Pi.")
+    try:
+        # An exclusive read-only block descriptor prevents another kernel mount and pins the device across USB changes.
+        descriptor = os.open(device.resolve(strict=True), os.O_RDONLY | os.O_EXCL | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        raise ValueError("Recording drive not detected. Check its USB cable and power.") from None
+    except OSError as error:
+        if error.errno == errno.EBUSY:
+            raise ValueError("The recording volume is mounted or in use. Safely eject it before running Check Drive.") from None
+        raise
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISBLK(info.st_mode) or device.stat().st_rdev != info.st_rdev:
+            raise ValueError("The configured recording volume changed. Check the drive and try again.")
+        probe = json.loads(run("/usr/bin/lsblk", "--nodeps", "--json", "--output", "FSTYPE,MOUNTPOINTS", "--", str(device)))
+        volumes = probe.get("blockdevices", [])
+        if len(volumes) != 1 or volumes[0].get("fstype") != ("ntfs" if filesystem == "ntfs3" else "ext4"):
+            raise ValueError("The recording volume’s filesystem does not match the Studio configuration.")
+        if any(volumes[0].get("mountpoints") or ()):
+            raise ValueError("The recording volume is mounted elsewhere. Unmount it before running Check Drive.")
+        ntfs = filesystem == "ntfs3"
+        result = subprocess.run([*command, f"/proc/self/fd/{descriptor}"], pass_fds=(descriptor,),
+                                stdin=subprocess.DEVNULL, text=True, errors="replace",
+                                stdout=subprocess.PIPE if ntfs else subprocess.DEVNULL,
+                                stderr=subprocess.STDOUT if ntfs else subprocess.DEVNULL, timeout=45 if ntfs else 300)
+        if device.stat().st_rdev != info.st_rdev:
+            raise ValueError("The recording volume changed during the check. The result is inconclusive.")
+    except subprocess.TimeoutExpired:
+        raise ValueError("The read-only filesystem check timed out. The result is inconclusive.") from None
+    except FileNotFoundError:
+        raise ValueError("The recording volume or its checker became unavailable. The result is inconclusive.") from None
+    finally:
+        os.close(descriptor)
+    return drive_check_result(filesystem, result.returncode, result.stdout or "")
+
+
+def drive_check_result(filesystem, status, output):
+    if filesystem == "ext4":
+        if status == 0:
+            return "The read-only ext4 check found no filesystem errors. Choose Retry Drive to try mounting it."
+        if status > 0 and status & 4:
+            raise ValueError("The ext4 check found filesystem errors. Back up readable recordings and have the unmounted volume repaired on Linux.")
+        raise ValueError("The ext4 check could not finish. Check the drive’s connection or have the volume diagnosed on Linux.")
+    mismatch = re.search(r"\$MFTMirr does not match \$MFT \(record ([0-9]{1,8})\)", output)
+    if mismatch:
+        raise ValueError(f"NTFS metadata mismatch at record {mismatch[1]}. {NTFS_REPAIR}")
+    if re.search(r"\b(dirty|hibernat\w*)\b", output, re.IGNORECASE):
+        raise ValueError(f"The NTFS volume is marked dirty or hibernated. {NTFS_REPAIR}")
+    if re.search(r"input/output error|\bI/O error\b", output, re.IGNORECASE):
+        raise ValueError("The drive reported a read error. Check its USB cable and power. Back up readable recordings before attempting repair.")
+    if status != 0:
+        raise ValueError(f"The basic NTFS check could not complete. {NTFS_REPAIR}")
+    return "The basic read-only NTFS check reported no issue. If Retry Drive still fails, check the volume in Windows."
 
 
 def retry_drive():
@@ -244,11 +321,9 @@ def retry_drive():
     state, message = inspect_mount(drive, device, filesystem)
     if state == "ready":
         return "Recording drive is already mounted."
-    if state not in {"unmounted", "needs-repair", "drive-error"} or not stat.S_ISBLK(device.stat().st_mode):
+    if state not in UNMOUNTED or not stat.S_ISBLK(device.stat().st_mode):
         raise ValueError(message)
-    for key in ("engine", "sharing"):
-        if unit_properties(RECOVERY_UNITS[key], "ActiveState").get("ActiveState") not in {"inactive", "failed"}:
-            raise ValueError("Stop the recording engine and file share before retrying the drive.")
+    require_storage_services_offline()
     port = config.get("port", 8080)
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=2) as response:
@@ -350,8 +425,9 @@ def eject_drive(config):
 def perform(op, name="", config=None):
     global JOB
     try:
-        if op == "retry_drive":
-            JOB = {"state": "complete", "message": retry_drive()}
+        if op in DRIVE_ACTIONS:
+            message = retry_drive() if op == "retry_drive" else check_drive()
+            JOB = {"state": "complete", "message": message}
             return
         if op == "shutdown":
             run("systemctl", "poweroff")
@@ -362,27 +438,26 @@ def perform(op, name="", config=None):
         message = "Shutdown requested" if op == "shutdown" else "Recording drive safely ejected. It can now be unplugged." if op == "eject" else f"Release {name} installed"
         JOB = {"state": "complete", "message": message}
     except Exception as error:
-        message = str(error) if op != "retry_drive" or isinstance(error, ValueError) else "The Pi could not complete the drive retry. Check the recording drive and try again."
+        message = str(error) if op not in DRIVE_ACTIONS or isinstance(error, ValueError) else "The Pi could not complete the drive operation. Check the connection and try again."
         JOB = {"state": "failed", "message": message}
     finally:
         LOCK.release()
 
 
 def handle(request):
-    global RECOVERY_RETRY_AFTER
     if not isinstance(request, dict):
         raise ValueError("Invalid appliance request")
     op = request.get("op")
     if request == {"op": "recovery_status"}:
         return recovery_status()
-    if request == {"op": "retry_drive"}:
-        if time.monotonic() < RECOVERY_RETRY_AFTER:
-            raise ValueError("Wait a few seconds before another drive retry.")
+    if isinstance(op, str) and op in DRIVE_ACTIONS and request == {"op": op}:
+        if time.monotonic() < RECOVERY_AFTER.get(op, 0):
+            raise ValueError("Wait a few seconds before repeating this drive operation.")
         if not LOCK.acquire(blocking=False):
             raise ValueError("Another maintenance operation is running.")
         try:
-            RECOVERY_RETRY_AFTER = time.monotonic() + 8
-            JOB.update(state="running", message="Checking the recording drive…")
+            RECOVERY_AFTER[op] = time.monotonic() + 8
+            JOB.update(state="running", message=DRIVE_ACTIONS[op])
             threading.Thread(target=perform, args=(op,), daemon=True).start()
             return {"ok": True, "job": dict(JOB)}
         except BaseException:
