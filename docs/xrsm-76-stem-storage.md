@@ -168,7 +168,6 @@ released 458,088,448. Studio stayed idle with its engine online on
 
 | Remaining home candidate | Allocated size | Evidence and follow-up |
 | --- | ---: | --- |
-| `song-audio-worker/venv` | 1,721,511,936 bytes | Both Python environments have the same 72 package metadata entries. The installed local audio and timing-repair code points to `/opt/xr18-studio/song-audio-venv`. Check any manual scripts and archived research before moving the home environment. |
 | `xrsm-3` | 1,068,326,912 bytes | Prior test material includes retained reference baselines. Verify an archive before reclaiming this space. |
 | `.cache/huggingface` | 2,101,063,680 bytes | Model cache. Confirm which offline jobs need these files before reclaiming space. |
 
@@ -207,10 +206,21 @@ from that environment. The home copy is referenced by the manual
 `install-runtime.py` installer, the dated `start-sympathy.py` test and
 three old pip build scratch files.
 
-Retiring the original requires administrator access to finish checking
-private scheduled and job paths. At the last check, the home environment
-occupied 1,721,511,936 allocated bytes and the system card had
-4,383,076,352 free bytes. The archive copy released no system-card space.
+The administrator audit checked private scheduled and job paths as well
+as running processes, service settings and launch aliases. It found no
+active references, running users or launch aliases for the home copy.
+The two manual callers and old pip build scratch were reviewed.
+
+The Pi verified the USB archive checksum again and confirmed the source
+still matched the archived snapshot. NumPy and PyTorch calculations ran
+as the Studio service user in the installed environment both before and
+after the home copy was moved aside. Studio stayed idle with its engine
+online. The Pi then removed the held source as xradmin.
+
+The system card gained **1,721,511,936 bytes**. Free space increased from
+4,358,254,592 to 6,079,766,528 bytes, and reported use fell from 85% to
+79%. The full xradmin home inventory decreased from 6,795,034,624 to
+5,073,522,688 allocated bytes.
 
 To use the archived environment again, first verify the checksum in the
 archive directory. If the original path is vacant, extract the archive
