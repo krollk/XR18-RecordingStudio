@@ -166,9 +166,7 @@ released 458,088,448. Studio stayed idle with its engine online on
 `studio-20261122-xrsm-76-stem-storage`. The USB drive reported
 1,972,796,715,008 free bytes on both measurements.
 
-| Remaining home candidate | Allocated size | Evidence and follow-up |
-| --- | ---: | --- |
-| `.cache/huggingface` | 2,101,063,680 bytes | Model cache. Confirm which offline jobs need these files before reclaiming space. |
+The Hugging Face model-cache review is recorded below.
 
 ### Rust cache and incomplete installer archive
 
@@ -268,3 +266,45 @@ archive. Extract it as administrator to `/home/xradmin` when the
 original `xrsm-3` path is vacant so the original ownership and paths
 can be restored. The independent `baselines.sha256` verifies the
 directly accessible baseline copy.
+
+### Home Hugging Face model cache archive
+
+On 22 November 2026, the administrator checked active processes, service
+and scheduled-job configuration, private job state and symlinks. The
+audit found no user of `/home/xradmin/.cache/huggingface/hub`. The
+installed on-device song-audio worker sets `HF_HOME` to
+`/var/lib/xr18-studio/audio-models`. HTDemucs handles stem separation.
+Whisper medium English handles lyric transcription and alignment, and
+Whisper small English is used for an alternate vocal alignment pass.
+
+The ten model snapshot files in the home and Studio caches matched by
+SHA-256 across the same three pinned revisions. The Studio copies had
+independent files and all snapshot links resolved within Studio's cache.
+The Pi archived the complete home `hub` directory, including shared
+blobs and snapshot symlinks. The home cache's sibling directories and
+Studio's private cache and transfer bundles were outside the cleanup.
+
+The 1,929,127,679-byte archive is at
+`/mnt/xr18/.xr18-maintenance-archives/hf-home-model-cache-20261122/xradmin-huggingface-hub-20261122.tar.zst`.
+Compressed integrity, source comparison, the manifest of 72
+paths, and sample extraction and checksum comparison for all three
+model snapshots passed. The archive's SHA-256 is
+`c0f7621aca969f3fcaa5c7ecd16350cd6d94e01fcfa11b4bc1b6ad2a32a497cc`.
+
+With the home copy held aside, the worker Python running as the Studio
+service user resolved and read the required files from all three pinned
+models in offline mode. The web and engine services were active afterward
+on `studio-20261122-xrsm-77-section-timing`. Model verification covered offline file lookup and
+readability. Full separation and transcription inference were outside
+this maintenance check.
+
+The system card reclaimed **2,100,789,248 bytes**. Free space increased
+from 7,076,524,032 to 9,177,313,280 bytes, and reported use was 69%. The
+administrator-readable home inventory decreased from 4,005,240,832 to
+1,904,451,584 allocated bytes.
+
+To restore the home copy, first verify the adjacent `.sha256` file from
+the archive directory. If the original `hub` path is vacant, extract the
+archive as administrator to `/home/xradmin/.cache/huggingface` using GNU
+tar with `--zstd --numeric-owner --acls --xattrs -xpf` to preserve
+the original ownership, metadata and paths.
