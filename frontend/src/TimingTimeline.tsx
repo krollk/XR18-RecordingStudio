@@ -15,6 +15,7 @@ import {
   parseChordProgression,
   previewChordCopy,
   previewChordPattern,
+  previewUnplacedMarker,
   applyChordCopy,
   moveMarker,
   placementIssue,
@@ -29,11 +30,17 @@ import {
   type TimelineData,
   type TimelineDraft,
   type TimelineLyric,
+  type UnplacedMarker,
 } from "./timing-timeline";
 import "./timing-timeline.css";
 
 type SavedTimeline = Omit<TimelineData, "audio" | "start_seconds" | "end_seconds" | "peaks">;
 export type TimelineDraftChange = (dirty: boolean, discard?: () => void) => void;
+
+const markerLanes = {
+  chords: { top: 195, height: 70 },
+  lyrics: { top: 295, height: 60 },
+};
 
 function isNativeEditing(target: EventTarget) {
   if (!(target instanceof Element)) return false;
@@ -238,7 +245,7 @@ function Workbench({
     inlineSymbol.current?.focus({ preventScroll: true });
     inlineSymbol.current?.select();
   }, [inlineChordId]);
-  const [snap, setSnap] = useState("beat"),
+  const [snap, setSnap] = useState("free"),
     [zoom, setZoom] = useState(1),
     [offset, setOffset] = useState(0);
   const [position, setPosition] = useState(data.start_seconds),
@@ -269,6 +276,21 @@ function Workbench({
   } | null>(null);
   const dragRef = useRef<typeof drag>(null),
     audio = useRef<HTMLAudioElement>(null);
+  const cardGesture = useRef<{
+    marker: UnplacedMarker;
+    button: HTMLButtonElement;
+    pointerId: number;
+    x: number;
+    y: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressCardClick = useRef(false);
+  const [cardPreview, setCardPreview] = useState<{
+    marker: UnplacedMarker;
+    result: ReturnType<typeof previewUnplacedMarker> | null;
+  } | null>(null);
+  const [hoveredLyric, setHoveredLyric] = useState<string>();
+  const [focusedLyric, setFocusedLyric] = useState<string>();
   const waveform = useRef<SVGSVGElement>(null);
   const auditionEnd = useRef<number | null>(null);
   const shortcutsId = useId();
@@ -286,6 +308,9 @@ function Workbench({
   }, []);
   const locked = busy || disabled;
   useLayoutEffect(() => () => { clipboardRequest.current++; }, [locked, revision]);
+  useLayoutEffect(() => {
+    if (cardGesture.current) cancelCardDrag();
+  }, [locked, revision]);
   const duration = data.end_seconds - data.start_seconds,
     span = duration / zoom;
   const start = data.start_seconds + Math.min(offset, duration - span),
@@ -304,7 +329,8 @@ function Workbench({
   const unplacedChords = useMemo(() => draft.chords.filter(c => !chordSpan(c, data)), [draft.chords, data]);
   const unplacedChordIds = useMemo(() => new Set(unplacedChords.map(c => c.id)), [unplacedChords]);
   const activeUnplaced = activeChord ? unplacedChordIds.has(activeChord.id) : activeLyric?.start === null;
-  const unplacedLyrics = draft.lyrics.filter(l => l.start === null).length;
+  const unplacedLyrics = draft.lyrics.filter(l => l.start === null);
+  const lyricTip = unplacedLyrics.find(line => line.id === (hoveredLyric ?? focusedLyric));
   const inlineChord = inlineChordId ? draft.chords.find(c => c.id === inlineChordId) : undefined;
   const selectedChords = useMemo(() => selectChordRange(draft.chords, rangeStart ?? selected, selected),
     [draft.chords, rangeStart, selected]);
@@ -528,7 +554,7 @@ function Workbench({
     setPaste({ pattern, offset });
   }
   function copyShortcut(event: ClipboardEvent<HTMLElement>) {
-    if (locked || dragRef.current || !selectedChords.length || event.defaultPrevented ||
+    if (locked || dragRef.current || cardGesture.current || !selectedChords.length || event.defaultPrevented ||
         isNativeEditing(event.target) || document.getSelection()?.isCollapsed === false) return;
     const text = copySelection();
     if (text === null) return;
@@ -537,7 +563,7 @@ function Workbench({
     reportCopy();
   }
   function pasteShortcut(event: ClipboardEvent<HTMLElement>) {
-    if (locked || dragRef.current || event.defaultPrevented || isNativeEditing(event.target) ||
+    if (locked || dragRef.current || cardGesture.current || event.defaultPrevented || isNativeEditing(event.target) ||
         document.getSelection()?.isCollapsed === false) return;
     event.preventDefault();
     clipboardRequest.current++;
@@ -565,7 +591,7 @@ function Workbench({
     }
   }
   function historyShortcut(event: KeyboardEvent<HTMLElement>) {
-    if (locked || dragRef.current || event.defaultPrevented || event.nativeEvent.isComposing ||
+    if (locked || dragRef.current || cardGesture.current || event.defaultPrevented || event.nativeEvent.isComposing ||
         isNativeEditing(event.target) || event.altKey || event.ctrlKey === event.metaKey) return;
     const key = event.key.toLowerCase();
     const action = key === "z" ? (event.shiftKey ? redo : undo) :
@@ -651,8 +677,75 @@ function Workbench({
       ),
     );
   }
+  function cardDropPreview(marker: UnplacedMarker, clientX: number, clientY: number) {
+    const svg = waveform.current;
+    if (!svg?.contains(document.elementFromPoint(clientX, clientY))) return null;
+    const screen = svg.getScreenCTM();
+    if (!screen) return null;
+    const point = new DOMPoint(clientX, clientY).matrixTransform(screen.inverse());
+    const lane = markerLanes[marker.lane];
+    if (point.x < 0 || point.x > width || point.y < lane.top || point.y > lane.top + lane.height) return null;
+    return previewUnplacedMarker(draft, marker, snapped(start + (point.x / width) * span), data);
+  }
+  function startCardDrag(event: PointerEvent<HTMLButtonElement>, marker: UnplacedMarker) {
+    if (locked || event.button !== 0 || !event.isPrimary || cardGesture.current || dragRef.current) return;
+    const button = event.currentTarget;
+    suppressCardClick.current = false;
+    cardGesture.current = { marker, button, pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    button.focus({ preventScroll: true });
+    button.setPointerCapture(event.pointerId);
+  }
+  function moveCardDrag(event: PointerEvent<HTMLButtonElement>) {
+    const gesture = cardGesture.current;
+    if (!gesture || gesture.pointerId !== event.pointerId || locked) return;
+    if (!gesture.moved && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 6) return;
+    if (!gesture.moved) setPlacementNotice("");
+    gesture.moved = true;
+    suppressCardClick.current = true;
+    setCardPreview({ marker: gesture.marker, result: cardDropPreview(gesture.marker, event.clientX, event.clientY) });
+  }
+  function cancelCardDrag() {
+    const gesture = cardGesture.current;
+    cardGesture.current = null;
+    setCardPreview(null);
+    if (gesture?.button.hasPointerCapture(gesture.pointerId)) gesture.button.releasePointerCapture(gesture.pointerId);
+  }
+  function finishCardDrag(event: PointerEvent<HTMLButtonElement>) {
+    const gesture = cardGesture.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    cancelCardDrag();
+    if (!gesture.moved || locked) return;
+    const { marker } = gesture;
+    const result = cardDropPreview(marker, event.clientX, event.clientY);
+    if (!result?.draft) {
+      setPlacementNotice(result?.error || `Drop this card on the ${marker.lane === "chords" ? "Chords" : "Lyrics"} lane.`);
+      return;
+    }
+    selectUnplaced(marker.id);
+    waveform.current?.focus({ preventScroll: true });
+    commit(result.draft);
+  }
+  function markerCard(marker: UnplacedMarker, label: string, accessibleName: string) {
+    const lyric = marker.lane === "lyrics";
+    return <button key={marker.id} type="button" className="tw-marker-card" aria-label={accessibleName}
+      aria-pressed={selected === marker.id} disabled={locked}
+      onClick={event => {
+        if (!suppressCardClick.current || event.detail === 0) selectUnplaced(marker.id);
+      }}
+      onPointerDown={event => startCardDrag(event, marker)}
+      onPointerMove={moveCardDrag}
+      onPointerUp={finishCardDrag}
+      onPointerCancel={event => { if (cardGesture.current?.pointerId === event.pointerId) cancelCardDrag(); }}
+      onLostPointerCapture={event => { if (cardGesture.current?.pointerId === event.pointerId) cancelCardDrag(); }}
+      onPointerEnter={lyric ? event => { if (event.pointerType !== "touch") setHoveredLyric(marker.id); } : undefined}
+      onPointerLeave={lyric ? () => setHoveredLyric(undefined) : undefined}
+      onFocus={lyric ? () => setFocusedLyric(marker.id) : undefined}
+      onBlur={lyric ? () => setFocusedLyric(undefined) : undefined}>
+      <span>{label}</span>
+    </button>;
+  }
   function down(e: PointerEvent<SVGSVGElement>) {
-    if (locked || e.button !== 0 || (e.target as Element).closest("input")) return;
+    if (locked || cardGesture.current || e.button !== 0 || (e.target as Element).closest("input")) return;
     if (inlineChordId) {
       waveform.current?.focus({ preventScroll: true });
       return;
@@ -711,6 +804,8 @@ function Workbench({
   const shown = drag?.id
     ? moveMarker(drag.before, drag.id, drag.edge, snapped(drag.value), data)
     : draft;
+  const cardLane = cardPreview && markerLanes[cardPreview.marker.lane];
+  const previewMarker = cardPreview?.result?.draft?.[cardPreview.marker.lane].find(item => item.id === cardPreview.marker.id);
   function loopBar() {
     const pos = musicalPosition(position, data.segments);
     if (pos === null) {
@@ -876,15 +971,21 @@ function Workbench({
           <p className="hint" id={discardWarningId}>{data.preserve_other_lane ? "Saving chords discards" : "Any save here discards"}{" "}
             {unplacedChords.length} unplaced {unplacedChords.length === 1 ? "chord" : "chords"} in this section.</p>
         )}
-        {!acceptedLyrics && unplacedLyrics > 0 && (
-          <p className="hint">Unplaced lyrics: {unplacedLyrics}. Accepting saves these lines without an onset.</p>
+        {!acceptedLyrics && unplacedLyrics.length > 0 && (
+          <p className="hint">Unplaced lyrics: {unplacedLyrics.length}. Accepting saves these lines without an onset.</p>
         )}
         {error && <p role="alert">Not saved: {error}</p>}
       </div>
     </div>
   );
   return (
-    <div onCopy={copyShortcut} onPaste={pasteShortcut} onKeyDown={historyShortcut}>
+    <div onCopy={copyShortcut} onPaste={pasteShortcut} onKeyDown={historyShortcut} onKeyDownCapture={event => {
+      if (event.key !== "Escape" || !cardGesture.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      suppressCardClick.current = true;
+      cancelCardDrag();
+    }}>
       {saveTarget ? createPortal(saveActions, saveTarget) : saveActions}
       <p className="hint">
         {data.meter} · {data.bpm} BPM · {data.pulses} click beats per bar
@@ -976,6 +1077,10 @@ function Workbench({
           </g>
         ))}
         <path d={wave} className="tw-peaks" />
+        {cardPreview && cardLane && (
+          <rect className={`tw-drop-lane ${cardPreview.marker.lane}${cardPreview.result?.error ? " is-invalid" : ""}`}
+            width={width} y={cardLane.top} height={cardLane.height} />
+        )}
         <text x="8" y="53" className="tw-lane-name">
           RECORDING
         </text>
@@ -1100,6 +1205,19 @@ function Workbench({
               </g>
             ),
         )}
+        {previewMarker?.start != null && cardLane && cardPreview && (
+          <g className={`tw-drop-preview ${cardPreview.marker.lane}`} aria-hidden="true">
+            {"chord" in previewMarker && previewMarker.end !== null && (
+              <rect x={x(previewMarker.start)} y={cardLane.top}
+                width={Math.max(1, x(previewMarker.end) - x(previewMarker.start))} height={cardLane.height} />
+            )}
+            <line x1={x(previewMarker.start)} x2={x(previewMarker.start)}
+              y1={cardLane.top} y2={cardLane.top + cardLane.height} />
+            <text x={x(previewMarker.start) + 5} y={cardLane.top + 16}>
+              {"chord" in previewMarker ? previewMarker.chord : previewMarker.text.slice(0, 30)}
+            </text>
+          </g>
+        )}
         <line
           x1={x(position)}
           x2={x(position)}
@@ -1128,6 +1246,32 @@ function Workbench({
           </foreignObject>
         )}
       </svg>
+      {(unplacedChords.length > 0 || unplacedLyrics.length > 0) && (
+        <section className="tw-panel tw-marker-tray" aria-labelledby={`${panelId}-unplaced`}>
+          <h3 id={`${panelId}-unplaced`}>Unplaced markers</h3>
+          <div className="tw-card-row chords" role="group" aria-label="Chords">
+            <span className="tw-card-row-label" aria-hidden="true">Chords</span>
+            <div className="tw-card-strip">
+              {unplacedChords.length ? unplacedChords.map(chord => {
+                const label = chord.chord || "Unnamed chord";
+                return markerCard({ id: chord.id, lane: "chords" }, label, label);
+              }) : <span className="hint">No unplaced chords</span>}
+            </div>
+          </div>
+          <div className="tw-card-row lyrics" role="group" aria-label="Lyrics">
+            <span className="tw-card-row-label" aria-hidden="true">Lyrics</span>
+            <div className="tw-card-strip">
+              {unplacedLyrics.length ? unplacedLyrics.map(line => {
+                const label = line.text || "(blank line)";
+                return markerCard({ id: line.id, lane: "lyrics" }, label, `${line.index + 1}. ${label}`);
+              }) : <span className="hint">No unplaced lyrics</span>}
+            </div>
+          </div>
+          {lyricTip && !cardPreview && (
+            <div className="tw-card-tooltip" aria-hidden="true">{lyricTip.text || "(blank line)"}</div>
+          )}
+        </section>
+      )}
       <p className="hint" id={shortcutsId}>
         Focus the waveform for <kbd>Space</kbd> to play or pause and <kbd>←</kbd> <kbd>→</kbd> to seek. Drag to loop or move markers.
         Double-click chord names to edit. Right-click chords or lyrics to listen.
@@ -1311,7 +1455,7 @@ function Workbench({
           </div>
           {active && (
             <p>{active.note} · {activeUnplaced
-              ? "Needs placement. Seek to a mapped beat and set its timing at the playhead."
+              ? "Drag its card to the matching lane or set its timing at the playhead."
               : `${musicalLabel(active.start, data)}${activeChord ? ` → ${musicalLabel(activeChord.end, data)}` : ""}`}</p>
           )}
           <div className="tw-field-actions">
@@ -1380,18 +1524,7 @@ function Workbench({
             </button>
           </div>
           {unplacedChords.length > 0 && (
-            <div className="tw-unplaced">
-              <details>
-                <summary>{unplacedChords.length} unplaced {unplacedChords.length === 1 ? "chord" : "chords"}</summary>
-                <ol>
-                  {unplacedChords.map(chord => (
-                    <li key={chord.id}>
-                      <button type="button" aria-pressed={selected === chord.id} disabled={locked}
-                        onClick={() => selectUnplaced(chord.id)}>{chord.chord || "Unnamed chord"}</button>
-                    </li>
-                  ))}
-                </ol>
-              </details>
+            <div className="tw-tools">
               <button type="button" disabled={locked} onClick={nextUnplaced}>Next unplaced chord</button>
             </div>
           )}

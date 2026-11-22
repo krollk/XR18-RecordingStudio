@@ -15,7 +15,7 @@ const js = ts.transpileModule(
   },
 ).outputText;
 const { snapTime, musicalLabel, moveMarker, addChord, removeChord, previewChordCopy, applyChordCopy,
-  captureChordPattern, previewChordPattern, selectChordRange, chordSpan, placementIssue, formatChordProgression, parseChordProgression } =
+  captureChordPattern, previewChordPattern, previewUnplacedMarker, selectChordRange, chordSpan, placementIssue, formatChordProgression, parseChordProgression } =
   await import(
     "data:text/javascript;base64," + Buffer.from(js).toString("base64")
   );
@@ -68,6 +68,51 @@ const draft = () => ({
   ],
   lyrics: [{ id: "l", index: 0, start: 3, text: "Fixture" }],
 });
+test("a dropped chord keeps its identity in open space and extends only to the next placed chord", () => {
+  const before = draft();
+  before.chords[0].end = 3;
+  before.chords[1].start = 3.4;
+  const card = { id: "unplaced", chord: "G7", start: null, end: null, note: "Saved chord", preserved: true };
+  before.chords.push(card);
+  const result = previewUnplacedMarker(before, { id: card.id, lane: "chords" }, 3.1, { bars: 2, segments });
+  assert.equal(result.error, "");
+  assert.deepEqual(result.draft.chords, [...before.chords.slice(0, 2), { ...card, start: 3.1, end: 3.4 }]);
+  assert.equal(card.start, null);
+  assert.equal(result.draft.lyrics, before.lyrics);
+});
+
+test("a chord card splits an occupied region and rejects an occupied start or unmapped time", () => {
+  const before = draft();
+  before.chords[1].end = 5;
+  const card = { id: "unplaced", chord: "G7", start: null, end: null, note: "Saved chord" };
+  before.chords.push(card);
+  const grid = { bars: 2, segments: segments.filter(segment => segment.start !== 5) };
+  const marker = { id: card.id, lane: "chords" };
+  const result = previewUnplacedMarker(before, marker, 2.62, grid);
+  assert.equal(result.error, "");
+  assert.deepEqual(result.draft.chords, [
+    { ...before.chords[0], end: 2.62 }, before.chords[1], { ...card, start: 2.62, end: 4 },
+  ]);
+  assert.equal(before.chords[0].end, 4);
+  const occupied = previewUnplacedMarker(before, marker, 4, grid);
+  assert.equal(occupied.draft, null);
+  assert.match(occupied.error, /already starts here/);
+  const unmapped = previewUnplacedMarker(before, marker, 5.25, grid);
+  assert.equal(unmapped.draft, null);
+  assert.match(unmapped.error, /continuous mapped beats/);
+});
+
+test("a lyric card changes only its onset and accepts a mapped pickup", () => {
+  const before = draft();
+  before.lyrics.push({ id: "unplaced", index: 1, text: "Unplaced line", start: null, note: "Saved lyric" });
+  const grid = { bars: 2, segments: [{ start: 0, end: 2, from: -1, to: 0 }, ...segments] };
+  const marker = { id: "unplaced", lane: "lyrics" };
+  const result = previewUnplacedMarker(before, marker, 1.125, grid);
+  assert.equal(result.draft.chords, before.chords);
+  assert.deepEqual(result.draft.lyrics, [before.lyrics[0], { ...before.lyrics[1], start: 1.125 }]);
+  assert.equal(previewUnplacedMarker(before, marker, 6, grid).draft, null);
+});
+
 test("moving a shared chord change adjusts the adjoining boundary without mutating history", () => {
   const before = draft();
   const after = moveMarker(before, "b", "start", 4.5);

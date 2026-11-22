@@ -42,6 +42,7 @@ export type TimelineData = TimelineDraft & {
   suggestions: { chord: string; reason: string }[];
 };
 type TimingGrid = Pick<TimelineData, "segments" | "bars">;
+export type UnplacedMarker = { id: string; lane: "chords" | "lyrics" };
 
 function positionInSegment(time: number, segment: Segment) {
   return segment.from + ((time - segment.start) / (segment.end - segment.start)) * (segment.to - segment.from);
@@ -189,6 +190,39 @@ export function moveMarker(
     }),
   };
 }
+export function previewUnplacedMarker(draft: TimelineDraft, marker: UnplacedMarker, time: number, grid: TimingGrid) {
+  const reject = (error: string) => ({ draft: null, error });
+  let next: TimelineDraft;
+  if (marker.lane === "lyrics") {
+    if (!draft.lyrics.some(line => line.id === marker.id && line.start === null)) {
+      return reject("This lyric is already placed.");
+    }
+    next = moveMarker(draft, marker.id, "start", time, grid);
+  } else {
+    const chord = draft.chords.find(item => item.id === marker.id);
+    if (!chord || chordSpan(chord, grid)) return reject("This chord is already placed.");
+    const placed = draft.chords.filter(item => chordSpan(item, grid));
+    if (placed.some(item => Math.abs(time - item.start!) <= 1e-8)) {
+      return reject("A chord already starts here. Drop inside it to split it.");
+    }
+    const containing = placed.find(item => item.start! < time && time < item.end!);
+    next = containing ? {
+      ...draft,
+      chords: draft.chords.map(item => {
+        if (item.id === chord.id) return { ...item, start: time, end: containing.end };
+        if (item.id === containing.id) return { ...item, end: time };
+        return item;
+      }),
+    } : moveMarker(draft, marker.id, "start", time, grid);
+    const candidate = next.chords.find(item => item.id === marker.id)!;
+    if (!chordSpan(candidate, grid)) {
+      return reject(`Choose a start and end for ${chord.chord || "this chord"} inside continuous mapped beats in the section.`);
+    }
+  }
+  const error = placementIssue(draft, next, grid);
+  return error ? reject(error) : { draft: next, error: "" };
+}
+
 export function addChord(
   draft: TimelineDraft,
   id: string,
