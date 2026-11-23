@@ -424,7 +424,7 @@ def command(songs, payload, current, song):
         for span in spans:
             span['before_beats'] = sum(len(previous[sid]) for sid in span['section_ids'])
             span['after_beats'] = sum(len(revised[sid]) for sid in span['section_ids'])
-        return {'basis': basis, 'can_apply': can_apply, 'spans': spans,
+        return {'basis': basis, 'status_revision': payload['status_revision'], 'can_apply': can_apply, 'spans': spans,
                 'preserved_section_ids': [row['id'] for row in sections(song)
                                           if row['id'] in fixed and revised[row['id']]]}
     if payload.get('basis') != basis:

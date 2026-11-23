@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent } from "react";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import { ranges, type Song, type SongLibrary } from "./song-types";
 import type { ReferenceInfo } from "./useReferencePlayback";
 import { WaveformZoom } from "./WaveformZoom";
@@ -18,6 +18,7 @@ type RecoveryOptions = {
 };
 type RecoveryPreview = {
   basis: string;
+  status_revision: string;
   can_apply: boolean;
   preserved_section_ids: string[];
   spans: {
@@ -294,9 +295,8 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
       ) : waveError ? (
         <p role="alert">{waveError} <button onClick={() => setAttempt((n) => n + 1)}>Retry waveform</button></p>
       ) : <p role="status">{audio ? "Loading the recording waveform…" : "No retained recording waveform available."}</p>}
-      {recoveryOpen && recovery && info.status_revision && (
-        <SectionRecovery key={`${recovery.revision}:${info.status_revision}`}
-          song={song} info={info} statusRevision={info.status_revision} options={recovery}
+      {recoveryOpen && recovery && (
+        <SectionRecovery key={recovery.revision} song={song} info={info} options={recovery}
           waveformDuration={peaks?.duration} picking={picking?.sectionId} onPick={pickDownbeat}
           downbeats={downbeats} onDownbeats={setDownbeats} />
       )}
@@ -349,11 +349,10 @@ function sectionLabel(song: Song, sectionId: string) {
   return entry.start == null || entry.end == null ? name : `${name} · bars ${entry.start}–${entry.end}`;
 }
 
-function SectionRecovery({ song, info, statusRevision, options, waveformDuration, picking, onPick,
+function SectionRecovery({ song, info, options, waveformDuration, picking, onPick,
   downbeats, onDownbeats }: {
   song: Song;
   info: ReferenceInfo;
-  statusRevision: string;
   options: RecoveryOptions;
   waveformDuration?: number;
   picking?: string;
@@ -379,12 +378,12 @@ function SectionRecovery({ song, info, statusRevision, options, waveformDuration
     setError("");
     setBusy(true);
     onPick(undefined);
-    const identity = { song_id: song.id, section_id: sectionId, revision: options.revision,
-      status_revision: statusRevision, downbeats: times };
+    const identity = { song_id: song.id, section_id: sectionId, revision: options.revision, downbeats: times };
     try {
       if (apply && reviewed && !changed) {
         const value = await api<SongLibrary>("songs", {
           ...identity, action: "reference-recovery-apply", basis: reviewed.result.basis,
+          status_revision: reviewed.result.status_revision,
         });
         options.onApplied(value, sectionId);
       } else {
@@ -392,6 +391,9 @@ function SectionRecovery({ song, info, statusRevision, options, waveformDuration
         setReviewed({ result, downbeats: times });
       }
     } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 409) {
+        setReviewed(current => current && { ...current, result: { ...current.result, can_apply: false } });
+      }
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setBusy(false);

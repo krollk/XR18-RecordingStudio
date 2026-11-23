@@ -192,7 +192,7 @@ If a section still needs beats, choose **Recover section timing** in its timelin
 
 Use **Adjust downbeat** to refine an estimate or **Pick downbeat on waveform** if Studio needs a starting point. The picker zooms around the preview start when one is available. Listen for beat 1 of the section’s first bar, then click or tap that point on the waveform or enter its recording time. Preview again before applying.
 
-Choose **Apply recovery** to save the preview and reopen the selected section's timeline. Studio preserves the current bar counts and lyric allocations. Fully mapped provisional sections can be edited and still need a listening check. **Version history** keeps a checkpoint from before recovery. The saved offset and Grid BPM are carried forward when the same recording and compatible calibration are available.
+Choose **Apply recovery** to save the preview and reopen the selected section's timeline. If reference timing changes while the preview is open, choose **Preview recovery** again in the same dialog. Studio preserves the current bar counts and lyric allocations. Fully mapped provisional sections can be edited and still need a listening check. **Version history** keeps a checkpoint from before recovery. The saved offset and Grid BPM are carried forward when the same recording and compatible calibration are available.
 
 [XRSM-77](https://kelvinkroll.atlassian.net/browse/XRSM-77) covers the section recovery. The focused Ubuntu suite checked exact beat reuse, bounded estimates, duplicate-and-trim edits across saves, approval preservation, and recovery after a simulated interrupted journal write. The live Pi readback for *Do You Remember the First Time?* found one mapped beat in Instrumental 1 (bars 87–102) and none in Chorus 3 or Outro 1.
 
@@ -211,6 +211,8 @@ A local replay of the saved *No One Knows* timing data verified the automatic en
 On 22 November 2026, Studio's guarded updater activated `studio-20261122-xrsm-77-tail-recovery`. The 143-file release manifest and all 40 served UI files matched. The browser bundle and `studio/reference_recovery.py` were the only runtime changes. The native engine matched the previous release, and the 141-file `studio-20261122-xrsm-77-downbeat-picker` release passed manifest verification and remains the rollback target. Studio returned idle with the engine online and all three services active. The 15-song library matched its pre-update fingerprint. [Deployed commit 824ea20](https://github.com/krollk/XR18-RecordingStudio/commit/824ea20a394e4689d986b29d95b75fcaaa222ee6)
 
 On the installed HTTPS app, Chromium opened the *No One Knows* Outro recovery at phone width and sent **Preview recovery** with an empty downbeat selection. The live API returned 180 provisional beat starts for the Outro and Noise from approximately 215.985 s to 278.761 s and identified six preserved sections. **Apply recovery** was enabled and **Adjust downbeat** still exposed the optional picker. The preview closed with the saved library and reference status matching their earlier readbacks. The preview still needs a listening check.
+
+[XRSM-80](https://kelvinkroll.atlassian.net/browse/XRSM-80) corrects a false conflict found on *I Bet You Look Good on the Dancefloor*. Re-serializing the chart in the browser could turn whole-number floats into integers and change the editor's reference status token. Recovery now previews the saved reference on the recorder and ties Apply to that preview's revision.
 
 ### Pi rollout · 21 November 2026
 

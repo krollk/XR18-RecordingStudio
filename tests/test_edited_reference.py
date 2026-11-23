@@ -251,6 +251,46 @@ async def test_resize_keeps_later_sections_and_previews_recovery(config, fake_en
     assert any(row.get('reason') == 'Before reference timing recovery' for row in history['versions'])
 
 
+async def test_preview_uses_saved_reference_revision_after_browser_round_trip(config, fake_engine):
+    studio, store, song, saved, _, _ = dense(config, fake_engine)
+    draft = copy.deepcopy(song)
+    draft['duration_seconds'] = 30.0
+    draft['arrangement']['sections'][1]['bars'] = 1
+    library = studio.songs.save({'songs': [draft], 'revision': saved['revision']})
+    edited = library['songs'][0]
+    editor = await studio.songs.command({
+        'action': 'reference-status', 'song': {**edited, 'duration_seconds': 30},
+    })
+    request = {'song_id': song['id'], 'section_id': 'verse', 'revision': library['revision']}
+    status_request = {'action': 'reference-status', 'song_id': song['id']}
+    reference = await studio.songs.command(status_request)
+    assert editor['status_revision'] != reference['status_revision']
+    assert editor['anchors'] == reference['anchors']
+
+    preview_request = request | {'action': 'reference-recovery-preview'}
+    preview = await studio.songs.command(preview_request)
+    assert preview['can_apply']
+    assert preview['status_revision'] == reference['status_revision']
+    # Older browsers still send the editor's token when requesting a preview.
+    assert await studio.songs.command(preview_request | {'status_revision': editor['status_revision']}) == preview
+    with pytest.raises(EditConflict):
+        await studio.songs.command(preview_request | {'revision': 'stale'})
+
+    mapping = store.status(edited)
+    saved_alignment, alignment_revision = alignment.load(store, edited, mapping)
+    alignment.save(store, edited, mapping, {**saved_alignment, 'offset_seconds': 0.75}, alignment_revision)
+    with pytest.raises(StudioError, match='The reference changed. Preview recovery again.'):
+        await studio.songs.command(request | {'action': 'reference-recovery-apply',
+            'status_revision': preview['status_revision'], 'basis': preview['basis']})
+    assert studio.songs.read() == library
+    assert store.status(edited) == mapping
+
+    refreshed = await studio.songs.command(preview_request)
+    assert refreshed['can_apply']
+    assert refreshed['basis'] != preview['basis']
+    assert refreshed['status_revision'] == (await studio.songs.command(status_request))['status_revision']
+
+
 @pytest.mark.parametrize('save_duplicate_first', [False, True])
 def test_duplicate_and_trim_reuses_beats_in_both_save_sequences(config, fake_engine, save_duplicate_first):
     studio, store, song, saved, original, adjust = dense(config, fake_engine)

@@ -118,6 +118,8 @@ let savedAlignment = initialAlignment, workingAlignment = savedAlignment, refere
 let rejectWaveform = true;
 let recoveryPreviewStart = null;
 let recoveryFitsTail = false;
+let recoveryReferenceRevision = "fixture-saved-grid";
+let conflictOnRecoveryApply = false;
 let delayReferenceStopStatus = false;
 let songLookupReady = true;
 const sockets = new Set();
@@ -320,10 +322,10 @@ try {
           case "reference-recovery-preview": {
             assert.equal(body.section_id, "edited");
             assert.equal(body.revision, library.revision);
-            assert.equal(body.status_revision, reference.status_revision);
+            assert.equal(body.status_revision, undefined);
             const downbeat = body.downbeats.edited;
             const ready = !!downbeat || recoveryFitsTail;
-            return json({basis: "recovery-preview", can_apply: ready,
+            return json({basis: "recovery-preview", status_revision: recoveryReferenceRevision, can_apply: ready,
               preserved_section_ids: ["outro"], spans: [{section_ids: ["edited"],
                 state: ready ? "provisional" : "pending", before_beats: 0, after_beats: ready ? 12 : 0,
                 start_seconds: downbeat ?? recoveryPreviewStart, end_seconds: recoveryFitsTail ? 34 : 24,
@@ -332,6 +334,12 @@ try {
           case "reference-recovery-apply":
             assert.equal(body.basis, "recovery-preview");
             assert.equal(body.revision, library.revision);
+            assert.equal(body.status_revision, recoveryReferenceRevision);
+            if (conflictOnRecoveryApply) {
+              conflictOnRecoveryApply = false;
+              recoveryReferenceRevision = "fixture-changed-saved-grid";
+              return json({error: "The reference changed. Preview recovery again."}, 409);
+            }
             if (recoveryFitsTail) assert.deepEqual(body.downbeats, {});
             else assert.ok(body.downbeats.edited > 0);
             reference.review.edited_grid.state = "provisional";
@@ -2046,6 +2054,8 @@ try {
   assert.equal(repaired.arrangement.sections.find(section => section.id === 'edited').lyrics[0].start_seconds, 1);
   for (const [index, page] of [reviewPhone, await newClient(), await newClient()].entries()) {
     recoveryFitsTail = index === 2;
+    conflictOnRecoveryApply = index === 1;
+    recoveryReferenceRevision = "fixture-saved-grid";
     recoveryPreviewStart = index === 1 ? null : 22.25;
     reference.review = { edited_grid: { state: "pending", section_id: "edited",
       boundary_seconds: null, calibration: { offset_seconds: .621, bpm: 117 } } };
@@ -2110,6 +2120,16 @@ try {
     await editGrid.getByText(/0 → 12 mapped beats/).waitFor();
     assert.deepEqual(library, beforePreview);
     await noOverflow(page);
+    if (conflictOnRecoveryApply) {
+      const downbeats = commands.findLast(command => command.action === "reference-recovery-preview").downbeats;
+      await byButton(editGrid, "Apply recovery").click();
+      await editGrid.getByRole("alert").filter({ hasText: "The reference changed. Preview recovery again." }).waitFor();
+      assert.equal(await byButton(editGrid, "Apply recovery").count(), 0);
+      assert.deepEqual(library, beforePreview);
+      await byButton(editGrid, "Preview recovery").click();
+      await byButton(editGrid, "Apply recovery").waitFor();
+      assert.deepEqual(commands.findLast(command => command.action === "reference-recovery-preview").downbeats, downbeats);
+    }
     await byButton(editGrid, "Apply recovery").click();
     await timeline.locator(".tw-wave").waitFor();
     assert.equal(await timeline.getByLabel("Selected marker").inputValue(), "lyric-0");
