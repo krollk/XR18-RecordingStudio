@@ -118,6 +118,7 @@ let savedAlignment = initialAlignment, workingAlignment = savedAlignment, refere
 let rejectWaveform = true;
 let recoveryPreviewStart = null;
 let recoveryFitsTail = false;
+let measuredRecovery = false;
 let recoveryReferenceRevision = "fixture-saved-grid";
 let conflictOnRecoveryApply = false;
 let delayReferenceStopStatus = false;
@@ -324,12 +325,13 @@ try {
             assert.equal(body.revision, library.revision);
             assert.equal(body.status_revision, undefined);
             const downbeat = body.downbeats.edited;
-            const ready = !!downbeat || recoveryFitsTail;
+            const ready = !!downbeat || recoveryFitsTail || measuredRecovery;
             return json({basis: "recovery-preview", status_revision: recoveryReferenceRevision, can_apply: ready,
               preserved_section_ids: ["outro"], spans: [{section_ids: ["edited"],
                 state: ready ? "provisional" : "pending", before_beats: 0, after_beats: ready ? 12 : 0,
                 start_seconds: downbeat ?? recoveryPreviewStart, end_seconds: recoveryFitsTail ? 34 : 24,
-                fit_to_recording_end: recoveryFitsTail, start_basis: recoveryFitsTail ? "saved" : null}]});
+                fit_to_recording_end: recoveryFitsTail, start_basis: measuredRecovery ? "audio-model" : recoveryFitsTail ? "saved" : null,
+                ...(measuredRecovery ? {section_downbeats: {edited: 22.25}, unassigned_bars: 1} : {})}]});
           }
           case "reference-recovery-apply":
             assert.equal(body.basis, "recovery-preview");
@@ -340,7 +342,7 @@ try {
               recoveryReferenceRevision = "fixture-changed-saved-grid";
               return json({error: "The reference changed. Preview recovery again."}, 409);
             }
-            if (recoveryFitsTail) assert.deepEqual(body.downbeats, {});
+            if (recoveryFitsTail || measuredRecovery) assert.deepEqual(body.downbeats, {});
             else assert.ok(body.downbeats.edited > 0);
             reference.review.edited_grid.state = "provisional";
             reference.status_revision = "fixture-recovered-grid";
@@ -2052,8 +2054,9 @@ try {
   await reviewPhone.getByText('AI repair applied. You can recover the previous song from Version history.').waitFor();
   const repaired = library.songs.find(song => song.id === timingSong.id);
   assert.equal(repaired.arrangement.sections.find(section => section.id === 'edited').lyrics[0].start_seconds, 1);
-  for (const [index, page] of [reviewPhone, await newClient(), await newClient()].entries()) {
+  for (const [index, page] of [reviewPhone, await newClient(), await newClient(), await newClient()].entries()) {
     recoveryFitsTail = index === 2;
+    measuredRecovery = index === 3;
     conflictOnRecoveryApply = index === 1;
     recoveryReferenceRevision = "fixture-saved-grid";
     recoveryPreviewStart = index === 1 ? null : 22.25;
@@ -2071,7 +2074,11 @@ try {
     assert.match(await editGrid.getByLabel("Section to recover").locator("option:checked").textContent(), /Edited verse · bars/);
     const beforePreview = structuredClone(library);
     await byButton(editGrid, "Preview recovery").click();
-    if (recoveryFitsTail) {
+    if (measuredRecovery) {
+      await editGrid.getByText(/Use beats measured by the audio model/).waitFor();
+      await editGrid.getByText(/Edited verse.*starts at 22\.25 s/).waitFor();
+      await editGrid.getByText(/1 detected bar falls outside the saved section lengths/).waitFor();
+    } else if (recoveryFitsTail) {
       await editGrid.getByText(/The remaining bars are fitted to the available recording time/).waitFor();
       assert.ok(await byButton(editGrid, "Apply recovery").isEnabled());
       assert.equal(await byButton(editGrid, "Pick downbeat on waveform").isVisible(), false);

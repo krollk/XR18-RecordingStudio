@@ -1,4 +1,5 @@
 import copy
+import math
 
 import pytest
 
@@ -289,6 +290,90 @@ async def test_preview_uses_saved_reference_revision_after_browser_round_trip(co
     assert refreshed['can_apply']
     assert refreshed['basis'] != preview['basis']
     assert refreshed['status_revision'] == (await studio.songs.command(status_request))['status_revision']
+
+
+@pytest.mark.parametrize('known_start', [True, False])
+async def test_recovery_resolves_downbeats_from_audio_model_and_keeps_unassigned_bars(config, fake_engine, known_start):
+    from studio.song_reference_store import structure
+
+    studio = Studio(config, fake_engine)
+    song, mapping, _ = fixture(studio)
+    song['arrangement'] = {
+        'sections': [{'id': sid, 'name': sid.title(), 'bars': length, 'meter': '4/4', 'lyrics': []}
+                     for sid, length in [('intro', 2), ('verse', 1), ('chorus', 2), ('outro', 2)]],
+        'cues': [],
+    }
+    boundaries = [i * 2.0 for i in range(9)]
+    measured = [[start + beat * .5 for beat in range(4)] for start in boundaries[:-1]]
+    song['audio_quality'].update(beat_anchors={'boundaries': boundaries, 'bars': measured},
+        section_plan={'sections': [{'id': sid, 'start_index': i * 2}
+                                  for i, sid in enumerate(('intro', 'verse', 'chorus', 'outro'))]})
+    saved = studio.songs.save({'songs': [song], 'revision': studio.songs.read()['revision']})
+    song = saved['songs'][0]
+    store = studio.songs.reference.store
+    retained = [
+        {'section_id': sid, 'bar': bar + 1, 'beat': beat + 1, 'seconds': measured[start+bar][beat]}
+        for sid, start in [('intro', 0), ('outro', 6)] for bar in range(2) for beat in range(4)
+    ]
+    known = [{'section_id': 'verse', 'bar': 1, 'beat': 1, 'seconds': 4.0}] if known_start else []
+    map_before = store.import_map(song, mapping | {'structure_sha256': structure(song),
+        'anchors': retained[:8] + known + retained[8:], 'review': {
+            'unmapped_ranges': [{'start': math.nextafter(4.0 if known_start else 3.5, math.inf),
+                                 'end': 12.0, 'reason': 'Pending timing'}],
+            'edited_grid': {'state': 'pending', 'section_id': 'verse',
+                            'boundary_seconds': 4.0 if known_start else None, 'origin_seconds': 0,
+                            'calibration': None, 'sections': {'verse': 'pending', 'chorus': 'pending'}},
+        }})
+    identity = {'song_id': song['id'], 'section_id': 'verse', 'revision': saved['revision']}
+    preview = await studio.songs.command(identity | {'action': 'reference-recovery-preview'})
+    span = preview['spans'][0]
+    assert preview['can_apply']
+    assert span['state'] == 'provisional' and span['start_basis'] == 'audio-model'
+    assert span['section_downbeats'] == {'verse': 4.0, 'chorus': 8.0}
+    assert span['unassigned_bars'] == 1
+    assert span['after_beats'] == 12
+    assert studio.songs.read()['revision'] == saved['revision']
+    assert store.status(song) == map_before
+
+    override = await studio.songs.command(identity | {
+        'action': 'reference-recovery-preview', 'downbeats': {'verse': 4.25},
+    })
+    assert override['spans'][0]['start_basis'] == 'manual'
+    assert 'section_downbeats' not in override['spans'][0]
+
+    result = await studio.songs.command(identity | {
+        'action': 'reference-recovery-apply', 'status_revision': preview['status_revision'], 'basis': preview['basis'],
+    })
+    recovered = store.status(result['songs'][0])
+    assert [a['seconds'] for a in recovered['anchors'] if a['section_id'] == 'verse'] == measured[2]
+    assert [a['seconds'] for a in recovered['anchors'] if a['section_id'] == 'chorus'] == measured[4] + measured[5]
+    assert [a for a in recovered['anchors'] if a['section_id'] in ('intro', 'outro')] == retained
+    assert recovered['review']['unmapped_ranges'] == [
+        {'start': 6, 'end': 8, 'reason': 'Detected bars outside the saved section lengths.'}
+    ]
+
+
+def test_recorded_grid_requires_matching_audio_and_observed_bars():
+    from studio.reference_beats import load
+
+    manifest = {'audio_sha256': 'retained', 'decoded_duration_seconds': 8.0}
+    boundaries = [0, 2, 4, 6, 8]
+    measured = [[start + beat * .5 for beat in range(4)] for start in boundaries[:-1]]
+    quality = {'source_manifest': {'audio_sha256': 'different recording'},
+               'beat_anchors': {'boundaries': boundaries, 'bars': measured}}
+    song = {'meter': '4/4', 'audio_quality': quality}
+    rows = [{'id': 'split-one', 'bars': 1}, {'id': 'split-two', 'bars': 1}]
+    assert load(song, manifest) is None
+
+    quality['source_manifest']['audio_sha256'] = 'retained'
+    grid = load(song, manifest)
+    # The split IDs have no imported landmarks. The last preserved beat is measured.
+    result = grid.span(song, rows, None, 6.0, math.nextafter(1.5, math.inf), 8.0)
+    assert result.downbeats == {'split-one': 2, 'split-two': 4}
+    assert result.beats == measured[1] + measured[2]
+
+    measured[2] = None
+    assert load(song, manifest).span(song, rows, 2.0, 6.0, 1.5, 8.0) is None
 
 
 @pytest.mark.parametrize('save_duplicate_first', [False, True])

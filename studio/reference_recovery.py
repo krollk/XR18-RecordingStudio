@@ -4,7 +4,7 @@ import math
 from collections import defaultdict
 from uuid import uuid4
 
-from . import reference_alignment as alignment, reference_verification as verification
+from . import reference_alignment as alignment, reference_beats, reference_verification as verification
 from .edits import digest
 from .song_reference_store import structure
 from .storage import StudioError, utcnow
@@ -49,9 +49,9 @@ def _grid(song, mapping):
     return rows, complete
 
 
-def _gap(gaps, left, right):
+def _gap(gaps, left, right, reason='Reference timing needs review here.'):
     if left < right:
-        gaps.append({'start': left, 'end': right, 'reason': 'Reference timing needs review here.'})
+        gaps.append({'start': left, 'end': right, 'reason': reason})
 
 
 def _times(song, span, start, end, duration, *, fit_end=False):
@@ -96,7 +96,7 @@ def _labels(song, rows, times):
     ]
 
 
-def plan(store, old, song, source, saved, duration, *, estimate=False, downbeats=None):
+def plan(store, old, song, source, saved, duration, *, estimate=False, downbeats=None, recorded=None):
     """Relabel compatible beats between unchanged sections with fixed audio positions."""
     downbeats = downbeats or {}
     if any(old.get(k) != song.get(k) for k in ('bpm', 'meter', 'pulse')):
@@ -175,11 +175,19 @@ def plan(store, old, song, source, saved, duration, *, estimate=False, downbeats
                           and all(_positions(song, row) for row in span)
                           and not any(g['start'] < (right if right is not None else prior[-1]['seconds'])
                                       and g['end'] > left for g in old_gaps))
-            expected = (_times(song, span, left, right, recording_limit if terminal else duration, fit_end=terminal)
-                        if estimate and valid_start and not compatible else None)
-            times, fitted_end = expected or (None, None)
+            limit = recording_limit if terminal else duration
+            measured = (recorded.span(song, span, left, right, lower, limit)
+                        if recorded and manual is None and not compatible else None)
+            times, fitted_end = None, None
             if compatible:
                 times = [a['seconds'] for a in prior]
+            elif measured:
+                times = measured.beats
+                left, valid_start, start_basis = times[0], True, 'audio-model'
+                for gap_start, gap_end in measured.gaps:
+                    _gap(gaps, gap_start, gap_end, reason='Detected bars outside the saved section lengths.')
+            elif estimate and valid_start:
+                times, fitted_end = _times(song, span, left, right, limit, fit_end=terminal) or (None, None)
             state = 'reused' if compatible else 'provisional' if times else 'pending'
             states.update((row['id'], state) for row in span)
             if times:
@@ -197,6 +205,9 @@ def plan(store, old, song, source, saved, duration, *, estimate=False, downbeats
                              'start_basis': start_basis if valid_start else None,
                              'fit_to_recording_end': fitted_end is not None,
                              'does_not_fit': estimate and valid_start and not times})
+            if measured:
+                previews[-1].update(section_downbeats=measured.downbeats,
+                                    unassigned_bars=measured.unassigned_bars)
         elif original:
             _gap(gaps, lower, right if right is not None else duration)
         elif right is not None and not anchors:
@@ -235,10 +246,16 @@ def plan(store, old, song, source, saved, duration, *, estimate=False, downbeats
     if saved:
         scale = song['bpm'] / saved['bpm']
         offset = review['edited_grid']['calibration']['offset_seconds']
+
+        def recording_time(seconds):
+            return origin + (seconds - origin) * scale + offset
+
         for entry in previews:
             for key in ('start_seconds', 'end_seconds'):
                 if entry[key] is not None:
-                    entry[key] = origin + (entry[key] - origin) * scale + offset
+                    entry[key] = recording_time(entry[key])
+            if 'section_downbeats' in entry:
+                entry['section_downbeats'] = {sid: recording_time(t) for sid, t in entry['section_downbeats'].items()}
     return mapping, saved, fixed, previews
 
 
@@ -262,6 +279,7 @@ def _select(songs, current, song, sources, *, estimate=False, downbeats=None, li
     if retained != 'retained':
         raise StudioError('Retain this recording before recovering its timing.', 422)
     live_grid, live_full = _grid(song, live_map or {})
+    recorded = reference_beats.load(song, manifest) if estimate else None
     selected = None
     best = None
     for original, source, saved, reference in sources:
@@ -269,7 +287,7 @@ def _select(songs, current, song, sources, *, estimate=False, downbeats=None, li
             continue
         try:
             result = plan(store, original, song, source, saved, manifest['decoded_duration_seconds'],
-                          estimate=estimate, downbeats=downbeats)
+                          estimate=estimate, downbeats=downbeats, recorded=recorded)
         except StudioError as error:
             if error.status != 422:
                 raise
@@ -285,7 +303,8 @@ def _select(songs, current, song, sources, *, estimate=False, downbeats=None, li
             continue
         pending = sum(len(entry['section_ids']) for entry in previews if entry['state'] == 'pending')
         provisional = sum(len(entry['section_ids']) for entry in previews if entry['state'] == 'provisional')
-        rank = (-pending, -provisional, len(fixed), len(mapping['anchors']))
+        measured = sum(len(entry.get('section_downbeats', ())) for entry in previews)
+        rank = (-pending, -provisional, len(fixed), measured, len(mapping['anchors']))
         if best is None or rank > best:
             best = rank
             selected = (mapping, calibration, fixed, previews, original, source, saved, reference)

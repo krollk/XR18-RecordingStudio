@@ -28,7 +28,9 @@ type RecoveryPreview = {
     after_beats: number;
     start_seconds: number | null;
     end_seconds: number | null;
-    start_basis?: "saved" | "previous-beat" | "manual" | null;
+    start_basis?: "saved" | "previous-beat" | "manual" | "audio-model" | null;
+    section_downbeats?: Record<string, number>;
+    unassigned_bars?: number;
     fit_to_recording_end?: boolean;
     does_not_fit?: boolean;
   }[];
@@ -427,7 +429,8 @@ function SectionRecovery({ song, info, options, waveformDuration, picking, onPic
             Pick downbeat on waveform
           </button>
         </div>;
-        const message = span.state === "reused" ? "Reuse saved beats." : span.state === "provisional"
+        const message = span.start_basis === "audio-model" ? "Use beats measured by the audio model. Check the section starts by ear."
+          : span.state === "reused" ? "Reuse saved beats." : span.state === "provisional"
           ? "Estimate beats. Check these by ear." : span.does_not_fit
             ? "Check the bar counts, tempo, meter and downbeat against the available recording time."
             : "Choose the first downbeat to continue.";
@@ -441,6 +444,17 @@ function SectionRecovery({ song, info, options, waveformDuration, picking, onPic
                 ? `Estimated end ${span.end_seconds.toFixed(2)} s. The remaining bars are fitted to the available recording time.`
                 : `Next saved downbeat ${span.end_seconds.toFixed(2)} s.`)}
             </p>
+            {span.section_downbeats && (
+              <ul>
+                {Object.entries(span.section_downbeats).map(([id, seconds]) => (
+                  <li key={id}>{sectionLabel(song, id)} starts at {seconds.toFixed(2)} s.</li>
+                ))}
+              </ul>
+            )}
+            {!!span.unassigned_bars && (
+              <p>{span.unassigned_bars} detected {span.unassigned_bars === 1 ? "bar falls" : "bars fall"} outside the saved
+                section lengths. Reference audio continues through this gap.</p>
+            )}
             {span.state === "pending" && downbeatControls}
             {span.state === "provisional" && <details>
               <summary>Adjust downbeat</summary>
