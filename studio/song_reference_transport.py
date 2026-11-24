@@ -58,6 +58,8 @@ class ReferenceTransport:
             song = check_record(copy.deepcopy(song))
             result = self.store.status(song)
             if result.get('timing') == 'unverified':
+                from .reference_beats import section_gaps
+                result['section_gaps'] = section_gaps(song, result)
                 saved, _ = alignment.load(self.store, song, result)
                 result.update(alignment=saved, saved_alignment=saved, base_bpm=song['bpm'], alignment_dirty=False)
             result['verification'] = verification.status(self.store, song, result)

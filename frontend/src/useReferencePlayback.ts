@@ -4,6 +4,7 @@ import type { Song, SongOptions, SongPosition } from './song-types';
 export type Anchor = {seconds:number;section_id:string;bar:number;beat:number};
 export type ReferenceInfo = {status_revision?:string; unchanged?:boolean;asset:string;audio_sha256?:string;timing:string;message:string;warnings?:string[];anchors:Anchor[];
   can_prepare_review?:boolean;
+  section_gaps?: { previous: string; following: string }[];
   review?: {
     summary?: string;
     sections?: { section_id: string; note: string }[];

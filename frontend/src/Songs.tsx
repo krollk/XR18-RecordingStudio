@@ -1043,6 +1043,8 @@ export function Songs() {
             referenceIssue={timingReferenceIssue}
             referenceChecking={checkingTimingReference}
             canRecoverReference={reference.info?.asset === "retained" && !reference.info.alignment_dirty}
+            sectionGaps={reference.info?.section_gaps}
+            timelineDirty={sectionTimelineDirty}
             onOpenReference={(sectionId, recover) => {
               setSectionReview(undefined);
               openTimingAlignment(draft.id, sectionId, sectionReview.kind, recover);
@@ -1970,6 +1972,8 @@ export function Songs() {
                         referenceIssue={timingReferenceIssue}
                         referenceChecking={checkingTimingReference}
                         canRecoverReference={reference.info?.asset === "retained" && !reference.info.alignment_dirty}
+                        sectionGaps={reference.info?.section_gaps}
+                        timelineDirty={toolsTimelineDirty}
                         onOpenReference={(sectionId, recover) => {
                           closeSongDetails();
                           openTimingAlignment(draft.id, sectionId, "chords", recover);

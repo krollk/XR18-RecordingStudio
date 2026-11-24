@@ -10,6 +10,34 @@ from studio import service
 from studio.routing import profile
 
 
+async def test_reference_gap_excerpt_uses_saved_recording_and_requested_times(config, fake_engine):
+    import hashlib
+    import shutil
+    import wave
+    from test_song_reference_store import fixture
+    if not shutil.which('ffmpeg'):
+        pytest.skip('The boundary excerpt requires ffmpeg.')
+    app = create_app(config, fake_engine)
+    songs = app[STUDIO].songs
+    song, _, folder = fixture(app[STUDIO])
+    recording = folder / 'reference.webm'
+    with wave.open(str(recording), 'wb') as source:
+        source.setparams((1, 2, 16000, 0, 'NONE', ''))
+        source.writeframes(bytes(2 * 16000 * 4))
+    sha = hashlib.sha256(recording.read_bytes()).hexdigest()
+    song['audio_quality']['source_manifest'].update(audio_sha256=sha, decoded_duration_seconds=4)
+    songs.save({'songs': [song], 'revision': songs.read()['revision']})
+    songs.reference.store.retain(song)
+    url = f"/api/reference-gap-audio/{song['id']}/{sha}"
+    async with TestClient(TestServer(app)) as client:
+        reply = await client.get(url+'?start=1&end=3')
+        assert reply.status == 200 and reply.content_type == 'audio/wav'
+        with wave.open(io.BytesIO(await reply.read()), 'rb') as clip:
+            assert clip.getnframes() == clip.getframerate() * 2
+        assert (await client.get(url+'?start=3&end=1')).status == 422
+        assert (await client.get(url.replace(sha, '0'*64)+'?start=1&end=2')).status == 409
+
+
 async def test_restart_closes_browser_sockets_without_shutdown_timeout(config, fake_engine):
     import asyncio
     from aiohttp import WSMsgType

@@ -1,8 +1,24 @@
 """Use measured bars from the retained recording's audio analysis in recovery."""
 from bisect import bisect_left
+from statistics import median
 from typing import NamedTuple
 
 from .song_playability import finite
+
+
+UNASSIGNED = 'Detected bars outside the saved section lengths.'
+
+
+def section_gaps(song, mapping):
+    """Identify recovery-generated gaps at a saved section boundary, in raw map time."""
+    gaps = {r['end']: r for r in (mapping.get('review') or {}).get('unmapped_ranges', ())
+            if r['reason'] == UNASSIGNED}
+    if not gaps:
+        return []
+    rows = (song.get('arrangement') or {}).get('sections', [])
+    starts = {a['section_id']: a['seconds'] for a in mapping['anchors'] if a['bar'] == a['beat'] == 1}
+    return [{'previous': a['id'], 'following': b['id'], **gaps[starts[b['id']]]}
+            for a, b in zip(rows, rows[1:]) if starts.get(b['id']) in gaps]
 
 
 class RecordedSpan(NamedTuple):
@@ -24,6 +40,26 @@ class RecordedGrid:
         nearest = min(candidates, key=lambda i: abs(self.boundaries[i] - seconds))
         # Allow minor rounding differences between independent analyses.
         return nearest if abs(self.boundaries[nearest] - seconds) <= .075 else None
+
+    def continuous_bars(self, gap, previous_bar, following_bar):
+        """Require two matching landmarks and an unbroken pulse across the join."""
+        first, end = self.near(gap['start']), self.near(gap['end'])
+        if first is None or end is None or not 0 < first < end < len(self.bars):
+            return None
+        prior = self.bars[first - 1]
+        bars = self.bars[first:end]
+        following = self.bars[end]
+        if (not prior or not following or len(previous_bar) != 4 or len(following_bar) != 4
+                or any(bar is None for bar in bars)
+                or any(abs(t - u) > .075 for t, u in zip(previous_bar + following_bar, prior + following))):
+            return None
+        beats = [*previous_bar, *(t for bar in bars for t in bar), *following_bar]
+        intervals = [b - a for a, b in zip(beats, beats[1:])]
+        pulse = median(intervals)
+        # Reject missed/doubled pulses and abrupt tempo changes at either junction.
+        if pulse <= 0 or any(not .75 * pulse <= interval <= 1.25 * pulse for interval in intervals):
+            return None
+        return bars
 
     def span(self, song, rows, start, end, lower, limit):
         if any((row.get('meter') or song.get('meter')) != '4/4'
