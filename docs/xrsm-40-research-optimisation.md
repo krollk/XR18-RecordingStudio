@@ -82,8 +82,15 @@ The chord scorer recognises enharmonic root spellings and conventional major-tri
 
 ## Release and rollback
 
-The final targeted Windows run passed 122 Python tests. One test requires the Linux native engine and was skipped. All 87 JavaScript tests passed, TypeScript type-checking passed and Vite produced the release UI. Packaging verified every payload digest, and the regression suite rejected a deliberately corrupted worker. The broader appliance suite had 720 passes, 82 skips, 145 failures and 30 errors on Windows before the last four focused test additions. This suite includes Linux account, Unix socket and native appliance dependencies. The project delivery record tracks the comparison against the original XRSM-80 Git baseline.
+The final targeted Windows run passed 122 Python tests. One test requires the Linux native engine and was skipped. All 87 JavaScript tests passed, TypeScript type-checking passed and Vite produced the release UI. Packaging verified every payload digest, and the regression suite rejected a deliberately corrupted worker. Extracted from the final release, the worker reproduced every interval and the tonal decision on the retained Love Spreads recording in 14.6 seconds on the build host.
+
+| Full Windows appliance suite | Passed | Skipped | Failed | Errors |
+| --- | ---: | ---: | ---: | ---: |
+| XRSM-80 baseline `ab92686` | 706 | 82 | 144 | 30 |
+| XRSM-40 implementation `5518b67` | 726 | 82 | 144 | 30 |
+
+All 174 failing or errored test identifiers matched between the final and baseline runs. Unix socket support and the Linux account module are among the missing dependencies. One earlier candidate run also failed a click-return timing assertion. That case passed in isolation on both revisions and in both final full-suite runs.
 
 Build with `python deploy/research_optimisation_release.py artifacts/xrsm40-research-optimisation.pyz`. The package verifies 21 payload files, checks that the installed baseline matches the known combined UI, and retains the installed native engine. The approved baseline is `studio-20261125-xrsm-80-gap-repair`. The candidate is `studio-20261126-xrsm-40-research-optimisation`.
 
-On the LAN, check the package SHA-256 against the delivery record before staging with `sudo python3 xrsm40-research-optimisation.pyz`. Use Setup's guarded update while the recorder is idle. Verify the active release, research readiness and a retained recording's research and playback reports. The previous release is the rollback target through Setup. Remote staging, activation and rollback remain unverified for this candidate because this session's SSH connection to port 22 was denied before authentication.
+The prepared package SHA-256 is `60b49efece9ca000016461d7d0334c28379d13ef59b4ce89bcfab43ba2e4d2ac`. On the LAN, check this digest before staging with `sudo python3 xrsm40-research-optimisation.pyz`. Use Setup's guarded update while the recorder is idle. Verify the active release, research readiness and a retained recording's research and playback reports. The previous release is the rollback target through Setup. Remote staging, activation and rollback remain unverified for this candidate because this session's SSH connection to port 22 was denied before authentication.
