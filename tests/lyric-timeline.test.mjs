@@ -14,6 +14,17 @@ const section=(id,bars,extra={})=>({id,name:id,bars,bpm:null,meter:null,spoken_l
 const song=(sections,extra={})=>({id:'song',title:'Song',artist:'',recording:'',bpm:120,meter:'4/4',pulse:'dotted',arrangement:{sections,cues:[]},...extra});
 const at=(bar,beat=1,fraction=0,extra={})=>({phase:'song',song_bar:bar,beat,beat_fraction:fraction,beats:4,...extra});
 
+test('new research clocks preserve performed beat positions and lyric endings',()=>{
+  const s=section('verse',2,{start_bar:1,bar_count:2,start_seconds:0,end_seconds:4,
+    lyrics:[{text:'line',start_seconds:0.4,end_seconds:1.8}]});
+  const value=song([s],{audio_quality:{beat_anchors:{version:2,boundaries:[0,2.5,4],
+    bars:[[0,0.4,1.1,1.8],null]}}});
+  assert.equal(lyricTimeline(value).lines[0].start,.25);
+  assert.equal(lyricTimeline(value).lines[0].end,.75);
+  delete value.audio_quality.beat_anchors.version;
+  assert.equal(lyricTimeline(value).lines[0].start,.2);
+});
+
 test('owner acceptance clears review prompts without inventing timing and expires when content changes',()=>{
   const s=section('verse',2,{lyrics:[{text:'Untimed lyric',repair_position:{start:null,end:null},timing_review:{status:'unresolved',reasons:['Unplaced']}}]});
   const value=song([s]);

@@ -6,6 +6,17 @@ import pytest
 
 ROOT=Path(__file__).parents[1]
 
+
+def test_provider_queue_and_execution_remain_distinct_on_missing_or_inverted_timestamps(tmp_path):
+    worker=module(tmp_path)
+    receipt={'created_at':'2026-11-23T00:00:00Z','started_at':'2026-11-23T00:01:33.5Z',
+             'completed_at':'2026-11-23T00:01:39.6Z'}
+    assert worker.transport.prediction_timing(receipt)=={'queue_seconds':93.5,'execution_seconds':6.1,'total_seconds':99.6}
+    del receipt['started_at']
+    assert worker.transport.prediction_timing(receipt)['execution_seconds'] is None
+    receipt['started_at']='2026-11-22T23:59:00Z'
+    assert worker.transport.prediction_timing(receipt)['queue_seconds'] is None
+
 def module(tmp_path):
     for source,target in [('song_playability_trial.py','playability_trial.py'),('song_cloud_playability.py','cloud_playability.py')]:
         shutil.copy2(ROOT/'scripts'/source,tmp_path/target)
@@ -84,6 +95,33 @@ async def test_retries_only_known_prestart_expiry_and_with_enough_time(tmp_path,
     runner.remaining=lambda:160
     await worker.measure(runner,None,{},'song','chords',{},285)
     assert predict.await_count==1
+
+
+@pytest.mark.parametrize('kind,terminal', [
+    ('chords', {'status':'aborted','created_at':'2026-11-23T19:06:33Z',
+                'started_at':'2026-11-23T19:08:06.5Z','completed_at':'2026-11-23T19:08:12.6Z'}),
+    ('structure', {'status':'failed','error':'ReadTimeoutError: us.aws.cdn.hf.co Read timed out. (read timeout=10)',
+                   'logs':'hf_hub_download'}),
+])
+async def test_resume_retries_confirmed_provider_failures_from_research_log(tmp_path,monkeypatch,kind,terminal):
+    worker=module(tmp_path);t=worker.transport
+    budget={'results':[{'stage':'song-'+kind,'status':terminal['status'],'deadline_seconds':100 if kind=='chords' else 150}]}
+    success={'status':'succeeded'}
+    predict=AsyncMock(side_effect=[terminal,success]);monkeypatch.setattr(t,'predict',predict)
+    runner=SimpleNamespace(remaining=lambda:800,save=lambda _:None)
+    assert await worker.measure(runner,None,budget,'song',kind,{},214)==success
+    assert predict.await_args.kwargs=={'attempt':1}
+    assert predict.await_args.args[-1]==180
+
+
+def test_queue_heavy_abort_not_confused_with_unrelated_failure(tmp_path):
+    worker=module(tmp_path)
+    assert worker.retry_reason('chords',{'status':'aborted','created_at':'2026-11-23T19:06:33Z',
+        'started_at':'2026-11-23T19:08:06.5Z','completed_at':'2026-11-23T19:08:12.6Z'},100,100)=='queue-heavy terminal abort'
+    assert worker.retry_reason('structure',{'status':'failed','error':'access denied'},150,180) is None
+    assert worker.retry_reason('chords',{'status':'processing'},100,180) is None
+    assert worker.retry_reason('chords',{'status':'aborted','started_at':'2026-11-23T19:00:00Z',
+        'created_at':'2026-11-23T18:59:59Z','completed_at':'2026-11-23T19:01:00Z'},100,100) is None
 
 
 async def test_verified_retry_wins_over_aborted_primary_even_at_deadline(tmp_path, monkeypatch):
@@ -310,6 +348,51 @@ async def test_structure_service_outage_keeps_independent_lyrics_and_chords(tmp_
     assert quality['playback_valid'] is False
     assert fallback.await_args.args[-1]==[]
     assert (runner.folder/'music-chord-evidence.json').is_file()
+
+
+@pytest.mark.parametrize('chart_available',[False,True])
+async def test_beat_grid_survives_missing_section_boundaries(tmp_path,monkeypatch,chart_available):
+    from test_songs import source_map
+    from studio.song_map import to_song
+    worker=module(tmp_path);t=worker.transport
+    monkeypatch.setattr(t,'ledger',lambda:{'limit_usd':5,'prior_guard_usd':0,'results':[]})
+    for kind in ('structure','chords','beatcheck'):t.save(t.ROOT/(kind+'-model.json'),{})
+    class Client:
+        async def __aenter__(self):return None
+        async def __aexit__(self,*args):pass
+    monkeypatch.setattr(worker,'client',lambda **kwargs:Client())
+    monkeypatch.setattr(t,'upload',AsyncMock(return_value={'urls':{'get':'fixture'}}))
+    beats={'beats':[i*.5 for i in range(40)],'beat_positions':[i%4+1 for i in range(40)],'downbeats':list(range(0,20,2))}
+    async def measure(runner,session,budget,slug,kind,inputs,duration):
+        if kind=='beatcheck':return {'id':'beats','status':'succeeded','measurement':beats}
+        return {'id':kind,'status':'failed','error':'service unavailable'}
+    monkeypatch.setattr(worker,'measure',measure)
+    source=source_map();source['song'].update(duration_seconds=20,bpm=120,time_signature='4/4')
+    song=to_song(source);first=song['arrangement']['sections'][0]
+    song['arrangement']['sections']=[{**first,'name':'Intro','bars':None,'start_seconds':None,'lyrics':[]},
+        {**first,'id':'verse','name':'Verse 1','bars':None,'start_seconds':None,'lyrics':[]}]
+    runner=SimpleNamespace(job={'results':[],'quality':{}},folder=tmp_path/'job',save=lambda _:None,remaining=lambda:100)
+    if chart_available:
+        runner.key='fixture';runner.remaining=lambda:200
+        chart={'status':'source_candidates','limitation':'Fixture chart','sections':[
+            {'section_id':s['id'],'name':s['name'],'match':'recording_match','bar_count':5,
+             'location':'Documented section','source_url':'https://publisher.example/score','chords':[]}
+            for s in song['arrangement']['sections']]}
+        monkeypatch.setattr('studio.song_chart_recovery.search',AsyncMock(return_value=chart))
+        monkeypatch.setattr(worker,'review_candidate',AsyncMock(return_value={'issues':[]}))
+    fallback=AsyncMock(return_value={'output':{'chord_segments':[{'start_time':0,'end_time':20,'chord':'C:maj','supported':True}]}})
+    canonical_helper=worker.helper
+    monkeypatch.setattr(worker,'helper',lambda name:SimpleNamespace(analyse_local=fallback) if name=='song_chord_fallback' else canonical_helper(name))
+    manifest={'audio_sha256':'a'*64,'url':'fixture','decoded_duration_seconds':20,'selection':'user_url'}
+    quality=await worker.analyse(runner,Path('fixture'),manifest,song)
+    assert quality['standalone_grid']['boundaries']==list(range(0,22,2))
+    assert quality['standalone_grid']['section_mapping_available'] == chart_available
+    assert quality['chord_analysis']['time_domain_events']==1
+    assert quality['playback_valid'] == chart_available
+    if chart_available:
+        assert quality['section_boundaries_need_review']
+        assert [s['bars'] for s in song['arrangement']['sections']]==[5,5]
+    assert (runner.folder/'music-beat-grid.json').exists()
 
 
 async def test_retry_polls_only_transient_reads(tmp_path,monkeypatch):

@@ -6,7 +6,55 @@ from pathlib import Path
 import numpy as np
 from scipy import signal,ndimage
 
-VERSION='cloud-chroma-v3'
+VERSION='cloud-chroma-v4'
+
+
+def scipy_chroma(y, sr, hop):
+    """Constant-Q pitch filters for a worker installation without librosa."""
+    centres = np.arange(0,len(y),hop)
+    chroma = np.zeros((12,len(centres)),dtype=np.float32)
+    quality = 1/(2**(1/12)-1)
+    for midi in range(36,96):
+        hz = 440 * 2**((midi-69)/12)
+        half = round(quality*sr/hz/2)
+        offsets = np.arange(-half,half+1)
+        window = np.hanning(len(offsets))
+        kernel = (window*np.exp(2j*np.pi*hz*offsets/sr)/window.sum()).astype(np.complex64)
+        for i in range(0,len(centres),192):
+            ticks = centres[i:i+192]
+            lo,hi=max(0,ticks[0]-half), min(len(y),ticks[-1]+half+1)
+            response = signal.oaconvolve(y[lo:hi], kernel, mode='same')
+            chroma[midi%12,i:i+len(ticks)] += abs(response[ticks-lo])
+    return chroma
+
+
+def tonal_estimate(stft, cqt, seconds):
+    """Compare duration-weighted pitch distributions against the 24 major/minor profiles."""
+    profiles = np.array([[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],
+                         [6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17]])
+    templates = np.array([np.roll(profile, root) for root in range(12) for profile in profiles])
+    templates -= templates.mean(axis=1, keepdims=True)
+    templates /= np.linalg.norm(templates, axis=1, keepdims=True)
+    estimates = []
+    for stream in (stft, cqt):
+        usable = np.isfinite(stream).all(axis=1) & (stream.max(axis=1) > 0)
+        if seconds[usable].sum() < 8:
+            return {'status':'insufficient', 'reason':'Insufficient pitched audio'}
+        pitches = np.average(stream[usable], axis=0, weights=seconds[usable])
+        if np.count_nonzero(pitches >= .2 * pitches.max()) < 5:
+            return {'status':'insufficient', 'reason':'Limited pitch-class coverage'}
+        pitches -= pitches.mean()
+        scores = templates @ pitches / max(np.linalg.norm(pitches), 1e-10)
+        first, second = np.argsort(scores)[-2:][::-1]
+        estimates.append((int(first), float(scores[first]), float(scores[first]-scores[second])))
+    supported = estimates[0][0] == estimates[1][0] and all(score >= .65 and margin >= .06
+                                                              for _, score, margin in estimates)
+    names = ('C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B')
+    def label(index):
+        return names[index//2] + (' minor' if index % 2 else ' major')
+    return {'status':'estimated' if supported else 'ambiguous', 'key':label(estimates[0][0]) if supported else None,
+            'methods':{method:{'candidate':label(index),'correlation':score,'margin':margin}
+                       for method,(index,score,margin) in zip(('stft','cqt'),estimates)}}
 
 def analyse(audio,output,options):
     with wave.open(str(audio),'rb') as source:
@@ -55,10 +103,18 @@ def analyse(audio,output,options):
     a,b,c=pool(a),pool(b),pool(c)
     # Compare constant-Q harmonic features with the separately computed STFT
     # features; neither is treated as an independently calibrated model.
-    import librosa
     # The STFT stream above already supplies harmonic masking. Keep the CQT
     # stream separate and avoid a second full-length HPSS transform.
-    cq=librosa.feature.chroma_cqt(y=y,sr=sr,hop_length=2048,n_octaves=5)
+    try:
+        import librosa
+    except ModuleNotFoundError as error:
+        if error.name != 'librosa':
+            raise
+        cq = scipy_chroma(y,sr,2048)
+        backend = 'scipy constant-Q filters'
+    else:
+        cq=librosa.feature.chroma_cqt(y=y,sr=sr,hop_length=2048,n_octaves=5)
+        backend = 'librosa chroma_cqt'
     c=pool(cq,np.arange(cq.shape[1])*2048/sr)
     names=[];templates=[];roots=[]
     pitches=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
@@ -101,17 +157,21 @@ def analyse(audio,output,options):
     novelty=np.maximum(0,np.diff(envelope,prepend=envelope[0]))
     onset_times=np.arange(len(novelty))*256/sr
     residuals=[]
+    threshold = np.quantile(novelty,.65) if len(grid) else None
     for beat in grid:
-        near=np.flatnonzero(abs(onset_times-beat)<.18)
-        if len(near) and novelty[near].max()>np.quantile(novelty,.65):
-            residuals.append(float(onset_times[near[np.argmax(novelty[near])]]-beat))
+        lo = np.searchsorted(onset_times,beat-.18,side='right')
+        hi = np.searchsorted(onset_times,beat+.18)
+        if hi>lo and novelty[lo:hi].max()>threshold:
+            residuals.append(float(onset_times[lo+np.argmax(novelty[lo:hi])]-beat))
     result={'beat_check':{'sampled_beats':len(residuals),'median_onset_offset_seconds':float(np.median(residuals)) if residuals else None,'note':'Percussive-onset consistency check only; does not establish downbeat or section identity.'},'version':VERSION,'audio_sha256':hashlib.sha256(Path(audio).read_bytes()).hexdigest(),
         'reference_sha256':options['reference_sha256'],'duration_seconds':duration,'chord_segments':segments,
-        'provider':'OpenAI cloud harmonic analysis; CQT/STFT agreement','source_url':'https://librosa.org/doc/0.11.0/auto_examples/plot_chroma.html',
+        'provider':'CQT and STFT harmonic analysis','source_url':'https://librosa.org/doc/0.11.0/auto_examples/plot_chroma.html',
         'quality':{'independently_calibrated':False,'feature_agreement_fraction':float(np.mean(chosen==other)),
             'median_score_margin':float(np.median(confidence)),
             'limitations':['Major/minor triad estimates; inversions and extensions are not resolved.',
-                'Changes use the supplied synced beat grid; score margins and feature agreement are not calibrated accuracy probabilities.']}}
+                'Candidate changes use the supplied grid when available. Score margins and method agreement are uncalibrated.']}}
+    result['quality']['tonality'] = tonal_estimate(a, c, np.diff(bounds))
+    result['quality']['cqt_backend'] = backend
     Path(output).write_text(json.dumps(result,allow_nan=False))
     print(json.dumps({'file':str(output),'duration':duration,'chord_events':len(segments),'quality':result['quality']}))
 

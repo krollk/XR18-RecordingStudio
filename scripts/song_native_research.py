@@ -464,8 +464,9 @@ def resume_bar_check(runner, module, song, quality):
 
 
 def finish_research(runner, audio, song, quality):
-    from studio.song_research_quality import assessment,completion_issues,detection_summary
+    from studio.song_research_quality import assessment,completion_issues,detection_summary,readiness
     quality['research']=assessment(song)
+    quality['readiness']=readiness(song,quality)
     quality['routines']=detection_summary(song,quality)
     quality['issues']=list(dict.fromkeys(quality['research']['issues']+quality['issues']))
     song['verification_notes']=list(dict.fromkeys(list(song.get('verification_notes',[]))+quality['issues']))

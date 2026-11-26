@@ -78,6 +78,21 @@ def job_budget(runner):
 def spending_limit(budget):
     return None if budget.get('_uncapped') else budget['limit_usd']
 
+
+def prediction_timing(result):
+    """Report only intervals supported by provider timestamps."""
+    def interval(first, last):
+        try:
+            a, b = (datetime.fromisoformat(result[key].replace('Z','+00:00')) for key in (first,last))
+            if a.tzinfo is not None and b.tzinfo is not None and b >= a:
+                return round((b-a).total_seconds(), 3)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            pass
+        return None
+    return {'queue_seconds':interval('created_at','started_at'),
+            'execution_seconds':interval('started_at','completed_at'),
+            'total_seconds':interval('created_at','completed_at')}
+
 class ProviderHTTPError(ValueError):
     def __init__(self, status, retry_after=None):
         self.status = status
@@ -349,6 +364,9 @@ async def predict(session,budget,song,kind,inputs,duration,deadline,*,attempt=0)
         await asyncio.sleep(3)
         result=await request(session,'GET','/predictions/'+row['prediction_id']);save(path,result)
     row['status']=result['status'];metrics=result.get('metrics') or {};seconds=metrics.get('predict_time')
+    row['provider_timing'] = prediction_timing(result)
+    row['terminal_reason'] = (str(result.get('error') or result['status'])[:500]
+                              if result['status'] != 'succeeded' else None)
     units=metrics.get('generic_output_count')
     if aborted_before_start(result):cost=0
     elif kind.startswith('lyrics') and type(units) in (int,float):cost=units*.003667

@@ -2,11 +2,11 @@
 import asyncio,hashlib,json,math,os
 from pathlib import Path
 
-VERSION='cloud-chroma-v3'
+VERSION='cloud-chroma-v4'
 LOCAL_PYTHON=Path('/opt/xr18-studio/song-audio-venv/bin/python')
 
-def validate(result,manifest,audio_sha):
-    if (result.get('version')!=VERSION or result.get('reference_sha256')!=manifest['audio_sha256'] or
+def validate(result,manifest,audio_sha,version=VERSION):
+    if (result.get('version')!=version or result.get('reference_sha256')!=manifest['audio_sha256'] or
         result.get('audio_sha256')!=audio_sha or abs(result.get('duration_seconds',0)-manifest['decoded_duration_seconds'])>.05):
         raise ValueError('Cloud chord result does not match the supplied audio.')
     events=result.get('chord_segments',[]);last=0
@@ -70,6 +70,16 @@ async def analyse_local(runner, transport, reference, manifest, grid):
 
 async def analyse(runner,transport,reference,manifest,grid):
     folder=transport.ROOT/manifest['audio_sha256'][:24]/VERSION;folder.mkdir(parents=True,exist_ok=True)
+    # A worker upgrade must not create another paid container for an unresolved
+    # submission or discard valid seconds-based measurements from an old worker.
+    legacy = folder.parent/'cloud-chroma-v3'
+    if not (folder/'state.json').exists() and (legacy/'state.json').is_file():
+        previous = json.loads((legacy/'state.json').read_text())
+        if previous.get('status') != 'completed' or not (legacy/'result.json').is_file():
+            raise ValueError('Previous cloud chord fallback is unresolved; duplicate paid submission blocked.')
+        output=validate(json.loads((legacy/'result.json').read_text()),manifest,previous['audio_sha256'],'cloud-chroma-v3')
+        runner.save('Reusing prior cloud chord intervals for the same recording. Acoustic key measurement is unavailable.')
+        return {'id':previous['response_id'],'status':'succeeded','output':output}
     state_path=folder/'state.json';result_path=folder/'result.json';wav=folder/'reference.wav'
     state=json.loads(state_path.read_text()) if state_path.exists() else {}
     if state.get('status')=='completed' and result_path.exists():

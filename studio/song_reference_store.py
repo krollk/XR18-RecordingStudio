@@ -61,6 +61,40 @@ def research_grid_sections(song, duration):
     return sections
 
 
+def manually_counted_sections(song, manifest):
+    """Map owner-supplied section counts to a retained grid for this recording."""
+    from .song_playability import finite
+    quality = song.get('audio_quality') or {}
+    grid = quality.get('standalone_grid') or {}
+    if not isinstance(grid,dict):
+        return []
+    edges = grid.get('boundaries')
+    if (grid.get('section_mapping_available') is not False or
+            not manifest.get('audio_sha256') or (quality.get('source_manifest') or {}).get('audio_sha256') != manifest['audio_sha256']
+            or grid.get('audio_sha256', manifest['audio_sha256']) != manifest['audio_sha256']
+            or not isinstance(edges,list) or not 2 <= len(edges) <= 5001 or not all(finite(t) for t in edges)
+            or edges[0] < 0 or edges[-1] != manifest['decoded_duration_seconds']
+            or any(b <= a for a,b in zip(edges,edges[1:]))):
+        return []
+    sections = (song.get('arrangement') or {}).get('sections',[])
+    if not sections or any((s.get('meter') or song.get('meter')) != '4/4'
+                           or type(s.get('bars')) is not int or s['bars'] < 1 for s in sections):
+        return []
+    if sum(s['bars'] for s in sections) != len(edges)-1:
+        return []
+    mapped = []
+    cursor = 0
+    for section in sections:
+        end = cursor+section['bars']
+        # Conflicting pre-existing source boundaries require an explicit timeline edit.
+        if any(t is not None and (not finite(t) or abs(t-edge) > .35) for t,edge in (
+                (section.get('start_seconds'),edges[cursor]),(section.get('end_seconds'),edges[end]))):
+            return []
+        mapped.append(dict(section,start_seconds=edges[cursor],end_seconds=edges[end]))
+        cursor = end
+    return mapped
+
+
 class ReferenceStore:
     def __init__(self, storage, state):
         self.storage, self.state = storage, Path(state)
@@ -225,7 +259,7 @@ class ReferenceStore:
                         message='Unverified timing map: beat positions have not been acoustically confirmed. Gaps and the tail have no inferred clicks.')
                 if edited and edited['state'] == 'pending':
                     result['message'] = 'Earlier reference beats retained. Estimate or remap the affected timing.'
-            elif research_grid_sections(song, manifest['decoded_duration_seconds']):
+            elif research_grid_sections(song, manifest['decoded_duration_seconds']) or manually_counted_sections(song,manifest):
                 result['can_prepare_review'] = True
                 result['message'] = 'Research timing is available. Open a section timeline to prepare the review map.'
             return result
@@ -242,21 +276,26 @@ class ReferenceStore:
 
     def prepare_research_grid(self, song):
         quality = song.get('audio_quality') or {}
-        if not isinstance(quality, dict) or not quality.get('grid') or not quality.get('section_plan') or not quality.get('source_manifest'):
+        if not isinstance(quality, dict) or not quality.get('source_manifest'):
             return False
         _, manifest = self.asset(song)
         if self.map_path(song).exists():
             return False
         sections = research_grid_sections(song, manifest['decoded_duration_seconds'])
-        if not sections:
-            return False
+        manual = not sections
+        if manual:
+            sections = manually_counted_sections(song,manifest)
+            if not sections:
+                return False
         anchors = []
         from .song_playability import finite
-        evidence = quality.get('beat_anchors')
+        evidence = quality.get('standalone_grid') if manual else quality.get('beat_anchors')
         if not isinstance(evidence,dict):
             evidence = {}
         boundaries, measured = evidence.get('boundaries'), evidence.get('bars')
         total = sum(section['bars'] for section in sections)
+        if manual and measured is None:
+            measured = [None]*total
         if not (isinstance(boundaries,list) and len(boundaries)==total+1 and all(finite(t) for t in boundaries)
                 and all(a < b for a,b in zip(boundaries,boundaries[1:]))
                 and isinstance(measured,list) and len(measured)==total):
@@ -280,7 +319,8 @@ class ReferenceStore:
             cursor += count
         self.import_map(song, {'audio_sha256': manifest['audio_sha256'], 'structure_sha256': structure(song),
             'anchors': anchors, 'review': {
-                'summary': 'Estimated review grid from the research section boundaries and bar counts.',
+                'summary': ('Recorded downbeats assigned using the current section counts. Review each boundary.'
+                            if manual else 'Estimated review grid from the research section boundaries and bar counts.'),
                 'limitations': [f'{model_bars} of {total} bars use audio-model beat times. The remaining beats are interpolated. Check timing against the recording.'],
             }})
         return True

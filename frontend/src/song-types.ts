@@ -63,6 +63,7 @@ export type Song = {
   source_map?: unknown;
   audio_baseline_job_id?: string;
   audio_quality?: {
+    beat_anchors?: {version?: number; boundaries: number[]; bars: (number[] | null)[]};
     source_manifest?: {audio_sha256?:string};
     status: string;
     all_timings_verified: boolean;

@@ -303,6 +303,36 @@ def beat_anchors(structure, grid):
     return result if any(result) else []
 
 
+def recording_clock(evidence, sections):
+    """Build the exact reference beat clock only when the section geometry still fits."""
+    if not isinstance(evidence, dict) or not sections:
+        return []
+    boundaries, rows = evidence.get('boundaries'), evidence.get('bars')
+    if not isinstance(boundaries, list) or not isinstance(rows, list) or not 0 < len(rows) <= 5000:
+        return []
+    if len(boundaries) != len(rows)+1 or not all(finite(t) for t in boundaries) or any(
+            end <= start for start,end in zip(boundaries,boundaries[1:])):
+        return []
+    cursor = 0
+    for section in sections:
+        count = section.get('bars')
+        if type(count) is not int or count < 1 or cursor+count > len(rows) or (
+                section.get('start_bar') != cursor+1 or section.get('start_seconds') != boundaries[cursor]
+                or section.get('end_seconds') != boundaries[cursor+count]):
+            return []
+        cursor += count
+    if cursor != len(rows):
+        return []
+    times = []
+    for start,end,row in zip(boundaries,boundaries[1:],rows):
+        if isinstance(row,list) and len(row)==4 and row[0]==start and all(finite(t) for t in row) and all(
+                a < b for a,b in zip(row,[*row[1:],end])):
+            times.extend(row)
+        else:
+            times.extend(start+(end-start)*i/4 for i in range(4))
+    return times+[boundaries[-1]]
+
+
 def infer_plan(song, structure, lyrics, manifest):
     """Join sourced form to measured downbeats, preserving evidence limitations."""
     source=copy.deepcopy(song)
@@ -405,7 +435,7 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan):
     song.update(duration_seconds=duration,bpm=grid_report['bpm'],first_downbeat_seconds=grid[0])
     notes=[f"Cloud bar grid: {grid_report['measured_bar_intervals']} measured bar intervals; "
            f"{grid_report['estimated_tail_bars']} navigation bars extrapolated over the ending after {grid_report['estimated_tail_start_seconds']:.2f}s.",
-           'Section tempo overrides follow measured boundaries. Within each section playback uses the mean tempo; it is not an exact variable-tempo audio clock.',
+           'Reference playback uses the recording beat grid. Practice tempo overrides use the section mean.',
            'Cloud chord labels and timings are estimates. Published chord evidence is retained in the audit; inversions have not been independently verified.',
            f"{sum(r['status']=='audio_estimate' for r in lyric_report)}/{len(lyric_report)} lyric lines have accepted audio onset estimates."]
     if grid_report['estimated_head_bars']:
@@ -419,8 +449,8 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan):
              'source_manifest':manifest,'grid':grid_report,'lyrics':lyric_report,
              'source_chords':original_chords,'issues':notes+list(plan.get('limitations',[])),
              'section_plan':plan,'cloud_chord_events':len(chords.get('chord_segments',[]))}
-    if anchors := beat_anchors(structure,grid):
-        quality['beat_anchors']={'boundaries':grid,'bars':anchors}
+    anchors = beat_anchors(structure,grid)
+    quality['beat_anchors']={'version':2,'boundaries':grid,'bars':anchors or [None]*(len(grid)-1)}
     quality['source_clock']=source_clock_fit
     song['audio_quality']=quality
     return song,quality

@@ -75,11 +75,12 @@ async def native_request(runner, stage, model, reservation, path, payload=None, 
         runner.save()
 
 
-async def crop(runner, start, duration):
-    target = runner.folder / f'native-{start}-{duration}.wav'
+async def crop(runner, start, duration, *, vocal_band=False):
+    target = runner.folder / f"native-{start}-{duration}{'-vocal' if vocal_band else ''}.wav"
+    filters = ('-af','highpass=f=90,lowpass=f=5000') if vocal_band else ()
     proc = await asyncio.create_subprocess_exec('ffmpeg', '-nostdin', '-v','error','-y',
         '-ss',str(start),'-i',str(getattr(runner, 'reference_audio', SOURCE/'reference.webm')),'-t',str(duration),
-        '-ar','24000','-ac','1','-c:a','pcm_s16le',str(target),
+        *filters,'-ar','24000','-ac','1','-c:a','pcm_s16le',str(target),
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     try: await asyncio.wait_for(proc.wait(), 60)
     except asyncio.TimeoutError:

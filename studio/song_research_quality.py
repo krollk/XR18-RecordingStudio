@@ -4,6 +4,34 @@ import re
 
 RESEARCH_TIMEOUT_SECONDS = 900
 
+
+def readiness(song, quality):
+    missing = completion_issues(song, quality)
+    review = quality.get('agent_review') or {}
+    concerns = list(missing)
+    if (quality.get('independent_bar_check') or {}).get('status') != 'model_agreement':
+        concerns.append('Independent bar agreement pending')
+    if review.get('acceptable_for_estimated_playback') is not True:
+        concerns.append('Evidence review pending or flagged')
+    if review.get('issues'):
+        concerns.append('Evidence reviewer identified issues')
+    aligned = quality.get('lyrics') or []
+    if len(aligned) < assessment(song)['text_rows'] or not aligned or any(
+            row.get('status') != 'audio_estimate' for row in aligned) or song.get('unplaced_lyrics'):
+        concerns.append('Vocal coverage needs review')
+    harmonic = quality.get('chord_analysis') or {}
+    if harmonic.get('quality_unresolved_intervals'):
+        concerns.append('Chord qualities need listening review')
+    tonal = harmonic.get('tonality') or {}
+    if tonal.get('status') != 'estimated':
+        concerns.append('Acoustic key unresolved')
+    elif song.get('key') and str(song['key']).casefold() != str(tonal.get('key')).casefold():
+        concerns.append('Compare sourced and acoustic key labels')
+    return {'playback':'validated' if quality.get('playback_valid') else 'pending',
+            'evidence':'needs_review' if concerns else 'corroborated_estimate',
+            'independently_verified':quality.get('all_timings_verified') is True,
+            'open_checks':concerns}
+
 def completion_issues(song, quality):
     missing=list(assessment(song)['missing'])
     if not quality.get('playback_valid'):
@@ -54,6 +82,9 @@ def detection_summary(song, quality):
     total_lyrics=max(len(lyric_report),assessment(song)['lyric_rows'])
     harmony=quality.get('chord_analysis') or {}
     chords=harmony.get('time_domain_events',0)
+    chart=quality.get('published_chart') or {}
+    chart_rows=sum(len(row.get('chords',[])) for row in chart.get('sections',[]))
+    placed_chords=assessment(song)['timed_chord_events']
     gaps=harmony.get('unresolved_intervals',[])
     gap_seconds=sum(gap['end_seconds']-gap['start_seconds'] for gap in gaps)
     check=(quality.get('independent_bar_check') or {}).get('status')
@@ -71,15 +102,32 @@ def detection_summary(song, quality):
                         f'{grid.get("estimated_head_bars",0)+grid.get("estimated_tail_bars",0)} estimated opening or ending bars.')
     if quality.get('section_boundaries_need_review'):
         bars_detail += ' Section boundaries need review.'
+    standalone=quality.get('standalone_grid') or {}
+    if standalone and not standalone.get('section_mapping_available'):
+        bars_detail += ' Audio grid retained; section mapping unavailable.'
     if chords:
         chord_detail=f'{chords} audio intervals. {gap_seconds:.1f} seconds need review.' if gaps else f'{chords} audio intervals.'
     else:
         chord_detail='Audio harmony unavailable.'
+    chord_detail += f' {placed_chords} changes placed on bars.'
+    if harmony.get('quality_unresolved_intervals'):
+        chord_detail += f" {harmony['quality_unresolved_intervals']} intervals have unresolved chord quality."
+    if chart_rows:
+        chord_detail += f' {chart_rows} published chord candidates (require recording review).'
+    tonal = harmony.get('tonality') or {}
+    key_detail = f"Sourced key: {song['key']}." if song.get('key') else 'No sourced key.'
+    if tonal:
+        key_detail += (' Acoustic estimate: '+tonal['key']+'.' if tonal.get('key')
+                       else ' Acoustic evidence: '+tonal['status']+'.')
+    grade = readiness(song, quality)
     return {
-        'bars':routine('Section bars','available' if sections and with_bars==len(sections) else 'partial' if with_bars else 'unavailable',bars_detail),
+        'readiness':routine('Readiness', 'partial' if grade['open_checks'] else 'available',
+                            f"Playback {grade['playback']}. Musical evidence: {grade['evidence'].replace('_',' ')}."
+                            + (' '+', '.join(grade['open_checks'])+'.' if grade['open_checks'] else '')),
+        'bars':routine('Section bars','available' if sections and with_bars==len(sections) else 'partial' if with_bars or standalone else 'unavailable',bars_detail),
         'beat_check':routine('Beat cross-check','available' if check=='model_agreement' else 'partial' if check in details else 'unavailable',details.get(check,'Beat cross-check unavailable.')),
-        'key':routine('Musical key','partial' if song.get('key') else 'unavailable',f'{song["key"]} · sourced estimate.' if song.get('key') else 'Musical key unresolved.'),
-        'chords':routine('Harmony','partial' if gaps else 'available' if chords else 'unavailable',chord_detail),
+        'key':routine('Musical key','partial' if song.get('key') or tonal else 'unavailable',key_detail),
+        'chords':routine('Harmony','partial' if gaps or chart_rows or chords and not placed_chords else 'available' if chords else 'unavailable',chord_detail),
         'lyrics':routine('Lyric timing','available' if total_lyrics and onsets==total_lyrics else 'partial' if total_lyrics else 'unavailable',
                          f'{onsets} of {total_lyrics} lines have audio onset estimates.' if total_lyrics else 'Lyric timing unavailable.'),
         'review':routine('Evidence review','available' if review else 'unavailable',

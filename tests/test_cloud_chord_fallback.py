@@ -28,6 +28,29 @@ def test_overlapping_repeat_cannot_count_as_two_verified_occurrences():
     output={'line_alignments':[{'line_number':n,'start_seconds':t,'accepted':True} for n,t in [(1,10),(2,10),(3,15)]]}
     assert module.conflicts(output)=={1,2}
 
+
+async def test_worker_upgrade_reuses_measured_audio_and_blocks_uncertain_cloud_receipt(tmp_path):
+    import json
+    from types import SimpleNamespace
+
+    module = load('song_chord_fallback.py')
+    manifest = {'audio_sha256':'ab'*32, 'decoded_duration_seconds':2}
+    receipt_dir = tmp_path / manifest['audio_sha256'][:24] / 'cloud-chroma-v3'
+    receipt_dir.mkdir(parents=True)
+    state = {'status':'completed', 'audio_sha256':'pcm', 'response_id':'existing'}
+    result = {'version':'cloud-chroma-v3', 'reference_sha256':manifest['audio_sha256'],
+              'audio_sha256':'pcm', 'duration_seconds':2, 'chord_segments':[
+                  {'start_time':0, 'end_time':2, 'chord':'C:maj', 'supported':True}]}
+    (receipt_dir/'state.json').write_text(json.dumps(state))
+    (receipt_dir/'result.json').write_text(json.dumps(result))
+    runner = SimpleNamespace(save=lambda message: None)
+    transport = SimpleNamespace(ROOT=tmp_path)
+    cached = await module.analyse(runner,transport,None,manifest,[])
+    assert cached == {'id':'existing', 'status':'succeeded', 'output':result}
+    (receipt_dir/'state.json').write_text(json.dumps(dict(state,status='failed_or_uncertain')))
+    with pytest.raises(ValueError, match='duplicate paid submission blocked'):
+        await module.analyse(runner,transport,None,manifest,[])
+
 def test_separate_sung_occurrences_are_not_merged():
     module=load('song_lyric_repair.py')
     rows=[{'line_number':i,'text':text,'start_seconds':t} for i,text,t in [(1,'There is music tonight',10),(2,'Music tonight',10.8),(3,'Music tonight',18)]]

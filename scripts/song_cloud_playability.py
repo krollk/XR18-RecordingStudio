@@ -83,7 +83,7 @@ def save_source(query,song):
 
 def completed_fingerprint(song,manifest):
     sections = song['arrangement']['sections']
-    return hashlib.sha256(json.dumps({'workflow':'cloud-repair-v5','audio':manifest['audio_sha256'],
+    return hashlib.sha256(json.dumps({'workflow':'cloud-repair-v6','audio':manifest['audio_sha256'],
         'title':song.get('title'),'artist':song.get('artist'),'recording':song.get('recording'),'meter':song.get('meter'),
         'sections':[{key:section.get(key) for key in ('name','bars','start_seconds','end_seconds','chords')}
                     for section in sections],
@@ -237,11 +237,36 @@ async def independent_lyrics(runner,reference,manifest,song,output,folder):
     return combined
 
 
+def retry_reason(kind, result, previous_deadline, retry_deadline):
+    """Retry only confirmed terminal failures, never an uncertain submission."""
+    if transport.aborted_before_start(result):
+        return 'queue expiry'
+    if result.get('status') in ('aborted', 'canceled') and result.get('started_at'):
+        if retry_deadline >= previous_deadline + 20:
+            return 'terminal result from the previous shorter deadline'
+        try:
+            created, started, ended = [datetime.fromisoformat(result[k].replace('Z','+00:00'))
+                                       for k in ('created_at','started_at','completed_at')]
+            queued = (started-created).total_seconds()
+            runtime = (ended-started).total_seconds()
+            if 0 <= runtime and queued >= .75*previous_deadline and queued+runtime >= .95*previous_deadline:
+                return 'queue-heavy terminal abort'
+        except (KeyError, TypeError, ValueError):
+            pass
+    if kind == 'structure' and result.get('status') == 'failed':
+        error = str(result.get('error') or '').lower()
+        logs = str(result.get('logs') or '').lower()
+        if ('read timed out' in error or 'readtimeout' in error) and (
+                'hf_hub_download' in logs or 'cdn.hf.co' in error or 'huggingface.co' in error):
+            return 'transient model-weight download timeout'
+    return None
+
+
 async def measure(runner,session,budget,slug,kind,inputs,duration):
     if cached := transport.cached_measurement(budget,slug,kind,inputs):
         runner.save(f'Cloud {kind}: reused valid attempt {cached["selected_attempt"] + 1}.')
         return cached
-    stage_limit = {'structure': 150, 'chords': 100, 'beatcheck': 100, 'lyrics': 120}[kind]
+    stage_limit = {'structure': 180, 'chords': 180, 'beatcheck': 150, 'lyrics': 120}[kind]
     deadline = min(stage_limit, int(runner.remaining() - 35))
     attempts = [attempt for attempt in (0, 1) if transport.attempt_row(budget,slug,kind,attempt)]
     if deadline < 20:
@@ -260,13 +285,10 @@ async def measure(runner,session,budget,slug,kind,inputs,duration):
         return result
     result = await transport.predict(session,budget,slug,kind,inputs,duration,deadline)
     retry_deadline = min(stage_limit, int(runner.remaining() - 35))
-    expired_in_queue = transport.aborted_before_start(result)
     previous = transport.attempt_row(budget,slug,kind,0) or {}
     previous_deadline = previous.get('deadline_seconds',deadline)
-    short_deadline = (result.get('status') in ('aborted','canceled') and result.get('started_at') and
-                      retry_deadline >= previous_deadline + 20)
-    if (expired_in_queue or short_deadline) and retry_deadline >= 45:
-        reason = 'queue expiry' if expired_in_queue else 'terminal result from the previous shorter deadline'
+    reason = retry_reason(kind,result,previous_deadline,retry_deadline)
+    if reason and retry_deadline >= 45:
         runner.save(f'Cloud {kind}: retrying once after {reason}.')
         try:
             result=await transport.predict(session,budget,slug,kind,inputs,duration,retry_deadline,attempt=1)
@@ -451,6 +473,8 @@ async def choose_chords(runner, reference, manifest, grid, primary):
     checked = {**second, **reconciled}
     if not checked['chord_segments']:
         runner.save('Chord measurements do not overlap. Retaining only the primary estimate for review.')
+        if tonal := second.get('quality',{}).get('tonality'):
+            primary['output'].setdefault('quality',{})['tonality'] = tonal
         return primary
     transport.save(runner.folder/'music-chord-reconciliation.json', {'first':first,'second':second,'output':checked})
     return {**candidate, 'output':checked}
@@ -648,6 +672,30 @@ async def analyse(runner,reference,manifest,song,*,enrich=None):
     structure = provider_measurement(measured['structure'],folder/'structure','downbeats')
     independent = provider_measurement(measured['beatcheck'],folder/'beatcheck','beats') or {}
     from studio.song_evidence_review import inferred_meter, review_bars
+    from studio.song_chart_recovery import search as search_chart, chart_plan
+    chart = {}
+    # Independent chart search can supply a progression when broad discovery
+    # or the hosted measurement could not.
+    if getattr(runner,'key',None) and runner.remaining() > 100 and (
+            structure is None or measurement_failure('chords',measured['chords']) or
+            not any(s.get('chords') for s in song['arrangement']['sections'])):
+        runner.save('Searching published chord charts and measure counts for the selected recording.')
+        try:
+            async with asyncio.timeout(min(75,runner.remaining()-60)):
+                chart = await search_chart(runner,song,manifest)
+        except Exception as error:
+            chart = {'status':'unavailable','sections':[], 'limitation':runner.safe(str(error) or 'Chart search timed out.')}
+        quality['published_chart'] = chart
+        transport.save(runner.folder/'music-published-chart.json',chart)
+        if chart['sections']:
+            for row in chart['sections']:
+                citation = {'description':f"Published chart candidate: {row['name']} ({row['location']})."[:2048],
+                            'url':row['source_url']}
+                if citation not in song.setdefault('sources',[]):
+                    song['sources'].append(citation)
+            runner.save(f"Published chart candidates found for {len(chart['sections'])} sections; recording and timing still need review.")
+        else:
+            runner.save('Published chord chart unavailable: '+chart['limitation'])
     if not song.get('meter'):
         song['meter'] = inferred_meter(structure or {}) or inferred_meter(independent)
     try:
@@ -656,12 +704,14 @@ async def analyse(runner,reference,manifest,song,*,enrich=None):
         quality['issues'].append('Primary bar grid unavailable: '+str(error))
         grid = []
     rhythm_source = structure
+    grid_source = structure
     alternate_plan = None
     use_alternate = not grid or not isinstance((structure or {}).get('segments'),list)
     if use_alternate:
         try:
             alternative, alternate_plan = beat_based_form(song,independent,duration)
             structure = alternative
+            grid_source = structure
             grid = grid_from(structure,duration,song['meter'])[0]
             quality['section_boundaries_need_review'] = True
             runner.save('Using alternate audio downbeats with sourced form candidates for navigation.')
@@ -670,15 +720,30 @@ async def analyse(runner,reference,manifest,song,*,enrich=None):
             structure = None
             try:
                 grid = grid_from(independent,duration,song.get('meter'))[0]
+                grid_source = independent
+                alternate_plan = chart_plan(song,chart,grid)
+                if alternate_plan:
+                    structure = {**independent,'segments':[]}
+                    quality['section_boundaries_need_review'] = True
+                    runner.save('Published measure counts fit alternate downbeats; boundaries need listening review.')
             except (TypeError,ValueError):
                 pass
     bar_check = review_bars(rhythm_source or {},independent,song.get('meter'))
-    bar_check['alternate_used_for_grid'] = bool(alternate_plan)
+    bar_check['alternate_used_for_grid'] = bool(grid and (alternate_plan or grid_source is independent))
     beat_result = measured.get('beatcheck')
     if isinstance(beat_result,dict) and beat_result.get('status') == 'succeeded':
         bar_check.update(prediction_id=beat_result.get('id'), selected_attempt=beat_result.get('selected_attempt'))
     transport.save(runner.folder/'music-independent-bars.json',bar_check)
     quality['independent_bar_check'] = bar_check
+    if grid:
+        from studio.song_playability import beat_anchors
+        rhythm = grid_source
+        _, quality['grid'] = grid_from(rhythm,duration,song.get('meter'))
+        quality['standalone_grid'] = {'audio_sha256':digest,'boundaries':grid,'section_mapping_available':False}
+        if anchors := beat_anchors(rhythm,grid):
+            quality['standalone_grid']['bars'] = anchors
+        transport.save(runner.folder/'music-beat-grid.json',quality['standalone_grid'])
+    runner.job['quality'].update(quality)
 
     change_result = measured['chords']
     change_output = provider_measurement(change_result,folder/'chords','chord_segments')
@@ -689,10 +754,13 @@ async def analyse(runner,reference,manifest,song,*,enrich=None):
     quality['chord_analysis'] = chords.get('quality',{})
     if chord_result is None:
         quality['issues'].append('No valid harmonic measurement is available.')
+        quality['chord_gaps_need_review'] = True
     else:
         transport.save(runner.folder/'music-chord-evidence.json',chords)
         quality['methods'].append(chords.get('provider','Replicate chord estimates'))
         quality['chord_analysis']['time_domain_events'] = len(chords['chord_segments'])
+        quality['chord_analysis']['supported_intervals'] = sum(e.get('supported') is not False and e['chord'] not in ('N','X','no_chord') for e in chords['chord_segments'])
+        quality['chord_analysis']['quality_unresolved_intervals'] = sum(bool(e.get('quality_unresolved')) for e in chords['chord_segments'])
         gaps = chord_gaps(chords,duration)
         quality['chord_analysis']['unresolved_intervals'] = gaps
         unresolved_seconds = sum(gap['end_seconds']-gap['start_seconds'] for gap in gaps)
@@ -717,6 +785,18 @@ async def analyse(runner,reference,manifest,song,*,enrich=None):
             plan = infer_plan(candidate,structure,lyric_output,manifest)
         runner.stage = 'playback validation'
         updated, projected = project_playback(candidate,structure,chords,lyric_output,manifest,plan)
+        if chart.get('sections'):
+            from studio.song_chart_recovery import fill_chart_gaps
+            from studio.songs import check_record, issues
+            proposed = copy.deepcopy(updated)
+            inserted = fill_chart_gaps(proposed,chart,grid,chord_gaps(chords,duration))
+            if inserted:
+                helper('song_form_recovery').clock_coordinates(proposed)
+                if not issues(check_record(proposed)):
+                    updated = proposed
+                    quality['published_chart']['placed_candidates'] = inserted
+                    quality['chord_gaps_need_review'] = True
+                    quality['issues'].append(f'{inserted} chart-derived chord changes fill unmeasured intervals; confirm against audio.')
         quality.update({key:value for key,value in projected.items() if key not in ('issues','status')})
         quality['issues'].extend(projected['issues'])
         quality['methods'].append('Alternate audio downbeats' if alternate_plan else 'Hosted structure and downbeats')
@@ -729,6 +809,9 @@ async def analyse(runner,reference,manifest,song,*,enrich=None):
 
     song.clear();song.update(updated)
     quality['playback_valid'] = True
+    if quality.get('standalone_grid'):
+        quality['standalone_grid']['section_mapping_available'] = True
+        transport.save(runner.folder/'music-beat-grid.json',quality['standalone_grid'])
     runner.job['quality'].update(quality)
     transport.save(runner.folder/'draft.json',song)
     runner.save(f"Playback validation passed for {len(grid)-1} navigation bars. Checking the evidence for gaps.")

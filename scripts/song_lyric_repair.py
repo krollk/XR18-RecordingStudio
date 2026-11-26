@@ -31,7 +31,7 @@ async def repair_occurrences(runner,transport,reference,manifest,song,output):
     if not bad:return output
     revised=copy.deepcopy(output);by={r['line_number']:r for r in revised['line_alignments']}
     omitted=[];evidence=[];duration=manifest['decoded_duration_seconds']
-    async with CueClient(runner,reference,manifest,transport,transport.ledger()) as cue:
+    async with CueClient(runner,reference,manifest,transport,transport.job_budget(runner)) as cue:
         for group in occurrence_groups(rows,bad):
             if runner.remaining()<12:break
             # Forced alignment cannot prove that repeated source occurrences
@@ -126,24 +126,41 @@ async def inspect(runner,transport,reference,manifest,song,output):
     for row in rows:
         t=row.get('start_seconds')
         if row['line_number'] not in bad or type(t) not in (int,float):continue
-        if regions and t-regions[-1][-1]<16:regions[-1].append(t)
+        if regions and 0 <= t-regions[-1][-1]<16:regions[-1].append(t)
         else:regions.append([t])
     folder=transport.ROOT/manifest['audio_sha256'][:24]/'lyric-independent-v1';folder.mkdir(exist_ok=True)
     evidence=[]
-    for times in regions[:3]:
-        start=max(0,math.floor(min(times))-6);end=min(manifest['decoded_duration_seconds'],math.ceil(max(times))+12)
-        if end-start>42:end=start+42
+    windows=[]
+    phrases=Counter(tuple(lexical(r['text'])) for r in rows)
+    for i,row in enumerate(rows):
+        if row['line_number'] not in bad or phrases[tuple(lexical(row['text']))] < 2:
+            continue
+        previous=next((r for r in reversed(rows[:i]) if r.get('accepted')),None)
+        following=next((r for r in rows[i+1:] if r.get('accepted')),None)
+        if not previous or not following:
+            continue
+        start=max(0,math.floor(previous['start_seconds'])-1)
+        end=min(manifest['decoded_duration_seconds'],math.ceil(following['start_seconds'])+2)
+        if 0 < end-start <= 42 and (start,end) not in windows:
+            windows.append((start,end))
+    for times in regions:
+        start=max(0,math.floor(min(times))-6)
+        end=min(manifest['decoded_duration_seconds'],math.ceil(max(times))+12,start+42)
+        if not any(a <= min(times) and max(times) <= b for a,b in windows):
+            windows.append((start,end))
+    for start,end in windows[:3]:
         name=f'{start}-{end}';path=folder/(name+'.json')
         if path.exists():
             state=json.loads(path.read_text())
             if state.get('status')!='completed':continue
         else:
-            state={'status':'submitted','start':start,'end':end,'audio_sha256':manifest['audio_sha256']}
+            state={'status':'submitted','start':start,'end':end,'audio_sha256':manifest['audio_sha256'],
+                   'preprocessing':'90 Hz to 5 kHz vocal-band mix'}
             transport.save(path,state)
             runner.save(f'Checking disputed lyric occurrences in a {end-start:.0f}-second cloud transcript; accepted timings remain available.')
             runner.reference_audio=reference
-            audio=await runner.audio.crop(runner,start,end-start)
             try:
+                audio=await runner.audio.crop(runner,start,end-start,vocal_band=True)
                 response=await runner.audio.native_request(runner,'lyric-independent-'+name,'whisper-1',math.ceil(end-start)/60*.006,
                     '/audio/transcriptions',file=audio,fields=[('model','whisper-1'),('response_format','verbose_json'),
                         ('timestamp_granularities[]','word'),('language','en'),('temperature','0')])
@@ -168,7 +185,7 @@ async def repair_context(runner,transport,reference,manifest,output):
         lo=max(0,i-1);hi=min(len(rows),i+2)
         if groups and lo<=groups[-1][1]:groups[-1]=(groups[-1][0],hi)
         else:groups.append((lo,hi))
-    async with CueClient(runner,reference,manifest,transport,transport.ledger()) as cue:
+    async with CueClient(runner,reference,manifest,transport,transport.job_budget(runner)) as cue:
         for lo,hi in groups[:3]:
             if runner.remaining()<15:break
             group=rows[lo:hi];times=[r.get('start_seconds') for r in group if finite(r.get('start_seconds'))]
@@ -206,12 +223,26 @@ def transcript_recovery(output,regions):
     revised=copy.deepcopy(output)
     rows=revised['line_alignments']
     occurrences=Counter(tuple(lexical(row['text'])) for row in rows)
-    for row in rows:
+    controls = [(index, row['start_seconds']) for index, row in enumerate(rows)
+                if row.get('accepted') and finite(row.get('start_seconds'))]
+    for index, row in enumerate(rows):
         if row.get('accepted'):continue
         phrase=lexical(row['text']);hits=[]
-        if len(phrase)<3 or occurrences[tuple(phrase)]>1:continue
+        if len(phrase)<3:continue
+        repeated_phrase = occurrences[tuple(phrase)] > 1
+        before = max((time for i,time in controls if i < index), default=None)
+        after = min((time for i,time in controls if i > index), default=None)
+        if repeated_phrase:
+            if before is None or after is None or before >= after:
+                continue
+            left = max(i for i,_ in controls if i < index)
+            right = min(i for i,_ in controls if i > index)
+            if sum(lexical(other['text']) == phrase for other in rows[left+1:right]) != 1:
+                continue
         for region in regions:
             if region.get('status')!='completed':continue
+            if repeated_phrase and (region['start'] > before or region['end'] < after):
+                continue
             words=region.get('response',{}).get('words',[])
             stream=[];owners=[]
             for i,word in enumerate(words):
@@ -223,14 +254,11 @@ def transcript_recovery(output,regions):
                 if any(not finite(w.get('start')) or not finite(w.get('end')) or not 0<=w['start']<w['end']<=region['end']-region['start'] for w in selected):continue
                 if any(b['start']<a['end']-.02 or b['start']-a['end']>2 for a,b in zip(selected,selected[1:])):continue
                 hits.append(region['start']+selected[0]['start'])
-        hits=sorted(set(hits))
+        hits=sorted({t for t in hits if (before is None or t > before+.15) and
+                                       (after is None or t < after-.15)})
         if len(hits)!=1:continue
-        t=hits[0];index=rows.index(row)
-        before=[r['start_seconds'] for r in rows[:index] if r.get('accepted') and finite(r.get('start_seconds'))]
-        after=[r['start_seconds'] for r in rows[index+1:] if r.get('accepted') and finite(r.get('start_seconds'))]
-        if (before and t<=max(before)+.15) or (after and t>=min(after)-.15):continue
-        row.update(accepted=True,start_seconds=t,end_seconds=None,ending_measured=False,
+        row.update(accepted=True,start_seconds=hits[0],end_seconds=None,ending_measured=False,
                    scope='line onset',word_timings_verified=False,reasons=[],
-                   timing_basis='unique exact independent transcript phrase',
+                   timing_basis=('bracketed repeated transcript phrase' if repeated_phrase else 'unique exact independent transcript phrase'),
                    limitations=['Independent transcript onset estimate; ending remains unmeasured.'])
     return revised

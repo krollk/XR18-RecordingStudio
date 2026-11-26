@@ -36,6 +36,28 @@ def test_retained_bytes_survive_job_loss_and_reject_corruption(config,fake_engin
     with pytest.raises(StudioError,match='fingerprint'):store.retain(value)
 
 
+def test_manual_counts_prepare_unverified_review_map_from_matching_downbeats(config,fake_engine):
+    studio = Studio(config,fake_engine)
+    value, _, _ = fixture(studio)
+    store = studio.songs.reference.store
+    value['meter'] = '4/4'
+    quality = value['audio_quality']
+    signature = quality['source_manifest']['audio_sha256']
+    value['arrangement']['sections'] = [
+        {'id':'intro','bars':1}, {'id':'verse','bars':2}]
+    quality['standalone_grid'] = {'section_mapping_available':False,
+                                   'audio_sha256':'wrong', 'boundaries':[0.5,7,18,30]}
+    store.retain(value)
+    assert not store.prepare_research_grid(value)
+    quality['standalone_grid']['audio_sha256'] = signature
+    assert store.prepare_research_grid(value)
+    timing = store.status(value)
+    assert timing['timing'] == 'unverified'
+    assert [(r['section_id'],r['seconds']) for r in timing['anchors'] if r['beat']==1] == [
+        ('intro',0.5), ('verse',7), ('verse',18)]
+    assert not store.prepare_research_grid(value)
+
+
 def test_maps_reject_wrong_audio_and_structure_and_never_import_verified(config,fake_engine):
     studio=Studio(config,fake_engine);value,mapping,_=fixture(studio);store=studio.songs.reference.store
     assert store.import_map(value,mapping)['timing']=='unverified'

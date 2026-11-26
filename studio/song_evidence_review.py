@@ -48,8 +48,17 @@ def reconcile_chords(first, second):
     if not identity or identity!=second.get('reference_sha256'):
         raise ValueError('Chord evidence belongs to different recordings.')
     result=[]
+    # Validated detector segments are chronological and non-overlapping.
+    # A finished interval cannot contribute to any subsequent intersection.
+    secondary = second['chord_segments']
+    cursor = 0
     for a in first['chord_segments']:
-        for b in second['chord_segments']:
+        while cursor < len(secondary) and secondary[cursor]['end_time'] <= a['start_time']:
+            cursor += 1
+        index = cursor
+        while index < len(secondary) and secondary[index]['start_time'] < a['end_time']:
+            b = secondary[index]
+            index += 1
             start=max(a['start_time'],b['start_time']);end=min(a['end_time'],b['end_time'])
             if end<=start:continue
             x,y=a['chord'],b['chord'];label='X'

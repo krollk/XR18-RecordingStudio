@@ -27,6 +27,17 @@ def timing(observed, expected, tolerance):
             'median_error_seconds':statistics.median(errors) if errors else None}
 
 
+def harmony_label(label):
+    # Harte labels and the worker can spell the same root or triad differently.
+    match = re.fullmatch(r'([A-G])([#b]*)(?::([^/]+)|(5))?(/.+)?', label)
+    if not match:
+        return label
+    letter, accidental, quality, fifth, bass = match.groups()
+    naturals = {'C':0, 'D':2, 'E':4, 'F':5, 'G':7, 'A':9, 'B':11}
+    root = (naturals[letter] + accidental.count('#') - accidental.count('b')) % 12
+    return root, quality or fifth or 'maj', bass
+
+
 def compare(expected, observed):
     fingerprint=expected['audio_sha256']
     if not re.fullmatch(r'[0-9a-f]{64}',fingerprint) or fingerprint != observed.get('audio_sha256'):
@@ -41,14 +52,21 @@ def compare(expected, observed):
     gold_harmony=checked_intervals(expected.get('harmony',[]))
     harmony=checked_intervals(observed.get('harmony',[]))
     known=[row for row in harmony if row.get('label') not in (None,'','X')]
+    gold_harmony = [row for row in gold_harmony if row.get('label') not in (None,'','X')]
     span=sum(row['end']-row['start'] for row in gold_harmony)
     overlap=agreement=0
-    for gold in gold_harmony:
-        for row in known:
-            seconds=max(0,min(gold['end'],row['end'])-max(gold['start'],row['start']))
+    left = right = 0
+    while left < len(gold_harmony) and right < len(known):
+        gold, row = gold_harmony[left], known[right]
+        seconds = min(gold['end'],row['end']) - max(gold['start'],row['start'])
+        if seconds > 0:
             overlap += seconds
-            if row['label']==gold['label']:
+            if harmony_label(row['label']) == harmony_label(gold['label']):
                 agreement += seconds
+        if gold['end'] <= row['end']:
+            left += 1
+        if row['end'] <= gold['end']:
+            right += 1
     def lyric(field, tolerance):
         pairs={row['id']:row[field] for row in observed.get('lyrics',[]) if row.get(field) is not None}
         truth={row['id']:row[field] for row in expected.get('lyrics',[]) if row.get(field) is not None}
@@ -57,6 +75,8 @@ def compare(expected, observed):
                 'median_error_seconds':statistics.median(errors) if errors else None}
 
     return {'audio_sha256':fingerprint,'section_bars':bars,'extra_sections':sorted(sections.keys()-gold_sections.keys()),
+            'harmony_coverage':overlap/span if span else None,
+            'exact_label_fraction_of_annotated_time':agreement/span if span else None,
             'section_start_error_seconds':boundaries,'downbeats':timing(observed.get('downbeats',[]),expected.get('downbeats',[]),.07),
             'harmony':{'annotated_seconds':span,'covered_seconds':overlap,'exact_label_seconds':agreement},
             'key':{'expected':expected.get('key'),'observed':observed.get('key')},

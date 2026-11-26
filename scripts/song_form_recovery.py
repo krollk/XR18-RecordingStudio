@@ -1,7 +1,7 @@
 """Reconcile cloud segments with the application's section and pickup rules."""
 import copy,math
 from bisect import bisect_right
-from studio.song_playability import finite,form_from_cloud,grid_from
+from studio.song_playability import finite,form_from_cloud,grid_from,recording_clock
 
 def form(song,structure,lyrics,manifest):
     clean=copy.deepcopy(structure);segments=[]
@@ -36,6 +36,11 @@ def form(song,structure,lyrics,manifest):
 def clock_coordinates(song):
     """Map audio seconds to the clock actually used in playback, not a different grid."""
     sections=song['arrangement']['sections']
+    clock = recording_clock((song.get('audio_quality') or {}).get('beat_anchors'), sections)
+
+    def beat_at(seconds):
+        index = min(len(clock)-2, bisect_right(clock,seconds)-1)
+        return index + (seconds-clock[index])/(clock[index+1]-clock[index])
 
     def local_position(section, seconds):
         start, end = section['start_seconds'], section['end_seconds']
@@ -44,6 +49,8 @@ def clock_coordinates(song):
         # Calculate from this section's origin. Subtracting absolute bar
         # coordinates at a shared boundary can round the first chord to bar 0.
         bars = section['bars']
+        if clock:
+            return min(beat_at(seconds)/4-(section['start_bar']-1), math.nextafter(bars,-math.inf))
         return min((seconds-start)*bars/(end-start), math.nextafter(bars, -math.inf))
 
     def lyric_position(seconds):
@@ -64,5 +71,8 @@ def clock_coordinates(song):
                 event.update(bar=math.floor(local)+1,beat=1+4*(local%1))
                 next_start=s['chords'][i+1]['start_seconds'] if i+1<len(s['chords']) else s['end_seconds']
                 end=min(next_start,event.get('end_seconds',next_start))
-                event['duration_beats']=max(0,(end-event['start_seconds'])*s['bars']*4/(s['end_seconds']-s['start_seconds']))
+                if clock:
+                    event['duration_beats'] = max(0,beat_at(end)-beat_at(event['start_seconds']))
+                else:
+                    event['duration_beats']=max(0,(end-event['start_seconds'])*s['bars']*4/(s['end_seconds']-s['start_seconds']))
     return song

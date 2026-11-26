@@ -75,6 +75,11 @@ export function lyricTimeline(song: Song, bypassSectionBpm = false): LyricTimeli
         s.end_seconds > s.start_seconds,
     )
     .sort((a, b) => a.section.start_seconds! - b.section.start_seconds!);
+  const evidence = song.audio_quality?.beat_anchors;
+  const edges = evidence?.boundaries;
+  const validGrid = evidence?.version === 2 && Array.isArray(edges) && edges.length <= 5001 &&
+    Array.isArray(evidence.bars) && edges.length === evidence.bars.length + 1 &&
+    edges.every((t, i) => finite(t) && (!i || t > edges[i - 1]));
   function sourceBar(seconds: number) {
     const span = sources.find(
       ({ section: s }) =>
@@ -82,6 +87,24 @@ export function lyricTimeline(song: Song, bypassSectionBpm = false): LyricTimeli
     );
     if (!span) return null;
     const s = span.section;
+    const first = s.start_bar! - 1, count = s.bar_count ?? s.bars!;
+    if (validGrid && edges && edges[first] === s.start_seconds && edges[first + count] === s.end_seconds) {
+      if (seconds === s.end_seconds) return first + count;
+      let left = first, right = first + count;
+      while (right - left > 1) {
+        const mid = Math.floor((left + right) / 2);
+        if (seconds < edges[mid]) right = mid;
+        else left = mid;
+      }
+      const row = evidence!.bars[left];
+      if (Array.isArray(row) && row.length === 4 && row[0] === edges[left] &&
+          row.every((t, i) => finite(t) && t < edges[left + 1] && (!i || t > row[i - 1]))) {
+        const beat = seconds >= row[3] ? 3 : seconds >= row[2] ? 2 : seconds >= row[1] ? 1 : 0;
+        const end = row[beat + 1] ?? edges[left + 1];
+        return left + (beat + (seconds - row[beat]) / (end - row[beat])) / 4;
+      }
+      return left + (seconds - edges[left]) / (edges[left + 1] - edges[left]);
+    }
     return (
       s.start_bar! -
       1 +
