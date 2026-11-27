@@ -13,6 +13,8 @@ type Job = { id:string; status:string; message:string; song?:Song; started_at?:s
   query?:{ title:string; artist:string; recording:string; audio_reference_url?:string; upload_id?:string; allow_cloud_audio?:boolean };
   results:{ usage_priced_usd?:number }[];
   quality?:{ issues:string[]; all_timings_verified:boolean; playback_valid?:boolean; routines?:Record<string,Routine>;
+    published_chart?:{status:string;limitation:string;sections:{section_id:string;name:string;source_url:string;location:string;match:string;chords:{chord:string}[]}[]};
+    chord_analysis?:{time_domain_events?:number};
     research?:{missing:string[];text_rows:number;timed_lyric_rows:number;unplaced_lyric_rows?:number;sections:number;total_bars?:number|null;chord_events:number;bpm:number|null;key:string|null} } };
 const storage = 'xr18-song-research-job';
 export function lastResearchActivity() {
@@ -208,7 +210,7 @@ export function ResearchSong({ entry, onClose, onResult }:{ entry:ResearchEntry;
           <div><dt>Structure</dt><dd>{completeness.sections ? `${completeness.sections} sections` : 'Missing'}</dd></div>
           <div><dt>Bars</dt><dd>{completeness.total_bars ?? 'Missing'}</dd></div>
           <div><dt>Lyrics</dt><dd>{completeness.text_rows} lines{completeness.unplaced_lyric_rows ? ` · ${completeness.unplaced_lyric_rows} unplaced` : ''}</dd></div>
-          <div><dt>Chords</dt><dd>{completeness.chord_events || 'Missing'}</dd></div>
+          <div><dt>Chords</dt><dd>{completeness.chord_events} placed{job.quality?.chord_analysis?.time_domain_events ? ` · ${job.quality.chord_analysis.time_domain_events} audio intervals` : ''}</dd></div>
         </dl>}
         {job.quality?.routines && <details open><summary>{job.quality.playback_valid ? 'Playable draft' : 'Detection results'}</summary>
           <dl className="research-summary">{Object.entries(job.quality.routines).map(([key,routine])=><div key={key}>
@@ -218,6 +220,13 @@ export function ResearchSong({ entry, onClose, onResult }:{ entry:ResearchEntry;
             {job.song.arrangement.sections.map(section=><li key={section.id}>{section.name} · {section.bars ?? 'Unresolved'}{section.bars === null ? '' : ' bars'}</li>)}
           </ul>}
         </details>}
+        {job.quality?.published_chart?.sections.length ? <details open><summary>Published chord candidates</summary>
+          <p className="hint">Chart evidence; confirm the recording and timing before using it for playback.</p>
+          <ul>{job.quality.published_chart.sections.map(section=><li key={section.section_id}>
+            <strong>{section.name}</strong>: {section.chords.map(event=>event.chord).join(' – ') || 'Measure counts only'} · <a href={section.source_url} target="_blank" rel="noreferrer">Chart source</a> ({section.location})
+          </li>)}</ul>
+          <p className="hint">{job.quality.published_chart.limitation}</p>
+        </details> : null}
         <details open className="research-activity"><summary>Activity log</summary>
           <ol role="log" aria-label="Research activity" aria-live="polite">
             {(job.activity?.length ? job.activity : [{time:job.created_at || '',elapsed_seconds:0,message:job.message}]).map((event,i)=><li key={i}>
