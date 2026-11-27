@@ -92,11 +92,19 @@ class CloudAudioJobs:
             raise StudioError('Choose a song to look up its research.', 400)
         latest = None
         for path in self.root.glob('*/job.json'):
-            report = json.loads(path.read_text(encoding='utf8'))
+            try:
+                with path.open(encoding='utf8') as stream:
+                    report = json.load(stream)
+                    modified = os.fstat(stream.fileno()).st_mtime_ns
+            except (FileNotFoundError, PermissionError, UnicodeDecodeError, json.JSONDecodeError):
+                # An inaccessible or incomplete archive cannot supply review evidence.
+                continue
+            if not isinstance(report, dict) or report.get('mode') != 'research':
+                continue
             # Older workers recorded the ID only on the resulting song draft.
             owner = report.get('song_id') or (report.get('song') or {}).get('id')
-            if report.get('mode') == 'research' and owner == song_id:
-                order = (report.get('started_at') or report.get('created_at') or '', path.stat().st_mtime_ns, path.parent.name)
+            if owner == song_id:
+                order = (report.get('started_at') or report.get('created_at') or '', modified, path.parent.name)
                 if latest is None or order > latest:
                     latest = order
         return self.status(latest[2]) if latest else None

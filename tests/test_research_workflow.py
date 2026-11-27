@@ -17,6 +17,32 @@ def module(name):
 music=module('song_music_cloud'); research=module('song_native_research'); worker=module('song_cloud_runner')
 
 
+def test_research_history_skips_unreadable_and_partial_archives(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    jobs = CloudAudioJobs(tmp_path)
+    def write_job(body):
+        folder = jobs.folder(str(uuid4()))
+        folder.mkdir(parents=True)
+        path = folder / 'job.json'
+        path.write_text(json.dumps(dict(body, id=folder.name)), encoding='utf8')
+        return path
+
+    report = dict(song_id='saved-song', mode='research', status='incomplete')
+    visible = write_job(report)
+    archived = write_job(dict(report, created_at='2026-11-26'))
+    write_job(report).write_text('{', encoding='utf8')
+    original_open = Path.open
+    def restricted_open(path, *args, **kwargs):
+        if path == archived:
+            raise PermissionError(path)
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', restricted_open)
+    assert jobs.latest('saved-song')['id'] == visible.parent.name
+    assert jobs.latest('other-song') is None
+
+
 async def test_song_review_uses_current_chart_and_latest_owned_log_in_discovery(tmp_path, monkeypatch):
     from uuid import uuid4
     from studio.storage import atomic_json, StudioError
