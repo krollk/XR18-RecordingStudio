@@ -29,7 +29,7 @@ import { SongVersionHistory } from "./SongVersionHistory";
 import { equalSongValue, invalidSongTempo, invalidWholeBars, songDifferences } from "./song-draft";
 import type { Status } from "./types";
 import { useApp } from "./store";
-import { ResearchSong } from "./ResearchSong";
+import { ResearchSong, lastResearchActivity, type ResearchEntry } from "./ResearchSong";
 import { SongRepairButton } from "./SongRepair";
 import { useResearchConnection } from "./useResearchConnection";
 import { Modal } from "./Modal";
@@ -235,8 +235,8 @@ export function Songs() {
     warnings: string[];
     recording?: SongRecording;
   } | null>(null);
-  const [research, setResearch] = useState(false);
-  const [researchLog, setResearchLog] = useState(false);
+  const [research, setResearch] = useState<ResearchEntry | null>(null);
+  const activityJob = lastResearchActivity();
   const [showtime, setShowtime] = useState(false);
   const [conflict, setConflict] = useState<SongLibrary | null>(null);
   const [imported, setImported] = useState<{
@@ -1074,12 +1074,13 @@ export function Songs() {
           <p>A shared library. One clock on your Pi.</p>
         </div>
         <div className="actions">
-          <a className="button" href="/showtime">Shared Showtime</a>
-          <a className="button" href="/showtime?view=practice">Practice downloads</a>
-          {localStorage.getItem('xr18-song-research-job') && <button onClick={()=>{setResearchLog(true);setResearch(true);}}>
+          {activityJob && <button onClick={() => setResearch({ kind: "activity", jobId: activityJob })}>
             Research activity
           </button>}
-          <button onClick={() => {setResearchLog(false);setResearch(true);}} disabled={blocked || !researchConnection.available}
+          <button onClick={() => setResearch(view === "detail" && draft
+            ? { kind: "song", song: draft, reference: referenceSong?.id === draft.id ? reference.info : null }
+            : { kind: "new" })}
+            disabled={blocked || openingSong || !researchConnection.available}
             title={researchConnection.available ? "Research a song using the connected agent" : researchConnection.message}>
             <Search size={16} /> Research song
           </button>
@@ -2499,11 +2500,11 @@ export function Songs() {
       />
       {research && (
         <ResearchSong
-          initial={!researchLog && view === "detail" ? draft : null}
-          onClose={() => setResearch(false)}
+          entry={research}
+          onClose={() => setResearch(null)}
           onResult={(song) => {
             if (!openDraft(song)) return;
-            setResearch(false);
+            setResearch(null);
             notify(
               "Research is a draft. Review sources, unknowns and every section before saving or playback.",
             );

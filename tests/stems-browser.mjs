@@ -1,14 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, unlinkSync, mkdirSync } from 'node:fs';
+import { writeFileSync, unlinkSync, mkdirSync } from 'node:fs';
 import { createServer } from '../frontend/node_modules/vite/dist/node/index.js';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const production = new URL('../studio/static/ui/', import.meta.url);
-const manifest = JSON.parse(readFileSync(new URL('showtime-build.json', production), 'utf8'));
-const workletAsset = manifest['src/stem-pcm-worklet.js']?.file;
-assert.match(workletAsset, /^assets\/stem-pcm-worklet-.*\.js$/,
-  'Production must serve the worklet as a same-origin asset under script-src self');
-assert.ok(manifest['index.html'].assets.includes(workletAsset), 'The offline worker must cache the audio worklet');
-assert.ok(readFileSync(new URL(manifest['index.html'].file, production), 'utf8').includes('/static/ui/' + workletAsset));
 const fixture = new URL('../frontend/stems.fixture.tsx', import.meta.url);
 const html = new URL('../frontend/stems.fixture.html', import.meta.url);
 writeFileSync(fixture, `import React from 'react';import{createRoot}from'react-dom/client';import{Practice}from'./src/Practice';import './src/tokens.css';import './src/style.css';import './src/ux.css';import './src/songs.css';

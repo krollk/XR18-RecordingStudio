@@ -153,7 +153,7 @@ class AISettings:
             return web.json_response(await self.cloud_jobs.uploads.receive(request))
         # Limit both fixed-length and chunked bodies before decoding secrets.
         raw = bytearray()
-        body_limit = 300 * 1024 if action in ("agent-start", "local-start") else 128 * 1024 if action == "lookup" else 8192
+        body_limit = 300 * 1024 if action in ("research-start", "agent-start", "local-start") else 128 * 1024 if action == "lookup" else 8192
         async for chunk in request.content.iter_chunked(4096):
             raw.extend(chunk)
             if len(raw) > body_limit: raise StudioError("The integration request is too large.", 413)
@@ -183,6 +183,8 @@ class AISettings:
             return web.json_response(self.cloud_jobs.status(payload.get("job_id")))
         if action == "research-log":
             return web.json_response(self.cloud_jobs.audit(payload.get("job_id")))
+        if action == "research-history":
+            return web.json_response(await asyncio.to_thread(self.cloud_jobs.latest, payload.get("song_id")))
         # Local analysis uses no saved key or paid API. Keep the same trusted
         # connection/origin checks without requiring a provider key.
         if action == "local-options": return web.json_response({'available':False, 'scope':'Local model analysis has been retired.'})
@@ -318,7 +320,7 @@ def register_ai(app, config, stem_jobs, *, songs=None):
     app[SETTINGS] = manager
     app[STEM_JOBS] = stem_jobs
     app.router.add_get("/api/openai/{action:status|options}", handle_ai)
-    app.router.add_post("/api/openai/{action:save|migrate|remove|test|lookup|agent-start|agent-status|agent-resume|agent-cancel|local-options|local-start|local-status|local-resume|local-cancel|cloud-start|cloud-status|research-ready|research-start|research-log|connections|connection-test|connection-save|connection-remove|stems-start|stems-retry|stems-cancel|repair-start|repair-status|repair-cancel|repair-apply}", handle_ai)
+    app.router.add_post("/api/openai/{action:save|migrate|remove|test|lookup|agent-start|agent-status|agent-resume|agent-cancel|local-options|local-start|local-status|local-resume|local-cancel|cloud-start|cloud-status|research-ready|research-start|research-log|research-history|connections|connection-test|connection-save|connection-remove|stems-start|stems-retry|stems-cancel|repair-start|repair-status|repair-cancel|repair-apply}", handle_ai)
     app.router.add_post('/api/openai/{action:research-upload}', handle_ai)
 
     async def lifetime(app):

@@ -123,6 +123,8 @@ let recoveryReferenceRevision = "fixture-saved-grid";
 let conflictOnRecoveryApply = false;
 let delayReferenceStopStatus = false;
 let songLookupReady = true;
+const fullResearchRequests = [];
+const researchReads = [];
 const sockets = new Set();
 let prepared,
   session,
@@ -692,19 +694,25 @@ try {
       }
       if (path === "/api/openai/research-ready")
         return json({ available: true, message: "Ready" });
+      if (path === "/api/openai/research-history") {
+        researchReads.push(body.song_id);
+        return json(job?.song.id === body.song_id ? job : null);
+      }
       if (path === "/api/openai/research-start") {
+        fullResearchRequests.push(body);
         job = {
-          id: "research-fixture",
+          id: body.job_id,
           status: "done",
           message: "Research complete",
           results: [],
           query: {
             title: body.title,
             artist: body.artist,
-            recording: "Original album release",
+            recording: body.recording || "Original album release",
+            audio_reference_url: body.audio_reference_url,
           },
           song: {
-            ...makeSong("researched", body.title),
+            ...makeSong(body.song_id || "researched", body.title),
             artist: body.artist,
             bpm: null,
             arrangement: { sections: [{ ...intro, bars: null }, verse], cues: [] },
@@ -713,7 +721,10 @@ try {
         };
         return json(job);
       }
-      if (path === "/api/openai/cloud-status") return json(job);
+      if (path === "/api/openai/cloud-status") {
+        researchReads.push(body.job_id);
+        return json(job);
+      }
       if (path === "/api/shows") return json({version: 1, shows: [], revision: "fixture-shows"});
       unexpected.push({ path, action: body.action });
       return route.fulfill({
@@ -941,6 +952,7 @@ try {
   const fixture = button(song.title);
   const libraryRow = page.getByRole("row").filter({ has: fixture });
   await fixture.scrollIntoViewIfNeeded();
+  assert.equal(await page.getByRole("link", { name: /Shared Showtime|Practice downloads/ }).count(), 0);
   assert.deepEqual(commands.slice(beforeList).filter(cmd=>['read','read-song'].includes(cmd.action)).map(cmd=>[cmd.action, cmd.view]), [['read', 'catalog']]);
   const bookFor = (scope, title, status) => scope.filter({ has: button(title) })
     .getByRole("button", { name: `Open sections: ${status}`, exact: true });
@@ -1587,8 +1599,13 @@ try {
   await button("Imported song").click();
   await expectSections("Imported song");
   await button("Back to songs").click();
+  await page.evaluate(() => localStorage.setItem("xr18-song-research-job", "unrelated-running-job"));
   await button("Research song").click();
   const dialog = page.getByRole("dialog", { name: "Research song" });
+  assert.equal(await dialog.getByLabel("Song title").inputValue(), "");
+  assert.equal(await dialog.getByLabel("Artist", {exact: true}).inputValue(), "");
+  assert.equal(await dialog.getByRole("region", {name: "Research progress"}).count(), 0);
+  assert.equal(await dialog.getByLabel("What should Studio review?").count(), 0);
   await dialog
     .getByRole("textbox", { name: "Song title" })
     .fill("Researched song");
@@ -1597,6 +1614,11 @@ try {
     .getByRole("button", { name: "Research song", exact: true })
     .click();
   await button("Review researched song").click();
+  const freshJob = fullResearchRequests.at(-1);
+  assert.equal(freshJob.song_id, undefined);
+  assert.equal(freshJob.previous_job_id, undefined);
+  assert.equal(freshJob.resume, undefined);
+  assert.ok(!researchReads.includes("unrelated-running-job"));
   await expectSections("Researched song");
   await page
     .getByText("Unsaved changes", { exact: true })
@@ -1614,6 +1636,25 @@ try {
   await byButton(page, "Set bars for section 1, Percussion intro").click();
   assert.ok(await waitForFocus(page.locator("#song-section-intro-bars")));
   assert.match(await summaries(page).first().ariaSnapshot(), /bar range unknown.*\[expanded\]/);
+  await page.locator("#song-section-intro-bars").fill("7");
+  await page.getByLabel("Lyrics for this section", {exact:false}).first().fill("My corrected opening line");
+  await page.evaluate(() => localStorage.setItem("xr18-song-research-job", "another-song-job"));
+  await button("Research song").click();
+  await dialog.getByText("This review includes the last research log for this song.").waitFor();
+  assert.equal(await dialog.getByLabel("Song title").inputValue(), "Researched song");
+  assert.ok(await dialog.getByRole("button", {name:"Start review"}).isDisabled());
+  await dialog.getByLabel("What should Studio review?").fill("Check the new opening length and vocal entrance.");
+  await dialog.getByRole("button", {name:"Start review"}).click();
+  await button("Review researched song").waitFor();
+  const followup = fullResearchRequests.at(-1);
+  assert.equal(followup.song_id, "researched");
+  assert.equal(followup.previous_job_id, freshJob.job_id);
+  assert.notEqual(followup.job_id, freshJob.job_id);
+  assert.equal(followup.review_reason, "Check the new opening length and vocal entrance.");
+  assert.equal(followup.current_song.arrangement.sections[0].bars, 7);
+  assert.equal(followup.current_song.arrangement.sections[0].lyrics[0].text, "My corrected opening line");
+  assert.deepEqual(followup.current_song.arrangement.sections[1].lyrics[0], verse.lyrics[0]);
+  assert.ok(!researchReads.includes("another-song-job"));
   await page.close();
 
   library = structuredClone(initialLibrary);

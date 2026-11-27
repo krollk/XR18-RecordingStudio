@@ -48,11 +48,11 @@ async function hasTheme(tab, appearance) {
 try {
   await page.goto(origin + "/#/setup");
   await hasTheme(page, "afterhours");
-  const shared = await context.newPage();
-  await shared.goto(origin + "/showtime");
+  const otherTab = await context.newPage();
+  await otherTab.goto(origin + "/#/setup");
   for (const appearance of ["daylight", "afterhours"]) {
     await page.getByLabel("Appearance").selectOption(appearance);
-    await hasTheme(shared, appearance);
+    await hasTheme(otherTab, appearance);
     await page.reload();
     await hasTheme(page, appearance);
     for (const width of [2880, 1440, 1150, 768, 320]) {
@@ -73,12 +73,11 @@ try {
     }
     await page.setViewportSize({ width: 1440, height: 900 });
   }
-  await shared.getByLabel("Appearance").selectOption("daylight");
+  await otherTab.getByLabel("Appearance").selectOption("daylight");
   await hasTheme(page, "daylight");
-  await shared.getByRole("button", { name: "Exit Showtime" }).click();
-  await shared.getByRole("heading", { name: "Recording" }).waitFor();
-  await hasTheme(shared, "daylight");
-  await shared.close();
+  await otherTab.reload();
+  await hasTheme(otherTab, "daylight");
+  await otherTab.close();
 
   for (const name of ["Storage & backups", "System & recovery", "Song lookup", "Console & audio"]) {
     await button(name).click();
@@ -131,13 +130,13 @@ try {
     get() { throw new DOMException("Unavailable", "SecurityError"); },
   }));
   const localOnly = await restricted.newPage();
-  await localOnly.goto(origin + "/showtime");
+  await localOnly.goto(origin + "/#/setup");
   await hasTheme(localOnly, "afterhours");
   await localOnly.getByLabel("Appearance").selectOption("daylight");
   await hasTheme(localOnly, "daylight");
   await restricted.close();
   assert.deepEqual(errors, []);
-  console.log("Both themes passed all seven routes at 320, 768, 1150, 1440 and 2880 px, live meters, secondary navigation, dialogs, history and cross-tab Shared Showtime.");
+  console.log("Both themes passed all seven routes at 320, 768, 1150, 1440 and 2880 px, live meters, secondary navigation, dialogs, history and cross-tab appearance.");
 } finally {
   await browser.close();
 }

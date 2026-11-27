@@ -62,6 +62,7 @@ export type Song = {
   sources?: { description: string; url: string }[];
   verification_notes?: string[];
   source_map?: unknown;
+  unplaced_lyrics?: LyricLine[];
   audio_baseline_job_id?: string;
   audio_quality?: {
     source_manifest?: {audio_sha256?:string};

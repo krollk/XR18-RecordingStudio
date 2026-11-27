@@ -12,6 +12,12 @@ The production build, 88 JavaScript tests and the Showtime Chromium fixture pass
 
 Each saved song has a browser link at `#/songs/<song-id>`. Refresh or open that link to return to the song. If it is playing, the workspace reconnects to the existing run. Renaming the song keeps the same link. A new draft gets its link when you save it. [XRSM-15](https://kelvinkroll.atlassian.net/browse/XRSM-15)
 
+**Research song** in the song list opens a blank form. Each submission starts a new song, even if another entry has the same title and artist. **Research activity** reopens the last job started in that browser.
+
+Inside a song, **Research song** asks what you want checked. The review uses the chart open in the editor, including unsaved lyrics, chord positions, section order, bar counts, timing and cues. It also uses findings from that song’s latest available research log. With no previous log, the current chart and your reason are enough. The result opens as a draft for the same song. Use **Save song** to keep it. [XRSM-83](https://kelvinkroll.atlassian.net/browse/XRSM-83)
+
+XRSM-83 passed the production build, 192 Linux tests, the desktop and mobile Songs browser suite, and the separate mobile player fixture. The tests inspected the outgoing research request using a simulated provider. Pi deployment and a live provider review were outside this delivery. To roll back, revert the XRSM-83 implementation commit with its built web assets.
+
 Select **Song details** next to **Showtime** to edit the title, artist, recording version, tempo and meter. **Save song** saves the changes and closes the dialog. **Done** or Escape returns to the workspace with pending edits in the draft. Sources, reference diagnostics and whole-song timing tools are under **Timing and sources** in the same dialog. [XRSM-16](https://kelvinkroll.atlassian.net/browse/XRSM-16)
 
 The song workspace opens directly to **Sections**. Expand a row to edit that section. It shows its position in the song and highlights while playing. Stop the current song to edit its structure. Songs with lyric cues can still display them in **Showtime**. Lyrics follow their stored line timing.
