@@ -39,7 +39,7 @@ import { PlaybackButtons, TransportIconButton } from "./PlaybackButtons";
 import { TimingRepair } from './TimingRepair';
 import { TimelineDialog } from './TimelineDialog';
 import { sectionTimingWarnings, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
-import { ReferenceAlignment } from './ReferenceAlignment';
+import { AlignmentWorkspace } from './AlignmentWorkspace';
 import { ReferencePlayback } from './ReferencePlayback';
 import { ReferenceStemSplit, useReferenceStems } from './ReferenceStems';
 import { StemButtons, StemLevelControls } from './StemControls';
@@ -199,6 +199,7 @@ export function Songs() {
   const [alignmentSongId, setAlignmentSongId] = useState<string>();
   // Starting playback refreshes the reference and can remount the waveform.
   const [alignmentZoom, setAlignmentZoom] = useState(1);
+  const [markerDirty, setMarkerDirty] = useState(false);
   const [alignmentSection, setAlignmentSection] = useState<{ sectionId: string; kind: TimingKind; recover: boolean }>();
   const alignmentButton = useRef<HTMLButtonElement>(null);
   const alignmentOpen = view === "detail" && !!draft && draft.id === alignmentSongId;
@@ -340,7 +341,7 @@ export function Songs() {
     () => activeSong ? sectionTimingWarnings(activeSong, bypassSectionBpm) : new Map<string, TimingWarnings>(),
     [activeSong, bypassSectionBpm],
   );
-  const pendingReferenceEdits = sectionTimelineDirty || toolsTimelineDirty || !!reference.info?.alignment_dirty;
+  const pendingReferenceEdits = markerDirty || sectionTimelineDirty || toolsTimelineDirty || !!reference.info?.alignment_dirty;
   const pendingSongEdits = dirty;
   const closeGuard = useBlocker(({ nextLocation }) => {
     if (bypassClose.current || view !== "detail" || !routeId) return false;
@@ -498,13 +499,13 @@ export function Songs() {
     setPrepared(null);
   }, [draft, options]);
   useEffect(() => {
-    if (!dirty && !reference.info?.alignment_dirty) return;
+    if (!dirty && !markerDirty && !reference.info?.alignment_dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, reference.info?.alignment_dirty]);
+  }, [dirty, markerDirty, reference.info?.alignment_dirty]);
 
   const edit = useCallback((next: Song) => {
     setDraft(next);
@@ -2648,7 +2649,9 @@ export function Songs() {
         <Modal
           title="Edit alignment"
           className="song-alignment-dialog"
-          onClose={closeAlignment}
+          onClose={() => {
+            if (!markerDirty || window.confirm("Discard the unsaved alignment changes?")) closeAlignment();
+          }}
           restoreFocusFallback={() => !captureOpen ? alignmentButton.current : detailsButton.current}
         >
           {transportRecoveryNotice}
@@ -2657,7 +2660,7 @@ export function Songs() {
             <div className="song-alignment-transport" role="group" aria-label="Reference playback controls">
               <PlaybackButtons {...transport} stop={reference.position ? transport.stop : undefined} stopLabel="Stop"
                 playLabel={reference.position ? transport.playLabel : "Play reference"}
-                playPause={reference.position ? referenceToggle : canPlayReference
+                playPause={reference.position ? referenceToggle : canPlayReference && !markerDirty
                   ? () => void perform("Preparing reference playback", playReference) : undefined} />
               {reference.position && <span>{reference.position.seconds.toFixed(1)} s</span>}
               {busy && <span role="status">{busy}…</span>}
@@ -2669,17 +2672,15 @@ export function Songs() {
                 : editedGrid?.state === "provisional" ? "Affected beats are provisional. Check them against the recording."
                 : editedGrid?.state === "reused" ? "Saved beats reused. Check the edited section boundaries against the recording."
                 : reference.info?.timing === "unverified" ? "Alignment is unverified. Check it by ear."
-                : reference.info?.timing === "missing" ? "Play the reference to prepare an estimated bar grid."
+                : reference.info?.timing === "missing" ? "Prepare an estimated grid to align the recording."
                 : reference.info?.message || "Checking reference audio…"}
             </p>
-            {referenceSong && reference.info &&
-              (reference.info.alignment || editedGrid || reference.info.asset === "retained") && (
-              <ReferenceAlignment
-                key={referenceSong.id}
-                song={referenceSong}
-                info={reference.info}
-                alignment={reference.info.alignment ?? editedGrid?.calibration ??
-                  { offset_seconds: 0, bpm: referenceSong.bpm ?? 120 }}
+            {draft && (
+              <AlignmentWorkspace key={draft.id} song={referenceSong ?? draft} live={reference.info}
+                savedSong={!!library?.songs.some(s=>s.id===draft.id)} activeRun={runId} libraryRevision={library?.revision} idle={status?.state === "idle"}
+                editable={!blocked && !pendingSongEdits && !sectionTimelineDirty && !toolsTimelineDirty &&
+                  !reference.info?.alignment_dirty && !referenceBusy}
+                onDirty={setMarkerDirty} options={options} feed={songClock} onApply={applyTimingLibrary}
                 position={reference.position}
                 zoom={alignmentZoom}
                 onZoomChange={setAlignmentZoom}
@@ -2687,7 +2688,7 @@ export function Songs() {
                 onAlign={(value) => perform("Adjusting alignment", () => reference.send("align", value))}
                 onSave={() => void perform("Saving alignment", () => reference.send("save-alignment"))}
                 onRevert={() => void perform("Restoring saved alignment", () => reference.send("revert-alignment"))}
-                recovery={library && reference.info.asset === "retained" ? {
+                recovery={library && reference.info?.asset === "retained" ? {
                   sectionId: alignmentSection?.sectionId,
                   open: alignmentSection?.recover,
                   revision: library.revision,
@@ -2696,7 +2697,7 @@ export function Songs() {
                     applyTimingLibrary(value);
                     const kind = alignmentSection?.kind ?? "chords";
                     closeAlignment();
-                    setSectionReview({ songId: referenceSong.id, sectionId, kind });
+                    setSectionReview({ songId: draft.id, sectionId, kind });
                     notify("Reference timing recovered. Check the edited sections against the recording.");
                   },
                 } : undefined}

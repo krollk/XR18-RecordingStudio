@@ -1284,6 +1284,18 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 .reference-wave-grid text { fill: var(--text); font-size: 11px; }
 .reference-wave-section text:first-of-type { fill: var(--amber); }
 .reference-wave-playhead { stroke: var(--text); stroke-width: 2px; }
+.section-marker-editor { display: grid; gap: .65rem; min-width: 0; }
+.section-marker-editor .reference-wave-controls label { width: auto; }
+.section-marker-editor ul { margin: 0; padding-inline-start: 1.4rem; }
+.marker-changes { max-height: 10rem; overflow: auto; }
+.chart-ruler svg { display: block; width: 100%; height: 64px; background: var(--bg); touch-action: none; }
+.chart-ruler line { stroke: var(--muted); }
+.chart-ruler text { fill: var(--text); font-size: 13px; }
+.section-marker-handles g { fill: var(--amber); cursor: ew-resize; touch-action: none; }
+.section-marker-handles g[aria-disabled="true"] { cursor: default; }
+.section-marker-handles text { fill: var(--amber); font-size: 12px; paint-order: stroke; stroke: var(--bg); stroke-width: 2px; }
+.section-marker-handles g:focus rect { stroke: var(--text); }
+.section-marker-handles g[data-selected="true"] path { fill: var(--text); }
 .reference-wave-downbeat { stroke: var(--amber); stroke-width: 2px; pointer-events: none; }
 .reference-wave-downbeat[data-preview="true"] { stroke-dasharray: 5 3; }
 .reference-wave-pan { display: flex; align-items: center; gap: 8px; }

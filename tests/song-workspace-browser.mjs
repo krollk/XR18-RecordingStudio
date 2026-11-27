@@ -302,6 +302,14 @@ try {
             return json({ songs: body.document.songs, issues: {} });
           case "reference-stems-status":
             return json({ available: fixtureHasStems && body.song_id === song.id, job: body.song_id === song.id ? stemJob : null });
+          case "reference-marker-snapshot": {
+            const saved = library.songs.find(s=>s.id===body.song_id);
+            return json({revision:library.revision, song:saved, reference:body.song_id===song.id ? {
+              ...reference, status_revision:"fixture-marker-grid", audio_sha256:"fixture-waveform",
+              alignment:savedAlignment, saved_alignment:savedAlignment,
+              anchors:gridAnchors.map(a=>({...a,seconds:gridAnchors[0].seconds+(a.seconds-gridAnchors[0].seconds)*song.bpm/savedAlignment.bpm+savedAlignment.offset_seconds}))
+            }:reference});
+          }
           case "reference-status":
             if (pendingReferenceRefresh && body.song.id === timingSong.id) await pendingReferenceRefresh;
             if (body.song.id === song.id) return json({
@@ -1309,7 +1317,7 @@ try {
   assert.ok(await alignmentDialog.evaluate(el => el.contains(document.activeElement)));
   await referenceTool.getByRole("alert").filter({ hasText: "Fixture waveform missing" }).waitFor();
   await byButton(referenceTool, "Retry waveform").click();
-  await referenceTool.getByRole("img", { name: "Reference waveform with bar and beat grid" }).waitFor();
+  await referenceTool.getByRole("group", { name: "Reference waveform with bar and beat grid" }).waitFor();
   await page.keyboard.press("Escape");
   await alignmentDialog.waitFor({ state: "detached" });
   await expectSections(song.title);
@@ -1353,7 +1361,7 @@ try {
   await referenceToggle.uncheck();
   await editAlignment.click();
   await alignmentDialog.waitFor();
-  const alignmentWave = referenceTool.getByRole("img", { name: "Reference waveform with bar and beat grid" });
+  const alignmentWave = referenceTool.getByRole("group", { name: "Reference waveform with bar and beat grid" });
   const offsetField = referenceTool.getByRole("spinbutton", { name: "Alignment offset in seconds" });
   const alignZoom = referenceTool.getByLabel("Zoom level", { exact: true });
   const alignmentZoomIn = byButton(referenceTool, "Zoom in");
@@ -1368,7 +1376,7 @@ try {
   const alignPan = referenceTool.getByRole("slider", { name: "Scroll alignment timeline" });
   const saveAlignment = byButton(referenceTool, "Save alignment");
   await alignmentWave.waitFor();
-  assert.equal(await offsetField.isDisabled(), true, "Idle reference is view only");
+  assert.equal(await offsetField.isDisabled(), false, "The saved reference can be aligned while stopped");
   assert.ok((await alignmentWave.textContent()).includes("Percussion intro"));
   assert.ok((await alignmentWave.textContent()).includes(`Bar ${savedBars() + 1}`), "Bar numbers continue across the meter change");
   const gridBeforeZoom = await alignmentWave.locator(".reference-wave-section line").first().getAttribute("x1");
@@ -1518,8 +1526,8 @@ try {
     broadcast();
   }
   await dialogToast("Fixture backup unavailable.").getByRole("button", { name: "Dismiss notification" }).click();
-  await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "false");
-  assert.equal(await offsetField.inputValue(), "0.420");
+  await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "true"
+    && document.querySelector('[aria-label="Alignment offset in seconds"]')?.value === "0.420");
   await page.keyboard.press("Escape");
   await alignmentDialog.waitFor({ state: "detached" });
   await referenceToggle.uncheck();
@@ -1805,7 +1813,7 @@ try {
   assert.equal(await review.getByRole("button", { name: "Research this section", exact: true }).count(), 0);
   await review.getByRole("button", { name: "Recover section timing" }).click();
   const reviewAlignment = reviewPage.getByRole("dialog", { name: "Edit alignment" });
-  await reviewAlignment.getByText("Play the reference to prepare an estimated bar grid.").waitFor();
+  await reviewAlignment.getByText("Prepare an estimated grid to align the recording.").waitFor();
   assert.ok(await reviewAlignment.evaluate(el => el.contains(document.activeElement)));
   await byButton(reviewAlignment, "Close dialog").click();
   assert.equal(commands.filter(command => command.action === "timing-repair-start").length, 0);
@@ -2074,7 +2082,7 @@ try {
       assert.equal(await byButton(editGrid, "Apply recovery").count(), 0);
       const pick = byButton(editGrid, "Pick downbeat on waveform");
       await pick.click();
-      const waveform = editGrid.getByRole("img", { name: "Reference waveform with bar and beat grid" });
+      const waveform = editGrid.getByRole("group", { name: "Reference waveform with bar and beat grid" });
       await editGrid.getByText(/Click or tap the waveform at beat 1 of Edited verse/).waitFor();
       assert.equal(await waveform.getAttribute("data-picking"), "true");
       assert.equal(await waveform.evaluate(svg => getComputedStyle(svg).cursor), "crosshair");

@@ -18,6 +18,7 @@ export function ChordEditor({
               ...chord,
               ...change,
               repair_position: undefined,
+              boundary_group: undefined,
               timing_review: undefined,
               timing_basis: "estimated",
             }

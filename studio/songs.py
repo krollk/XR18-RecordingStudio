@@ -638,6 +638,12 @@ class Songs:
                     raise StudioError("Use Return Live before starting Songs playback.")
                 run_id = uuid4().hex
                 timeline = prepared["timeline"]
+                if 'marker_revision' in prepared:
+                    identity = self.reference._saved_status({'song_id': prepared['song']['id']})
+                    if (self.document.read()['revision'], identity['status_revision']) != prepared['marker_revision']:
+                        raise EditConflict()
+                    if action != 'start' or self.studio.armed:
+                        raise StudioError('Disarm before auditioning section markers.', 409)
                 destination = None
                 if action == 'record-start':
                     if timeline['capture'] or timeline['preview']:
@@ -673,7 +679,7 @@ class Songs:
                     await self.studio._restore_returns()
                     raise
                 self.session = {"run_id": run_id, "song": prepared["song"], **playback_metadata,
-                                "capture": timeline["capture"], "preview": timeline['preview'], "warnings": prepared["warnings"]}
+                                "capture": timeline["capture"], "preview": timeline['preview'] or 'marker_revision' in prepared, "warnings": prepared["warnings"]}
                 self.session.update(click_enabled=timeline['click_volume'] > 0,
                                     voice_enabled=bool(timeline['clips']) and timeline['voice_volume'] > 0)
                 self.session['gains'] = {key: timeline[key + '_volume'] for key in ('click', 'voice')}

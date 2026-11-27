@@ -3,6 +3,7 @@ import type { PointerEvent } from "react";
 import { api } from "./api";
 import { ranges, type Song, type SongLibrary } from "./song-types";
 import type { ReferenceInfo } from "./useReferencePlayback";
+import { SectionMarkerHandles, type MarkerControls } from "./SectionMarkerHandles";
 import { WaveformZoom } from "./WaveformZoom";
 import { MAX_WAVEFORM_ZOOM, waveformStart } from "./waveform-view";
 
@@ -54,7 +55,7 @@ function waveformPath({ peaks, step, duration }: Peaks, start: number, span: num
   return segments.join("");
 }
 
-export function ReferenceAlignment({ song, info, alignment, position, zoom, onZoomChange, disabled, onAlign, onSave, onRevert, recovery }: {
+export function ReferenceAlignment({ song, info, alignment, position, zoom, onZoomChange, disabled, onAlign, onSave, onRevert, recovery, markerControls }: {
   song: Song;
   info: ReferenceInfo;
   alignment: NonNullable<ReferenceInfo["alignment"]>;
@@ -66,6 +67,7 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
   onSave: () => void;
   onRevert: () => void;
   recovery?: RecoveryOptions;
+  markerControls?: MarkerControls;
 }) {
   const { offset_seconds: offset, bpm } = alignment;
   const audio = info.audio_sha256;
@@ -99,7 +101,7 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
   const surface = useRef<SVGSVGElement>(null);
   const waveEditor = useRef<HTMLDivElement>(null);
   const hint = useId();
-  const canEdit = !!position && !position.count_in && !position.pending && !disabled;
+  const canEdit = !!info.alignment && !position?.count_in && !position?.pending && !disabled;
   useEffect(() => {
     const element = surface.current;
     if (!element) return;
@@ -122,6 +124,9 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
   const grid = useMemo(() => info.anchors.map((anchor) => ({
     ...anchor, seconds: anchor.seconds - offset,
   })), [info.anchors, offset]);
+  const barPoints = useMemo(() => grid.filter(a => a.beat === 1).map(a => ({
+    bar: (sections.get(a.section_id)?.bars ?? 0) + a.bar, seconds: a.seconds,
+  })), [grid, sections]);
   const audioStart = -offset;
   const audioEnd = (peaks?.duration || 1) - offset;
   const end = Math.max(peaks?.duration || 1, grid.at(-1)?.seconds || 0);
@@ -251,12 +256,11 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
           </div>
           <p className="hint" id={hint}>
             {picking ? `Click or tap the waveform at beat 1 of ${sectionLabel(song, picking.sectionId)}.`
-              : !position ? "Start reference playback to adjust the alignment."
-              : position.count_in ? "Wait for the count-in to finish before adjusting alignment."
-              : "Drag the recording left or right under the bar lines. Zoom in for finer adjustments."}
+              : position?.count_in ? "Wait for the count-in to finish before adjusting alignment."
+              : "Drag a section flag to move its start. Drag the waveform below the flags to adjust the grid offset."}
           </p>
           <svg ref={surface} className="reference-wave" viewBox={`0 0 ${width} ${height}`}
-            preserveAspectRatio="none" role="img" aria-label="Reference waveform with bar and beat grid"
+            preserveAspectRatio="none" role="group" aria-label="Reference waveform with bar and beat grid"
             aria-describedby={hint} data-editable={canEdit} data-dragging={dragging} data-picking={!!picking}
             onPointerDown={pointerDown} onPointerMove={pointerMove}
             onPointerUp={(event) => finishPointer(event, true)}
@@ -269,11 +273,19 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
               {markers.map(({ id, x, bar, newSection, section, label }) => (
                 <g key={id} className={newSection ? "reference-wave-section" : bar ? "reference-wave-bar" : "reference-wave-beat"}>
                   <line x1={x} x2={x} y1={bar ? 19 : 38} y2={height} />
-                  {section && <text x={x + 4} y={15}>{section.length > 17 ? `${section.slice(0, 16)}…` : section}</text>}
+                  {section && !markerControls && <text x={x + 4} y={15}>{section.length > 17 ? `${section.slice(0, 16)}…` : section}</text>}
                   {label && <text x={x + 4} y={33}>{label}</text>}
                 </g>
               ))}
             </g>
+            {markerControls && !picking && barPoints.length > 0 && <SectionMarkerHandles controls={markerControls}
+              width={width} xAt={bar => {
+                const point = barPoints.find(p => p.bar === bar);
+                return point && (point.seconds - start) * scale;
+              }} barAt={x => {
+                const seconds = start + x / scale;
+                return barPoints.reduce((best,p) => Math.abs(p.seconds-seconds) < Math.abs(best.seconds-seconds) ? p : best).bar;
+              }}/>}
             {guideX !== null && guideX >= 0 && guideX <= width && <line className="reference-wave-downbeat"
               data-preview={!!picking} x1={guideX} x2={guideX} y1={0} y2={height} />}
             {playhead !== null && <line className="reference-wave-playhead"

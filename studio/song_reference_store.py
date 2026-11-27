@@ -374,11 +374,13 @@ class ReferenceStore:
             atomic_json(cache_manifest,{'sha256':digest(output),'frames':frames,'sample_rate':rate})
         return output,frames,value
 
-    def prepare_live(self,song,rate,clips,*,source=None):
+    def prepare_live(self,song,rate,clips,*,source=None,mapping=None):
         """Decode immutable reference once; clicks and speech are mixed by the audio thread."""
         folder=self.retain(song)
-        if not self.map_path(song).is_file():raise StudioError('A matching timing map is required.',422)
-        mapping=self.validate_map(song,json.loads(self.map_path(song).read_text()))
+        if mapping is None:
+            if not self.map_path(song).is_file():raise StudioError('A matching timing map is required.',422)
+            mapping=json.loads(self.map_path(song).read_text())
+        mapping=self.validate_map(song,mapping)
         output, frames = source if source is not None else self._live_decode(song, folder, rate)
         from .reference_mix import cue_events
         events,warnings=cue_events(song,mapping,clips)

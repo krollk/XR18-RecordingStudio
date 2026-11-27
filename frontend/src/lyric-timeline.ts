@@ -31,6 +31,7 @@ export type ChordEntry = {
   id: string;
   sectionId: string;
   chord: ChordEvent;
+  sustain?: { start: number; end: number };
   start: number | null;
   end: number | null;
 };
@@ -210,6 +211,13 @@ export function lyricTimeline(song: Song, bypassSectionBpm = false): LyricTimeli
     .sort((a, b) => a.start! - b.start!);
   timedChords.forEach((c, i) => {
     c.end = Math.min(c.end!, timedChords[i + 1]?.start ?? bar);
+    const prior = timedChords[i - 1];
+    if (c.chord.boundary_group && prior?.chord.boundary_group === c.chord.boundary_group &&
+        prior.chord.chord === c.chord.chord && prior.end === c.start) {
+      const sustain = prior.sustain ?? { start: prior.start!, end: prior.end! };
+      sustain.end = c.end;
+      prior.sustain = c.sustain = sustain;
+    }
   });
   return { sections, lines, timed, chords, timedChords };
 }
@@ -242,7 +250,8 @@ export function chordCueAt(
   return {
     id: chord.id,
     sectionId: chord.sectionId,
-    remaining: (chord.end! - bar) / (chord.end! - chord.start!),
+    remaining: ((chord.sustain?.end ?? chord.end!) - bar) /
+      ((chord.sustain?.end ?? chord.end!) - (chord.sustain?.start ?? chord.start!)),
   };
 }
 
