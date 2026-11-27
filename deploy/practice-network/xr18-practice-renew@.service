@@ -1,0 +1,11 @@
+[Unit]
+Description=Renew the Studio practice certificate for %i
+After=network.target xr18-gateway.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/libexec/xr18-practice-https.py renew %i
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
