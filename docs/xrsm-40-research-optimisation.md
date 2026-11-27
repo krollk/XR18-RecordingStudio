@@ -82,6 +82,8 @@ The chord scorer recognises enharmonic root spellings and conventional major-tri
 
 ## Release and rollback
 
+For a Windows operator with the OpenSSH alias `xr18`, put `deploy/install_xrsm40.py` beside the issued `xrsm40-research-optimisation.pyz` and run `python install_xrsm40.py`. The launcher checks the issued digest at both ends, stages through the administrator's SSH session, submits one guarded update through Studio and waits for the engine, current release and rollback target. An interrupted acknowledgement triggers status polling. A successful run prints `Verified active release` or `Already active and healthy`.
+
 The final targeted Windows run passed 122 Python tests. One test requires the Linux native engine and was skipped. All 87 JavaScript tests passed, TypeScript type-checking passed and Vite produced the release UI. Packaging verified every payload digest, and the regression suite rejected a deliberately corrupted worker. Extracted from the final release, the worker reproduced every interval and the tonal decision on the retained Love Spreads recording in 14.6 seconds on the build host.
 
 | Full Windows appliance suite | Passed | Skipped | Failed | Errors |
