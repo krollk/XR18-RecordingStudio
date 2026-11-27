@@ -1260,6 +1260,9 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 }
 .reference-wave-toolbar { align-items: center; }
 .reference-wave-controls label { display: grid; gap: 4px; width: 8rem; }
+.reference-gap-review { flex-basis: 100%; min-width: 0; }
+.reference-gap-review label { width: fit-content; max-width: 100%; }
+.reference-gap-review audio { max-width: 100%; }
 .reference-wave-controls input { width: 100%; }
 .reference-wave-toolbar span,
 .reference-wave-controls span { color: var(--muted); align-self: center; font-size: .85rem; }

@@ -30,6 +30,8 @@ export function TimingRepair({
   referenceChecking = false,
   onOpenReference,
   canRecoverReference,
+  sectionGaps,
+  timelineDirty,
   initialLane = "chords",
   mixerOptions,
   mixerStemsReady,
@@ -47,6 +49,8 @@ export function TimingRepair({
   referenceChecking?: boolean;
   onOpenReference?: (sectionId: string, recover: boolean) => void;
   canRecoverReference?: boolean;
+  sectionGaps?: { previous: string; following: string }[];
+  timelineDirty?: boolean;
   initialLane?: "chords" | "lyrics";
   mixerOptions?: SongOptions;
   mixerStemsReady?: boolean;
@@ -296,6 +300,13 @@ export function TimingRepair({
       )}
       {dirty && (
         <p role="status">Save the song to open this section’s timeline.</p>
+      )}
+      {sectionGaps?.some(gap => gap.previous === sectionId || gap.following === sectionId) && onOpenReference && (
+        <p>Measured bars are missing at this section boundary.{" "}
+          <button type="button" disabled={locked || !!timelineDirty || !canRecoverReference || mixerPreview}
+            onClick={() => onOpenReference(sectionId, true)}>Review gap between sections</button>
+          {timelineDirty && " Finish your timeline edits before reviewing the gap."}
+        </p>
       )}
       {disabled && !dirty && (
         <p role="status">Stop playback to edit the timeline.</p>

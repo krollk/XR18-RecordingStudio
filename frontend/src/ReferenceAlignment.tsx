@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent } from "react";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import { ranges, type Song, type SongLibrary } from "./song-types";
 import type { ReferenceInfo } from "./useReferencePlayback";
 import { SectionMarkerHandles, type MarkerControls } from "./SectionMarkerHandles";
@@ -18,7 +18,9 @@ type RecoveryOptions = {
   onApplied: (library: SongLibrary, sectionId: string) => void;
 };
 type RecoveryPreview = {
+  gap_repair?: GapRepair | null;
   basis: string;
+  status_revision: string;
   can_apply: boolean;
   preserved_section_ids: string[];
   spans: {
@@ -28,10 +30,17 @@ type RecoveryPreview = {
     after_beats: number;
     start_seconds: number | null;
     end_seconds: number | null;
-    start_basis?: "saved" | "previous-beat" | "manual" | null;
+    start_basis?: "saved" | "previous-beat" | "manual" | "audio-model" | null;
+    section_downbeats?: Record<string, number>;
+    unassigned_bars?: number;
     fit_to_recording_end?: boolean;
     does_not_fit?: boolean;
   }[];
+};
+type GapRepair = {
+  previous: string; following: string; from_bars: number; to_bars: number;
+  downbeats: number[]; end_seconds: number; following_bar: number;
+  following_from_bars: number; following_to_bars: number; following_seconds: number; split: number;
 };
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 const height = 144;
@@ -96,6 +105,7 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
   const [picking, setPicking] = useState<DownbeatPick>();
   const [pickedSection, setPickedSection] = useState<string>();
   const [recoveryOpen, setRecoveryOpen] = useState(!!recovery?.open);
+  const [gapGuide, setGapGuide] = useState<{ revision: string; gap: GapRepair }>();
   const edited = info.review?.edited_grid;
   const drag = useRef<Drag | null>(null);
   const surface = useRef<SVGSVGElement>(null);
@@ -241,7 +251,7 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
     <fieldset className="reference-alignment-editor">
       <legend>Align clicks and cues to the recording</legend>
       {recovery?.sectionId && <p>{sectionLabel(song, recovery.sectionId)}</p>}
-      {recovery && !recoveryOpen && (edited?.state === "pending" || info.timing !== "unverified") && (
+      {recovery && !recoveryOpen && (edited?.state === "pending" || info.timing !== "unverified" || !!info.section_gaps?.length) && (
         <button type="button" onClick={() => setRecoveryOpen(true)}>Recover section timing</button>
       )}
       {peaks ? (
@@ -286,6 +296,11 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
                 const seconds = start + x / scale;
                 return barPoints.reduce((best,p) => Math.abs(p.seconds-seconds) < Math.abs(best.seconds-seconds) ? p : best).bar;
               }}/>}
+            {gapGuide && gapGuide.revision === recovery?.revision && gapGuide.gap.downbeats.map(t => {
+              const x = (t - offset - start) * scale;
+              return x >= 0 && x <= width && <line key={t} className="reference-wave-downbeat"
+                data-preview="true" x1={x} x2={x} y1={19} y2={height} />;
+            })}
             {guideX !== null && guideX >= 0 && guideX <= width && <line className="reference-wave-downbeat"
               data-preview={!!picking} x1={guideX} x2={guideX} y1={0} y2={height} />}
             {playhead !== null && <line className="reference-wave-playhead"
@@ -306,11 +321,17 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
       ) : waveError ? (
         <p role="alert">{waveError} <button onClick={() => setAttempt((n) => n + 1)}>Retry waveform</button></p>
       ) : <p role="status">{audio ? "Loading the recording waveform…" : "No retained recording waveform available."}</p>}
-      {recoveryOpen && recovery && info.status_revision && (
-        <SectionRecovery key={`${recovery.revision}:${info.status_revision}`}
-          song={song} info={info} statusRevision={info.status_revision} options={recovery}
+      {recoveryOpen && recovery && (
+        <SectionRecovery key={recovery.revision} song={song} info={info} options={recovery}
           waveformDuration={peaks?.duration} picking={picking?.sectionId} onPick={pickDownbeat}
-          downbeats={downbeats} onDownbeats={setDownbeats} />
+          downbeats={downbeats} onDownbeats={setDownbeats} onGap={gap => {
+            setGapGuide(gap ? { revision: recovery.revision, gap } : undefined);
+            if (gap) {
+              const duration = gap.end_seconds - gap.downbeats[0];
+              adjustZoom(clamp(2 ** Math.floor(Math.log2((max - min) / (duration * 1.5))), 1, MAX_WAVEFORM_ZOOM),
+                (gap.downbeats[0] + gap.end_seconds) / 2 - offset);
+            }
+          }} />
       )}
       <div className="reference-wave-controls">
         <label>Grid offset (s)
@@ -361,49 +382,64 @@ function sectionLabel(song: Song, sectionId: string) {
   return entry.start == null || entry.end == null ? name : `${name} · bars ${entry.start}–${entry.end}`;
 }
 
-function SectionRecovery({ song, info, statusRevision, options, waveformDuration, picking, onPick,
-  downbeats, onDownbeats }: {
+function SectionRecovery({ song, info, options, waveformDuration, picking, onPick,
+  downbeats, onDownbeats, onGap }: {
   song: Song;
   info: ReferenceInfo;
-  statusRevision: string;
   options: RecoveryOptions;
   waveformDuration?: number;
   picking?: string;
   onPick: (pick?: DownbeatPick) => void;
   downbeats: Record<string, string>;
   onDownbeats: (value: Record<string, string>) => void;
+  onGap: (gap?: GapRepair) => void;
 }) {
   const rows = song.arrangement?.sections ?? [];
   const edited = info.review?.edited_grid;
-  const [sectionId, setSectionId] = useState(options.sectionId ?? edited?.section_id ?? rows[0]?.id);
+  const gaps = info.section_gaps ?? [];
+  const [sectionId, setSectionId] = useState(options.sectionId ?? gaps[0]?.previous ?? edited?.section_id ?? rows[0]?.id);
   const [reviewed, setReviewed] = useState<{ result: RecoveryPreview; downbeats: Record<string, number> }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const affected = reviewed?.result.spans.flatMap(span => span.section_ids) ??
-    (edited?.sections ? Object.keys(edited.sections) : rows.map(row => row.id));
+  const affected = [...gaps.flatMap(g => [g.previous, g.following]),
+    ...(edited?.sections ? Object.keys(edited.sections).filter(id => !gaps.length || edited.sections?.[id] === "pending")
+      : gaps.length ? [] : rows.map(row => row.id))];
+  const gap = reviewed?.result.gap_repair;
+  const sectionName = (id: string) => rows.find(row => row.id === id)?.name || "section";
+  const barSeconds = gap ? (gap.end_seconds - gap.downbeats[0]) / gap.downbeats.length : 0;
+  const listenStart = gap ? Math.max(0, gap.following_seconds - 20, gap.downbeats[0] - barSeconds) : 0;
+  const listenEnd = gap ? gap.following_seconds + Math.min(8, 2 * barSeconds) : 0;
   const disabled = options.disabled || busy || !sectionId;
   const times = Object.fromEntries(Object.entries(downbeats)
     .filter(([, value]) => value.trim()).map(([sid, value]) => [sid, Number(value)]));
   const changed = !reviewed || JSON.stringify(times) !== JSON.stringify(reviewed.downbeats);
 
-  async function recover(apply: boolean) {
+  async function recover(apply: boolean, split = gap?.split) {
     if (disabled || !sectionId) return;
     setError("");
     setBusy(true);
     onPick(undefined);
-    const identity = { song_id: song.id, section_id: sectionId, revision: options.revision,
-      status_revision: statusRevision, downbeats: times };
+    const identity = { song_id: song.id, section_id: sectionId, revision: options.revision, downbeats: times,
+      continuous_bars: true, gap_split: split };
     try {
       if (apply && reviewed && !changed) {
         const value = await api<SongLibrary>("songs", {
           ...identity, action: "reference-recovery-apply", basis: reviewed.result.basis,
+          status_revision: reviewed.result.status_revision,
         });
         options.onApplied(value, sectionId);
       } else {
         const result = await api<RecoveryPreview>("songs", { ...identity, action: "reference-recovery-preview" });
         setReviewed({ result, downbeats: times });
+        onGap(result.gap_repair ?? undefined);
       }
     } catch (failure) {
+      if (!apply) {
+        setReviewed(undefined);
+        onGap();
+      } else if (failure instanceof ApiError && failure.status === 409) {
+        setReviewed(current => current && { ...current, result: { ...current.result, can_apply: false } });
+      }
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setBusy(false);
@@ -416,6 +452,7 @@ function SectionRecovery({ song, info, statusRevision, options, waveformDuration
       <label>Section to recover
         <select value={sectionId} disabled={busy} onChange={(event) => {
           setSectionId(event.currentTarget.value);
+          onGap();
           setReviewed(undefined);
           setError("");
           onDownbeats({});
@@ -425,6 +462,27 @@ function SectionRecovery({ song, info, statusRevision, options, waveformDuration
             .map(row => <option key={row.id} value={row.id}>{sectionLabel(song, row.id)}</option>)}
         </select>
       </label>
+      {gap && <div className="reference-gap-review">
+        <p>{gap.downbeats.length} measured {gap.downbeats.length === 1 ? "bar continues" : "bars continue"} the pulse
+          from {gap.downbeats[0].toFixed(2)} to {gap.end_seconds.toFixed(2)} s
+          ({barSeconds.toFixed(2)} s per bar on average).
+          The dashed lines show the proposed downbeats.</p>
+        <label>Downbeat for {sectionName(gap.following)}
+          <select value={gap.split} disabled={disabled} onChange={e => void recover(false, Number(e.currentTarget.value))}>
+            {[...gap.downbeats, gap.end_seconds].map((t, i) =>
+              <option key={t} value={i}>{t.toFixed(2)} s{i === gap.downbeats.length ? " · saved downbeat" : ""}</option>)}
+          </select>
+        </label>
+        <p role="status">{gap.to_bars !== gap.from_bars && `Extend ${sectionName(gap.previous)} from ${gap.from_bars} to ${gap.to_bars} bars. `}
+          {gap.following_from_bars !== gap.following_to_bars &&
+            `Extend ${sectionName(gap.following)} from ${gap.following_from_bars} to ${gap.following_to_bars} bars. `}
+          {sectionName(gap.following)} starts at song bar {gap.following_bar}.</p>
+        {info.audio_sha256 && <div>
+          <p>Listen for {sectionName(gap.following)} at {(gap.following_seconds - listenStart).toFixed(2)} s into this clip.</p>
+          <audio controls preload="none" aria-label="Listen across the proposed section boundary"
+            src={`/api/reference-gap-audio/${encodeURIComponent(song.id)}/${encodeURIComponent(info.audio_sha256)}?start=${listenStart}&end=${listenEnd}`} />
+        </div>}
+      </div>}
       {reviewed?.result.spans.map((span) => {
         const first = span.section_ids[0];
         const downbeatControls = <div className="reference-wave-controls">
@@ -437,7 +495,9 @@ function SectionRecovery({ song, info, statusRevision, options, waveformDuration
             Pick downbeat on waveform
           </button>
         </div>;
-        const message = span.state === "reused" ? "Reuse saved beats." : span.state === "provisional"
+        const message = gap && !span.start_basis ? "Fill the missing bars using the measured beats."
+          : span.start_basis === "audio-model" ? "Use beats measured by the audio model. Check the section starts by ear."
+          : span.state === "reused" ? "Reuse saved beats." : span.state === "provisional"
           ? "Estimate beats. Check these by ear." : span.does_not_fit
             ? "Check the bar counts, tempo, meter and downbeat against the available recording time."
             : "Choose the first downbeat to continue.";
@@ -451,8 +511,19 @@ function SectionRecovery({ song, info, statusRevision, options, waveformDuration
                 ? `Estimated end ${span.end_seconds.toFixed(2)} s. The remaining bars are fitted to the available recording time.`
                 : `Next saved downbeat ${span.end_seconds.toFixed(2)} s.`)}
             </p>
+            {span.section_downbeats && (
+              <ul>
+                {Object.entries(span.section_downbeats).map(([id, seconds]) => (
+                  <li key={id}>{sectionLabel(song, id)} starts at {seconds.toFixed(2)} s.</li>
+                ))}
+              </ul>
+            )}
+            {!!span.unassigned_bars && (
+              <p>{span.unassigned_bars} detected {span.unassigned_bars === 1 ? "bar falls" : "bars fall"} outside the saved
+                section lengths. Reference audio continues through this gap.</p>
+            )}
             {span.state === "pending" && downbeatControls}
-            {span.state === "provisional" && <details>
+            {span.state === "provisional" && !gap && <details>
               <summary>Adjust downbeat</summary>
               {downbeatControls}
             </details>}
@@ -468,7 +539,7 @@ function SectionRecovery({ song, info, statusRevision, options, waveformDuration
         <button type="button" disabled={disabled} onClick={() => void recover(false)}>Preview recovery</button>
         {reviewed?.result.can_apply && (
           <button type="button" className="primary" disabled={disabled || changed}
-            onClick={() => void recover(true)}>Apply recovery</button>
+            onClick={() => void recover(true)}>{gap ? "Apply bar counts and timing" : "Apply recovery"}</button>
         )}
       </div>
     </fieldset>

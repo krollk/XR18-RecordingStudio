@@ -13,6 +13,7 @@ from pathlib import Path
 import queue
 import re
 import tarfile
+import tempfile
 import threading
 from urllib.parse import urlsplit, quote
 
@@ -84,6 +85,25 @@ async def timing_review_audio(request):
     if not path.is_file() or path.is_symlink():
         raise StudioError('Listen to this change to prepare its excerpt.', 404)
     return web.FileResponse(path, headers={'Content-Type':'audio/wav'})
+
+
+async def reference_gap_audio(request):
+    from .timing_repair import excerpt
+    songs = request.app[STUDIO].songs
+    async with request.app[READ_LIMIT]:
+        song = await asyncio.to_thread(songs.saved_song, request.match_info['song_id'])
+        store = songs.reference.store
+        folder, manifest = store.asset(song)
+        if manifest['audio_sha256'] != request.match_info['sha']:
+            raise StudioError('The reference recording changed. Preview the gap again.', 409)
+        start, end = float(request.query['start']), float(request.query['end'])
+        end = min(end, manifest['decoded_duration_seconds'])
+        if not (0 <= start < end and end - start <= 30):
+            raise StudioError('Choose up to 30 seconds inside the recording.', 422)
+        with tempfile.TemporaryDirectory() as directory:
+            clip = Path(directory) / 'boundary.wav'
+            await excerpt(store.storage.safe(folder / 'reference.webm'), clip, start, end)
+            return web.Response(body=await asyncio.to_thread(clip.read_bytes), content_type='audio/wav')
 
 
 def pairing_origin(authority):
@@ -436,6 +456,7 @@ def create_app(config, engine=None):
     app.on_shutdown.append(close_browsers)
     app.router.add_get("/api/status", status)
     app.router.add_get('/api/timing-review-audio/{identifier}/{clip}', timing_review_audio)
+    app.router.add_get('/api/reference-gap-audio/{song_id}/{sha}', reference_gap_audio)
     app.router.add_get("/api/personal-mix/v1/{action:capabilities}", personal_mix)
     app.router.add_post("/api/personal-mix/v1/{action:manage|pair|member}", personal_mix)
     app.router.add_get(SHOWTIME_API + "{action:state|clock|events|catalog|presets}", showtime_request)

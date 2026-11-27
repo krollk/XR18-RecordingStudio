@@ -58,6 +58,8 @@ class ReferenceTransport:
             song = check_record(copy.deepcopy(song))
             result = self.store.status(song)
             if result.get('timing') == 'unverified':
+                from .reference_beats import section_gaps
+                result['section_gaps'] = section_gaps(song, result)
                 saved, _ = alignment.load(self.store, song, result)
                 result.update(alignment=saved, saved_alignment=saved, base_bpm=song['bpm'], alignment_dirty=False)
             result['verification'] = verification.status(self.store, song, result)
@@ -305,9 +307,13 @@ class ReferenceTransport:
                         raise EditConflict()
                     song = self.songs.saved_song(payload.get('song_id'))
                     saved = await asyncio.to_thread(self._saved_status, {'song_id': song['id']})
-                    if saved['status_revision'] != payload.get('status_revision'):
-                        raise StudioError('The reference changed. Reopen alignment and preview again.', 409)
-                    return await asyncio.to_thread(command, self.songs, payload, current, song)
+                    status_revision = saved['status_revision']
+                    if action == 'recovery-apply' and payload.get('status_revision') != status_revision:
+                        raise StudioError('The reference changed. Preview recovery again.', 409)
+                    # A preview starts from the server's saved song. General reference
+                    # status can be based on an editor draft or a browser JSON round trip.
+                    recovery = {**payload, 'status_revision': status_revision}
+                    return await asyncio.to_thread(command, self.songs, recovery, current, song)
             if action == 'estimate-edited-grid':
                 from .edits import EditConflict
                 from .reference_song_save import estimate

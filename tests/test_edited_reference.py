@@ -1,4 +1,5 @@
 import copy
+import math
 
 import pytest
 
@@ -249,6 +250,183 @@ async def test_resize_keeps_later_sections_and_previews_recovery(config, fake_en
     assert store.status(edited) == pending
     history = await studio.songs.command({'action': 'version-list', 'song_id': song['id']})
     assert any(row.get('reason') == 'Before reference timing recovery' for row in history['versions'])
+
+
+async def test_preview_uses_saved_reference_revision_after_browser_round_trip(config, fake_engine):
+    studio, store, song, saved, _, _ = dense(config, fake_engine)
+    draft = copy.deepcopy(song)
+    draft['duration_seconds'] = 30.0
+    draft['arrangement']['sections'][1]['bars'] = 1
+    library = studio.songs.save({'songs': [draft], 'revision': saved['revision']})
+    edited = library['songs'][0]
+    editor = await studio.songs.command({
+        'action': 'reference-status', 'song': {**edited, 'duration_seconds': 30},
+    })
+    request = {'song_id': song['id'], 'section_id': 'verse', 'revision': library['revision']}
+    status_request = {'action': 'reference-status', 'song_id': song['id']}
+    reference = await studio.songs.command(status_request)
+    assert editor['status_revision'] != reference['status_revision']
+    assert editor['anchors'] == reference['anchors']
+
+    preview_request = request | {'action': 'reference-recovery-preview'}
+    preview = await studio.songs.command(preview_request)
+    assert preview['can_apply']
+    assert preview['status_revision'] == reference['status_revision']
+    # Older browsers still send the editor's token when requesting a preview.
+    assert await studio.songs.command(preview_request | {'status_revision': editor['status_revision']}) == preview
+    with pytest.raises(EditConflict):
+        await studio.songs.command(preview_request | {'revision': 'stale'})
+
+    mapping = store.status(edited)
+    saved_alignment, alignment_revision = alignment.load(store, edited, mapping)
+    alignment.save(store, edited, mapping, {**saved_alignment, 'offset_seconds': 0.75}, alignment_revision)
+    with pytest.raises(StudioError, match='The reference changed. Preview recovery again.'):
+        await studio.songs.command(request | {'action': 'reference-recovery-apply',
+            'status_revision': preview['status_revision'], 'basis': preview['basis']})
+    assert studio.songs.read() == library
+    assert store.status(edited) == mapping
+
+    refreshed = await studio.songs.command(preview_request)
+    assert refreshed['can_apply']
+    assert refreshed['basis'] != preview['basis']
+    assert refreshed['status_revision'] == (await studio.songs.command(status_request))['status_revision']
+
+
+@pytest.mark.parametrize('known_start', [True, False])
+async def test_recovery_resolves_downbeats_from_audio_model_and_keeps_unassigned_bars(config, fake_engine, known_start):
+    from studio.song_reference_store import structure
+
+    studio = Studio(config, fake_engine)
+    song, mapping, _ = fixture(studio)
+    song['arrangement'] = {
+        'sections': [{'id': sid, 'name': sid.title(), 'bars': length, 'meter': '4/4', 'lyrics': []}
+                     for sid, length in [('intro', 2), ('verse', 1), ('chorus', 2), ('outro', 2)]],
+        'cues': [],
+    }
+    boundaries = [i * 2.0 for i in range(9)]
+    song['arrangement']['sections'][1]['lyrics'] = [{'text': 'Verse', 'repair_position': {'start': .25, 'end': .5}}]
+    song['arrangement']['sections'][2]['lyrics'] = [{'text': 'Chorus', 'start_bar': 4, 'start_beat': 1}]
+    song['arrangement']['sections'][2]['chords'] = [{'chord': 'Am', 'timing_basis': 'transcription',
+        'bar': 1, 'beat': 2, 'repair_position': {'start': .25, 'end': .75}}]
+    song['arrangement']['cues'] = [{'id': 'change', 'section_id': 'chorus', 'text': 'Chorus', 'bar': 1}]
+    measured = [[start + beat * .5 for beat in range(4)] for start in boundaries[:-1]]
+    song['audio_quality'].update(beat_anchors={'boundaries': boundaries, 'bars': measured},
+        section_plan={'sections': [{'id': sid, 'start_index': i * 2}
+                                  for i, sid in enumerate(('intro', 'verse', 'chorus', 'outro'))]})
+    saved = studio.songs.save({'songs': [song], 'revision': studio.songs.read()['revision']})
+    song = saved['songs'][0]
+    store = studio.songs.reference.store
+    retained = [
+        {'section_id': sid, 'bar': bar + 1, 'beat': beat + 1, 'seconds': measured[start+bar][beat]}
+        for sid, start in [('intro', 0), ('outro', 6)] for bar in range(2) for beat in range(4)
+    ]
+    known = [{'section_id': 'verse', 'bar': 1, 'beat': 1, 'seconds': 4.0}] if known_start else []
+    map_before = store.import_map(song, mapping | {'structure_sha256': structure(song),
+        'anchors': retained[:8] + known + retained[8:], 'review': {
+            'unmapped_ranges': [{'start': math.nextafter(4.0 if known_start else 3.5, math.inf),
+                                 'end': 12.0, 'reason': 'Pending timing'}],
+            'edited_grid': {'state': 'pending', 'section_id': 'verse',
+                            'boundary_seconds': 4.0 if known_start else None, 'origin_seconds': 0,
+                            'calibration': None, 'sections': {'verse': 'pending', 'chorus': 'pending'}},
+        }})
+    identity = {'song_id': song['id'], 'section_id': 'verse', 'revision': saved['revision']}
+    preview = await studio.songs.command(identity | {'action': 'reference-recovery-preview'})
+    span = preview['spans'][0]
+    assert preview['can_apply']
+    assert span['state'] == 'provisional' and span['start_basis'] == 'audio-model'
+    assert span['section_downbeats'] == {'verse': 4.0, 'chorus': 8.0}
+    assert span['unassigned_bars'] == 1
+    assert span['after_beats'] == 12
+    assert studio.songs.read()['revision'] == saved['revision']
+    assert store.status(song) == map_before
+    direct = await studio.songs.command(identity | {'action': 'reference-recovery-preview', 'continuous_bars': True})
+    assert direct['gap_repair']['downbeats'] == [6.0]
+    assert direct['spans'][0]['after_beats'] == 16
+
+    override = await studio.songs.command(identity | {
+        'action': 'reference-recovery-preview', 'downbeats': {'verse': 4.25},
+    })
+    assert override['spans'][0]['start_basis'] == 'manual'
+    assert 'section_downbeats' not in override['spans'][0]
+
+    result = await studio.songs.command(identity | {
+        'action': 'reference-recovery-apply', 'status_revision': preview['status_revision'], 'basis': preview['basis'],
+    })
+    recovered = store.status(result['songs'][0])
+    assert [a['seconds'] for a in recovered['anchors'] if a['section_id'] == 'verse'] == measured[2]
+    assert [a['seconds'] for a in recovered['anchors'] if a['section_id'] == 'chorus'] == measured[4] + measured[5]
+    assert [a for a in recovered['anchors'] if a['section_id'] in ('intro', 'outro')] == retained
+    assert recovered['review']['unmapped_ranges'] == [
+        {'start': 6, 'end': 8, 'reason': 'Detected bars outside the saved section lengths.'}
+    ]
+
+    # Reopen the saved, fully populated sections after an older recovery left a gap.
+    request = identity | {'revision': result['revision'], 'continuous_bars': True, 'section_id': 'chorus'}
+    status = await studio.songs.command({'action': 'reference-status', 'song_id': song['id']})
+    assert [(g['previous'], g['following']) for g in status['section_gaps']] == [('verse', 'chorus')]
+    repair = await studio.songs.command(request | {'action': 'reference-recovery-preview'})
+    assert repair['can_apply'] and repair['gap_repair'] == direct['gap_repair']
+    assert repair['gap_repair']['from_bars'] == 1 and repair['gap_repair']['to_bars'] == 2
+    assert repair['gap_repair']['following_bar'] == 5
+    assert studio.songs.read()['revision'] == result['revision']
+    if not known_start:
+        request['gap_split'] = 0
+        alternate = await studio.songs.command(request | {'action': 'reference-recovery-preview'})
+        assert alternate['basis'] != repair['basis']
+        assert alternate['gap_repair']['following_seconds'] == 6.0
+        assert alternate['gap_repair']['following_to_bars'] == 3
+        repair = alternate
+    apply = request | {'action': 'reference-recovery-apply', 'status_revision': repair['status_revision'],
+                       'basis': repair['basis']}
+    with pytest.raises(StudioError, match='Preview the recovery again'):
+        await studio.songs.command(apply | {'basis': 'old preview'})
+    fixed = (await studio.songs.command(apply))['songs'][0]
+    fixed_map = store.status(fixed)
+    assert not fixed_map['review']['unmapped_ranges']
+    assert [a['seconds'] for a in fixed_map['anchors']] == [t for bar in measured for t in bar]
+    shift = 0 if known_start else 1
+    assert fixed['arrangement']['cues'][0]['bar'] == 1 + shift
+    chorus = fixed['arrangement']['sections'][2]
+    assert chorus['start_bar'] == 4 and chorus['lyrics'][0]['start_bar'] == 4 + shift
+    assert chorus['chords'][0]['bar'] == 1 + shift
+    assert chorus['chords'][0]['repair_position'] == {'start': .25 + shift, 'end': .75 + shift}
+    assert [a['seconds'] for a in fixed_map['anchors'] if a['section_id'] == 'chorus' and a['bar'] == 1 + shift] == measured[4]
+    with pytest.raises(EditConflict):
+        await studio.songs.command(apply)
+
+
+def test_recorded_grid_requires_matching_audio_and_observed_bars():
+    from studio.reference_beats import load
+
+    manifest = {'audio_sha256': 'retained', 'decoded_duration_seconds': 8.0}
+    boundaries = [0, 2, 4, 6, 8]
+    measured = [[start + beat * .5 for beat in range(4)] for start in boundaries[:-1]]
+    quality = {'source_manifest': {'audio_sha256': 'different recording'},
+               'beat_anchors': {'boundaries': boundaries, 'bars': measured}}
+    song = {'meter': '4/4', 'audio_quality': quality}
+    rows = [{'id': 'split-one', 'bars': 1}, {'id': 'split-two', 'bars': 1}]
+    assert load(song, manifest) is None
+
+    quality['source_manifest']['audio_sha256'] = 'retained'
+    grid = load(song, manifest)
+    # The split IDs have no imported landmarks. The last preserved beat is measured.
+    result = grid.span(song, rows, None, 6.0, math.nextafter(1.5, math.inf), 8.0)
+    assert result.downbeats == {'split-one': 2, 'split-two': 4}
+    assert result.beats == measured[1] + measured[2]
+
+    measured[2] = None
+    assert load(song, manifest).span(song, rows, 2.0, 6.0, 1.5, 8.0) is None
+
+
+def test_gap_requires_consistent_pulses_across_both_boundaries():
+    from studio.reference_beats import RecordedGrid
+    bars = [[0, .5, 1, 1.5], [2, 2.5, 3, 3.5], [4, 4.5, 5, 5.5]]
+    grid = RecordedGrid([0, 2, 4, 6], bars, {})
+    gap = {'start': 2, 'end': 4}
+    assert grid.continuous_bars(gap, bars[0], bars[2]) == [bars[1]]
+    assert grid.continuous_bars(gap, bars[0], [4, 4.25, 5, 5.5]) is None
+    bars[1][2] = 2.65
+    assert grid.continuous_bars(gap, bars[0], bars[2]) is None
 
 
 @pytest.mark.parametrize('save_duplicate_first', [False, True])
