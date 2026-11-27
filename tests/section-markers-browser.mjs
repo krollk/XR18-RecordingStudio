@@ -73,7 +73,7 @@ async function move(bar) {
 async function ready() {
   await page.waitForFunction(() =>
     [...document.querySelectorAll("button")].some(
-      (b) => b.textContent === "Save section moves" && !b.disabled,
+      (b) => b.textContent === "Save changes" && !b.disabled,
     ),
   );
 }
@@ -124,6 +124,7 @@ try {
     );
     const nextOffset = before.reference.alignment?.offset_seconds === 0.125 ? 0.25 : 0.125;
     if (id === "marker-wave") {
+      await button("Recording grid").click();
       const offset = page.getByLabel("Alignment offset in seconds");
       await offset.fill(String(nextOffset));
       await offset.press("Enter");
@@ -142,23 +143,53 @@ try {
       );
       await button("Zoom in").click();
       await button("Zoom out").click();
+      await button("Section starts").click();
     }
+    await page.setViewportSize(id === "marker-chart" ? {width:1366,height:768} : {width:390,height:844});
+    assert.equal(await button("Section starts").getAttribute("aria-pressed"), "true");
+    assert.equal(await page.getByLabel("Alignment offset in seconds").count(), 0);
+    await button("Zoom in").click();
+    assert.ok(await page.getByRole("slider",{name:"Verse 1 start"}).isVisible());
+    if (id === "marker-wave") {
+      const scroll = page.getByLabel("Scroll alignment timeline");
+      const initialLeft = Number(await scroll.inputValue());
+      const wave = await page.locator("svg.reference-wave").boundingBox();
+      await page.mouse.move(wave.x + wave.width/2, wave.y + wave.height/2);
+      await page.mouse.down();
+      await page.mouse.move(wave.x + wave.width/2 + 24, wave.y + wave.height/2);
+      await page.mouse.up();
+      assert.ok(Number(await scroll.inputValue()) < initialLeft, "Waveform drag pans the view");
+      assert.equal(await button("Save changes").isDisabled(), true);
+    }
+    await button("Zoom out").click();
     await drag(id === "marker-chart");
     assert.equal(await page.getByLabel("Start at song bar").inputValue(), "31");
+    await page.getByRole("heading",{name:"Verse 1 starts one bar earlier."}).waitFor();
+    await page.getByText("1 unsaved section change",{exact:true}).waitFor();
+    assert.ok(!(await page.getByLabel("Material at the boundary").isVisible()));
+    await page.getByText("Show details",{exact:true}).click();
+    const footer = await button("Save changes").boundingBox();
+    assert.ok(footer.y >= 0 && footer.y + footer.height <= page.viewportSize().height);
+    const modal = await page.getByRole("dialog",{name:"Edit alignment"}).boundingBox();
+    assert.equal(Math.round(modal.width),page.viewportSize().width);
+    assert.equal(Math.round(modal.height),page.viewportSize().height);
     assert.ok((await page.getByLabel("Material at the boundary").innerText()).includes("Unplaced"));
     const handle = page.getByRole("slider", { name: "Verse 1 start", exact: true });
     await handle.press("ArrowRight");
     assert.equal(await page.getByLabel("Start at song bar").inputValue(), "32");
     await move(33);
     await ready();
-    await button("Revert section moves").click();
+    await button("Revert").click();
+    await button("Move one bar earlier").click();
+    await ready();
+    await button("Move one bar later").click();
     await move(31);
     await ready();
-    await button("Audition transition").click();
-    await page.locator(".section-marker-editor p").filter({ hasText: "Verse 1 · Bar 31" }).waitFor();
+    await button("Audition bars 30–32").click();
+    await page.locator(".marker-footer p").filter({ hasText: "Verse 1 · Bar 31" }).waitFor();
     if (id === "marker-chart") {
       await ready(); // The bounded native chart stops after the two destination bars.
-      await button("Audition transition").click();
+      await button("Audition bars 30–32").click();
     }
     await button("Stop audition").click();
     await ready();
@@ -170,7 +201,7 @@ try {
       (r) =>
         r.request().method() === "POST" && r.request().postDataJSON()?.action === "reference-marker-save",
     );
-    await button("Save section moves").click();
+    await button("Save changes").click();
     assert.ok((await save).ok());
     const saved = await api({ action: "reference-marker-snapshot", song_id: id });
     assert.equal(saved.song.arrangement.sections[0].bars, 30);

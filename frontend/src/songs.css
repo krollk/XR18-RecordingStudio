@@ -1225,7 +1225,70 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 .research-activity time { flex:0 0 42px; opacity:.7; font-variant-numeric:tabular-nums; }
 .research-activity button { display:inline-flex; align-items:center; gap:6px; }
 /* Reference controls sit immediately beneath the rehearsal options. */
-.studio-modal.song-alignment-dialog { width: min(1120px, calc(100% - 24px)); }
+dialog.studio-modal.song-alignment-dialog {
+  inset: 0; margin: 0; width: 100%; height: 100dvh; max-width: none; max-height: none;
+  border: 0; border-radius: 0;
+}
+dialog.song-alignment-dialog > .modal-body {
+  display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; padding: 0;
+}
+dialog.song-alignment-dialog > header { padding-block: 8px; }
+.song-alignment-dialog .song-alignment-panel {
+  display: flex; flex-direction: column; flex: 1; gap: 0; min-height: 0; padding: 0; border: 0;
+  background: var(--panel);
+}
+.alignment-mode-row, .marker-footer {
+  flex: none; display: flex; align-items: center; gap: 12px;
+  padding: 8px clamp(12px, 3vw, 48px); border-bottom: 1px solid var(--line);
+}
+.alignment-modes { display: inline-flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--canvas); }
+.alignment-modes button { padding: 6px 14px; border-color: transparent; background: transparent; }
+.alignment-modes button[aria-pressed=true] { color: var(--text); border-color: var(--control-line); background: var(--panel); }
+.alignment-song-title { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alignment-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.alignment-content { display: grid; align-content: start; gap: 16px; min-width: 0; padding: 18px clamp(12px, 3vw, 48px) 24px; }
+.alignment-content p, .marker-footer p { margin: 0; }
+.marker-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 20px; }
+.marker-tools > label, .marker-destination { display: grid; gap: 5px; min-width: 0; }
+.marker-tools select { max-width: 100%; min-width: 9em; }
+.marker-stepper { display: flex; gap: 4px; }
+.marker-stepper input { text-align: center; width: 4.5em; min-width: 0; }
+.marker-stepper button { padding-inline: 10px; white-space: nowrap; }
+.section-marker-editor .reference-alignment-editor { border: 0; padding: 0; }
+.section-marker-editor .reference-alignment-editor legend { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.section-marker-editor .reference-wave { height: clamp(154px, 25dvh, 280px); }
+.section-marker-editor .reference-wave-editor { margin: 0; }
+.marker-review { padding: 14px 18px; border-inline-start: 3px solid var(--accent); background: var(--canvas); border-radius: 4px; }
+.marker-review h3 { margin: 0 0 4px; }
+.marker-review details { margin-top: 8px; }
+.marker-review summary { width: fit-content; padding: 8px 0; cursor: pointer; color: var(--accent); }
+.marker-review ul { margin-block: 8px; }
+.marker-footer {
+  flex-wrap: wrap; border-top: 1px solid var(--line); border-bottom: 0; background: var(--canvas);
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+.marker-feedback { color: var(--muted); }
+.marker-feedback:empty { display: none; }
+.marker-footer-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+.marker-footer-actions .marker-revert { background: transparent; border-color: transparent; }
+@media (max-width: 600px) {
+  .alignment-mode-row { gap: 6px; }
+  .alignment-song-title { display: none; }
+  .alignment-content { padding-top: 12px; }
+  .marker-tools { display: grid; grid-template-columns: minmax(76px, 1fr) auto; gap: 8px; }
+  .marker-tools select { min-width: 0; width: 100%; }
+  .marker-stepper input { width: 3em; }
+  .marker-stepper button { padding-inline: 6px; }
+  .marker-footer { gap: 4px; }
+  .marker-footer-actions { width: 100%; }
+  .marker-footer-actions button { padding-inline: 8px; }
+  .marker-footer-actions .marker-revert { margin-inline-end: auto; }
+}
+@media (max-width: 350px) {
+  .marker-tools { grid-template-columns: 1fr; }
+  .marker-footer-actions { gap: 3px; }
+  .marker-footer-actions button { padding-inline: 4px; }
+}
 .song-alignment-panel {
   min-width: 0;
   display: grid;

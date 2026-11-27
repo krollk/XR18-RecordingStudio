@@ -43,6 +43,8 @@ export function SectionMarkerHandles({
     setDrag(undefined);
     if (apply && !controls.disabled && bar !== null) controls.move(id, bar);
   }
+  const selectedMarker = controls.markers.find(m => m.id === controls.selected);
+  const selectedX = selectedMarker ? xAt(drag?.bar ?? selectedMarker.bar) : undefined;
   let lastLabel = -Infinity;
   return (
     <g className="section-marker-handles">
@@ -51,7 +53,12 @@ export function SectionMarkerHandles({
         const x = xAt(bar);
         if (x === undefined || x < 0 || x > width) return null;
         const selected = marker.id === controls.selected;
-        const label = selected || x - lastLabel >= 90;
+        const label = selected || (x - lastLabel >= 90 && (selectedX === undefined || Math.abs(x - selectedX) >= 90));
+        const previousX = i > 0 ? xAt(controls.markers[i - 1].bar) : undefined;
+        const nextX = i + 1 < controls.markers.length ? xAt(controls.markers[i + 1].bar) : undefined;
+        const leftHit = Math.min(22, x, previousX === undefined ? 22 : Math.max(0, (x - previousX) / 2));
+        const rightHit = Math.min(22, width - x, nextX === undefined ? 22 : Math.max(0, (nextX - x) / 2));
+        const nearEnd = x > width - 82;
         if (label) lastLabel = x;
         return (
           <g
@@ -99,10 +106,10 @@ export function SectionMarkerHandles({
             <title>
               {marker.name} · Bar {bar}
             </title>
-            <rect x={-9} y={0} width={22} height={30} fill="transparent" />
-            <path d="M0 3h8l-3 5 3 4H1v17H0z" />
+            <rect x={-leftHit} y={0} width={leftHit + rightHit} height={44} rx={4} fill="transparent" />
+            <path d="M0 2h12L8 8l4 5H2v24H0z" />
             {label && (
-              <text x={10} y={14}>
+              <text x={nearEnd ? -5 : 15} y={14} textAnchor={nearEnd ? "end" : "start"}>
                 {drag?.id === marker.id ? `${marker.name} · ${bar}` : marker.name}
               </text>
             )}
@@ -128,6 +135,14 @@ export function ChartRuler({ controls }: { controls: MarkerControls }) {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  const selected = controls.markers.find(m => m.id === controls.selected);
+  const priorSelection = useRef<{ id?: string; bar?: number }>({});
+  useLayoutEffect(() => {
+    const changed = priorSelection.current.id !== selected?.id || priorSelection.current.bar !== selected?.bar;
+    priorSelection.current = { id: selected?.id, bar: selected?.bar };
+    if (changed && selected && zoom > 1 && (selected.bar < start || selected.bar >= start + visible))
+      setLeft(Math.max(1, selected.bar - visible / 2));
+  }, [selected?.id, selected?.bar, start, visible, zoom]);
   const xAt = (bar: number) => ((bar - start) / visible) * width;
   const step = Math.max(1, Math.ceil(visible / Math.max(2, Math.floor(width / 64))));
   const labels = Array.from(

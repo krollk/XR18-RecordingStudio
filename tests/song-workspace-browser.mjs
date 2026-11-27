@@ -1376,6 +1376,7 @@ try {
   await referenceToggle.uncheck();
   await editAlignment.click();
   await alignmentDialog.waitFor();
+  await byButton(alignmentDialog, "Recording grid").click();
   const alignmentWave = referenceTool.getByRole("group", { name: "Reference waveform with bar and beat grid" });
   const offsetField = referenceTool.getByRole("spinbutton", { name: "Alignment offset in seconds" });
   const alignZoom = referenceTool.getByLabel("Zoom level", { exact: true });

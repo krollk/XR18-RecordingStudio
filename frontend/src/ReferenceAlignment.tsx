@@ -8,7 +8,7 @@ import { WaveformZoom } from "./WaveformZoom";
 import { MAX_WAVEFORM_ZOOM, waveformStart } from "./waveform-view";
 
 type Peaks = { duration: number; step: number; peaks: number[] };
-type Drag = { pointer: number; x: number; width: number; span: number; offset: number };
+type Drag = { pointer: number; x: number; width: number; span: number; origin: number; pan: boolean };
 type DownbeatPick = { sectionId: string; previewStart: number | null };
 type RecoveryOptions = {
   sectionId?: string;
@@ -43,11 +43,11 @@ type GapRepair = {
   following_from_bars: number; following_to_bars: number; following_seconds: number; split: number;
 };
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
-const height = 144;
+const baseWaveHeight = 144;
 
 // Draw at most one peak per pixel when zoomed out. Keep an extra screen
 // at each end so dragging only translates the path, without resampling it.
-function waveformPath({ peaks, step, duration }: Peaks, start: number, span: number, width: number, offset: number) {
+function waveformPath({ peaks, step, duration }: Peaks, start: number, span: number, width: number, height: number, offset: number) {
   const scale = width / span;
   const count = Math.max(1, Math.floor(1 / (step * scale)));
   const first = Math.max(0, Math.floor((start - span + offset) / (step * count)) * count);
@@ -58,8 +58,9 @@ function waveformPath({ peaks, step, duration }: Peaks, start: number, span: num
     for (let j = i; j < Math.min(i + count, peaks.length); j++) peak = Math.max(peak, peaks[j]);
     const center = (i * step + Math.min(duration, (i + count) * step)) / 2;
     const x = (center - offset - start) * scale;
-    const amplitude = Math.max(0.5, peak * 48);
-    segments.push(`M${x.toFixed(2)} ${(88 - amplitude).toFixed(2)}v${(amplitude * 2).toFixed(2)}`);
+    const amplitude = Math.max(0.5, peak * (height - 48) / 2);
+    const midline = (height + 32) / 2;
+    segments.push(`M${x.toFixed(2)} ${(midline - amplitude).toFixed(2)}v${(amplitude * 2).toFixed(2)}`);
   }
   return segments.join("");
 }
@@ -96,13 +97,15 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
   const peaks = loaded && "peaks" in loaded ? loaded.peaks : null;
   const waveError = loaded && "error" in loaded ? loaded.error : "";
   const [left, setLeft] = useState(0);
-  const [width, setWidth] = useState(900);
+  const [{ width, height }, setSize] = useState({ width: 900, height: baseWaveHeight });
   const [preview, setPreview] = useState<number>();
   const [offsetInput, setOffsetInput] = useState<string>();
   const [bpmInput, setBpmInput] = useState<string>();
   const [dragging, setDragging] = useState(false);
   const [downbeats, setDownbeats] = useState<Record<string, string>>({});
-  const [picking, setPicking] = useState<DownbeatPick>();
+  const [downbeatPick, setPicking] = useState<DownbeatPick>();
+  const sectionMode = !!markerControls;
+  const picking = sectionMode ? undefined : downbeatPick;
   const [pickedSection, setPickedSection] = useState<string>();
   const [recoveryOpen, setRecoveryOpen] = useState(!!recovery?.open);
   const [gapGuide, setGapGuide] = useState<{ revision: string; gap: GapRepair }>();
@@ -111,11 +114,13 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
   const surface = useRef<SVGSVGElement>(null);
   const waveEditor = useRef<HTMLDivElement>(null);
   const hint = useId();
-  const canEdit = !!info.alignment && !position?.count_in && !position?.pending && !disabled;
+  const canEdit = !sectionMode && !!info.alignment && !position?.count_in && !position?.pending && !disabled;
   useEffect(() => {
     const element = surface.current;
     if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(1, entry.contentRect.width)));
+    const observer = new ResizeObserver(([{ contentRect }]) => setSize({
+      width: Math.max(1, contentRect.width), height: Math.max(1, contentRect.height),
+    }));
     observer.observe(element);
     return () => observer.disconnect();
   }, [peaks]);
@@ -159,8 +164,8 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
     setLeft(next);
   }
   const scale = width / span;
-  const path = useMemo(() => peaks ? waveformPath(peaks, start, span, width, offset) : "",
-    [peaks, start, span, width, offset]);
+  const path = useMemo(() => peaks ? waveformPath(peaks, start, span, width, height, offset) : "",
+    [peaks, start, span, width, height, offset]);
   const markers = useMemo(() => {
     let lastBeat = -Infinity;
     let lastLabel = -Infinity;
@@ -183,7 +188,17 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
     });
   }, [grid, start, scale, width, sections]);
 
-  function adjustZoom(next: number, focus = playhead ?? (zoom === 1 ? grid[0]?.seconds ?? 0 : start + span / 2)) {
+  const selectedBar = markerControls?.markers.find(m => m.id === markerControls.selected)?.bar;
+  const selectedTime = selectedBar === undefined ? undefined : barPoints.find(p => p.bar === selectedBar)?.seconds;
+  const lastSelection = useRef<{ bar?: number; id?: string }>({});
+  useLayoutEffect(() => {
+    const changed = lastSelection.current.bar !== selectedBar || lastSelection.current.id !== markerControls?.selected;
+    if (selectedTime === undefined) return;
+    lastSelection.current = { bar: selectedBar, id: markerControls?.selected };
+    if (changed && zoom > 1 && playhead === null && (selectedTime < start || selectedTime >= start + span))
+      pan(selectedTime - span / 2);
+  }, [selectedBar, selectedTime, markerControls?.selected, zoom, playhead, start, span]);
+  function adjustZoom(next: number, focus = playhead ?? selectedTime ?? (zoom === 1 ? grid[0]?.seconds ?? 0 : start + span / 2)) {
     const nextSpan = (max - min) / next;
     pan(focus - nextSpan / 2);
     onZoomChange(next);
@@ -210,27 +225,35 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
       setPicking(undefined);
       return;
     }
-    if (!canEdit || drag.current || !event.isPrimary || event.button !== 0) return;
+    const canPan = sectionMode && zoom > 1 && !follow;
+    if ((!canEdit && !canPan) || drag.current || !event.isPrimary || event.button !== 0) return;
     event.preventDefault();
     drag.current = { pointer: event.pointerId, x: event.clientX,
-      width: event.currentTarget.getBoundingClientRect().width, span, offset };
+      width: event.currentTarget.getBoundingClientRect().width, span, origin: canPan ? start : offset, pan: canPan };
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragging(true);
   }
   function atPointer(event: PointerEvent<SVGSVGElement>, origin: Drag) {
     // Moving the recording right makes the click earlier by the same amount.
     const fraction = clamp((event.clientX - origin.x) / origin.width, -1, 1);
-    return clamp(origin.offset - fraction * origin.span, -120, 120);
+    const next = origin.origin - fraction * origin.span;
+    return origin.pan ? waveformStart(next, min, max, origin.span) : clamp(next, -120, 120);
   }
   function pointerMove(event: PointerEvent<SVGSVGElement>) {
     const origin = drag.current;
-    if (canEdit && origin?.pointer === event.pointerId) setPreview(atPointer(event, origin));
+    if (origin?.pointer !== event.pointerId) return;
+    if (origin.pan) pan(atPointer(event, origin));
+    else if (canEdit) setPreview(atPointer(event, origin));
   }
   function finishPointer(event: PointerEvent<SVGSVGElement>, apply: boolean) {
     const origin = drag.current;
     if (origin?.pointer !== event.pointerId) return;
     drag.current = null;
     setDragging(false);
+    if (origin.pan) {
+      pan(apply ? atPointer(event, origin) : origin.origin);
+      return;
+    }
     const next = Math.round(atPointer(event, origin) * 1000) / 1000;
     if (!apply || !canEdit || Math.abs(event.clientX - origin.x) < 1 || next === offset) {
       setPreview(undefined);
@@ -241,7 +264,7 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
   }
   const gridOffset = preview ?? offset;
   const editing = canEdit && !dragging;
-  const pickedValue = pickedSection && downbeats[pickedSection]?.trim();
+  const pickedValue = !sectionMode && pickedSection && downbeats[pickedSection]?.trim();
   const pickedTime = pickedValue ? Number(pickedValue) : null;
   const guideTime = picking
     ? picking.sectionId === pickedSection && pickedTime !== null ? pickedTime : picking.previewStart
@@ -249,7 +272,7 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
   const guideX = guideTime === null ? null : (guideTime - offset - start) * scale;
   return (
     <fieldset className="reference-alignment-editor">
-      <legend>Align clicks and cues to the recording</legend>
+      <legend className={sectionMode ? "sr-only" : undefined}>{sectionMode ? "Section timeline" : "Align clicks and cues to the recording"}</legend>
       {recovery?.sectionId && <p>{sectionLabel(song, recovery.sectionId)}</p>}
       {recovery && !recoveryOpen && (edited?.state === "pending" || info.timing !== "unverified" || !!info.section_gaps?.length) && (
         <button type="button" onClick={() => setRecoveryOpen(true)}>Recover section timing</button>
@@ -257,8 +280,8 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
       {peaks ? (
         <div ref={waveEditor} className="reference-wave-editor">
           <div className="reference-wave-toolbar">
-            <button disabled={dragging || follow || zoom === 1 || playhead === null}
-              onClick={() => pan((playhead ?? 0) - span / 2)}>Show playhead</button>
+            {(!sectionMode || playhead !== null) && <button disabled={dragging || follow || zoom === 1 || playhead === null}
+              onClick={() => pan((playhead ?? 0) - span / 2)}>Show playhead</button>}
             {picking && <button type="button" onClick={() => setPicking(undefined)}>Cancel picking</button>}
             <span>{span.toFixed(span < 10 ? 1 : 0)} s in view</span>
             <WaveformZoom zoom={zoom} disabled={dragging || preview !== undefined}
@@ -267,11 +290,12 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
           <p className="hint" id={hint}>
             {picking ? `Click or tap the waveform at beat 1 of ${sectionLabel(song, picking.sectionId)}.`
               : position?.count_in ? "Wait for the count-in to finish before adjusting alignment."
-              : "Drag a section flag to move its start. Drag the waveform below the flags to adjust the grid offset."}
+              : sectionMode ? (zoom > 1 ? "Drag a flag to move its section. Drag the waveform to pan." : "Drag a flag to move its section. Zoom in for a closer view.")
+              : "Drag the waveform to adjust the grid offset."}
           </p>
           <svg ref={surface} className="reference-wave" viewBox={`0 0 ${width} ${height}`}
             preserveAspectRatio="none" role="group" aria-label="Reference waveform with bar and beat grid"
-            aria-describedby={hint} data-editable={canEdit} data-dragging={dragging} data-picking={!!picking}
+            aria-describedby={hint} data-editable={canEdit || (sectionMode && zoom > 1 && !follow)} data-dragging={dragging} data-picking={!!picking}
             onPointerDown={pointerDown} onPointerMove={pointerMove}
             onPointerUp={(event) => finishPointer(event, true)}
             onPointerCancel={(event) => finishPointer(event, false)}
@@ -333,7 +357,7 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
             }
           }} />
       )}
-      <div className="reference-wave-controls">
+      {!sectionMode && <div className="reference-wave-controls">
         <label>Grid offset (s)
           <input aria-label="Alignment offset in seconds" type="number" step="0.001"
             min={-120} max={120} disabled={!editing}
@@ -370,7 +394,7 @@ export function ReferenceAlignment({ song, info, alignment, position, zoom, onZo
         <span role="status">{preview !== undefined && !dragging ? "Applying alignment…"
           : info.alignment_dirty ? "Unsaved alignment" : info.alignment ? "Saved alignment"
             : edited?.calibration ? "Previous calibration" : "Alignment requires a beat map"}</span>
-      </div>
+      </div>}
     </fieldset>
   );
 }

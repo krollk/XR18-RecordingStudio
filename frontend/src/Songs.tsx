@@ -2661,26 +2661,31 @@ export function Songs() {
           {transportRecoveryNotice}
           {saveRecoveryNotice}
           <section className="song-alignment-panel" aria-label="Reference controls">
-            <div className="song-alignment-transport" role="group" aria-label="Reference playback controls">
-              <PlaybackButtons {...transport} stop={reference.position ? transport.stop : undefined} stopLabel="Stop"
-                playLabel={reference.position ? transport.playLabel : "Play reference"}
-                playPause={reference.position ? referenceToggle : canPlayReference && !markerDirty
-                  ? () => void perform("Preparing reference playback", playReference) : undefined} />
-              {reference.position && <span>{reference.position.seconds.toFixed(1)} s</span>}
-              {busy && <span role="status">{busy}…</span>}
-              {stemButtons}
-            </div>
-            <p role="status">
-              {geometryDraft ? "Showing saved alignment. Save your structural edits to update the reference grid."
-                : editedGrid?.state === "pending" ? "Some sections need their reference beats recovered."
-                : editedGrid?.state === "provisional" ? "Affected beats are provisional. Check them against the recording."
-                : editedGrid?.state === "reused" ? "Saved beats reused. Check the edited section boundaries against the recording."
-                : reference.info?.timing === "unverified" ? "Alignment is unverified. Check it by ear."
-                : reference.info?.timing === "missing" ? "Prepare an estimated grid to align the recording."
-                : reference.info?.message || "Checking reference audio…"}
-            </p>
             {draft && (
               <AlignmentWorkspace key={draft.id} song={referenceSong ?? draft} live={reference.info}
+                gridTools={<>
+                  <div className="song-alignment-transport" role="group" aria-label="Reference playback controls">
+                    <PlaybackButtons {...transport} stop={reference.position ? transport.stop : undefined} stopLabel="Stop"
+                      playLabel={reference.position ? transport.playLabel : "Play reference"}
+                      playPause={reference.position ? referenceToggle : canPlayReference && !markerDirty
+                        ? () => void perform("Preparing reference playback", playReference) : undefined} />
+                    {reference.position && <span>{reference.position.seconds.toFixed(1)} s</span>}
+                    {busy && <span role="status">{busy}…</span>}
+                    {stemButtons}
+                  </div>
+                  <p role="status">
+                    {geometryDraft ? "Showing saved alignment. Save your structural edits to update the reference grid."
+                      : editedGrid?.state === "pending" ? "Some sections need their reference beats recovered."
+                      : editedGrid?.state === "provisional" ? "Affected beats are provisional. Check them against the recording."
+                      : editedGrid?.state === "reused" ? "Saved beats reused. Check the edited section boundaries against the recording."
+                      : reference.info?.timing === "unverified" ? "Alignment is unverified. Check it by ear."
+                      : reference.info?.timing === "missing" ? "Prepare an estimated grid to align the recording."
+                      : reference.info?.message || "Checking reference audio…"}
+                  </p>
+                  {position && reference.info?.review?.sections?.some((s) => s.section_id === position.section_id) && (
+                    <p role="note">{reference.info.review.sections.find((s) => s.section_id === position.section_id)?.note}</p>
+                  )}
+                </>}
                 savedSong={!!library?.songs.some(s=>s.id===draft.id)} activeRun={runId} libraryRevision={library?.revision} idle={status?.state === "idle"}
                 editable={!blocked && !pendingSongEdits && !sectionTimelineDirty && !toolsTimelineDirty &&
                   !reference.info?.alignment_dirty && !referenceBusy}
@@ -2706,9 +2711,6 @@ export function Songs() {
                   },
                 } : undefined}
               />
-            )}
-            {position && reference.info?.review?.sections?.some((s) => s.section_id === position.section_id) && (
-              <p role="note">{reference.info.review.sections.find((s) => s.section_id === position.section_id)?.note}</p>
             )}
           </section>
         </Modal>
