@@ -634,7 +634,7 @@ function Workbench({
   function unplaceSelection() {
     if (editingLocked || !active) return;
     const ids = rangeIds && activeChord ? rangeIds : new Set([active.id]);
-    commit(unplaceMarkers(draft, ids));
+    commit(unplaceMarkers(draft, ids, data));
     setRangeStart(undefined);
     waveform.current?.focus({ preventScroll: true });
   }

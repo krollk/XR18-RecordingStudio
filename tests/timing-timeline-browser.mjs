@@ -156,6 +156,17 @@ async function checkEditingControls(page, fixtureUrl) {
   await lyrics.press("Enter");
   assert.ok(await redo.isDisabled());
 
+  const firstChord = waveform.locator('[data-marker="chord-0"]');
+  const originalEnd = (await chordBounds(firstChord)).end;
+  const nextStart = (await chordBounds(waveform.locator('[data-marker="chord-2"]'))).start;
+  await waveform.locator('[data-marker="chord-1"] .tw-chord-label').click();
+  await page.getByRole("button", { name: "Unplace chord", exact: true }).click();
+  await waveform.locator('[data-marker="chord-1"]').waitFor({ state: "detached" });
+  const extendedEnd = (await chordBounds(firstChord)).end;
+  assert.ok(Math.abs(extendedEnd - nextStart) < 1e-6, `Extended end ${extendedEnd}, next onset ${nextStart}, original end ${originalEnd}`);
+  await undo.click();
+  assert.equal((await chordBounds(firstChord)).end, originalEnd);
+
   await waveform.locator('[data-marker="chord-0"] .tw-chord-label').click();
   await waveform.locator('[data-marker="chord-1"] .tw-chord-label').click({ modifiers: ["Shift"] });
   await page.keyboard.press("Delete");

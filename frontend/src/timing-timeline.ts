@@ -51,6 +51,7 @@ export type TimelineData = Pick<TimelineDraft, "chords" | "lyrics"> & {
   suggestions: ChordSuggestion[];
 };
 type TimingGrid = Pick<TimelineData, "segments" | "bars">;
+const sharedEdgeTolerance = 0.001;
 export type UnplacedMarker = { id: string; lane: "chords" | "lyrics" };
 
 export function addLyric(draft: TimelineDraft, id: string, text: string, start: number): TimelineDraft {
@@ -65,10 +66,28 @@ export function lyricSource(line: TimelineLyric) {
   return line.source_index === undefined ? line.index : line.source_index;
 }
 
-export function unplaceMarkers(draft: TimelineDraft, ids: ReadonlySet<string>): TimelineDraft {
+export function unplaceMarkers(draft: TimelineDraft, ids: ReadonlySet<string>, grid: TimingGrid): TimelineDraft {
+  const ends = new Map<string, number>();
+  if (draft.chords.some(c => ids.has(c.id))) {
+    const placed = draft.chords.filter(c => chordSpan(c, grid)).sort((a, b) => a.start! - b.start!);
+    let previousKept: TimelineChord | undefined;
+    for (const [i, chord] of placed.entries()) {
+      const previous = placed[i - 1];
+      if (previous && Math.abs(previous.end! - chord.start!) >= sharedEdgeTolerance) previousKept = undefined;
+      if (ids.has(chord.id)) continue;
+      if (previousKept && previous !== previousKept && chordSpan({start: previousKept.start, end: chord.start}, grid)) {
+        ends.set(previousKept.id, chord.start!);
+      }
+      previousKept = chord;
+    }
+  }
   return {
     ...draft,
-    chords: draft.chords.map(chord => ids.has(chord.id) ? { ...chord, start: null, end: null } : chord),
+    chords: draft.chords.map(chord => {
+      if (ids.has(chord.id)) return { ...chord, start: null, end: null };
+      const end = ends.get(chord.id);
+      return end === undefined ? chord : { ...chord, end };
+    }),
     lyrics: draft.lyrics.map(line => ids.has(line.id) ? { ...line, start: null } : line),
   };
 }
@@ -210,14 +229,14 @@ export function moveMarker(
       c.id !== id &&
       c.end !== null &&
       chord.start !== null &&
-      Math.abs(c.end - chord.start) < 0.001 && (!grid || chordSpan(c, grid)),
+      Math.abs(c.end - chord.start) < sharedEdgeTolerance && (!grid || chordSpan(c, grid)),
   );
   const following = placed && draft.chords.find(
     (c) =>
       c.id !== id &&
       c.start !== null &&
       chord.end !== null &&
-      Math.abs(c.start - chord.end) < 0.001 && (!grid || chordSpan(c, grid)),
+      Math.abs(c.start - chord.end) < sharedEdgeTolerance && (!grid || chordSpan(c, grid)),
   );
   return {
     ...draft,

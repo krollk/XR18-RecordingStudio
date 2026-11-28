@@ -2,7 +2,7 @@
 
 Choose **Lyrics timeline** or **Chords timeline** while song playback is stopped. The editor opens on the saved section or its browser draft, with the chosen lane selected. The header shows the song, section, bar range, meter and tempo. The recording, chords and lyric onsets share one waveform.
 
-Drag chord starts and endings or move lyric onsets. Moving a shared chord boundary adjusts both adjoining regions. Unplacing a marker keeps neighboring chord boundaries intact. Chords require continuous mapped intervals without overlaps, and gaps can remain intentional. Unplaced lyric lines keep their text.
+Drag chord starts and endings or move lyric onsets. Moving a shared chord boundary adjusts both adjoining regions. When you delete one chord or a range from the middle of a continuous passage, the preceding chord holds until the next chord starts. Existing rests and gaps in the mapped beats stay open. At either end of the passage the remaining chords keep their timing. Undo restores the deleted placements and the original hold in one step. Unplaced lyric lines keep their text.
 
 **Snap to** defaults to **Free** when the workbench opens. **Beat** and **Half beat** use subdivisions interpolated from the saved, adjusted reference anchors. Meter and pulse determine beats per bar, including dotted-quarter or written-eighth 6/8. The timeline shows the saved section BPM and meter; it does not change arrangement geometry. Red areas have unsupported reference timing. Lyrics allow a one-bar pickup. A missing final anchor is not extrapolated.
 

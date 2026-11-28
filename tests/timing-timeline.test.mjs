@@ -121,18 +121,36 @@ test("moving a shared chord change adjusts the adjoining boundary without mutati
   assert.equal(before.chords[0].end, 4);
   assert.equal(after.chords[1].end, 6);
 });
-test("add splits an interval, unplacement preserves its neighbors, and lyric drag leaves chords unchanged", () => {
+test("deleting an inserted chord rejoins its neighbors, and unplacing a lyric only clears its onset", () => {
   const before = draft(),
     added = addChord(before, "c", "E", 3, { segments, bars: 2 });
   assert.equal(added.chords.find((c) => c.id === "a").end, 3);
   assert.equal(added.chords.find((c) => c.id === "c").end, 4);
-  const unplaced = unplaceMarkers(added, new Set(["c", "l"]));
-  assert.equal(unplaced.chords.find(c => c.id === "a").end, 3);
+  const unplaced = unplaceMarkers(added, new Set(["c", "l"]), { segments, bars: 2 });
+  assert.equal(unplaced.chords.find(c => c.id === "a").end, 4);
   assert.deepEqual(unplaced.chords.find(c => c.id === "c"), {
     ...added.chords.find(c => c.id === "c"), start: null, end: null,
   });
   assert.equal(unplaced.lyrics[0].start, null);
   assert.deepEqual(moveMarker(before, "l", "start", 3.5).chords, before.chords);
+});
+
+test("range deletion follows recording order and preserves rests, unmapped beats and section edges", () => {
+  const before = { chords: [
+    {id:"c", start:3.4, end:4}, {id:"a", start:2, end:2.8},
+    {id:"tray", start:null, end:null}, {id:"d", start:4, end:6}, {id:"b", start:2.8, end:3.4},
+  ], lyrics:[] };
+  const ends = (chords, ids, beats = segments) => Object.fromEntries(
+    unplaceMarkers({...before, chords}, new Set(ids), {segments:beats, bars:2}).chords.map(c => [c.id, c.end]));
+  assert.deepEqual(ends(before.chords, ["c","b"]), {a:4, b:null, c:null, d:6, tray:null});
+  assert.equal(before.chords.find(c => c.id === "a").end, 2.8);
+  for (const id of ["b","c","d"]) {
+    const withRest = before.chords.map(c => c.id === id ? {...c, start:c.start+.1} : c);
+    assert.equal(ends(withRest, ["b","c"]).a, 2.8);
+  }
+  assert.equal(ends(before.chords, ["b","c"], segments.filter(s => s.start !== 3)).a, 2.8);
+  assert.equal(ends(before.chords, ["b","c","d"]).a, 2.8);
+  assert.equal(ends(before.chords, ["a","b","c"]).d, 6);
 });
 
 const copySource = { id: 'verse-1', name: 'Verse 1', bars: 2, meter: '4/4', pulses: 4, skipped: 1,
