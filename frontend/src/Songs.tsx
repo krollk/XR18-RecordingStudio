@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { useSongWorkspace } from "./useSongWorkspace";
-import { SongVersionHistory } from "./SongVersionHistory";
+import { MajorRevisionDialog, SongVersionHistory } from "./SongVersionHistory";
 import { SongBookReview } from "./SongBookReview";
 import { equalSongValue, invalidSongTempo, invalidWholeBars, songDifferences } from "./song-draft";
 import type { Status } from "./types";
@@ -39,7 +39,7 @@ import { Showtime } from "./Showtime";
 import { PlaybackButtons, TransportIconButton } from "./PlaybackButtons";
 import { TimingRepair } from './TimingRepair';
 import { TimelineDialog } from './TimelineDialog';
-import { hasUnassignedLyrics, sectionTimingWarnings, songBookStatus, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
+import { hasUnassignedLyrics, sectionTimingWarnings, songBookStatus, type TimingKind, type TimingWarnings, type UnplacedRow } from "./section-timing-warnings";
 import { AlignmentWorkspace } from './AlignmentWorkspace';
 import { ReferencePlayback } from './ReferencePlayback';
 import { ReferenceStemSplit, useReferenceStems } from './ReferenceStems';
@@ -165,6 +165,7 @@ export function Songs() {
   const [dirty, setDirty] = useState(false);
   const [savedInVisit, setSavedInVisit] = useState<string>();
   const [historySong, setHistorySong] = useState<string>();
+  const [majorSong, setMajorSong] = useState<string>();
   const [sectionTimelineDirty, setSectionTimelineDirty] = useState(false);
   const [toolsTimelineDirty, setToolsTimelineDirty] = useState(false);
   const discardSectionTimeline = useRef<() => void>(undefined);
@@ -774,7 +775,7 @@ export function Songs() {
     proceed();
   }
 
-  async function closeWithMajor(proceed: () => void) {
+  async function saveMajor(rows?: UnplacedRow[]) {
     if (!draft || operationPending.current || uncertainSave) return;
     const songId = draft.id;
     let saved = false;
@@ -792,8 +793,20 @@ export function Songs() {
         return;
       }
       saved = pendingSongEdits;
-      await send({ action: "version-major", song_id: songId, revision });
-      leaveSong(proceed);
+      const result = await send<{ id: string; library?: SongLibrary }>({ action: "version-major", song_id: songId, revision,
+        ...(rows && { full_audio_review: true, expected_unplaced: rows }) });
+      if (rows && !result.library) throw new Error("Studio did not confirm the full audio review. Reopen Version history to check the checkpoint.");
+      if (result.library) {
+        const reviewedSong = result.library.songs.find(song => song.id === songId);
+        setLibrary(result.library);
+        if (reviewedSong) setDraft(current => current?.id === songId ? reviewedSong : current);
+      }
+      setMajorSong(undefined);
+      if (closeGuard.state === "blocked") leaveSong(closeGuard.proceed);
+      else {
+        setSavedInVisit(undefined);
+        notify("Major revision saved.");
+      }
     } catch (e) {
       const failure = e instanceof Error ? e.message : String(e);
       setCloseError(saved ? `The song edits were saved, but the major revision could not be confirmed: ${failure}` :
@@ -1056,6 +1069,12 @@ export function Songs() {
         <SongBookReview key={draft.id} song={draft}
           warnings={viewingRun ? sectionTimingWarnings(draft) : timingWarnings}
           locked={blocked || running || !!pendingReferenceEdits} dirty={dirty} onChange={edit}
+          onDuplicate={(line, index, sectionId) => void perform("Marking duplicate lyric", async () => {
+            const value = await send<SongLibrary>({ action: "version-lyric-duplicate", revision: library?.revision,
+              song_id: draft.id, section_id: sectionId ?? null, index, lyric: line });
+            applyTimingLibrary(value);
+            notify("Lyric marked as a duplicate. The previous chart is in Version history.");
+          })}
           restoreFocus={() => bookReviewButton.current ?? detailHeading.current}
           onClose={() => setBookReviewId(undefined)}
           onSave={() => { if (canSave) { setBookReviewId(undefined); void perform("Saving song", () => save()); } }}
@@ -2760,26 +2779,24 @@ export function Songs() {
       )}
       {historySong && view === "detail" && draft?.id === historySong && (
         <SongVersionHistory songId={historySong} canRestore={!pendingSongEdits && !pendingReferenceEdits && !running && !editingLocked}
+          onMajor={() => { setHistorySong(undefined); setMajorSong(draft.id); }}
           onClose={() => setHistorySong(undefined)} onRestore={(value) => {
             applyTimingLibrary(value);
             setHistorySong(undefined);
             notify("Song version restored. The previous state is in Version history.");
           }} />
       )}
-      {closeGuard.state === "blocked" && (
-        <Modal title="Close edited song?" restoreFocusOnClose={() => !leavingAfterChoice.current} onClose={() => {
-          if (operationPending.current) return;
-          setCloseError(""); closeGuard.reset();
-        }}>
-          <p>Save a major revision to mark the song as it stands at the end of this visit. Accepted lane revisions are kept either way.</p>
-          <div className="actions">
-            <button className="primary" disabled={!!busy || !!uncertainSave}
-              onClick={() => void closeWithMajor(closeGuard.proceed)}>Save major revision</button>
-            <button disabled={!!busy || !!uncertainSave} onClick={() => void closeWithoutMajor(closeGuard.proceed)}>
-              Close without a major revision</button>
-            <button disabled={!!busy} onClick={() => { setCloseError(""); closeGuard.reset(); }}>Keep editing</button>
-          </div>
-        </Modal>
+      {draft && (closeGuard.state === "blocked" || (view === "detail" && draft.id === majorSong)) && (
+        <MajorRevisionDialog key={`${draft.id}:${closeGuard.state}`} song={draft} leaving={closeGuard.state === "blocked"} busy={!!busy}
+          disabled={blocked} canReview={status?.state === "idle" && !pendingReferenceEdits}
+          restoreFocusOnClose={() => !leavingAfterChoice.current}
+          onSave={rows => void saveMajor(rows)}
+          onSkip={() => { if (closeGuard.state === "blocked") void closeWithoutMajor(closeGuard.proceed); }}
+          onClose={() => {
+            if (operationPending.current) return;
+            setCloseError(""); setMajorSong(undefined);
+            if (closeGuard.state === "blocked") closeGuard.reset();
+          }} />
       )}
     </div>
   );

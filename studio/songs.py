@@ -555,11 +555,11 @@ class Songs:
             return await self.timing_repair.command(payload)
         if isinstance(action, str) and action.startswith('reference-'):
             return await self.reference.command(payload, showtime_guard=showtime_guard, showtime_prepared=showtime_prepared)
-        if action in ('version-list', 'version-preview', 'version-major', 'version-restore'):
+        if action in ('version-list', 'version-preview', 'version-major', 'version-restore', 'version-lyric-duplicate'):
             async with self.studio.lock:
                 if self.studio.state in ('backing-up', 'maintenance'):
                     raise StudioError('Wait for maintenance to finish.')
-                if action == 'version-restore':
+                if action in ('version-restore', 'version-lyric-duplicate') or (action == 'version-major' and payload.get('full_audio_review') is True):
                     self.studio._require_idle()
                 async with self.io_lock:
                     try:

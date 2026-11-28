@@ -290,7 +290,25 @@ try {
               rejectMajor = false;
               return route.fulfill({status: 503, json: {error: "Fixture archive write failed."}});
             }
+            if (body.full_audio_review === true) {
+              const selected = library.songs.find(item => item.id === body.song_id);
+              for (const [sid, lane, index] of [...body.expected_unplaced].reverse()) {
+                const rows = sid === null ? selected.unplaced_lyrics : selected.arrangement.sections.find(s => s.id === sid)[lane];
+                rows.splice(index, 1);
+              }
+              library.revision = String(Number(library.revision) + 1);
+              return json({id: 'major-fixture', library});
+            }
             return json({id: 'major-fixture'});
+          case "version-lyric-duplicate": {
+            assert.equal(body.revision, library.revision);
+            const selected = library.songs.find(item => item.id === body.song_id);
+            const rows = body.section_id === null ? selected.unplaced_lyrics : selected.arrangement.sections.find(s => s.id === body.section_id).lyrics;
+            assert.deepEqual(rows[body.index], body.lyric);
+            rows.splice(body.index, 1);
+            library.revision = String(Number(library.revision) + 1);
+            return json(library);
+          }
           case "version-list":
             return json({revision: library.revision, versions: [{id: 'legacy-fixture', kind: 'legacy',
               source: '4dc19735-sample', at: '2026-11-16T19:17:33.402Z', bpm: 167}]});
@@ -1136,12 +1154,15 @@ try {
   await button("Back to songs").click();
   const majorPrompt = closePrompt(page);
   await majorPrompt.waitFor();
+  assert.equal(await majorPrompt.getByRole("checkbox").isChecked(),false);
+  await majorPrompt.getByRole("checkbox").check();
   await byButton(majorPrompt, "Keep editing").click();
   await majorPrompt.waitFor({ state: "hidden" });
   await expectSections(song.title);
   await page.goBack();
   await majorPrompt.waitFor();
   await byButton(majorPrompt, "Save major revision").click();
+  assert.equal(commands.findLast(c => c.action === "version-major")?.full_audio_review,undefined);
   await search.waitFor();
   assert.equal(commands.filter(({ action }) => action === "save").length, 2);
   assert.equal(commands.filter(({ action }) => action === "version-major").length, 1);
@@ -2251,6 +2272,9 @@ try {
   await bookReview.getByText("All lyrics already assigned to sections have playable starts.").waitFor();
   await bookReview.getByText("1 timed occurrence has the same words").click();
   await bookReview.getByText(/2\. Verse · line 1 · song bar/).waitFor();
+  await byButton(bookReview,"Mark as duplicate").click();
+  await bookReview.getByText(/Remove source line 45 from the saved chart/).waitFor();
+  await byButton(bookReview,"Cancel").click();
   await bookReview.getByRole("combobox",{name:/source line 45/}).selectOption("intro");
   await byButton(bookReview,"Assign to draft").click();
   await bookReview.getByText("Source line 45 assigned to Percussion intro in the draft.").waitFor();
@@ -2259,6 +2283,7 @@ try {
   await byButton(bookReview,"Save song").click();
   await assignmentPage.locator(".song-save-state").getByText("Saved",{exact:true}).waitFor();
   const assignedSong=library.songs.find(s=>s.id==="copy-3");
+  const placedLyrics=structuredClone(assignedSong.arrangement.sections[1].lyrics);
   assert.equal(assignedSong.unplaced_lyrics,undefined);
   assert.deepEqual(assignedSong.arrangement.sections[0].lyrics,[{text:"A fixture line",line_number:45}]);
   assert.equal(assignedSong.arrangement.sections[1].lyrics[0].start_bar,1);
@@ -2266,7 +2291,31 @@ try {
   await byButton(assignmentPage,"Review song book warnings").click();
   await bookReview.getByRole("heading",{name:"1. Percussion intro"}).waitFor();
   assert.equal(await bookReview.getByText(/Awaiting a section/).count(),0);
+  await byButton(bookReview,"Mark as duplicate").click();
+  await byButton(bookReview,"Cancel").click();
+  assert.equal(commands.some(c => c.action === "version-lyric-duplicate"),false);
+  await byButton(bookReview,"Mark as duplicate").click();
+  await byButton(bookReview,"Confirm duplicate").click();
+  await bookReview.getByText("No outstanding song book warnings.").waitFor();
+  assert.deepEqual(library.songs.find(s=>s.id==="copy-3").arrangement.sections[1].lyrics,placedLyrics);
   await assignmentPage.close();
+
+  const cleanPage = await newClient({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  await cleanPage.goto(new URL("#/songs/copy-1",url).href);
+  await byButton(cleanPage,"Version history").click();
+  await byButton(cleanPage,"Save major revision…").click();
+  const checkpoint = cleanPage.getByRole("dialog",{name:"Save major revision?"});
+  assert.equal(await checkpoint.getByRole("checkbox").isChecked(),false);
+  await checkpoint.getByText(/0 unplaced lyrics and 1 unplaced chord/).waitFor();
+  await checkpoint.getByRole("checkbox").check();
+  await noOverflow(cleanPage);
+  await byButton(checkpoint,"Save major revision").click();
+  await checkpoint.waitFor({state:"hidden"});
+  const reviewedMajor = commands.findLast(c=>c.action==="version-major");
+  assert.equal(reviewedMajor.full_audio_review,true);
+  assert.deepEqual(reviewedMajor.expected_unplaced,[["verse","chords",0]]);
+  assert.equal(await byButton(cleanPage,"Review song book warnings").count(),0);
+  await cleanPage.close();
 
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);

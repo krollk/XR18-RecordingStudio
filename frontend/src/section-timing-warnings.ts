@@ -154,6 +154,21 @@ export function hasUnassignedLyrics(song: Song) {
     Array.isArray(song.unplaced_lyrics) && song.unplaced_lyrics.some(line => typeof line?.text === "string" && line.text.trim());
 }
 
+export type UnplacedRow = [sectionId: string | null, lane: TimingKind, index: number];
+
+export function unplacedSongRows(song: Song): UnplacedRow[] {
+  const rows: UnplacedRow[] = [];
+  if (Array.isArray(song.unplaced_lyrics)) song.unplaced_lyrics.forEach((line, i) => {
+    if (typeof line?.text === "string" && line.text.trim()) rows.push([null, "lyrics", i]);
+  });
+  const timeline = lyricTimeline(song);
+  for (const { sectionId, line, start, index } of timeline.lines)
+    if (start === null && line.text?.trim()) rows.push([sectionId, "lyrics", index]);
+  for (const { sectionId, chord, start, index } of timeline.chords)
+    if (start === null && chord.chord.trim()) rows.push([sectionId, "chords", index]);
+  return rows;
+}
+
 export function songBookStatus(song: Song) {
   if (hasUnassignedLyrics(song)) return "unplaced";
   if (!song.arrangement?.sections.length) return "neutral";

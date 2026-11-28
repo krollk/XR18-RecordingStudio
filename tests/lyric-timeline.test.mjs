@@ -9,10 +9,20 @@ const warningJs=ts.transpileModule(readFileSync(new URL('../frontend/src/section
 const moduleUrl=source=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
 const compile=name=>ts.transpileModule(readFileSync(new URL('../frontend/src/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
 const acceptanceModule=moduleUrl(compile('timing-acceptance').replace('./song-draft',moduleUrl(compile('song-draft'))));
-const {sectionTimingWarnings,songBookStatus}=await import(moduleUrl(warningJs.replace('./lyric-timeline',timelineModule).replace('./timing-acceptance',acceptanceModule)));
+const {sectionTimingWarnings,songBookStatus,unplacedSongRows}=await import(moduleUrl(warningJs.replace('./lyric-timeline',timelineModule).replace('./timing-acceptance',acceptanceModule)));
 const section=(id,bars,extra={})=>({id,name:id,bars,bpm:null,meter:null,spoken_label:'',lyrics:[],...extra});
 const song=(sections,extra={})=>({id:'song',title:'Song',artist:'',recording:'',bpm:120,meter:'4/4',pulse:'dotted',arrangement:{sections,cues:[]},...extra});
 const at=(bar,beat=1,fraction=0,extra={})=>({phase:'song',song_bar:bar,beat,beat_fraction:fraction,beats:4,...extra});
+
+test('the full review selects only entries without a playable start, including accepted lanes',()=>{
+  const value=song([section('intro',2),section('verse',2,{
+    lyrics:[{text:'Pickup',repair_position:{start:-.5,end:null}},
+      {text:'Pickup',start_seconds:5,repair_position:{start:null,end:null}}, {text:' '}],
+    chords:[{chord:'D',start_seconds:4.5,timing_review:{status:'unresolved',reasons:['Check chord']}},
+      {chord:'D',bar:3,beat:1}, {chord:'D',repair_position:{start:0,end:.5}}],
+  })],{first_downbeat_seconds:0,unplaced_lyrics:[{text:'Pickup',line_number:47}]});
+  assert.deepEqual(unplacedSongRows(value),[[null,'lyrics',0],['verse','lyrics',1],['verse','chords',1]]);
+});
 
 test('assign one source occurrence without retiming it or disturbing an identical placed lyric',async()=>{
   const {assignLyricToSection}=await import(moduleUrl(compile('song-draft')));

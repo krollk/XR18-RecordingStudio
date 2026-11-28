@@ -24,16 +24,36 @@ class Span:
     meter: str
 
 
-def spans(song):
+def spans(song, *, playback=False):
     result = []
     offset = 0
     for row in sections(song):
         meter = row.get('meter') or song.get('meter')
         bpm = row.get('bpm') or song.get('bpm')
-        if not whole(row.get('bars')) or meter not in METERS or not tempo(bpm):
+        if playback:
+            # The lyric timeline stops at the first unknown bar range. Musical
+            # positions before it still work even if tempo is unavailable.
+            bars = row.get('bars')
+            if not number(bars) or bars < 1 or int(bars) != bars:
+                break
+            # Older charts may carry other time signatures. Count the pulses
+            # the lyric timeline actually displays for those charts as well.
+            parts = str(meter or '').split('/')
+            try:
+                top = float(parts[0])
+            except ValueError:
+                break
+            if not top.is_integer() or top <= 0:
+                break
+            pulses = int(top)
+            if len(parts) > 1 and parts[1].strip() == '8' and pulses in (6, 9, 12) and song.get('pulse') == 'dotted':
+                pulses //= 3
+        elif not whole(row.get('bars')) or meter not in METERS or not tempo(bpm):
             raise StudioError('Set the section lengths, tempos and meters before moving a marker.', 422)
+        else:
+            pulses = beats(meter, song.get('pulse', 'dotted'))
         end = offset + int(row['bars'])
-        result.append(Span(row, offset, end, beats(meter, song.get('pulse', 'dotted')), bpm, meter))
+        result.append(Span(row, offset, end, pulses, bpm, meter))
         offset = end
     if len({s.row['id'] for s in result}) != len(result):
         raise StudioError('Resolve duplicate section IDs before moving section markers.', 422)
@@ -75,6 +95,8 @@ class Clock:
         if not self.sources and number(self.downbeat):
             time = self.downbeat
             for s in self.chart:
+                if not number(s.bpm) or s.bpm <= 0:
+                    return None
                 bar_time = s.pulses * 60 / s.bpm
                 end = time + (s.end - s.start) * bar_time
                 if time <= seconds <= end:
@@ -100,13 +122,13 @@ def item_span(clock, s, row, lane):
     start = clock.position(row.get('start_seconds'), s)
     end = clock.position(row.get('end_seconds'), s) if lyrics else None
     if repair is not None:
-        start = s.start + repair['start'] if number(repair['start']) else None
-        end = s.start + repair['end'] if number(repair['end']) else None
+        start = s.start + repair['start'] if number(repair.get('start')) else None
+        end = s.start + repair['end'] if number(repair.get('end')) else None
     else:
         bar, beat = (row.get('start_bar'), row.get('start_beat')) if lyrics else (row.get('bar'), row.get('beat'))
         if number(bar) and bar >= 1 and int(bar) == bar and number(beat) and beat >= 1:
             base = s.start + bar - (s.row.get('start_bar') or s.start + 1) if lyrics else s.start + bar - 1
-            if 0 <= base < clock.chart[-1].end:
+            if not lyrics or 0 <= base < clock.chart[-1].end:
                 pulses = clock.owner(base).pulses if lyrics else s.pulses
                 if beat < pulses + 1:
                     start = base + (beat - 1) / pulses

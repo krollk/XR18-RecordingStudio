@@ -7,19 +7,21 @@ import type { TimingKind, TimingWarnings } from "./section-timing-warnings";
 
 const sameWordsKey = (text: string) => text.trim().toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ");
 
-export function SongBookReview({ song, warnings, locked, dirty, onChange, onTiming, onSave, onClose, restoreFocus }: {
+export function SongBookReview({ song, warnings, locked, dirty, onChange, onTiming, onDuplicate, onSave, onClose, restoreFocus }: {
   song: Song;
   warnings: ReadonlyMap<string, TimingWarnings>;
   locked: boolean;
   dirty: boolean;
   onChange: (song: Song) => void;
   onTiming: (sectionId: string, kind: TimingKind) => void;
+  onDuplicate: (line: LyricLine, index: number, sectionId?: string) => void;
   onSave: () => void;
   onClose: () => void;
   restoreFocus: () => HTMLElement | null;
 }) {
   const [choice, setChoice] = useState<{ line: LyricLine; index: number; sectionId: string }>();
   const [notice, setNotice] = useState("");
+  const [duplicate, setDuplicate] = useState<LyricLine>();
   const sections = song.arrangement?.sections ?? [];
   const unassigned = (Array.isArray(song.unplaced_lyrics) ? song.unplaced_lyrics : [])
     .map((line, index) => ({ line, index })).filter(({ line }) => typeof line?.text === "string" && line.text.trim());
@@ -35,6 +37,20 @@ export function SongBookReview({ song, warnings, locked, dirty, onChange, onTimi
     }
     return found;
   }, [song]);
+  function duplicateAction(line: LyricLine, index: number, label: string, sectionId?: string) {
+    const matches = occurrences.get(sameWordsKey(line.text!));
+    return <>
+      {!!matches?.length && <details><summary>{matches.length} timed {matches.length === 1 ? "occurrence has" : "occurrences have"} the same words</summary>
+        <ul>{matches.map(match => <li key={match}>{match}</li>)}</ul></details>}
+      {duplicate === line ? <div>
+        <p>Remove {label.toLowerCase()} from the saved chart as a duplicate? You can recover it in Version history.</p>
+        <div className="actions">
+          <button disabled={locked || dirty} onClick={() => { setNotice(""); onDuplicate(line, index, sectionId); }}>Confirm duplicate</button>
+          <button disabled={locked} onClick={() => setDuplicate(undefined)}>Cancel</button>
+        </div>
+      </div> : <button type="button" disabled={locked || dirty} onClick={() => setDuplicate(line)}>Mark as duplicate</button>}
+    </>;
+  }
   function assignment(line: LyricLine, index: number, label: string, origin?: string) {
     if (!sections.some(part => part.id !== origin)) return null;
     const destination = choice?.line === line && choice.index === index ? choice.sectionId : "";
@@ -56,15 +72,13 @@ export function SongBookReview({ song, warnings, locked, dirty, onChange, onTimi
       <h3>Awaiting a section ({unassigned.length})</h3>
       <p>{sections.length ? "Choose where each line belongs. Save the song to keep your assignments." : "Add a section to the song to assign these lyrics."}</p>
       <ol>{unassigned.map(({ line, index }) => {
-        const matches = occurrences.get(sameWordsKey(line.text!));
         const label = line.line_number != null ? `Source line ${line.line_number}` : `Unassigned line ${index + 1}`;
         return <li key={index}>
           <small>{label}</small><strong>{line.text}</strong>
           <p>{line.start_seconds != null ? `Source start: ${line.start_seconds} s.` :
             line.start_bar != null && line.start_beat != null ? `Source start: bar ${line.start_bar}, beat ${line.start_beat}.` : "No start time or beat is saved."}</p>
-          {!!matches?.length && <details><summary>{matches.length} timed {matches.length === 1 ? "occurrence has" : "occurrences have"} the same words</summary>
-            <ul>{matches.map(match => <li key={match}>{match}</li>)}</ul></details>}
           {assignment(line, index, label)}
+          {duplicateAction(line, index, label)}
         </li>;
       })}</ol>
     </section>}
@@ -78,8 +92,10 @@ export function SongBookReview({ song, warnings, locked, dirty, onChange, onTimi
           <ol>{issues[kind].map(issue => <li key={issue.index}>
             <small>{kind === "lyrics" ? "Lyric line" : "Chord"} {issue.index + 1}</small>
             <strong>{issue.label}</strong><p>{issue.reason}</p>
-            {kind === "lyrics" && issue.unplaced && assignment(part.lyrics[issue.index], issue.index,
-              `Line ${issue.index + 1} in ${part.name}`, part.id)}
+            {kind === "lyrics" && issue.unplaced && <>
+              {assignment(part.lyrics[issue.index], issue.index, `Line ${issue.index + 1} in ${part.name}`, part.id)}
+              {duplicateAction(part.lyrics[issue.index], issue.index, `Line ${issue.index + 1} in ${part.name}`, part.id)}
+            </>}
           </li>)}</ol>
           <button type="button" disabled={locked || dirty} onClick={() => onTiming(part.id, kind)}>
             Open {kind === "lyrics" ? "Lyrics" : "Chords"} timeline
@@ -88,7 +104,7 @@ export function SongBookReview({ song, warnings, locked, dirty, onChange, onTimi
       </section>;
     })}
     {!unassigned.length && !warnings.size && <p>No outstanding song book warnings.</p>}
-    {dirty && <p>Save the song before opening a timing editor.</p>}
+    {dirty && <p>Save the song before marking a duplicate or opening a timing editor.</p>}
     <p role="status">{notice}</p>
     <div className="dialog-actions"><button type="button" onClick={onClose}>Return to song</button>
       {dirty && <button type="button" className="primary" disabled={locked} onClick={onSave}>Save song</button>}
