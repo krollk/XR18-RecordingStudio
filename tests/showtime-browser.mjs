@@ -1,479 +1,307 @@
 import assert from "node:assert/strict";
-import { writeFileSync, unlinkSync, mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createServer } from "../frontend/node_modules/vite/dist/node/index.js";
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE || "playwright"
-);
-const fixture = new URL("../frontend/showtime.fixture.tsx", import.meta.url);
-const html = new URL("../frontend/showtime.fixture.html", import.meta.url);
-writeFileSync(
-  fixture,
-  `import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{Showtime}from'./src/Showtime';import './src/tokens.css';import './src/style.css';import './src/songs.css';
-const section={id:'verse',name:'Verse',bars:8,lyrics:[{text:'The current lyric is clear',repair_position:{start:.25,end:.5}},{text:'Here comes the next line',start_bar:2,start_beat:1},{text:'And another line follows',start_bar:3,start_beat:1},...['The fourth row','The fifth row','The final row'].map((text,index)=>({text,start_bar:4+index,start_beat:1}))],chords:[{chord:'Am',bar:1,beat:1,timing_basis:'estimated'},{chord:'C',bar:1,beat:2.5,timing_basis:'transcription'},{chord:'G',bar:2,beat:1,timing_basis:'transcription'}]};
-const solo={id:'solo',name:'Solo',bars:2,lyrics:[],chords:[{chord:'Em',bar:1,beat:1,timing_basis:'transcription'},{chord:'A',repair_position:{start:.5,end:.875},timing_basis:'estimated'},{chord:'D',bar:2,beat:1,timing_basis:'transcription'},{chord:'E5',timing_basis:'estimated'}].map(chord=>({bar:null,beat:null,start_seconds:null,source_url:null,...chord}))};
-const song={lyric_offset_ms:10000,id:'fixture',title:'Showtime · performance check',bpm:120,meter:'4/4',pulse:'written',arrangement:{sections:[section,solo],cues:[]}};
-const firstPosition={phase:'song',song_bar:1,section_bar:1,section_id:'verse',section_name:'Verse',section_bars:8,beat:2,beats:4,bpm:120,total_bars:10,upcoming:'Solo'};
-let position=firstPosition;
-const feed={read:()=>position};
-const word=(text,start,end)=>({text,start_seconds:start*2,end_seconds:end*2,start,end});
-window.wordChart=()=>{
-  section.lyrics=[
-    {text:"“DON’T go-go, slowly!”",repair_position:{start:.25,end:1.5},
-      word_timings:[word("don't",.25,.5),word('go',.5,.625),word('go',.75,1),word('slowly',1,1.5)]},
-    {text:'One more time around this garden tonight.',repair_position:{start:2.25,end:4},
-      word_timings:['one','more','time','around','this','garden','tonight'].map((text,i)=>word(text,2.25+i*.25,2.5+i*.25))},
-    {text:'Edited lyric',repair_position:{start:5,end:6},word_timings:[word('old',5,5.5),word('lyric',5.5,6)]},
-  ];
-  section.chords=[['Intro',0],['Dm',.25],['F',.375],['Rest',.625],['C',.75],['Interlude',1.75],['G',3.75],['Legacy',5.5],['Tail',6.25]]
-    .map(([chord,start])=>({chord,repair_position:{start,end:null},bar:null,beat:null,start_seconds:null,timing_basis:'transcription'}));
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+const frontend = fileURLToPath(new URL("../frontend/", import.meta.url));
+const fixture = mkdtempSync(join(frontend, "showtime-fixture-"));
+const name = fixture.slice(frontend.length);
+const artifacts = fileURLToPath(new URL("../artifacts/xrsm-89/showtime-browser/", import.meta.url));
+
+const fixtureSource = `import React, { useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Showtime } from '../src/Showtime';
+import '../src/tokens.css'; import '../src/style.css'; import '../src/songs.css'; import '../src/appearance.css';
+
+const texts = ['The current lyric is clear', 'Here comes the next line', 'And another line follows', 'The fourth row', 'The fifth row', 'The final row'];
+const verse = {
+  id: 'verse', name: 'Verse', bars: 8,
+  lyrics: texts.map((text, index) => index ? { text, start_bar: index + 1, start_beat: 1 } : { text, repair_position: { start: .25, end: .5 } }),
+  chords: [{ chord: 'Am', bar: 1, beat: 1, timing_basis: 'estimated' }, { chord: 'C', bar: 1, beat: 2.5 }, { chord: 'G', bar: 2, beat: 1 }],
 };
-function App(){const[open,setOpen]=useState(false),[version,setVersion]=useState(0);window.advance=(bar,beat=1,fraction=0)=>{const current=bar>8?solo:section;position={...firstPosition,song_bar:bar,section_bar:bar>8?bar-8:bar,section_id:current.id,section_name:current.name,section_bars:current.bars,beat,beat_fraction:fraction};};window.stale=()=>{position=null;};window.untimed=()=>{section.lyrics=section.lyrics.map(l=>({text:l.text}));setVersion(v=>v+1);};window.long=()=>{section.lyrics[0].text='Long words '.repeat(150);setVersion(v=>v+1);};return <><button onClick={()=>setOpen(true)}>Enter</button>{open&&<Showtime key={version} song={{...song}} feed={feed} runId="fixture" bypassSectionBpm={false} connectionError={false} completed={false} controls={<button>Stop</button>} onExit={()=>setOpen(false)}/>}</>};createRoot(document.getElementById('root')).render(<App/>);`,
-);
-writeFileSync(
-  html,
-  '<html><div id="root"></div><script type="module" src="/showtime.fixture.tsx"></script></html>',
-);
+const solo = { id: 'solo', name: 'Solo', bars: 2, lyrics: [],
+  chords: [{ chord: 'Em', bar: 1, beat: 1 }, { chord: 'A', repair_position: { start: .5, end: .875 }, timing_basis: 'estimated' }, { chord: 'D', bar: 2, beat: 1 }, { chord: 'E5' }],
+};
+const ending = { id: 'unmapped', name: 'Unmapped ending', bars: null, lyrics: [{ text: 'Still readable without a bar map' }] };
+const song = { id: 'fixture', title: 'Showtime · performance check', bpm: 120, meter: '4/4', pulse: 'written', arrangement: { sections: [verse, solo, ending], cues: [] } };
+const makePosition = (bar, beat = 1, fraction = 0) => {
+  const section = bar > 8 ? solo : verse;
+  return { phase: 'song', song_bar: bar, section_bar: bar > 8 ? bar - 8 : bar, section_id: section.id, section_name: section.name,
+    section_bars: section.bars, beat, beat_fraction: fraction, beats: 4, bpm: 120, meter: '4/4', total_bars: 10, upcoming: section === verse ? solo.name : '' };
+};
+let position = makePosition(1, 2);
+const feed = { read: () => position };
+window.advance = (...args) => { position = makePosition(...args); };
+window.stale = () => { position = null; };
+window.untimed = () => { verse.lyrics = texts.map(text => ({ text })); };
+window.long = () => { verse.lyrics[0].text = 'Long words '.repeat(150); };
+window.chorus = () => {
+  solo.name = 'Chorus';
+  solo.lyrics = [{ text: 'First chorus line', start_bar: 9, start_beat: 2 }, { text: 'Second chorus line', start_bar: 10, start_beat: 1 }];
+};
+const word = (text, start, end) => ({ text, start_seconds: start * 2, end_seconds: end * 2, start, end });
+window.pickup = () => {
+  window.chorus();
+  solo.lyrics[0] = { text: 'Early chorus', repair_position: { start: -.3, end: .4 },
+    word_timings: [word('Early', -.3, .1), word('chorus', .1, .4)] };
+  verse.chords.push({ chord: 'A5', repair_position: { start: 7.8, end: 8 } });
+};
+window.wordChart = () => {
+  verse.lyrics = [
+    { text: "“DON’T go-go, slowly!”", repair_position: { start: .25, end: 1.5 },
+      word_timings: [word("don't", .25, .5), word('go', .5, .625), word('go', .75, 1), word('slowly', 1, 1.5)] },
+    { text: 'One more time around this garden tonight.', repair_position: { start: 2.25, end: 4 },
+      word_timings: ['one','more','time','around','this','garden','tonight'].map((text, i) => word(text, 2.25 + i * .25, 2.5 + i * .25)) },
+    { text: 'Edited lyric', repair_position: { start: 5, end: 6 }, word_timings: [word('old', 5, 5.5), word('lyric', 5.5, 6)] },
+  ];
+  verse.chords = [['Intro',0], ['Dm',.25], ['F',.375], ['Rest',.625], ['C',.75], ['Interlude',1.75], ['G',3.75], ['Legacy',5.5], ['Tail',6.25]]
+    .map(([chord,start]) => ({ chord, repair_position: { start, end: null }, timing_basis: 'transcription' }));
+};
+function App() {
+  const [open, setOpen] = useState(false);
+  return <><button onClick={() => setOpen(true)}>Enter</button>
+    {open && <Showtime song={song} feed={feed} runId="fixture" bypassSectionBpm={false} connectionError={false} completed={false}
+      controls={<button>Stop</button>} onExit={() => setOpen(false)}/>}</>;
+}
+createRoot(document.getElementById('root')).render(<App/>);`;
+
 let server, browser;
 try {
+  mkdirSync(artifacts, { recursive: true });
+  writeFileSync(join(fixture, "fixture.tsx"), fixtureSource);
+  writeFileSync(join(fixture, "index.html"), '<!DOCTYPE html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="./fixture.tsx"></script>');
   server = await createServer({
-    configFile: false,
-    base: "/",
-    cacheDir: "../artifacts/xrsm-6/vite-cache-" + Date.now(),
-    optimizeDeps: {
-      include: [
-        "react",
-        "react-dom/client",
-        "react-dom",
-        "react/jsx-runtime",
-        "react/jsx-dev-runtime",
-      ],
-    },
-    root: new URL("../frontend", import.meta.url).pathname.replace(
-      /^\/([A-Z]:)/,
-      "$1",
-    ),
-    server: { port: 5199, host: "127.0.0.1" },
+    configFile: false, root: frontend, base: "/", cacheDir: join(artifacts, "vite-cache"),
+    optimizeDeps: { include: ["react", "react-dom/client", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"] },
+    server: { port: 0, host: "127.0.0.1", hmr: false, watch: null },
   });
   await server.listen();
-  browser = await chromium.launch({
-    headless: true,
-    executablePath: process.env.CHROMIUM_PATH,
-  });
+  const url = `http://127.0.0.1:${server.httpServer.address().port}/${name}/`;
+  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
   const page = await browser.newPage();
-  page.setDefaultTimeout(5000);
-  page.setDefaultNavigationTimeout(20000);
+  page.setDefaultTimeout(5500);
   const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  const reading = page.locator(".showtime-reading");
-  const bottomAligned = () => page.locator('.showtime-controls').evaluate(footer => {
-    const stage = footer.closest('.showtime-stage');
-    return Math.abs(innerHeight - footer.getBoundingClientRect().bottom -
-      parseFloat(getComputedStyle(stage).paddingBottom)) <= 1;
+  page.on("pageerror", error => errors.push(error.message));
+  const reading = page.getByRole("main", { name: "Playback chart" });
+  const rows = reading.locator(".playback-line");
+  const button = name => page.getByRole("button", { name, exact: true });
+  const line = id => reading.locator(`[data-line-id="${id}"]`);
+  const chord = id => reading.locator(`[data-chord-id="${id}"]`);
+  const activeLine = id => line(id).and(page.locator('[aria-current="true"]')).waitFor();
+  const activeChord = id => chord(id).and(page.locator('[aria-current="true"]')).waitFor();
+  const advance = (bar, beat = 1, fraction = 0) => page.evaluate(args => window.advance(...args), [bar, beat, fraction]);
+  async function open(scenario) {
+    await page.goto(url);
+    if (scenario) await page.evaluate(name => window[name](), scenario);
+    await button("Enter").click();
+    await reading.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+  }
+  const scrollTop = () => reading.evaluate(pane => pane.scrollTop);
+  const visibleInChart = row => row.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const pane = element.closest("main").getBoundingClientRect();
+    return box.top >= pane.top - 1 && box.bottom <= pane.bottom + 1;
   });
-  const rows = reading.locator(".showtime-lyric-row");
-  const currentChord = reading.locator(
-    '.showtime-chord-chip[aria-current="true"] strong',
-  );
-  const firstLineChords = reading
-    .getByRole("group", { name: "Chords for this line" })
-    .first();
-  const currentLine = rows
-    .and(page.locator('[aria-current="true"]'))
-    .locator("span:last-child");
-  const expectedLyrics = [
-    "The current lyric is clear",
-    "Here comes the next line",
-    "And another line follows",
-    "The fourth row",
-    "The fifth row",
-    "The final row",
-  ];
-  const readLyrics = () => rows.locator("span:last-child").allTextContents();
-  const rowPositions = () =>
-    rows.evaluateAll((elements) =>
-      elements.map((element) => element.getBoundingClientRect().top),
-    );
-  mkdirSync(new URL("../artifacts/xrsm-6/", import.meta.url), {
-    recursive: true,
-  });
-  for (const [width, height] of [
-    [1440, 900],
-    [1024, 768],
-    [768, 1024],
-    [844, 390],
-  ]) {
+  for (const [width, height] of [[1440, 900], [1024, 768], [768, 1024], [844, 390], [390, 740]]) {
     await page.setViewportSize({ width, height });
-    await page.goto("http://127.0.0.1:5199/showtime.fixture.html");
-    await page.getByText("Enter", { exact: true }).click();
-    assert.equal(await currentLine.textContent(), "The current lyric is clear");
-    assert.deepEqual(await readLyrics(), expectedLyrics);
-    const lyricCentres = await rows.evaluateAll((elements) =>
-      elements.map((element) => {
-        const { left, width } = element.getBoundingClientRect();
-        return left + width / 2;
-      }),
-    );
-    assert.ok(
-      lyricCentres.every((centre) => Math.abs(centre - width / 2) < 1),
-      `Lyrics are centered in a ${width}px viewport`,
-    );
-    const { scrollHeight, clientHeight } = await reading.evaluate(
-      (element) => ({
-        scrollHeight: element.scrollHeight,
-        clientHeight: element.clientHeight,
-      }),
-    );
-    assert.ok(
-      scrollHeight <= clientHeight,
-      `${width}×${height}: section needs ${scrollHeight}px, reading area has ${clientHeight}px`,
-    );
-    assert.equal(
-      await page.evaluate(
-        () => document.documentElement.scrollHeight <= innerHeight,
-      ),
-      true,
-    );
-    assert.ok(await bottomAligned());
-    await page.screenshot({
-      path: new URL(
-        "../artifacts/xrsm-6/" + width + "x" + height + ".png",
-        import.meta.url,
-      ).pathname.replace(/^\/([A-Z]:)/, "$1"),
-    });
+    await open();
+    await activeLine("verse:0");
+    await activeChord("verse:chord:0");
+    assert.deepEqual(await reading.getByRole("heading").allTextContents(), ["VerseBars 1–8", "SoloBars 9–10", "Unmapped ending"]);
+    assert.deepEqual(await line("unmapped:0").locator(".playback-word").allTextContents(), ["Still", "readable", "without", "a", "bar", "map"]);
+    assert.ok(await visibleInChart(line("verse:1")), "Upcoming lyric is readable");
+    assert.ok(await reading.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.ok(await page.evaluate(() => {
+      const footer = document.querySelector(".playback-footer").getBoundingClientRect();
+      return footer.bottom <= innerHeight + 1 && footer.top >= 0 && document.documentElement.scrollHeight <= innerHeight;
+    }), "Footer controls fit the viewport");
+    await page.screenshot({ path: join(artifacts, `${width}x${height}.png`) });
   }
-  console.log("viewports passed");
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-  });
-  const initialPositions = await rowPositions();
-  assert.deepEqual(await firstLineChords.locator("strong").allTextContents(), [
-    "Am",
-    "C",
-  ]);
-  const left = await rows.evaluateAll((elements) =>
-    elements.map((element) => element.getBoundingClientRect().left),
-  );
-  assert.notEqual(
-    left[0],
-    left.at(-1),
-    "Different-length lines start at different positions",
-  );
-  const [first, later] = await firstLineChords
-    .locator(".showtime-chord-chip")
-    .evaluateAll((elements) =>
-      elements.map((element) => element.getBoundingClientRect().toJSON()),
-    );
-  const lyricWidth = await rows
-    .first()
-    .evaluate((element) => element.getBoundingClientRect().width);
-  assert.ok(
-    Math.abs(first.left - left[0]) < 1,
-    "The sounding chord at line start is left-aligned",
-  );
-  assert.ok(
-    later.left - first.right > lyricWidth * 0.15,
-    "A later chord is spaced along the lyric",
-  );
-  assert.ok(
-    later.right <= left[0] + lyricWidth + 1,
-    "Chord badges stay within the row",
-  );
-  const secondLineChord = await reading
-    .getByRole("group", { name: "Chords for this line" })
-    .nth(1)
-    .locator(".showtime-chord-chip")
-    .evaluate((element) => element.getBoundingClientRect().left);
-  assert.ok(
-    Math.abs(secondLineChord - left[1]) < 1,
-    "Each chord row starts relative to its own lyric line",
-  );
-  assert.equal(await currentChord.textContent(), "Am");
-  await page.evaluate(() => window.advance(1, 2, 0.5));
-  await page.waitForFunction(
-    () =>
-      document.querySelector('.showtime-chord-chip[aria-current="true"] strong')
-        ?.textContent === "C",
-  );
-  assert.equal(await currentLine.textContent(), expectedLyrics[0]);
-  assert.deepEqual(await rowPositions(), initialPositions);
-  assert.equal(
-    await currentLine.evaluate((el) => getComputedStyle(el).fontWeight),
-    "700",
-  );
-  assert.equal(
-    await rows.nth(1).evaluate((el) => getComputedStyle(el).fontWeight),
-    "400",
-  );
-  // Jump into the gap at the first lyric's exclusive end.
-  await page.evaluate(() => window.advance(1, 3));
-  await page.waitForFunction(() =>
-    document.querySelector(".showtime-timing")?.textContent.includes("Beat 3"),
-  );
-  assert.deepEqual(await readLyrics(), expectedLyrics);
-  assert.equal(await currentLine.count(), 0);
-  assert.deepEqual(await rowPositions(), initialPositions);
-  // A seek before the first onset still shows the lyric as a preview.
-  await page.evaluate(() => window.advance(1));
-  await page.waitForFunction(() =>
-    document.querySelector(".showtime-timing")?.textContent.includes("Beat 1"),
-  );
-  assert.deepEqual(await readLyrics(), expectedLyrics);
-  assert.equal(await currentLine.count(), 0);
-  await page.evaluate(() => window.advance(2));
-  await page.waitForFunction(
-    () =>
-      document.querySelector(
-        '.showtime-lyric-row[aria-current="true"] span:last-child',
-      )?.textContent === "Here comes the next line",
-  );
-  assert.deepEqual(await rowPositions(), initialPositions);
-  assert.equal(
-    await currentLine.evaluate((el) => getComputedStyle(el).fontWeight),
-    "700",
-  );
-  assert.equal(
-    await rows.first().evaluate((el) => getComputedStyle(el).fontWeight),
-    "400",
-  );
-  const enterFullscreen = page.getByRole("button", {
-    name: "Enter fullscreen",
-  });
-  const returnToWindow = page.getByRole("button", {
-    name: "Return to browser window",
-  });
-  assert.equal(await page.evaluate(() => document.fullscreenElement), null);
-  assert.equal(
-    await page.locator(".showtime-heading").getByRole("button").count(),
-    1,
-  );
-  await enterFullscreen.click();
-  await returnToWindow.waitFor();
-  assert.equal(await currentChord.textContent(), "G");
-  assert.equal(
-    await page.evaluate(() => document.fullscreenElement?.className),
-    "showtime-stage",
-  );
-  assert.equal(
-    await rows.first().evaluate((element) => {
-      const { left, width } = element.getBoundingClientRect();
-      return Math.abs(left + width / 2 - innerWidth / 2) < 1;
-    }),
-    true,
-  );
-  assert.equal(await currentLine.textContent(), "Here comes the next line");
-  await returnToWindow.click();
-  await enterFullscreen.waitFor();
-  assert.equal(await page.evaluate(() => document.fullscreenElement), null);
-  assert.equal(await currentLine.textContent(), "Here comes the next line");
-  await enterFullscreen.click();
-  await returnToWindow.waitFor();
+  const firstLineChords = line("verse:0").locator(".playback-chord");
+  assert.deepEqual(await firstLineChords.allTextContents(), ["Am", "C"]);
+  assert.match(await firstLineChords.first().getAttribute("title"), /Estimated timing.*within this lyric line/);
+  assert.equal(await firstLineChords.last().getAttribute("data-anchor"), "line");
+  const chordXs = await firstLineChords.evaluateAll(nodes => nodes.map(n => n.offsetLeft));
+  assert.ok(chordXs[1] > chordXs[0] + 10);
+  assert.ok(await line("verse:2").locator(".playback-word").evaluateAll(words =>
+    words.every(w => getComputedStyle(w).paddingTop === "0px")), "Plain lyrics do not reserve a chord lane");
+  await advance(1, 2, .5);
+  await activeChord("verse:chord:1");
+  await activeLine("verse:0");
+  await advance(1, 3);
+  await page.waitForFunction(() => !document.querySelector(".playback-line[aria-current]"));
+  await advance(1);
+  await activeChord("verse:chord:0");
+  assert.equal(await rows.and(page.locator("[aria-current]")).count(), 0);
+  await advance(2);
+  await activeLine("verse:1");
+  await activeChord("verse:chord:2");
+  assert.ok(await visibleInChart(line("verse:0")), "One past line remains on screen");
+
+  await button("Enter fullscreen").click();
+  await button("Return to browser window").waitFor();
+  assert.ok(await page.evaluate(() => document.fullscreenElement?.matches(".showtime-stage")));
+  await activeLine("verse:1");
+  await button("Return to browser window").click();
+  await button("Enter fullscreen").waitFor();
+  await button("Enter fullscreen").click();
+  await button("Return to browser window").waitFor();
   await page.keyboard.press("Escape");
-  await enterFullscreen.waitFor();
-  assert.equal(await currentLine.textContent(), "Here comes the next line");
-  await page.getByText("Browse lyrics", { exact: true }).click();
-  await page.getByText("Resume auto-scroll", { exact: true }).waitFor();
-  await page.evaluate(() => window.advance(3));
-  await page.getByText("Resume following", { exact: true }).click();
-  await page.waitForFunction(
-    () =>
-      document.querySelector(
-        '.showtime-lyric-row[aria-current="true"] span:last-child',
-      )?.textContent === "And another line follows",
-  );
-  console.log("browse passed");
+  await button("Enter fullscreen").waitFor();
+  await activeLine("verse:1");
+
+  await reading.focus();
+  await page.keyboard.press("End");
+  await button("Resume following").waitFor();
+  const browsed = await scrollTop();
+  await advance(4);
+  await activeLine("verse:3");
+  assert.equal(await scrollTop(), browsed, "Playback advances without taking over manual reading");
+  await button("Resume following").click();
+  await button("Pause following").waitFor();
+  assert.ok(await visibleInChart(line("verse:3")));
   await page.evaluate(() => window.stale());
-  await page
-    .getByText("Timing updates lost — holding last position", { exact: true })
-    .waitFor();
-  assert.equal(await currentLine.textContent(), "And another line follows");
-  await page.evaluate(() => window.advance(9));
-  const instrumental = page.getByRole("main", {
-    name: "Instrumental progression",
-  });
-  const chordCountdown = instrumental.getByRole("progressbar", {
-    name: "Current chord time remaining",
-  });
-  const waitForCountdown = (value) => page.waitForFunction(
-    (expected) => document.querySelector(".showtime-instrumental progress")?.value === expected,
-    value,
-  );
-  await chordCountdown.waitFor();
-  assert.ok(await bottomAligned());
-  assert.equal(
-    await instrumental.locator(".showtime-instrumental").evaluate((element) => {
-      const { left, width } = element.getBoundingClientRect();
-      return Math.abs(left + width / 2 - innerWidth / 2) < 1;
-    }),
-    true,
-  );
-  assert.equal(await rows.count(), 0);
-  assert.deepEqual(
-    await instrumental.locator(".showtime-chord-chip strong").allTextContents(),
-    ["Em", "A", "D", "E5"],
-  );
-  assert.equal(await currentChord.textContent(), "Em");
-  await waitForCountdown(1);
-  // Advance within a beat. The countdown should move before the next whole beat.
-  await page.evaluate(() => window.advance(9, 1, 0.5));
-  await waitForCountdown(0.75);
+  await page.locator(".showtime-notice").getByText("Timing updates lost — holding last position").waitFor();
+  await activeLine("verse:3");
+
+  await advance(9);
+  await activeChord("solo:chord:0");
+  const sequence = reading.getByRole("group", { name: "Instrumental progression" });
+  assert.deepEqual(await sequence.locator(".playback-chord").allTextContents(), ["Em", "A", "D", "E5Untimed"]);
+  assert.equal(await sequence.getByText("Untimed", { exact: true }).count(), 1);
+  const countdown = reading.getByRole("progressbar", { name: "Current chord time remaining" });
+  const atRemaining = value => page.waitForFunction(expected => document.querySelector(".playback-chord-duration")?.value === expected, value);
+  await atRemaining(1);
+  await advance(9, 1, .5);
+  await atRemaining(.75);
   await page.evaluate(() => window.stale());
-  await page.getByText("Timing updates lost — holding last position", { exact: true }).waitFor();
-  assert.equal(await chordCountdown.evaluate((bar) => bar.value), 0.75);
-  await page.evaluate(() => window.advance(9, 3));
-  await page.waitForFunction(
-    () =>
-      document.querySelector('.showtime-chord-chip[aria-current="true"] strong')
-        ?.textContent === "A",
-  );
-  await waitForCountdown(1);
-  assert.doesNotMatch(await instrumental.locator(".showtime-chord-sequence").textContent(), /Bar|Beat/);
-  assert.equal(
-    await instrumental.getByText("Untimed", { exact: true }).count(),
-    1,
-  );
-  await page.evaluate(() => window.advance(9, 4, 0.5));
-  await waitForCountdown(0);
-  assert.equal(await currentChord.count(), 0);
-  // Seek past the gap into the last chord, then back to its start.
-  await page.evaluate(() => window.advance(10, 3));
-  await waitForCountdown(0.5);
-  assert.equal(await currentChord.textContent(), "D");
-  await page.evaluate(() => window.advance(10));
-  await page.waitForFunction(
-    () =>
-      document.querySelector('.showtime-chord-chip[aria-current="true"] strong')
-        ?.textContent === "D",
-  );
-  await waitForCountdown(1);
+  await page.locator(".showtime-notice").getByText("Timing updates lost — holding last position").waitFor();
+  assert.equal(await countdown.evaluate(element => element.value), .75);
+  await advance(9, 3);
+  await activeChord("solo:chord:1");
+  await atRemaining(1);
+  await advance(9, 4, .5);
+  await atRemaining(0);
+  assert.equal(await reading.locator(".playback-chord[aria-current]").count(), 0);
+  await advance(10, 3);
+  await activeChord("solo:chord:2");
+  await atRemaining(.5);
+  await advance(10);
+  await atRemaining(1);
   await page.keyboard.press("Escape");
-  assert.equal(await page.locator(".showtime-stage").count(), 0);
-  assert.equal(
-    await page
-      .getByText("Enter", { exact: true })
-      .evaluate((el) => el === document.activeElement),
-    true,
-  );
-  console.log("next scenario");
-  await page.reload();
-  await page.getByText("Enter", { exact: true }).click();
-  await page.evaluate(() => window.untimed());
-  await page
-    .locator(".showtime-lyric-note")
-    .getByText("Line timing unavailable", { exact: true })
-    .waitFor();
-  assert.deepEqual(await readLyrics(), expectedLyrics);
-  assert.equal(await currentLine.count(), 0);
-  assert.equal(await reading.getByRole("heading").count(), 0);
-  assert.equal(await reading.locator(".showtime-chord-chip").count(), 0);
-  assert.equal(
-    await reading.getByRole("group", { name: "Chords for this line" }).count(),
-    0,
-  );
-  console.log("next scenario");
-  await page.reload();
-  await page.getByText("Enter", { exact: true }).click();
-  await page.evaluate(() => window.long());
-  await reading.and(page.locator('[tabindex="0"]')).waitFor();
-  assert.equal(await rows.count(), expectedLyrics.length);
-  await page.evaluate(() => window.advance(6));
-  await page.waitForFunction(
-    () =>
-      document.querySelector(
-        '.showtime-lyric-row[aria-current="true"] span:last-child',
-      )?.textContent === "The final row" &&
-      document.querySelector(".showtime-reading")?.scrollTop > 0,
-  );
-  assert.equal(await currentLine.textContent(), "The final row");
-  assert.equal(
-    await currentLine.evaluate(
-      (el) =>
-        el.getBoundingClientRect().bottom <=
-        el.closest("main").getBoundingClientRect().bottom + 1,
-    ),
-    true,
-  );
-  assert.ok(await bottomAligned());
-  await enterFullscreen.click();
-  await returnToWindow.waitFor();
-  await page.getByRole("button", { name: "Exit Showtime" }).click();
-  await page.waitForFunction(() => !document.fullscreenElement);
   assert.equal(await page.getByRole("dialog", { name: "Showtime" }).count(), 0);
-  // A browser that blocks native fullscreen still gets the viewport-sized stage.
-  await page.addInitScript(() => {
-    Object.defineProperty(document, "fullscreenEnabled", { value: false });
-  });
-  await page.reload();
-  await page.getByText("Enter", { exact: true }).click();
-  assert.equal(await enterFullscreen.count(), 0);
-  await currentLine.waitFor();
-  assert.equal(
-    await page
-      .locator(".showtime-stage")
-      .evaluate((stage) => stage.clientHeight),
-    await page.evaluate(() => innerHeight),
-  );
-  assert.deepEqual(errors, []);
+  assert.ok(await button("Enter").evaluate(el => el === document.activeElement));
+
+  await open("untimed");
+  await page.locator(".showtime-lyric-note").getByText(/Line timing unavailable/).waitFor();
+  assert.equal(await rows.and(page.locator("[aria-current]")).count(), 0);
+  assert.equal(await rows.locator(".playback-chord").count(), 0);
+  await open("long");
+  await advance(6);
+  await activeLine("verse:5");
+  assert.ok(await visibleInChart(line("verse:5")));
+  assert.ok(await scrollTop() > 0);
+  await button("Enter fullscreen").click();
+  await button("Return to browser window").waitFor();
+  await button("Exit Showtime").click();
+  await page.waitForFunction(() => !document.fullscreenElement);
+
+  await open("chorus");
+  await advance(8, 4);
+  await activeLine("verse:5");
+  assert.ok(await visibleInChart(line("solo:0")), "First chorus line already visible before the section boundary");
+  await advance(9);
+  await page.waitForFunction(() => !document.querySelector(".playback-line[aria-current]"));
+  assert.ok(await visibleInChart(line("verse:5")));
+  assert.ok(await visibleInChart(line("solo:0")));
+  await advance(9, 2);
+  await activeLine("solo:0");
+  assert.ok(await visibleInChart(line("verse:5")), "Last verse line remains visible at the chorus entrance");
+  await open("pickup");
+  await advance(8, 4, .6);
+  await activeLine("solo:0");
+  await activeChord("verse:chord:3");
+  assert.equal(await chord("verse:chord:3").count(), 1);
+  assert.equal(await line("solo:0").locator('[data-chord-id="verse:chord:3"]').getAttribute("data-anchor"), "word",
+    "A pickup uses its saved word even when the event belongs to the previous section");
+  const pickupScroll = await scrollTop();
+  await advance(9);
+  await activeChord("solo:chord:0");
+  await activeLine("solo:0");
+  assert.equal(await scrollTop(), pickupScroll, "The section downbeat alone does not move the sheet");
+
+  await page.addInitScript(() => Object.defineProperty(document, "fullscreenEnabled", { value: false }));
   await page.setViewportSize({ width: 320, height: 720 });
-  await page.reload();
-  await page.evaluate(() => window.wordChart());
-  await page.getByText("Enter", { exact: true }).click();
-  async function checkWordChart(container, expectWrap) {
-    const words = container.locator(".lyric-word");
-    assert.deepEqual(await words.locator(".lyric-word-text").allTextContents(), [
-      "“DON’T", "go-", "go,", "slowly!”", "One", "more", "time", "around", "this", "garden", "tonight.",
-    ]);
-    const cells = container.locator(".lyric-word, .lyric-chord-gap");
-    const labels = await cells.evaluateAll(elements => elements.map(cell => [
-      cell.querySelector(".lyric-word-text")?.textContent ?? null,
-      [...cell.querySelectorAll(".showtime-chord-chip strong")].map(badge => badge.textContent),
-    ]).filter(([, badges]) => badges.length));
-    assert.deepEqual(labels, [
-      [null, ["Intro"]], ["“DON’T", ["Dm", "F"]], [null, ["Rest"]],
-      ["go,", ["C"]], [null, ["Interlude"]], ["tonight.", ["G"]], [null, ["Tail"]],
-    ]);
-    const alignment = await words.evaluateAll(elements => elements.every(word => {
-      const firstChord = word.querySelector(".showtime-chord-chip")?.getBoundingClientRect();
-      const lyric = word.querySelector(".lyric-word-text").getBoundingClientRect();
-      return !firstChord || (firstChord.bottom <= lyric.top + 1 && Math.abs(firstChord.left - lyric.left) < 1);
-    }));
-    assert.ok(alignment, "A badge stays above its word on wrapped rows");
-    assert.ok(await container.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-    if (expectWrap) {
-      assert.ok(await words.nth(10).evaluate(word => word.getBoundingClientRect().top >
-        word.parentElement.querySelector(".lyric-word").getBoundingClientRect().top),
-        "The long line wraps at phone width");
-    }
+  await open("wordChart");
+  assert.equal(await button("Enter fullscreen").count(), 0);
+  assert.equal(await page.getByRole("dialog", { name: "Showtime" }).evaluate(el => el.clientHeight), await page.evaluate(() => innerHeight));
+  const first = line("verse:0");
+  assert.deepEqual(await first.locator(".playback-word").allTextContents(), ["“DON’T", "go-", "go,", "slowly!”"]);
+  assert.deepEqual(await first.locator(".playback-chord").evaluateAll(labels => labels.map(el => [el.textContent, el.dataset.anchor, el.dataset.word])), [
+    ["Intro", "before", "0"], ["Dm", "word", "0"], ["F", "word", "0"], ["Rest", "before", "2"], ["C", "word", "2"],
+  ]);
+  assert.equal(await chord("verse:chord:0").count(), 1, "Only one label for the opening event");
+  assert.equal(await chord("verse:chord:5").getAttribute("data-anchor"), "before");
+  assert.equal(await chord("verse:chord:6").getAttribute("data-word"), "6");
+  assert.equal(await chord("verse:chord:7").getAttribute("data-anchor"), "line", "Mismatched legacy word evidence falls back to a line estimate");
+  assert.equal(await chord("verse:chord:8").getAttribute("data-anchor"), "tail");
+  const positions = () => first.locator(".playback-word").evaluateAll(words => words.map(w => [w.offsetLeft, w.offsetTop, w.offsetWidth]));
+  const before = await positions();
+  await first.locator(".playback-chord").evaluateAll(labels => labels.forEach(el => el.hidden = true));
+  assert.deepEqual(await positions(), before, "Chord labels leave natural lyric spacing intact");
+  await first.locator(".playback-chord").evaluateAll(labels => labels.forEach(el => el.hidden = false));
+  const wordGeometry = await first.evaluate(row => {
+    const word = row.querySelector(".playback-word");
+    const range = document.createRange();
+    range.selectNodeContents(word);
+    const lyric = range.getBoundingClientRect();
+    return [...row.querySelectorAll('[data-anchor="word"][data-word="0"]')].map(chord => {
+      const box = chord.getBoundingClientRect(), style = getComputedStyle(chord);
+      return [Math.abs(box.left - lyric.left) < 1, box.bottom <= lyric.top + 1, style.borderWidth, style.padding, box.top, box.bottom];
+    });
+  });
+  assert.ok(wordGeometry.every(g => g[0] && g[1] && g[2] === "0px" && g[3] === "0px"));
+  assert.ok(wordGeometry[0][5] <= wordGeometry[1][4], "Coincident chords have separate lanes");
+  assert.ok(await line("verse:1").evaluate(row => row.querySelectorAll(".playback-word")[6].offsetTop > row.querySelector(".playback-word").offsetTop), "Long lyrics wrap on phone");
+  for (const [bar, beat, fraction, index] of [[1, 2, .499, 1], [1, 2, .5, 2], [1, 3, .5, 3], [1, 4, 0, 4], [2, 4, 0, 5]]) {
+    await advance(bar, beat, fraction);
+    await activeChord("verse:chord:" + index);
+    assert.deepEqual(await positions(), before, "Chord highlighting leaves the words in place");
   }
-  await checkWordChart(reading, true);
-  const wordLocations = () => reading.locator(".lyric-word-text").evaluateAll(words =>
-    words.map(word => { const {x, y} = word.getBoundingClientRect(); return [x, y]; }));
-  const beforeChange = await wordLocations();
-  await page.evaluate(() => window.advance(1, 2, .499));
-  await reading.locator('.lyric-word .showtime-chord-chip[aria-current="true"]').getByText("Dm", {exact:true}).waitFor();
-  await page.evaluate(() => window.advance(1, 2, .5));
-  await reading.locator('.lyric-word .showtime-chord-chip[aria-current="true"]').getByText("F", {exact:true}).waitFor();
-  assert.equal(await rows.and(page.locator('[aria-current="true"]')).count(), 1);
-  assert.deepEqual(await wordLocations(), beforeChange, "A chord highlight keeps every word in place");
-  await page.evaluate(() => window.advance(1, 3, .5));
-  await reading.locator('.lyric-chord-gap .showtime-chord-chip[aria-current="true"]').getByText("Rest", {exact:true}).waitFor();
-  await page.evaluate(() => window.advance(1, 4));
-  await reading.locator('.lyric-word .showtime-chord-chip[aria-current="true"]').getByText("C", {exact:true}).waitFor();
-  await page.evaluate(() => window.advance(2, 4));
-  await reading.locator('.lyric-chord-gap .showtime-chord-chip[aria-current="true"]').getByText("Interlude", {exact:true}).waitFor();
-  assert.equal(await rows.and(page.locator('[aria-current="true"]')).count(), 0);
-  await page.getByText("Browse lyrics", { exact: true }).click();
-  await checkWordChart(page.locator(".song-live-lyrics"), true);
+  assert.equal(await rows.and(page.locator("[aria-current]")).count(), 0);
+  await reading.hover();
+  await page.mouse.wheel(0, 130);
+  await button("Resume following").waitFor();
   await page.setViewportSize({ width: 1024, height: 768 });
-  await checkWordChart(page.locator(".song-live-lyrics"), false);
-  await page.getByText("Resume following", { exact: true }).click();
-  await checkWordChart(reading, false);
+  await button("Resume following").click();
+  await button("Pause following").waitFor();
+  assert.ok(await reading.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  const daylight = await reading.evaluate(chart => {
+    document.documentElement.dataset.appearance = "daylight";
+    const luminance = rgb => {
+      const [r, g, b] = rgb.match(/[\d.]+/g).map(Number).map(c => {
+        c /= 255;
+        return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+      });
+      return r * .2126 + g * .7152 + b * .0722;
+    };
+    const background = luminance(getComputedStyle(chart).backgroundColor);
+    const samples = chart.querySelectorAll(".playback-line, .playback-chord, .playback-section-label small");
+    return {
+      background,
+      contrast: [...samples].map(el => (background + .05) / (luminance(getComputedStyle(el).color) + .05)),
+    };
+  });
+  assert.ok(daylight.background > .7 && daylight.contrast.every(ratio => ratio >= 4.5), "Lyrics and chord labels stay readable in daylight");
   assert.deepEqual(errors, []);
-  console.log(
-    "Showtime browser checks passed: word and rest placement, fractional chord changes, wrapping, legacy layouts, instrumental countdown, fullscreen, browse/resume, and stale hold.",
-  );
+  console.log("Showtime browser checks passed at five sizes, with narrow-phone word wrapping, fractional changes, forward follow, manual scroll, instrumental countdown, fullscreen, untimed charts and stale hold.");
 } finally {
   await browser?.close();
   await server?.close();
-  unlinkSync(fixture);
-  unlinkSync(html);
+  unlinkSync(join(fixture, "fixture.tsx"));
+  unlinkSync(join(fixture, "index.html"));
+  rmdirSync(fixture);
 }

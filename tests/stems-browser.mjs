@@ -52,7 +52,7 @@ try {
   const stems = page.getByRole('group', { name: 'Reference stems', exact: true });
   const gains = () => page.evaluate(() => window.mixMessages.at(-1)?.gains);
   const position = () => page.evaluate(() => window.framesSeen.at(-1));
-  const toolbarDrift = () => page.locator('.stage-controls').evaluate(panel => {
+  const toolbarDrift = () => page.locator('.playback-footer').evaluate(panel => {
     const stage = panel.closest('.showtime-stage');
     return Math.abs(stage.getBoundingClientRect().bottom - parseFloat(getComputedStyle(stage).paddingBottom) - panel.getBoundingClientRect().bottom);
   });
@@ -98,22 +98,22 @@ try {
     assert.ok(await button('Pause').isVisible());
     const layout = await page.evaluate(() => {
       const chart = document.querySelector('.showtime-reading');
-      const lyric = chart?.querySelector('.showtime-lyric-entry');
+      const lyric = chart?.querySelector('.playback-line');
       const panel = document.querySelector('.stage-controls');
       const box = panel.getBoundingClientRect(), reading = chart.getBoundingClientRect();
       const stemBox = panel.querySelector('.stem-buttons').getBoundingClientRect();
       const stop = panel.querySelector('button[aria-label="Stop"]').getBoundingClientRect();
       return { below: box.top >= reading.bottom,
         fits: box.right <= innerWidth && box.bottom <= innerHeight,
-        aligned: getComputedStyle(chart).textAlign === 'left' && Math.abs(lyric.getBoundingClientRect().left - reading.left) <= 2,
-        rightAligned: Math.abs(stemBox.right - box.right) <= 1,
+        aligned: getComputedStyle(chart).textAlign === 'left' && lyric.getBoundingClientRect().left >= reading.left && lyric.getBoundingClientRect().left < reading.left + reading.width * .14,
+        stemsFit: stemBox.left >= box.left - 1 && stemBox.right <= box.right + 1,
         afterStop: stemBox.top >= stop.bottom || stemBox.left >= stop.right,
         touch: [...panel.querySelectorAll('button')].every(el => {
           const bounds = el.getBoundingClientRect();
           return bounds.width >= 44 && bounds.height >= 44;
         }) };
     });
-    assert.deepEqual(layout, { below: true, fits: true, aligned: true, rightAligned: true, afterStop: true, touch: true });
+    assert.deepEqual(layout, { below: true, fits: true, aligned: true, stemsFit: true, afterStop: true, touch: true });
     assert.ok(await toolbarDrift() <= 1);
     await button('Mix').click();
   }
@@ -130,22 +130,25 @@ try {
   const paused = (await position()).frame;
   await page.waitForTimeout(150);
   assert.equal((await position()).frame, paused);
-  await button('Next section').click();
+  await button('Chorus, bars 5 to 8').click();
+  const sectionPreview = page.getByRole('dialog', {name:'Section preview'});
+  assert.equal((await position()).frame, paused);
+  await sectionPreview.getByRole('button',{name:'Jump here'}).click();
   await page.waitForFunction(() => window.framesSeen.at(-1).frame === 48000 * 8 && window.framesSeen.at(-1).paused);
   assert.ok(await toolbarDrift() <= 1);
   assert.ok(await button('Next section').isDisabled());
   await button('More').click();
   await more.getByRole('button', { name: 'Browse lyrics' }).click();
-  const practiceLyric = page.locator('.song-lyric-line[aria-current="true"]');
+  const practiceLyric = page.locator('.playback-line[aria-current="true"]');
   await practiceLyric.waitFor({timeout: 3000});
-  assert.equal(await practiceLyric.locator('p span:last-child').textContent(), 'Second section');
-  assert.equal(await page.locator('.song-chord-now strong').textContent(), 'G');
+  assert.match(await practiceLyric.textContent(), /Second section/);
+  assert.equal(await page.locator('.showtime-chords strong').first().textContent(), 'G');
   await button('Previous section').click();
   await practiceLyric.waitFor({state: 'hidden'});
-  assert.equal(await page.locator('.song-chord-now strong').textContent(), 'D');
+  assert.equal(await page.locator('.showtime-chords strong').first().textContent(), 'D');
   await button('Next section').click();
   await practiceLyric.waitFor();
-  assert.equal(await page.locator('.song-chord-now strong').textContent(), 'G');
+  assert.equal(await page.locator('.showtime-chords strong').first().textContent(), 'G');
   await button('More').click();
   await more.getByRole('button', { name: 'Resume following' }).click();
   await page.waitForTimeout(100); // A queued paused cursor must not undo the jump.
@@ -165,7 +168,7 @@ try {
   await more.getByLabel('Practice mode').selectOption('band');
   await more.getByRole('button', { name: 'Browse lyrics' }).click();
   await more.waitFor({ state: 'hidden' });
-  assert.ok(await page.getByLabel('Scrolling lyrics').isVisible());
+  assert.ok(await button('Resume following').isVisible());
   assert.ok(await toolbarDrift() <= 1);
   await button('More').click();
   await more.getByRole('button', { name: 'Resume following' }).click();
@@ -174,9 +177,9 @@ try {
   await page.waitForFunction(() => window.scheduled.some(node => Math.abs(node.duration - .125) < .001));
   await button('Next section').click();
   await button('Pause').waitFor();
-  await page.locator('.showtime-timing').getByText('Chorus', { exact: true }).waitFor();
+  await page.locator('.playback-section-meta').getByText('Chorus', { exact: true }).waitFor();
   await button('Stop').click();
-  await page.locator('.showtime-timing').getByText('Verse', { exact: true }).waitFor();
+  await page.locator('.playback-section-meta').getByText('Verse', { exact: true }).waitFor();
   await page.goto('http://127.0.0.1:5206/stems.fixture.html?master');
   assert.equal(await stems.count(), 0);
   await button('Play').click();

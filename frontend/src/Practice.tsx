@@ -258,6 +258,13 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     reference={referenceInfo} referenceAtFrame={referenceInfo ? atFrame : undefined}
     connectionError={false} completed={false} onExit={onExit} timingStatus="Offline practice" staleTimingStatus="Offline practice"
     transportPaused={!playing}
+    practiceJump={{
+      available: id => !busy && targets.some(({section}) => section.id === id),
+      jump: id => {
+        const target = targets.find(({section}) => section.id === id);
+        if (!busy && target) reposition(target.at, playing);
+      },
+    }}
     tabletControls={(sectionId, browseAction) => {
       const sectionIndex = spans.findIndex(({ section }) => section.id === sectionId);
       const at = seconds();
