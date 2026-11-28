@@ -38,7 +38,7 @@ import { Showtime } from "./Showtime";
 import { PlaybackButtons, TransportIconButton } from "./PlaybackButtons";
 import { TimingRepair } from './TimingRepair';
 import { TimelineDialog } from './TimelineDialog';
-import { sectionTimingWarnings, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
+import { sectionTimingWarnings, songBookStatus, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
 import { AlignmentWorkspace } from './AlignmentWorkspace';
 import { ReferencePlayback } from './ReferencePlayback';
 import { ReferenceStemSplit, useReferenceStems } from './ReferenceStems';
@@ -448,9 +448,7 @@ export function Songs() {
         return (a.bpm ?? Infinity) - (b.bpm ?? Infinity) || byTitle;
       return byTitle;
     }), [library, filter, sort]);
-  const bookStatuses = useMemo(() => new Map(library?.songs.map(song => [song.id,
-    !song.arrangement?.sections.length ? "neutral" : sectionTimingWarnings(song).size ? "warning" : "clear",
-  ] as const)), [library]);
+  const bookStatuses = useMemo(() => new Map(library?.songs.map(song => [song.id, songBookStatus(song)] as const)), [library]);
 
   useLayoutEffect(() => {
     if (openingSong) return;
@@ -2789,7 +2787,7 @@ function SongListStatus({
   unsaved,
   needsReview,
 }: {
-  bookStatus?: "neutral" | "warning" | "clear";
+  bookStatus?: ReturnType<typeof songBookStatus>;
   onOpenSections: () => void;
   playing: boolean;
   unsaved: boolean;
@@ -2798,6 +2796,7 @@ function SongListStatus({
   const bookText = {
     neutral: "No sections",
     warning: "Sections have timing warnings",
+    unplaced: "Song has unplaced lyrics",
     clear: "No section timing warnings",
   }[bookStatus];
   return (
@@ -2808,9 +2807,10 @@ function SongListStatus({
       {!playing && !unsaved && !needsReview && (
         <span className="badge">Saved</span>
       )}
-      <button type="button" className={`song-indicator ${bookStatus}`} aria-label={`Open sections: ${bookText}`}
+      <button type="button" className={`song-indicator ${bookStatus === "unplaced" ? "warning" : bookStatus}`} aria-label={`Open sections: ${bookText}`}
         onClick={event => { event.stopPropagation(); onOpenSections(); }}>
         <BookOpen size={17} aria-hidden="true" />
+        {bookStatus === "unplaced" && <CircleAlert className="song-book-alert" size={12} aria-hidden="true" />}
         <span className="song-indicator-tip" aria-hidden="true">{bookText}</span>
       </button>
     </span>
@@ -3272,7 +3272,9 @@ const SectionEditor = memo(function SectionEditor({
                   <div className="song-timing-actions">
                     {(["lyrics", "chords"] as const).map(kind => {
                       const needsReview = !!warnings?.[kind].length;
-                      const label = `${needsReview ? 'Review' : 'Edit'} ${kind === "lyrics" ? "lyric" : "chord"} timing for section ${index + 1}, ${section.name || "Unnamed section"}`;
+                      const unplaced = kind === "lyrics" ? warnings?.unplacedLyrics : 0;
+                      const placement = unplaced ? ` · ${unplaced} unplaced lyric ${unplaced === 1 ? "line" : "lines"}` : "";
+                      const label = `${needsReview ? 'Review' : 'Edit'} ${kind === "lyrics" ? "lyric" : "chord"} timing for section ${index + 1}, ${section.name || "Unnamed section"}${placement}`;
                       return (
                         <button key={kind} type="button" aria-label={label} title={label}
                           disabled={readOnly || editingLocked} className={needsReview ? 'needs-review' : ''}

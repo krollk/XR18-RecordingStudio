@@ -9,26 +9,55 @@ const warningJs=ts.transpileModule(readFileSync(new URL('../frontend/src/section
 const moduleUrl=source=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
 const compile=name=>ts.transpileModule(readFileSync(new URL('../frontend/src/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
 const acceptanceModule=moduleUrl(compile('timing-acceptance').replace('./song-draft',moduleUrl(compile('song-draft'))));
-const {sectionTimingWarnings}=await import(moduleUrl(warningJs.replace('./lyric-timeline',timelineModule).replace('./timing-acceptance',acceptanceModule)));
+const {sectionTimingWarnings,songBookStatus}=await import(moduleUrl(warningJs.replace('./lyric-timeline',timelineModule).replace('./timing-acceptance',acceptanceModule)));
 const section=(id,bars,extra={})=>({id,name:id,bars,bpm:null,meter:null,spoken_label:'',lyrics:[],...extra});
 const song=(sections,extra={})=>({id:'song',title:'Song',artist:'',recording:'',bpm:120,meter:'4/4',pulse:'dotted',arrangement:{sections,cues:[]},...extra});
 const at=(bar,beat=1,fraction=0,extra={})=>({phase:'song',song_bar:bar,beat,beat_fraction:fraction,beats:4,...extra});
 
-test('owner acceptance clears review prompts without inventing timing and expires when content changes',()=>{
+test('accepted unplaced lyrics warn in their section and book until the last line is placed',()=>{
   const s=section('verse',2,{lyrics:[{text:'Untimed lyric',repair_position:{start:null,end:null},timing_review:{status:'unresolved',reasons:['Unplaced']}}]});
-  const value=song([s]);
+  const value=song([s,section('instrumental',2,{lyrics:[{text:'  '}]})]);
   assert.equal(sectionTimingWarnings(value).get('verse').lyrics.length,1);
   s.timing_acceptance={lyrics:{basis:'human listening review',job_id:'fixture',snapshot:{
     bars:2,bpm:120,meter:'4/4',pulse:'dotted',origin:null,items:[['Untimed lyric',null,null,null,null,[null,null]]]}}};
-  assert.equal(sectionTimingWarnings(value).size,0);
+  assert.deepEqual([...sectionTimingWarnings(value).keys()],['verse']);
+  assert.equal(sectionTimingWarnings(value).get('verse').unplacedLyrics,1);
+  assert.equal(songBookStatus(value),'unplaced');
   assert.equal(lyricTimeline(value).lines[0].start,null);
   const catalog = song([{ ...s, timing_acceptance: undefined, _timing_accepted: ['lyrics'],
     chords: [{ chord: 'Am', bar: null, beat: null }] }], { _catalog: true });
   assert.deepEqual([...sectionTimingWarnings(catalog)], [
-    ['verse', { lyrics: [], chords: ['Am · No usable playback timing.'] }],
+    ['verse', { lyrics: ['Untimed lyric · Unplaced'], unplacedLyrics: 1, chords: ['Am · No usable playback timing.'] }],
   ]);
-  s.lyrics[0].text='Changed after acceptance';
-  assert.equal(sectionTimingWarnings(value).get('verse').lyrics.length,1);
+  assert.equal(songBookStatus(catalog),'unplaced');
+  s.lyrics = [{text:'One'},{text:'Two',repair_position:{start:null,end:null}}];
+  assert.equal(sectionTimingWarnings(value).get('verse').unplacedLyrics,2);
+  s.lyrics[0].repair_position={start:0,end:null};
+  assert.equal(sectionTimingWarnings(value).get('verse').unplacedLyrics,1);
+  assert.equal(songBookStatus(value),'unplaced');
+  s.lyrics[1].repair_position.start=0.5;
+  assert.equal(songBookStatus(value),'clear');
+  assert.equal(sectionTimingWarnings(value).size,0);
+});
+
+test('accepting an already placed lyric still clears its timing review prompt',()=>{
+  const verse=section('verse',2,{lyrics:[{text:'Placed',start_bar:1,start_beat:1,
+    timing_review:{status:'unresolved',reasons:['Check timing']}}]});
+  const value=song([verse]);
+  assert.equal(songBookStatus(value),'warning');
+  verse.timing_acceptance={lyrics:{snapshot:{bars:2,bpm:120,meter:'4/4',pulse:'dotted',
+    origin:null,items:[['Placed',null,null,1,1,null]]}}};
+  assert.equal(songBookStatus(value),'clear');
+  verse.lyrics[0].text='Edited after acceptance';
+  assert.equal(songBookStatus(value),'warning');
+});
+
+test('lyrics awaiting a section warn on the book without flagging an unrelated section',()=>{
+  const value=song([section('intro',4)],{unplaced_lyrics:[{text:'Pending line'}]});
+  assert.equal(sectionTimingWarnings(value).size,0);
+  assert.equal(songBookStatus(value),'unplaced');
+  assert.equal(songBookStatus(song([],{_catalog:true,_has_unassigned_lyrics:true})),'unplaced');
+  assert.equal(songBookStatus(song([],{unplaced_lyrics:[{text:null},{text:'  '}] })), 'neutral');
 });
 
 test('indexed research evidence flags its original item and cannot follow a reordered chart',()=>{
@@ -42,7 +71,7 @@ test('indexed research evidence flags its original item and cannot follow a reor
       chord_measurements: [{ index: 0, status: 'estimated' }] },
   });
   assert.deepEqual([...sectionTimingWarnings(value)], [
-    ['intro', { lyrics: ['Original line · Timing needs review.'], chords: [] }],
+    ['intro', { lyrics: ['Original line · Timing needs review.'], unplacedLyrics: 0, chords: [] }],
   ]);
   const reordered = { ...value, arrangement: { sections: [...original].reverse(), cues: [] } };
   assert.equal(sectionTimingWarnings(reordered).size, 0);

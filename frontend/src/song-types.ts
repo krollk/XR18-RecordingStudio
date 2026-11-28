@@ -55,6 +55,7 @@ export type Arrangement = { sections: SongSection[]; cues: SongCue[] };
 export type Song = {
   _reference_stems?: { audio_sha256: string; generation: string };
   _catalog?: boolean;
+  _has_unassigned_lyrics?: boolean;
   id: string;
   title: string;
   artist: string;

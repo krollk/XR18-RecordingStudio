@@ -680,7 +680,7 @@
   gap: 2px;
   color: var(--text);
 }
-.song-timing-actions button.needs-review { color: #e9bb69; }
+.song-timing-actions button.needs-review { color: var(--amber); }
 .song-timing-label { display: none; }
 @media (max-width: 600px) {
   .song-section-card:has(.song-timing-actions) > details > summary,
@@ -1374,6 +1374,7 @@ dialog.song-alignment-dialog > header { padding-block: 8px; }
 .songs-page .song-list-status .song-indicator { position:relative; display:inline-flex; justify-content:center; width:auto; margin-left:auto; padding:6px; border:1px solid currentColor; border-radius:6px; }
 .song-indicator.neutral { color:var(--muted); }
 .song-indicator.warning { color:var(--amber); }
+.song-book-alert { position:absolute; top:-4px; right:-4px; border-radius:50%; background:var(--panel); }
 .song-indicator.clear { color:var(--accent); }
 .song-indicator-tip { display:none; position:absolute; right:0; bottom:100%; z-index:10; width:210px; white-space:normal; padding:8px; border:1px solid var(--line); background:var(--panel); color:var(--text); font-size:12px; line-height:1.5; }
 .song-indicator:hover .song-indicator-tip,.song-indicator:focus .song-indicator-tip { display:block; }

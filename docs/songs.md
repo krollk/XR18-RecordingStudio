@@ -114,7 +114,11 @@ The integrated frontend passed TypeScript, the production build and the desktop 
 
 The note beside each saved song is red when the reference audio is missing, amber when the reference is retained without a complete matching set of stems, and green when both are available. The note has a text description on desktop and mobile. The status refreshes when you return to the list or reconnect. The Songs list and song workspace show whole BPM values, while tempo fields and playback use the stored precision. [XRSM-62](https://kelvinkroll.atlassian.net/browse/XRSM-62)
 
-The library book opens the song's **Sections**. It is green when all saved sections are free of chord and lyric timing warnings, amber when any section has a timing warning, and neutral for songs without sections. The library headphones shortcut and separate **Checked by ear** workflow were removed in [XRSM-39](https://kelvinkroll.atlassian.net/browse/XRSM-39).
+The library book opens the song's **Sections**. It is green when all saved sections are free of timing warnings and neutral for a song with no sections or lyrics. An amber book signals a timing warning. An alert on the book means the song has unplaced lyrics, including lines still awaiting a section. On the Sections screen, the amber **Lyrics** icon gives the number of unplaced lines in that section. Saving a lyric lane with missing starts keeps this warning visible. Placing and saving the last line clears the placement warning. [XRSM-91](https://kelvinkroll.atlassian.net/browse/XRSM-91)
+
+The library headphones shortcut and separate **Checked by ear** workflow were removed in [XRSM-39](https://kelvinkroll.atlassian.net/browse/XRSM-39).
+
+For XRSM-91, Chrome verified the amber library book in the desktop list and at a 390-pixel phone width. The phone check also verified the affected section's amber Lyrics icon and the adjacent instrumental section's clear icon. The waveform browser test saved an unplaced line through the local timing API and found its section still flagged. All 97 JavaScript tests and 41 focused Python tests passed. The production bundle built locally for this change.
 
 For XRSM-39, the production build, 40 JavaScript tests, 38 catalog and timing tests on Ubuntu WSL, and the Songs and timeline browser suites in Windows Chrome passed. The browser checked both book colors, the Lyrics shortcut at 390 pixels, alignment from Sections, and timeline edits and saves against fixtures.
 

@@ -3,7 +3,7 @@ import { laneAccepted } from "./timing-acceptance";
 import type { Song, SongSection } from "./song-types";
 
 export type TimingKind = "lyrics" | "chords";
-export type TimingWarnings = Record<TimingKind, string[]>;
+export type TimingWarnings = Record<TimingKind, string[]> & { unplacedLyrics: number };
 
 const lyricFields = [
   "text",
@@ -91,7 +91,7 @@ export function sectionTimingWarnings(song: Song, bypassSectionBpm = false) {
   const get = (id: string) => {
     let entry = warnings.get(id);
     if (!entry) {
-      entry = { lyrics: [], chords: [] };
+      entry = { lyrics: [], chords: [], unplacedLyrics: 0 };
       warnings.set(id, entry);
     }
     return entry;
@@ -104,7 +104,10 @@ export function sectionTimingWarnings(song: Song, bypassSectionBpm = false) {
     flaggedByResearch: boolean,
     review?: { status: string; reasons: string[] },
   ) => {
-    if (accepted.get(sectionId)?.[kind]) return;
+    if (kind === "lyrics" && start === null) {
+      // Accepting a lane can save a line without an onset.
+      get(sectionId).unplacedLyrics++;
+    } else if (accepted.get(sectionId)?.[kind]) return;
     if (review?.status === "unresolved" && review.reasons?.length)
       get(sectionId)[kind].push(`${label} · ${review.reasons.join(" ")}`);
     else if (start === null)
@@ -135,4 +138,16 @@ export function sectionTimingWarnings(song: Song, bypassSectionBpm = false) {
       );
   });
   return warnings;
+}
+
+export function songBookStatus(song: Song) {
+  const unassigned = song._catalog ? song._has_unassigned_lyrics :
+    Array.isArray(song.unplaced_lyrics) && song.unplaced_lyrics.some(line => typeof line?.text === "string" && line.text.trim());
+  if (unassigned) return "unplaced";
+  if (!song.arrangement?.sections.length) return "neutral";
+  const sections = sectionTimingWarnings(song);
+  for (const warning of sections.values()) {
+    if (warning.unplacedLyrics) return "unplaced";
+  }
+  return sections.size ? "warning" : "clear";
 }

@@ -886,7 +886,7 @@ try {
     before.songs[0].arrangement.sections[0],
   );
   await page.getByRole("button", { name: "Close dialog" }).click();
-  await page.getByText("Sections needing review: 1", { exact: true }).waitFor();
+  await page.getByText("Sections needing review: 2", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Open timeline" }).click();
   await save.getByText("Both lanes accepted and saved.", { exact: true }).waitFor();
   await select.selectOption("chord-1");

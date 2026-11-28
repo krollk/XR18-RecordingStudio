@@ -407,6 +407,12 @@ class Songs:
                 item = {key: song[key] for key in ('id', 'title', 'artist', 'recording', 'bpm', 'key', 'meter',
                     'pulse', 'first_downbeat_seconds') if key in song}
                 item.update(_catalog=True, arrangement=None)
+                unassigned = song.get('unplaced_lyrics')
+                if isinstance(unassigned, list) and any(
+                    isinstance(row, dict) and isinstance(row.get('text'), str) and row['text'].strip()
+                    for row in unassigned
+                ):
+                    item['_has_unassigned_lyrics'] = True
                 if song.get('arrangement'):
                     sections = []
                     for section in song['arrangement']['sections']:

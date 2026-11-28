@@ -956,7 +956,8 @@ try {
   assert.deepEqual(commands.slice(beforeList).filter(cmd=>['read','read-song'].includes(cmd.action)).map(cmd=>[cmd.action, cmd.view]), [['read', 'catalog']]);
   const bookFor = (scope, title, status) => scope.filter({ has: button(title) })
     .getByRole("button", { name: `Open sections: ${status}`, exact: true });
-  const clearBook = bookFor(page.getByRole("row"), "Fixture copy 0", "No section timing warnings");
+  const clearBook = bookFor(page.getByRole("row"), "Fixture copy 2", "No section timing warnings");
+  const unplacedBook = bookFor(page.getByRole("row"), "Fixture copy 0", "Song has unplaced lyrics");
   const warningBook = bookFor(page.getByRole("row"), "Fixture copy 1", "Sections have timing warnings");
   const palette = await page.evaluate(() => {
     const probe = document.createElement("span");
@@ -972,6 +973,7 @@ try {
   assert.notEqual(palette.clear, palette.warning);
   assert.equal(await clearBook.evaluate(el => getComputedStyle(el).color), palette.clear);
   assert.equal(await warningBook.evaluate(el => getComputedStyle(el).color), palette.warning);
+  assert.equal(await unplacedBook.evaluate(el => getComputedStyle(el).color), palette.warning);
   assert.equal(await page.getByRole("button", { name: /Open reference alignment/ }).count(), 0);
   assert.equal(commands.slice(beforeList).filter(cmd=>cmd.action === "reference-summaries").length, 0);
   const audioStatuses = [
@@ -997,11 +999,15 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await checkAudioIcons();
   assert.match(await button("Fixture copy 0").textContent(), /150 BPM/);
-  const mobileBook = bookFor(page.locator(".song-card"), "Fixture copy 0", "No section timing warnings");
-  assert.equal(await mobileBook.evaluate(el => getComputedStyle(el).color), palette.clear);
+  const mobileBook = bookFor(page.locator(".song-card"), "Fixture copy 0", "Song has unplaced lyrics");
+  assert.equal(await mobileBook.evaluate(el => getComputedStyle(el).color), palette.warning);
   await mobileBook.click();
   await page.getByRole("heading", { name: "Fixture copy 0", exact: true }).waitFor();
   await expectSections("Fixture copy 0");
+  const unplacedLane = button("Review lyric timing for section 2, Verse · 1 unplaced lyric line");
+  assert.equal(await unplacedLane.evaluate(el => getComputedStyle(el).color), palette.warning);
+  assert.ok(await button("Edit chord timing for section 2, Verse").isVisible());
+  assert.ok(await button("Edit lyric timing for section 1, Percussion intro").isVisible());
   await page.locator(".song-titlebar").getByText("150 BPM", { exact: true }).waitFor();
   referenceAudio["copy-0"] = "stems";
   await button("Back to songs").click();
