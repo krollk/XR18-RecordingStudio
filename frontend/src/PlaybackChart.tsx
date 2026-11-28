@@ -165,7 +165,7 @@ function layOutChords(pane: HTMLElement) {
   });
 }
 
-export function PlaybackChart({ timeline, sections, sectionId, activeLine, cueLineId, activeChord, chordRemaining, following, onBrowse }: {
+export function PlaybackChart({ timeline, sections, sectionId, activeLine, cueLineId, activeChord, chordRemaining, following, onBrowse, showSectionStart }: {
   timeline: LyricTimeline;
   sections?: SongSection[];
   sectionId: string | null;
@@ -174,6 +174,7 @@ export function PlaybackChart({ timeline, sections, sectionId, activeLine, cueLi
   activeChord: string | null;
   chordRemaining: number;
   following: boolean;
+  showSectionStart?: boolean;
   onBrowse: () => void;
 }) {
   const sheet = useMemo(() => buildSheet(timeline, sections), [timeline, sections]);
@@ -183,7 +184,7 @@ export function PlaybackChart({ timeline, sections, sectionId, activeLine, cueLi
   const expectedScroll = useRef(0);
   const group = sheet.find(item => item.section.id === sectionId);
   const cueIndex = group?.lines.findIndex(row => row.line.id === cueLineId) ?? -1;
-  const target = activeLine ?? (group?.lines.find((row, i) => i > cueIndex && row.line.start !== null)
+  const target = showSectionStart ? undefined : activeLine ?? (group?.lines.find((row, i) => i > cueIndex && row.line.start !== null)
     ?? group?.lines[Math.max(0, cueIndex)])?.line.id;
   const pivot = lines.findIndex(row => row.line.id === target);
   const instrumentalChord = !group?.lines.length ? activeChord : null;

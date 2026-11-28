@@ -3,7 +3,9 @@
 import asyncio
 import json
 import math
+import stat
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,18 +15,59 @@ from .reference_stems import load as load_stems
 from .practice_opus import FORMAT as OPUS_FORMAT, chunks as opus_chunks
 from .practice_pcm import pcm_directory
 from .song_reference_store import digest as file_digest
+from .songs import CATALOG_TIMING_FIELDS, count_in
 from .storage import StudioError
+from .timing_cache import file_stamp
 
 
 def now_ms():
     return time.monotonic_ns() / 1_000_000
 
 
+def fields(value, names):
+    return {key: value[key] for key in names if key in value}
+
+
 def chart(song):
-    return {key: song[key] for key in (
+    return fields(song, (
         'id', 'title', 'artist', 'recording', 'bpm', 'key', 'meter', 'pulse',
         'arrangement', 'first_downbeat_seconds',
-    ) if key in song}
+    ))
+
+
+def preview_chart(song):
+    value = chart(song)
+    arrangement = value.get('arrangement')
+    if arrangement is not None:
+        sections = []
+        for original in arrangement.get('sections', []):
+            section = fields(original, ('id', 'name', 'spoken_label', 'bars', 'bpm', 'meter',
+                                        'start_bar', 'bar_count', 'start_seconds', 'end_seconds'))
+            for lane, timing_keys in CATALOG_TIMING_FIELDS.items():
+                if lane not in original:
+                    continue
+                rows = []
+                for source in original[lane]:
+                    row = fields(source, (*timing_keys, 'cue_bar', 'repair_position'))
+                    if lane == 'lyrics' and source.get('word_timings'):
+                        row['word_timings'] = [fields(word, ('text', 'start', 'end', 'start_seconds', 'end_seconds'))
+                                               for word in source['word_timings']]
+                    if source.get('timing_review'):
+                        row['timing_review'] = fields(source['timing_review'], ('status', 'reasons'))
+                    rows.append(row)
+                section[lane] = rows
+            sections.append(section)
+        value['arrangement'] = {'sections': sections, 'cues': [
+            fields(cue, ('id', 'section_id', 'bar', 'text')) for cue in arrangement.get('cues', [])
+        ]}
+    return value
+
+
+def mapped_reference(mapping, alignment, bpm):
+    result = adjusted(mapping, alignment, bpm)
+    anchors = [fields(anchor, ('seconds', 'section_id', 'bar', 'beat')) for anchor in result['anchors']]
+    reference = {'asset': 'retained', 'timing': 'unverified', 'anchors': anchors, 'review': result['review']}
+    return digest([anchors, reference['review']]), reference
 
 
 def live_run(studio):
@@ -62,6 +105,34 @@ DEFAULTS = {
 }
 
 
+@dataclass
+class ReadySong:
+    summary: dict
+    chart: dict
+    song: dict
+    options: dict
+    playback: object
+    input_stamps: dict
+    playback_stamps: dict
+    transport_generation: int
+
+
+def file_stamps(paths, *, required=False):
+    result = {}
+    for path in dict.fromkeys(Path(p) for p in paths):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            if required:
+                raise StudioError('A prepared playback file is missing.', 409)
+            result[path] = None
+        else:
+            if not stat.S_ISREG(info.st_mode):
+                raise StudioError('A playback file is no longer a regular file.', 409)
+            result[path] = file_stamp(info)
+    return result
+
+
 class Showtime:
     def __init__(self, studio):
         self.studio = studio
@@ -75,6 +146,7 @@ class Showtime:
         self.chart_cache = None
         self.word_chart_cache = None
         self.reference_cache = None
+        self.ready = None
         self.latest = None
         self.closing = False
 
@@ -105,25 +177,36 @@ class Showtime:
     def reference_info(self, run):
         key = (run['id'], run['alignment']['offset_seconds'], run['alignment']['bpm'])
         if self.reference_cache is None or self.reference_cache[0] != key:
-            result = adjusted(run['map'], run['alignment'], run['song']['bpm'])
-            revision = digest([result['anchors'], result['review']])
-            self.reference_cache = key, revision, {'asset': 'retained', 'timing': 'unverified',
-                                                   'anchors': result['anchors'], 'review': result['review']}
+            self.reference_cache = (key, *mapped_reference(run['map'], run['alignment'], run['song']['bpm']))
         return self.reference_cache[1:]
+
+    def advance_revision(self):
+        songs = self.studio.songs
+        songs.transport_revision = getattr(songs, 'transport_revision', 0) + 1
+
+    def current_ready(self):
+        if self.ready and self.ready.transport_generation != self.studio.transport_generation:
+            self.ready = None
+            self.advance_revision()
+        return self.ready
 
     def snapshot(self):
         studio = self.studio
         session = live_run(studio)
+        ready = self.current_ready()
         base = {'instance': self.instance, 'revision': getattr(studio.songs, 'transport_revision', 0),
-                'run_id': None, 'available': studio.state == 'idle' and studio.engine_online}
+                'run_id': None, 'available': studio.state == 'idle' and studio.engine_online,
+                'ready': ready.summary if ready else None}
         if not session:
             return base
         run_id, revision, _ = self.current_chart(session)
         engine = studio.engine_status
-        common = {**base, 'run_id': run_id, 'chart_revision': revision,
+        common = {**base, 'run_id': run_id, 'song_id': session['song']['id'], 'chart_revision': revision,
                   'bypass_section_bpm': session.get('bypass_section_bpm', False),
                   'controllable': studio.state == 'songs', 'warnings': session['warnings'],
                   'sampled_ms': studio.engine_sample_at_ms}
+        if 'count_in_bars' in session:
+            common['count_in_bars'] = session['count_in_bars']
         if session.get('reference'):
             run = studio.songs.reference.run
             if run and run['id'] == run_id:
@@ -186,7 +269,30 @@ class Showtime:
             songs.append(listing)
         return {'songs': songs}
 
+    def saved_chart(self, song, *, include_reference=True):
+        songs = self.studio.songs
+        value = preview_chart({**song, 'arrangement': songs.playback_arrangement(song)})
+        result = {'revision': digest(value), 'map_revision': None, 'song': value}
+        if not include_reference:
+            return result
+        store = songs.reference.store
+        mapping = store.status(song)
+        if mapping['asset'] == 'retained' and mapping['timing'] == 'unverified':
+            try:
+                store.storage.safe(store.map_path(song).with_suffix('.alignment.json'))
+                alignment, _ = load(store, song, mapping)
+                result['map_revision'], result['reference'] = mapped_reference(mapping, alignment, song['bpm'])
+            except (StudioError, ValueError, TypeError, AttributeError, OSError):
+                pass
+        return result
+
+    def catalog_chart(self, song_id):
+        return self.saved_chart(self.studio.songs.saved_song(song_id))
+
     async def running_chart(self, run_id):
+        ready = self.current_ready()
+        if ready and ready.summary['id'] == run_id:
+            return ready.chart
         session = live_run(self.studio)
         if not session or session['run_id'] != run_id:
             raise StudioError('The Pi has moved to a different song.', 409)
@@ -201,6 +307,80 @@ class Showtime:
             self.word_chart_cache = (cache_key, {**song, 'arrangement': arrangement})
         result['song'] = self.word_chart_cache[1]
         return result
+
+    def input_paths(self, song, mode):
+        store = self.studio.songs.reference.store
+        try:
+            folder, _ = store.asset(song)
+        except StudioError:
+            return []
+        mapping = store.map_path(song)
+        paths = [store.storage.safe(folder / 'reference.webm'), mapping,
+                 store.storage.safe(mapping.with_suffix('.alignment.json'))]
+        if mode == 'reference' and song.get('_reference_stems'):
+            from .reference_stems import SOURCES, validate_binding
+            binding = song['_reference_stems']
+            validate_binding(binding)
+            root = store.storage.safe(folder / 'stems' / binding['generation'])
+            paths.extend(store.storage.safe(root / name) for name in ['manifest.json', *(n + '.wav' for n in SOURCES)])
+        return paths
+
+    def require_ready(self, ready_id):
+        ready = self.current_ready()
+        if ready is None or ready_id != ready.summary['id']:
+            raise StudioError('The prepared song changed. Check what is ready and try again.', 409)
+        return ready
+
+    async def prepare_ready(self, payload, check):
+        mode, song_id = payload.get('mode'), payload.get('song_id')
+        if mode not in ('band', 'reference'):
+            raise StudioError('Choose Live band or Reference.', 400)
+        if not isinstance(song_id, str) or not song_id:
+            raise StudioError('Choose a saved song.', 400)
+        studio = self.studio
+        songs = studio.songs
+        studio._require_idle()
+        if not studio.console.ip:
+            raise StudioError('Connect the XR18 before preparing Showtime playback.', 409)
+        if (studio._live_candidate() or studio.stereo_return.active or studio.room_exports.routing.active
+                or mode == 'reference' and studio.armed):
+            raise StudioError('Disarm and Return Live before preparing Showtime playback.', 409)
+        options = self.settings(mode)
+        song = await asyncio.to_thread(songs.saved_song, song_id)
+
+        def initial_inputs():
+            return file_stamps(self.input_paths(song, mode)), self.saved_chart(song, include_reference=mode == 'reference')
+
+        inputs, preview = await asyncio.to_thread(initial_inputs)
+        if mode == 'reference':
+            if preview['map_revision'] is None:
+                raise StudioError('A retained reference and matching timing map are required before preparing Reference.', 422)
+            from .reference_mix import mix_options
+            playback = await asyncio.to_thread(songs.reference.prepare_audio, song, mix_options(options), options['count_in'])
+            files = playback.files()
+        else:
+            # The queue owns this timeline; the editor keeps its own bounded, expiring tokens.
+            playback = await songs.prepare_timeline({'song': song, 'options': options, 'prepare_muted_voice': True})
+            files = playback['timeline']['clips'].values()
+        playback_stamps = await asyncio.to_thread(file_stamps, files, required=True)
+        summary = {'id': uuid4().hex, 'song_id': song_id, 'mode': mode, 'count_in_bars': count_in(options['count_in']),
+                   'chart_revision': preview['revision'], 'map_revision': preview['map_revision']}
+        ready = ReadySong(summary, preview, song, options, playback, inputs, playback_stamps, studio.transport_generation)
+        await asyncio.to_thread(self.verify_ready, ready)
+        check()
+        self.ready = ready
+
+    def verify_ready(self, ready):
+        songs = self.studio.songs
+        try:
+            paths = self.input_paths(ready.song, ready.summary['mode'])
+            unchanged = (songs.saved_song(ready.song['id']) == ready.song and
+                         file_stamps(paths) == ready.input_stamps and
+                         file_stamps(ready.playback_stamps, required=True) == ready.playback_stamps)
+        except (StudioError, OSError):
+            unchanged = False
+        if not unchanged:
+            raise StudioError('The prepared song changed or is unavailable. Queue it again.', 409)
 
     def build_pack(self, song, source_key, audio_format):
         songs = self.studio.songs
@@ -317,34 +497,64 @@ class Showtime:
                     raise StudioError('This request identifier has already been used.', 409)
                 return result
 
-            def check():
+            def check_access():
                 if manager.pairing(token).get('showtime_control') is not True:
                     raise StudioError('Showtime control was removed for this device.', 403)
+
+            def check():
+                check_access()
                 state = self.snapshot()
                 if any(payload.get(k) != state[k] for k in ('instance', 'revision', 'run_id')):
                     raise StudioError('Playback changed. Check the current song and try again.', 409)
-                if action == 'play' and not state['available']:
-                    raise StudioError('Studio must be idle before playing a song.', 409)
-                if action != 'play' and not state.get('controllable'):
+                if action in ('prepare', 'play'):
+                    if not state['available']:
+                        raise StudioError('Studio must be idle before preparing or playing a song.', 409)
+                elif action != 'clear_ready' and not state.get('controllable'):
                     raise StudioError('This playback can be followed from this device.', 409)
 
-            state = self.snapshot()
             songs = self.studio.songs
-            if action == 'play':
-                mode = payload.get('mode')
-                if mode not in ('band', 'reference'):
-                    raise StudioError('Choose Live band or Reference.', 400)
-                song = await asyncio.to_thread(songs.saved_song, payload.get('song_id'))
-                options = self.settings(mode)
+            ready = None
+
+            async def check_transport():
+                check()
+                if ready:
+                    await asyncio.to_thread(self.verify_ready, ready)
+                    check()
+                return check_access
+
+            if action in ('prepare', 'clear_ready'):
+                async with self.studio.lock:
+                    check()
+                    if action == 'prepare':
+                        await self.prepare_ready(payload, check)
+                    else:
+                        self.require_ready(payload.get('ready_id'))
+                        self.ready = None
+                    self.advance_revision()
+            elif action == 'play':
+                check()
+                if 'ready_id' in payload or self.current_ready():
+                    ready = self.require_ready(payload.get('ready_id'))
+                    mode = ready.summary['mode']
+                    song = ready.song
+                else:
+                    mode = payload.get('mode')
+                    if mode not in ('band', 'reference'):
+                        raise StudioError('Choose Live band or Reference.', 400)
+                    song = await asyncio.to_thread(songs.saved_song, payload.get('song_id'))
+                options = ready.options if ready else self.settings(mode)
                 if mode == 'reference':
-                    return_value = {'action': 'reference-start', 'song': song, 'options': options,
-                                    'accept_unverified': payload.get('accept_unverified') is True}
+                    if payload.get('accept_unverified') is not True:
+                        raise StudioError('Acknowledge the unverified timing map before reference playback.', 422)
+                    return_value = {'action': 'reference-start', 'song': song, 'options': options, 'accept_unverified': True}
+                elif ready:
+                    return_value = {'action': 'start'}
                 else:
                     prepared = await songs.command({'action': 'prepare', 'song': song, 'options': options,
                                                     'prepare_muted_voice': True})
                     return_value = {'action': 'start', 'token': prepared['token']}
             else:
-                reference = state.get('mode') == 'reference'
+                reference = self.snapshot().get('mode') == 'reference'
                 names = {'stop': 'stop', 'jump': 'jump-section'}
                 names.update({'pause': 'pause', 'resume': 'resume', 'gains': 'mix', 'stems': 'mix'} if reference
                              else {'nudge': 'nudge', 'gains': 'live-gains'})
@@ -374,11 +584,24 @@ class Showtime:
                                                    for k, v in ((name, level > 0), (name+'_volume', level))}
                     else:
                         return_value['gains'] = gains
-            try:
-                await songs.command(return_value, showtime_guard=check)
-            finally:
-                if action == 'play' and 'token' in return_value:
-                    songs.prepared.pop(return_value['token'], None)
+            if action not in ('prepare', 'clear_ready'):
+                try:
+                    await songs.command(return_value, showtime_guard=check_transport,
+                                        showtime_prepared=ready.playback if ready else None)
+                    if ready:
+                        run_id = songs.session['run_id']
+                        songs.session['count_in_bars'] = ready.summary['count_in_bars']
+                        revision, value = ready.chart['revision'], ready.chart['song']
+                        self.chart_cache = run_id, revision, value
+                        map_revision = ready.chart['map_revision']
+                        self.word_chart_cache = (run_id, map_revision), value
+                        if map_revision:
+                            alignment = songs.reference.run['alignment']
+                            key_for_map = (run_id, alignment['offset_seconds'], alignment['bpm'])
+                            self.reference_cache = key_for_map, map_revision, ready.chart['reference']
+                finally:
+                    if action == 'play' and 'token' in return_value:
+                        songs.prepared.pop(return_value['token'], None)
             result = {'state': self.snapshot()}
             self.commands[key] = signature, result
             if len(self.commands) > 256:

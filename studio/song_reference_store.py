@@ -1,5 +1,6 @@
 """Immutable recording assets and explicit musical anchors on the recording drive."""
 import hashlib
+from functools import lru_cache
 import json
 import math
 import os
@@ -11,6 +12,7 @@ import subprocess
 import tempfile
 import wave
 from .storage import StudioError, atomic_json
+from .timing_cache import file_stamp
 
 
 def research_beat_anchors(sections, evidence):
@@ -50,6 +52,12 @@ def digest(path):
     with path.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024*1024), b''): h.update(chunk)
     return h.hexdigest()
+
+
+@lru_cache(maxsize=128)
+def verified_reference(path, expected, stamp):
+    if digest(path) != expected or tuple(file_stamp(path.stat())) != stamp:
+        raise StudioError('Retained reference failed its fingerprint check. Original audio must be recovered.', 422)
 
 
 def structure(song):
@@ -113,10 +121,9 @@ class ReferenceStore:
     def retain(self, song):
         self.storage.check()
         folder, manifest = self.asset(song)
-        target = folder / 'reference.webm'
+        target = self.storage.safe(folder / 'reference.webm')
         if target.exists():
-            if digest(target) != manifest['audio_sha256']:
-                raise StudioError('Retained reference failed its fingerprint check. Original audio must be recovered.', 422)
+            verified_reference(target, manifest['audio_sha256'], tuple(file_stamp(target.stat())))
             return folder
         for group in ('song-cloud-jobs', 'song-local-jobs', 'song-playability'):
             for source in (self.state / group).rglob('reference.webm'):

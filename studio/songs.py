@@ -541,14 +541,14 @@ class Songs:
                     self.reference.store.prepare_research_grid(song)
         return result
 
-    async def command(self, payload, *, showtime_guard=None):
+    async def command(self, payload, *, showtime_guard=None, showtime_prepared=None):
         action = payload.get("action", "read")
         if action == 'lyric-offset':
             raise StudioError('Song-wide lyric timing offsets have been retired.', 410)
         if isinstance(action, str) and action.startswith('timing-repair-'):
             return await self.timing_repair.command(payload)
         if isinstance(action, str) and action.startswith('reference-'):
-            return await self.reference.command(payload, showtime_guard=showtime_guard)
+            return await self.reference.command(payload, showtime_guard=showtime_guard, showtime_prepared=showtime_prepared)
         if action in ('version-list', 'version-preview', 'version-major', 'version-restore'):
             async with self.studio.lock:
                 if self.studio.state in ('backing-up', 'maintenance'):
@@ -631,19 +631,15 @@ class Songs:
                     result = await asyncio.to_thread(self.save, payload)
                     return await asyncio.to_thread(self._with_reference_audio, result, result['songs'])
         if action == "prepare":
-            if self.preparing: raise StudioError("Another song is being prepared.")
-            self.preparing = True
-            try: return await self.prepare(payload)
-            finally: self.preparing = False
+            return await self.prepare(payload)
         async with self.studio.lock:
-            if showtime_guard:
-                showtime_guard()
+            check_access = await showtime_guard() if showtime_guard else None
             if action in ("start", "record-start", "stop", "jump-section", "nudge", "live-gains"):
                 self.transport_revision = getattr(self, 'transport_revision', 0) + 1
             if action in ("start", "record-start"):
                 self.studio._require_idle()
-                prepared = self.prepared.pop(payload.get("token"), None)
-                if not prepared or prepared["expires"] < time.monotonic(): raise StudioError("Prepare the song again before starting.")
+                prepared = showtime_prepared or self.prepared.pop(payload.get("token"), None)
+                if not prepared or (showtime_prepared is None and prepared["expires"] < time.monotonic()): raise StudioError("Prepare the song again before starting.")
                 if self.studio._live_candidate() or self.studio.stereo_return.active or self.studio.room_exports.routing.active:
                     raise StudioError("Use Return Live before starting Songs playback.")
                 run_id = uuid4().hex
@@ -661,7 +657,7 @@ class Songs:
                     destination = await self.studio._song_recording_destination(
                         payload.get('recording'), prepared['song'], run_id, timeline['count_in'])
                     destination['song'].update(stop_at_end=timeline['stop_at_end'], record_tail_seconds=timeline['record_tail_seconds'])
-                playback_metadata = self.playback_metadata(prepared["song"])
+                playback_metadata = {"draft": False} if showtime_prepared else self.playback_metadata(prepared["song"])
                 if not self.studio.console.ip:
                     raise StudioError("Connect the XR18 in Setup before starting the click.")
                 attempt = None
@@ -674,6 +670,8 @@ class Songs:
                         directory = self.studio.storage.generation(attempt['session'], attempt['take'], attempt)
                         recording = {'recording': {'directory': str(directory), 'channels': attempt['channels'],
                                                    'reserve_bytes': self.studio.config.reserve_bytes}}
+                    if check_access:
+                        check_access()
                     result = await self.studio.engine.call("song-start", run_id=run_id, rate=self.studio.config.sample_rate, **timeline, **recording)
                     if result.get("error"):
                         raise StudioError(result["error"])
@@ -757,6 +755,25 @@ class Songs:
             raise StudioError("Unknown Songs command.", 400)
 
     async def prepare(self, payload):
+        prepared = await self.prepare_timeline(payload)
+        token = uuid4().hex
+        self.prepared = {k: v for k, v in self.prepared.items() if v["expires"] > time.monotonic()}
+        if len(self.prepared) >= 8:
+            self.prepared.pop(next(iter(self.prepared)))
+        self.prepared[token] = {**prepared, "expires": time.monotonic()+600}
+        return {"token": token, "warnings": prepared["warnings"],
+                "voice_available": bool(prepared["timeline"]["clips"]), "timeline_ready": True}
+
+    async def prepare_timeline(self, payload):
+        if self.preparing:
+            raise StudioError("Another song is being prepared.")
+        self.preparing = True
+        try:
+            return await self._build_timeline(payload)
+        finally:
+            self.preparing = False
+
+    async def _build_timeline(self, payload):
         song = copy.deepcopy(check_record(payload.get("song")))
         capturing = payload.get("capture") is True
         checked = {**song, "arrangement": None} if capturing else song
@@ -817,8 +834,4 @@ class Songs:
             timeline['voice_volume'] = 0
         if len(json.dumps(timeline).encode()) > 1000000:
             raise StudioError("This playback timeline is too large. Shorten labels or reduce the number of custom cues.", 400)
-        token = uuid4().hex
-        self.prepared = {k: v for k, v in self.prepared.items() if v["expires"] > time.monotonic()}
-        if len(self.prepared) >= 8: self.prepared.pop(next(iter(self.prepared)))
-        self.prepared[token] = {"song": song, "timeline": timeline, "warnings": warnings, "expires": time.monotonic()+600}
-        return {"token": token, "warnings": warnings, "voice_available": bool(timeline["clips"]), "timeline_ready": True}
+        return {"song": song, "timeline": timeline, "warnings": warnings}

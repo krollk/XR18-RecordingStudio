@@ -1,6 +1,8 @@
 """Reference editing transport using the native, buffered WAV playback path."""
 import asyncio
 from bisect import bisect_right
+from dataclasses import dataclass
+from pathlib import Path
 import copy
 import contextlib
 import json
@@ -21,6 +23,29 @@ def native_audio(source, plan, padding):
     else:
         tracks = [{'path': str(source), 'outputs': list(range(1, 13)) if plan.get('stem_sources') else [17, 18]}]
     return {'tracks': tracks, **({'reference_padding_frames': padding} if padding else {})}
+
+
+@dataclass
+class PreparedReference:
+    path: Path | tuple
+    frames: int
+    mapping: dict
+    plan: dict
+    saved: dict
+    revision: str | None
+    padding: int
+    count_in: dict | None
+    source: tuple
+    virtual_padding: bool
+    rate: int
+    warnings: list
+
+    def files(self):
+        paths = []
+        for source in (self.path, self.source[0]):
+            paths.extend(source if isinstance(source, tuple) else (source,))
+        paths.extend(cue['path'] for cue in self.plan['cues'])
+        return paths
 
 
 class ReferenceTransport:
@@ -154,7 +179,40 @@ class ReferenceTransport:
                 'anchor':anchor,'epoch':status.get('reference_epoch',0),
                 'pending':status.get('reference_pending',False),'song_id':self.run['song']['id']}
 
-    async def command(self,payload,*,showtime_guard=None):
+    def prepare_audio(self, song, options, count_bars, marker_map=None, marker_alignment=None):
+        from . import reference_stems
+        from .reference_count_in import prepare as prepare_count_in
+
+        rate = self.studio.config.sample_rate
+        virtual = self.studio.engine_status.get('reference_direct_audio') is True
+        arrangement = song.get('arrangement') or {'sections': [], 'cues': []}
+        phrases = ([s.get('spoken_label') or s['name'] for s in arrangement['sections']]
+                   + [c['text'] for c in arrangement['cues']])
+        clips, warnings = self.songs.speech.prepare(phrases, rate)
+        if virtual and rate == reference_stems.RATE:
+            stem_source = reference_stems.playback_sources(self.store, song)
+        else:
+            stem_source = reference_stems.playback(self.store, song, rate)
+        if stem_source and not self.studio.engine_status.get('reference_stems'):
+            raise StudioError('Update the audio engine before playing this stem generation.', 503)
+        if not stem_source and options['reference_source'] == 'stems':
+            raise StudioError('Split this saved reference before selecting Stems.', 422)
+        path, frames, mapping, plan = self.store.prepare_live(song, rate, clips, source=stem_source,
+            **({'mapping': marker_map} if marker_map is not None else {}))
+        if stem_source:
+            plan['stem_sources'] = True
+        saved, revision = ((marker_alignment, None) if marker_map is not None
+                           else alignment.load(self.store, song, mapping))
+        warnings += mapping.get('playback_warnings', [])
+        source = (path, frames, plan)
+        path, frames, plan, padding, count_in = prepare_count_in(
+            path, frames, mapping, plan, song, saved, rate, count_bars, clips, virtual=virtual)
+        if count_in:
+            warnings = [w for w in warnings if not w.startswith('The first section announcement')]
+        return PreparedReference(path, frames, mapping, plan, saved, revision, padding, count_in,
+                                 source, virtual, rate, warnings)
+
+    async def command(self,payload,*,showtime_guard=None, showtime_prepared=None):
         from .songs import check_record
         action=payload['action'].removeprefix('reference-')
         if action == 'stems-status':
@@ -238,8 +296,7 @@ class ReferenceTransport:
                         warnings.append(f'“{cue["text"]}” is omitted at this alignment: it cannot fit its bar or the reference audio.')
             return {**result,'position':position,'warnings':warnings}
         async with self.studio.lock:
-            if showtime_guard:
-                showtime_guard()
+            check_access = await showtime_guard() if showtime_guard else None
             if action in ('start', 'stop', 'jump-section', 'mix', 'align', 'revert-alignment', 'pause', 'resume', 'seek'):
                 self.songs.transport_revision = getattr(self.songs, 'transport_revision', 0) + 1
             if action in ('timeline-stop', 'timeline-seek', 'timeline-pause', 'timeline-resume', 'timeline-mix'):
@@ -373,7 +430,7 @@ class ReferenceTransport:
                     playback = {'seconds': start, 'end_seconds': end,
                                 'loop': {'enabled': loop, 'start': floor, 'end': end}}
                 else:
-                    song = check_record(copy.deepcopy(payload.get('song')))
+                    song = payload['song'] if showtime_prepared else check_record(copy.deepcopy(payload.get('song')))
                 if action=='retain':
                     await asyncio.to_thread(self.store.retain,song)
                     return self.store.status(song)
@@ -381,7 +438,7 @@ class ReferenceTransport:
                 # completion. Adopt only the current saved binding for the SAME
                 # source; the chart, timing map and alignment remain untouched.
                 try:
-                    latest = self.songs.saved_song(song['id'])
+                    latest = song if showtime_prepared else self.songs.saved_song(song['id'])
                     if (latest.get('_reference_stems') and self.store.asset(latest)[1]['audio_sha256'] ==
                             self.store.asset(song)[1]['audio_sha256']):
                         song['_reference_stems'] = latest['_reference_stems']
@@ -399,50 +456,35 @@ class ReferenceTransport:
                 from .reference_mix import mix_options
                 options=mix_options(payload.get('options',{'reference':payload.get('reference',True),'click':payload.get('click',True)}))
                 # Prepare even initially muted speech so it can be enabled live.
-                if marker_map is None and self.store.status(song)['timing']!='unverified':raise StudioError('A matching timing map is required for reference cues.',422)
-                arrangement=song.get('arrangement') or {'sections':[],'cues':[]}
-                phrases=[s.get('spoken_label') or s['name'] for s in arrangement['sections']]+[c['text'] for c in arrangement['cues']]
+                if showtime_prepared is None and marker_map is None and self.store.status(song)['timing'] != 'unverified':
+                    raise StudioError('A matching timing map is required for reference cues.', 422)
                 self._preparing_timeline = timeline
                 try:
-                    rate = self.studio.config.sample_rate
-                    virtual_padding = self.studio.engine_status.get('reference_direct_audio') is True
-                    clips,warnings=await asyncio.to_thread(self.songs.speech.prepare,phrases,rate)
-                    from . import reference_stems
-                    if virtual_padding and rate == reference_stems.RATE:
-                        stem_source = await asyncio.to_thread(reference_stems.playback_sources, self.store, song)
-                    else:
-                        stem_source = await asyncio.to_thread(reference_stems.playback, self.store, song, rate)
-                    if stem_source:
-                        if not self.studio.engine_status.get('reference_stems'):
-                            raise StudioError('Update the audio engine before playing this stem generation.', 503)
-                    elif options['reference_source'] == 'stems':
-                        raise StudioError('Split this saved reference before selecting Stems.', 422)
-                    path,frames,mapping,plan = await asyncio.to_thread(self.store.prepare_live, song, rate, clips, source=stem_source,
-                        **({'mapping': marker_map} if marker_map is not None else {}))
-                    if stem_source:
-                        plan['stem_sources'] = True
-                    saved,revision=(marker_alignment, None) if marker_map is not None else alignment.load(self.store,song,mapping)
-                    warnings+=mapping.get('playback_warnings',[])
-                    from .reference_count_in import prepare as prepare_count_in
-                    count_bars='off' if timeline else (payload.get('options') or {}).get('count_in','off')
-                    source=(path,frames,plan)
-                    path,frames,plan,padding,count_in=await asyncio.to_thread(
-                        prepare_count_in,path,frames,mapping,plan,song,saved,rate,count_bars,clips,virtual=virtual_padding)
+                    count_bars = 'off' if timeline else (payload.get('options') or {}).get('count_in', 'off')
+                    prepared = showtime_prepared or await asyncio.to_thread(
+                        self.prepare_audio, song, options, count_bars, marker_map, marker_alignment)
+                    rate, plan, path, frames = prepared.rate, prepared.plan, prepared.path, prepared.frames
+                    saved, padding, warnings = prepared.saved, prepared.padding, prepared.warnings
+                    if showtime_prepared and (rate != self.studio.config.sample_rate or
+                            prepared.virtual_padding != (self.studio.engine_status.get('reference_direct_audio') is True)
+                            or plan.get('stem_sources') and not self.studio.engine_status.get('reference_stems')):
+                        raise StudioError('Audio engine capabilities changed. Queue the song again.', 409)
                     if timeline:
                         limit = min(timeline['end'], frames / self.studio.config.sample_rate)
                         timeline['end'] = playback['end_seconds'] = playback['loop']['end'] = limit
                         if timeline.get('cancelled'):
                             raise StudioError('Timeline playback was cancelled.', 409)
-                    if count_in:warnings=[w for w in warnings if not w.startswith('The first section announcement')]
                     if action=='prepare':return {**self.store.status(song),'prepared':True,'frames':frames,'warnings':warnings,'sample_rate':self.studio.config.sample_rate}
-                    playback_metadata = self.songs.playback_metadata(song)
+                    playback_metadata = {'draft': False} if showtime_prepared else self.songs.playback_metadata(song)
                     identifier=uuid4().hex
                     try:
                         await self.studio._click_operation(self.studio.click_return.prepare)
                         if timeline and timeline.get('cancelled'):
                             raise StudioError('Timeline playback was cancelled.', 409)
+                        if check_access:
+                            check_access()
                         result=await self.studio.engine.call('play',rate=rate,
-                            **native_audio(path, plan, padding if virtual_padding else 0),frames=frames,reference=True,
+                            **native_audio(path, plan, padding if prepared.virtual_padding else 0),frames=frames,reference=True,
                             reference_plan=plan,reference_settings=alignment.settings(options,saved,song['bpm']), **playback)
                         if result.get('reference_playback') is not True or result.get('reference_live') is not True:
                             raise StudioError('Install the matching reference-capable audio engine before using this mode.',503)
@@ -452,9 +494,9 @@ class ReferenceTransport:
                         raise
                 finally:
                     self._preparing_timeline = None
-                self.run={'id':identifier,'song':song,'map':mapping,'rate':self.studio.config.sample_rate,'warnings':warnings,
-                    'alignment':saved.copy(),'saved_alignment':saved.copy(),'revision':revision,'options':options,'plan':plan,'padding':padding,'count_in':count_in,
-                    'source':source,'virtual_padding':virtual_padding}
+                self.run={'id':identifier,'song':song,'map':prepared.mapping,'rate':rate,'warnings':warnings,
+                    'alignment':saved.copy(),'saved_alignment':saved.copy(),'revision':prepared.revision,'options':options,'plan':plan,'padding':padding,'count_in':prepared.count_in,
+                    'source':prepared.source,'virtual_padding':prepared.virtual_padding}
                 self.songs.session={'run_id':identifier,'song':song,'capture':False,'preview':True,
                                     'reference':True,**playback_metadata,'warnings':['Unverified reference timing map',*warnings]}
                 if marker_map is not None:

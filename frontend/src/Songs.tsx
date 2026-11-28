@@ -1083,6 +1083,7 @@ export function Songs() {
       )}
       {showtime && showtimeSong && <Showtime key={showtimeSong.id} song={showtimeSong} feed={songClock}
         runId={referenceMode ? reference.position?.run_id : viewingRun ? runId : undefined}
+        leadInBars={!viewingRun && !reference.position ? Number(options.count_in) || 0 : undefined}
         bypassSectionBpm={bypassSectionBpm} reference={referenceMode?reference.info:undefined}
         connectionError={!connected || (referenceMode && !!reference.error)} completed={autoFinished} onExit={()=>setShowtime(false)}
         trailingControls={stemButtons}

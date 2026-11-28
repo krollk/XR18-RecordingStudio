@@ -1,6 +1,7 @@
 import { useToast } from "./Feedback";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,6 +15,7 @@ import {
   lyricTimeline,
   lyricCueAt,
   chordCueAt,
+  sectionPulses,
 } from "./lyric-timeline";
 import {
   referenceLyricPosition,
@@ -32,6 +34,8 @@ const idleSample = {
   chord: null,
   chordRemaining: 0,
   stale: false,
+  songStarted: false,
+  openingLeadBars: 0,
 };
 
 export function Showtime({
@@ -55,6 +59,9 @@ export function Showtime({
   practiceJump,
   transportPaused,
   transportStatus,
+  queueStatus,
+  openingPending = false,
+  leadInBars,
   onExit,
 }: {
   song: Song;
@@ -77,6 +84,9 @@ export function Showtime({
   practiceJump?: PracticeJump;
   transportPaused?: boolean;
   transportStatus?: string;
+  queueStatus?: string;
+  openingPending?: boolean;
+  leadInBars?: number;
   onExit: () => void;
 }) {
   const timeline = useMemo(
@@ -93,6 +103,8 @@ export function Showtime({
     chord: string | null;
     chordRemaining: number;
     stale: boolean;
+    songStarted: boolean;
+    openingLeadBars: number;
   }>(idleSample);
   const root = useRef<HTMLDivElement>(null);
   const latest = useRef({ reference, referenceAtFrame, readMeterBeat, connectionError });
@@ -131,34 +143,31 @@ export function Showtime({
       prior?.focus({ preventScroll: true });
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let frame = 0;
+    setBrowse(false);
+    setSample(idleSample);
+    if (!runId) return;
     const instrumentalSections = new Set(
       timeline.sections
         .filter(({ section }) => !section.lyrics.some((line) => line.text?.trim()))
         .map(({ section }) => section.id),
     );
-    setBrowse(false);
-    setSample(idleSample);
     const tick = () => {
       const ref = latest.current.referenceAtFrame ? latest.current.referenceAtFrame() : latest.current.reference;
-      const audible = !runId
-        ? null
-        : reference !== undefined
-          ? referenceSongPosition(song, ref ?? null)
-          : feed.read(runId);
+      const audible = reference !== undefined
+        ? referenceSongPosition(song, ref ?? null)
+        : feed.read(runId);
       const mappedPosition =
         reference !== undefined
           ? referenceLyricPosition(song, ref ?? null)
           : audible;
       const chordCue = mappedPosition && chordCueAt(timeline, mappedPosition);
       const mappedClockRequired = !latest.current.referenceAtFrame || !ref?.position || ref.position.pending;
-      const stale = !!runId && (latest.current.connectionError || (!audible && mappedClockRequired));
-      const meterBeat = runId && latest.current.readMeterBeat?.();
+      const stale = latest.current.connectionError || (!audible && mappedClockRequired);
+      const meterBeat = latest.current.readMeterBeat?.();
       setSample((old) => {
-        const next = !runId
-          ? idleSample
-          : stale
+        const next = stale
             ? { ...old, stale: true }
             : {
                 verifiedBeat: meterBeat ? {beat: meterBeat.beat, beats: meterBeat.beats, meter: meterBeat.meter} : old.verifiedBeat,
@@ -172,6 +181,10 @@ export function Showtime({
                     ? chordCue.remaining
                     : 0,
                 stale: false,
+                songStarted: old.songStarted || audible?.phase === "song",
+                openingLeadBars: audible?.phase === "count-in" && !ref?.position?.count_in?.isolated &&
+                  (!audible.section_id || audible.section_id === song.arrangement?.sections[0]?.id)
+                  ? audible.count_in_bars : old.openingLeadBars,
               };
         return JSON.stringify(old) === JSON.stringify(next) ? old : next;
       });
@@ -181,8 +194,12 @@ export function Showtime({
     return () => cancelAnimationFrame(frame);
   }, [song, timeline, feed, runId, reference !== undefined]);
   const p = sample.position;
+  const sections = song.arrangement?.sections;
+  const counting = p?.phase === "count-in";
+  const opening = !completed && (!runId || counting || (!p && !sample.songStarted));
+  const openingSection = (counting && sections?.find(s => s.id === p.section_id)) || sections?.[0];
   const playbackSectionId =
-    p?.phase === "song" && !completed ? p.section_id : null;
+    p?.phase === "song" && !completed ? p.section_id : opening ? openingSection?.id : null;
   const cue = completed ? null : sample.lyricCue;
   const cueLine = timeline.lines.find((line) => line.id === cue?.id);
   // Keep an early pickup's section on screen through any rest before its downbeat.
@@ -199,7 +216,6 @@ export function Showtime({
     cueLine && (cue?.active || earlyPickup)
       ? cueLine.sectionId
       : playbackSectionId;
-  const sections = song.arrangement?.sections;
   const sectionLines = timeline.lines.filter(line => line.sectionId === sectionId && line.line.text?.trim());
   const hasUntimed = sectionLines.some((l) => l.start === null);
   const hasTimed = sectionLines.some((l) => l.start !== null);
@@ -217,8 +233,8 @@ export function Showtime({
   const chord = timeline.timedChords.find((c) => c.id === sample.chord);
   const nextChord = chord
     ? timeline.timedChords[timeline.timedChords.indexOf(chord) + 1]
-    : undefined;
-  const state = completed
+    : opening ? timeline.timedChords.find(c => c.sectionId === openingSection?.id) : undefined;
+  const state = queueStatus ?? (completed
     ? "Completed"
     : !runId
       ? "Ready"
@@ -228,17 +244,22 @@ export function Showtime({
           ? "Count-in"
           : p?.phase === "completed"
             ? "Completed"
-            : "Playing";
+            : "Playing");
   const notice = transportStatus || (sample.stale ? staleTimingStatus ?? "Timing updates lost — holding last position"
     : connectionError ? staleTimingStatus ?? "Connection unavailable"
     : p?.cue || timingStatus || (reference !== undefined ? "Reference playback" : "Live band"));
   const currentSpan = timeline.sections.find(s => s.section.id === p?.section_id) ?? timeline.sections[0];
   const meter = readMeterBeat ? sample.verifiedBeat : p;
-  const signature = meter?.meter || currentSpan?.section.meter || song.meter;
-  const pulses = meter?.beats || currentSpan?.pulses || 0;
+  const displaySection = opening ? openingSection : currentSpan?.section;
+  const signature = meter?.meter || displaySection?.meter || song.meter;
+  const openingBeats = sections?.length ? sectionPulses(song, sections[0]) : 0;
+  const pulses = meter?.beats || currentSpan?.pulses || openingBeats;
   const beat = !completed && p?.phase !== "completed" ? meter?.beat ?? 0 : 0;
   const firstBeat = Math.floor(Math.max(0, beat - 1) / 4) * 4 + 1;
-  const nextSection = p?.upcoming || (sections && p ? sections[sections.findIndex(s => s.id === p.section_id) + 1]?.name : null);
+  const headerSection = opening ? openingSection?.name : p?.section_name;
+  const bpm = p?.bpm || (opening ? (!bypassSectionBpm && openingSection?.bpm) || song.bpm : null);
+  const nextSection = counting ? openingSection?.name : p?.upcoming || (sections && playbackSectionId
+    ? sections[sections.findIndex(s => s.id === playbackSectionId) + 1]?.name : null);
   const browseAction = { label: browse ? "Resume following" : "Browse lyrics", toggle: () => setBrowse(!browse) };
   return createPortal(
     <div
@@ -288,23 +309,27 @@ export function Showtime({
             <span key={n} className={n === beat ? "is-beat" : undefined} data-downbeat={n === 1}>{n}</span>)}
         </div>
         <div className="playback-section-meta">
-          <div><strong>{p?.phase === "count-in" ? `Count-in ${p.count_in_bar}/${p.count_in_bars}` : p?.section_name || "Awaiting song position"}</strong>
-            {p?.phase === "song" && <span>Bar {p.section_bar}/{p.section_bars}</span>}</div>
-          <div className="playback-subline">{!!p?.bpm && <span>{Number(p.bpm.toFixed(1))} BPM</span>}
+          <div><strong>{counting ? "Lead-in" : headerSection || (opening ? "" : "Awaiting song position")}</strong>
+            {p?.phase === "song" ? <span>Bar {p.section_bar}/{p.section_bars}</span> :
+              opening && !counting && !!openingSection?.bars && <span>{openingSection.bars} bars</span>}</div>
+          <div className="playback-subline">{!!bpm && <span>{Number(bpm.toFixed(1))} BPM</span>}
             {nextSection && <span title={nextSection}>Next: {nextSection}</span>}</div>
         </div>
       </header>
       {sections?.length ? <PlaybackArrangement sections={sections} position={p} completed={completed}
+        leadInBars={sample.openingLeadBars || leadInBars || 0} openingBeats={openingBeats}
         practiceJump={practiceJump && { available: practiceJump.available, jump: id => { practiceJump.jump(id); setBrowse(false); } }}/> : null}
-      {(sectionId || browse) && !completed && p?.phase !== "completed" ? (
+      {openingPending ? <main className="showtime-reading"><p role="status">Loading opening chart…</p></main>
+      : (sectionId || browse) && !completed && p?.phase !== "completed" ? (
         <PlaybackChart timeline={timeline} sections={sections} sectionId={sectionId ?? null} activeLine={cue?.active ? cue.id : null}
+          showSectionStart={opening && !cue?.active}
           cueLineId={cue?.id ?? null} activeChord={sample.chord} chordRemaining={sample.chordRemaining}
           following={!browse} onBrowse={() => setBrowse(true)}/>
       ) : (
         <main className="showtime-reading"><div className="showtime-fallback">
           <h2>{completed || p?.phase === "completed" ? "Song complete" : !runId ? "Ready to play"
-            : p?.phase === "count-in" ? "Get ready" : "Timing unavailable"}</h2>
-          <small>{!runId ? "Press Play when ready" : "Follow the section and beat indicators"}</small>
+            : "Timing unavailable"}</h2>
+          {runId && <small>Follow the section and beat indicators</small>}
         </div></main>
       )}
       <footer className="playback-footer">

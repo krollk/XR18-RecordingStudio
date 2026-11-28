@@ -34,6 +34,10 @@ const makePosition = (bar, beat = 1, fraction = 0) => {
 let position = makePosition(1, 2);
 const feed = { read: () => position };
 window.advance = (...args) => { position = makePosition(...args); };
+window.count = (bar, beat) => {
+  position = { ...makePosition(1, beat), phase: 'count-in', count_in_bar: bar, count_in_bars: 2, song_bar: 0 };
+};
+window.queue = () => { window.queued = true; song.arrangement.sections.pop(); position = null; };
 window.stale = () => { position = null; };
 window.untimed = () => { verse.lyrics = texts.map(text => ({ text })); };
 window.long = () => { verse.lyrics[0].text = 'Long words '.repeat(150); };
@@ -61,8 +65,11 @@ window.wordChart = () => {
 };
 function App() {
   const [open, setOpen] = useState(false);
+  const [started, setStarted] = useState(false);
+  window.startQueued = () => setStarted(true);
   return <><button onClick={() => setOpen(true)}>Enter</button>
-    {open && <Showtime song={song} feed={feed} runId="fixture" bypassSectionBpm={false} connectionError={false} completed={false}
+    {open && <Showtime song={song} feed={feed} runId={!window.queued || started ? "fixture" : undefined} leadInBars={window.queued ? 2 : undefined}
+      bypassSectionBpm={false} connectionError={false} completed={false}
       controls={<button>Stop</button>} onExit={() => setOpen(false)}/>}</>;
 }
 createRoot(document.getElementById('root')).render(<App/>);`;
@@ -105,6 +112,25 @@ try {
     const pane = element.closest("main").getBoundingClientRect();
     return box.top >= pane.top - 1 && box.bottom <= pane.bottom + 1;
   });
+  await open("queue");
+  await page.locator(".playback-section-meta").getByText("Verse", { exact: true }).waitFor();
+  await page.locator(".playback-section-meta").getByText("120 BPM").waitFor();
+  assert.equal(await reading.locator(".playback-chord[aria-current=true]").count(), 0);
+  const lead = page.getByRole("progressbar", { name: "Lead-in" });
+  assert.equal(await lead.getAttribute("aria-valuemax"), "8");
+  assert.equal(await lead.getAttribute("aria-valuenow"), "0");
+  await page.evaluate(() => window.startQueued());
+  await reading.waitFor();
+  for (const [bar, beat, remaining] of [[1, 1, 8], [2, 3, 2], [2, 4, 1]]) {
+    await page.evaluate(([bar, beat]) => window.count(bar, beat), [bar, beat]);
+    await page.getByText(remaining + (remaining === 1 ? " click" : " clicks") + " to bar 1", {exact:true}).waitFor();
+    assert.equal(await lead.getAttribute("aria-valuenow"), String(8 - remaining + 1));
+    assert.equal(await reading.isVisible(), true);
+  }
+  await advance(1);
+  await page.getByText("Bar 1 of 10", {exact:true}).waitFor();
+  assert.equal(await lead.getAttribute("aria-valuenow"), "8");
+  await reading.getByText("Bars 1–8", {exact:true}).waitFor();
   for (const [width, height] of [[1440, 900], [1024, 768], [768, 1024], [844, 390], [390, 740]]) {
     await page.setViewportSize({ width, height });
     await open();

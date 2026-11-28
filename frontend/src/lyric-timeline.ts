@@ -39,7 +39,7 @@ const finite = (n: unknown): n is number =>
   typeof n === "number" && Number.isFinite(n);
 const whole = (n: unknown): n is number =>
   finite(n) && Number.isInteger(n) && n > 0;
-function pulses(song: Song, section: SongSection) {
+export function sectionPulses(song: Song, section: SongSection) {
   const [top, bottom] = (section.meter || song.meter || "")
     .split("/")
     .map(Number);
@@ -53,7 +53,7 @@ export function lyricTimeline(song: Song, bypassSectionBpm = false): LyricTimeli
   let bar = 0;
   let known = true;
   for (const section of song.arrangement?.sections || []) {
-    const count = pulses(song, section);
+    const count = sectionPulses(song, section);
     if (!whole(section.bars) || !whole(count)) known = false;
     if (!known) continue;
     sections.push({

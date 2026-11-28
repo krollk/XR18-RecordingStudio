@@ -83,6 +83,17 @@ def valid_mix(mix, manifest):
 
 
 class Studio:
+    @property
+    def state(self):
+        return self._state
+
+    @state.setter
+    def state(self, value):
+        # Showtime must see a run even if it starts and stops between state publications.
+        if value != self._state and value in ('songs', 'playing', 'recording', 'paused'):
+            self.transport_generation += 1
+        self._state = value
+
     def __init__(self, config, engine):
         self.config = config
         self.storage = Storage(config)
@@ -101,7 +112,8 @@ class Studio:
         self.appliance = Appliance(config.appliance_socket)
         self.engine = engine
         self.lock = asyncio.Lock()
-        self.state = "idle"
+        self._state = "idle"
+        self.transport_generation = 0
         self.armed = None
         self.active = None
         self.loaded = None

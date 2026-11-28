@@ -46,22 +46,29 @@ const song = {
   }], cues: [] },
 };
 const longSong = { ...song, id: "long", title: "A very long closing song title for the phone stage next to Exit",
-  artist: "Closing artist", audio_availability: "reference_and_stems" };
+  artist: "Closing artist", audio_availability: "reference_and_stems", arrangement: { ...song.arrangement,
+    sections: [{ ...song.arrangement.sections[0], lyrics: [{ text: "The closing track opens here" }] }] } };
 const songs = [{ ...song, audio_availability: "reference" },
   { id: "zulu", title: "Zulu", artist: "Alpha", meter: "4/4", bpm: 95, audio_availability: "none" }, longSong,
   ...Array.from({ length: 16 }, (_, i) => ({ id: "other-" + i, title: "Other song " + i, artist: "Other band" }))];
 const anchor = { seconds: 0, bar: 1, beat: 1, section_id: "intro" };
 const chart = {
   revision: "chart", map_revision: "map", song,
-  reference: { anchors: [anchor, { ...anchor, seconds: .5, beat: 2 }] },
+  reference: { asset: "retained", anchors: [anchor, { ...anchor, seconds: .5, beat: 2 }] },
 };
-const state = { instance: "pi", revision: 1, run_id: null, controller: false, available: true };
+const state = { instance: "pi", revision: 1, run_id: null, ready: null, controller: false, available: true };
+const chartFor = (track, reference = true) => ({ ...chart, song: track, revision: "chart-" + track.id,
+  map_revision: reference ? chart.map_revision : null, reference: reference ? chart.reference : undefined });
+const chartWaits = new Map();
+let unavailableChart = "";
+const stageChartRequests = [];
 let broadcasting = false;
 let rejectEvents = false;
 let rejectCatalog = false;
 let refuseStart = false;
 let pauseStart;
 let finishStart;
+let pausePlay;
 let playingSong = song;
 let clockRequests = 0;
 let clockAvailable = false;
@@ -93,9 +100,28 @@ const server = createServer(async (request, response) => {
   if (path === api + "catalog") {
     return rejectCatalog ? json(response, { error: "Catalog fixture unavailable" }, 503) : json(response, { songs });
   }
+  if (path.startsWith(api + "catalog/") && path.endsWith("/chart")) {
+    const id = path.split("/").at(-2);
+    if (id === unavailableChart) return json(response, { error: "Chart temporarily unavailable" }, 503);
+    await chartWaits.get(id);
+    return json(response, chartFor(songs.find(item => item.id === id)));
+  }
+  if (path.startsWith(api + "pack/")) {
+    const track = songs.find(item => item.id === path.split("/").at(-1));
+    await chartWaits.get(track.id);
+    return json(response, { revision: "pack-" + track.id, song: track, reference: null });
+  }
+  if (state.ready && path === api + "chart/" + state.ready.id) {
+    stageChartRequests.push(path);
+    const track = songs.find(item => item.id === state.ready.song_id);
+    const referenceMode = state.ready.mode === "reference";
+    if (track.id === unavailableChart) return json(response, { error: "Chart temporarily unavailable" }, 503);
+    await chartWaits.get(track.id);
+    return json(response, chartFor(track, referenceMode));
+  }
   if (path === api + "chart/playing") {
-    const result = state.mode === "reference" ? chart : { revision: chart.revision };
-    return json(response, { ...result, song: playingSong });
+    stageChartRequests.push(path);
+    return json(response, chartFor(playingSong, !!state.map_revision));
   }
   if (path === api + "command") {
     const buffers = [];
@@ -106,16 +132,30 @@ const server = createServer(async (request, response) => {
         command.instance !== state.instance || !state.controller) {
       return json(response, { error: "Playback state changed" }, 409);
     }
+    const prepared = state.ready;
+    if (command.action === "prepare") await pauseStart;
     if (command.action === "play") {
       if (refuseStart) return json(response, { error: "Fixture playback failed" }, 409);
-      await pauseStart;
-      playingSong = songs.find(item => item.id === command.song_id);
+      await pausePlay;
+      if (state.ready !== undefined && (!prepared || command.ready_id !== prepared.id)) {
+        return json(response, { error: "Queue the song before Play" }, 409);
+      }
+      playingSong = songs.find(item => item.id === (prepared?.song_id ?? command.song_id));
     }
     state.revision++;
-    if (command.action === "play") {
-      Object.assign(state, { run_id: "playing", mode: command.mode, available: false, controllable: true,
-        chart_revision: chart.revision, map_revision: command.mode === "reference" ? chart.map_revision : undefined,
-        cursor: command.mode === "reference" ? { song_id: song.id, seconds: 0, anchor, paused: false, pending: false } : undefined,
+    if (command.action === "prepare") {
+      state.ready = { id: "ready-" + state.revision, song_id: command.song_id, mode: command.mode,
+        chart_revision: "chart-" + command.song_id, map_revision: command.mode === "reference" ? chart.map_revision : null, count_in_bars: 2 };
+    } else if (command.action === "clear_ready") {
+      assert.equal(command.ready_id, prepared.id);
+      state.ready = null;
+    } else if (command.action === "play") {
+      if (prepared) state.ready = null;
+      const mode = prepared?.mode ?? command.mode;
+      Object.assign(state, { run_id: "playing", song_id: playingSong.id, mode, available: false, controllable: true,
+        chart_revision: "chart-" + playingSong.id, count_in_bars: prepared?.count_in_bars,
+        map_revision: prepared?.map_revision ?? (mode === "reference" ? chart.map_revision : null),
+        cursor: mode === "reference" ? { song_id: playingSong.id, seconds: 0, anchor, paused: false, pending: false } : undefined,
         gains: { reference: .65 } });
     } else if (command.action === "pause" || command.action === "resume") {
       state.cursor.paused = command.action === "pause";
@@ -239,6 +279,24 @@ try {
   await connected.waitFor();
   assert.deepEqual(await color(connected), startingColor);
   await reference.click();
+  const stage = page.getByRole("dialog", { name: "Showtime", exact: true });
+  await stage.waitFor();
+  const openingLine = stage.locator(".playback-line").filter({ hasText: "Halfway through the beat" });
+  await openingLine.waitFor();
+  assert.equal(state.run_id, null, "Choosing a mode must leave the Pi idle until Play");
+  assert.equal(await stage.getByRole("heading", { name: song.title }).count(), 1);
+  await button("Enter fullscreen").click();
+  let finishPlay;
+  pausePlay = new Promise(resolve => { finishPlay = resolve; });
+  await button("Play").click();
+  await stage.getByText("Starting playback…").waitFor();
+  assert.equal(await button("Play").isDisabled(), true);
+  finishPlay();
+  pausePlay = null;
+  await button("Pause").waitFor();
+  assert.deepEqual(stageChartRequests, [], "The selected chart serves both the ready and matching live revisions");
+  assert.equal(await page.evaluate(() => !!document.fullscreenElement), true, "Starting the prepared song preserves fullscreen");
+  await button("Return to browser window").click();
   await button("Pause").click();
   clockAvailable = true;
   state.cursor.seconds = .35;
@@ -268,7 +326,7 @@ try {
   sampleAgeMs = 0;
   publish();
   await button("More").click();
-  await button("Resume following").click();
+  await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Resume following" }).click();
   clockAvailable = false;
   assert.equal(await exit.count(), 1);
   await button("Play").click();
@@ -283,16 +341,20 @@ try {
   assert.equal(await songOption.isChecked(), true);
 
   await band.click();
+  await button("Play").click();
   await button("Stop").click();
   await picker.waitFor();
-  assert.deepEqual(requests.map(command => command.action), ["play", "pause", "resume", "stop", "play", "stop"]);
-  assert.deepEqual(requests.map(command => command.revision), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(requests.map(command => command.action), ["prepare", "play", "pause", "resume", "stop", "prepare", "play", "stop"]);
+  assert.deepEqual(requests.map(command => command.revision), [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.equal(requests[0].song_id, song.id);
   assert.equal(requests[0].mode, "reference");
-  assert.equal(requests[0].accept_unverified, true);
-  assert.equal(requests[4].song_id, song.id);
-  assert.equal(requests[4].mode, "band");
-  assert.equal(requests[4].accept_unverified, false);
+  assert.equal(requests[1].ready_id, "ready-2");
+  assert.equal(requests[1].accept_unverified, true);
+  assert.equal(requests[5].song_id, song.id);
+  assert.equal(requests[5].mode, "band");
+  assert.equal(requests[6].ready_id, "ready-7");
+  assert.equal(requests[6].accept_unverified, false);
+  assert.deepEqual(stageChartRequests, [], "Band reuses the selected chart even when it also has a backing map");
   assert.ok(clockRequests > 0);
   rejectEvents = true;
   await page.reload();
@@ -384,20 +446,45 @@ try {
   assert.equal(await reference.isVisible(), true);
 
   await page.evaluate(() => { document.documentElement.style.fontSize = "28px"; });
+  let finishOld, finishNew;
+  chartWaits.set(song.id, new Promise(resolve => { finishOld = resolve; }));
+  chartWaits.set(longSong.id, new Promise(resolve => { finishNew = resolve; }));
+  const oldRequest = page.waitForRequest(request => request.url().endsWith("/catalog/fixture/chart"));
+  await row(phoneRow("Fixture reference · Fixture band")).click();
+  await oldRequest;
   await phoneSearch.fill("long closing artist");
   assert.equal(await phoneRows.count(), 1);
   const longRow = phoneRow(longSong.title + " · " + longSong.artist);
+  const newRequest = page.waitForRequest(request => request.url().endsWith("/catalog/long/chart"));
   await row(longRow).click();
+  await newRequest;
   assert.equal(await longRow.isChecked(), true);
   assert.equal(await phonePicker.locator(".showtime-picker-footer").getByText(longSong.title).count(), 0);
   assert.equal(await pane.evaluate(element => element.scrollWidth), 360);
 
   pauseStart = new Promise(resolve => { finishStart = resolve; });
   await band.click();
-  await phonePicker.getByText("Preparing playback…").waitFor();
-  assert.equal(await reference.isDisabled(), true);
+  await stage.getByRole("heading", { name: longSong.title }).waitFor();
+  assert.equal(await button("Play").isDisabled(), true);
+  finishOld();
+  const prepared = page.waitForResponse(reply => reply.url().endsWith("/command"));
   finishStart();
   pauseStart = null;
+  await prepared;
+  assert.equal(await button("Play").isDisabled(), true);
+  assert.equal(await stage.getByRole("heading", { name: song.title, exact: true }).count(), 0);
+  finishNew();
+  chartWaits.clear();
+  const closingLine = stage.locator(".playback-line").filter({ hasText: "The closing track opens here" });
+  await closingLine.waitFor();
+  assert.equal(await openingLine.count(), 0);
+  state.controller = false;
+  publish();
+  await button("Play").waitFor({ state: "hidden" });
+  assert.equal(await button("Change song").count(), 0);
+  state.controller = true;
+  publish();
+  await button("Play").click();
   await checkPhoneHeader(longSong.title);
   await exit.click();
   assert.equal(await page.evaluate(() => window.exitCalls), 2);
@@ -408,16 +495,70 @@ try {
 
   refuseStart = true;
   await reference.click();
+  await button("Play").click();
   await page.getByText("Fixture playback failed").waitFor();
   refuseStart = false;
-  await reference.click();
+  await button("Play").click();
   await checkPhoneHeader(longSong.title);
   await button("Stop").click();
   await phonePicker.waitFor();
-  const phoneCommands = requests.slice(6).filter(command => command.action === "play");
-  assert.deepEqual(phoneCommands.map(command => [command.song_id, command.mode, command.accept_unverified]), [
-    [longSong.id, "band", false], [longSong.id, "reference", true], [longSong.id, "reference", true],
-  ]);
+  const phoneCommands = requests.slice(8);
+  assert.deepEqual(phoneCommands.filter(command => command.action === "prepare").map(command => [command.song_id, command.mode]),
+    [[longSong.id, "band"], [longSong.id, "reference"]]);
+  assert.deepEqual(phoneCommands.filter(command => command.action === "play").map(command => command.accept_unverified),
+    [false, true, true]);
+
+  await phoneSearch.fill("fixture reference");
+  unavailableChart = song.id;
+  await row(phoneRow("Fixture reference · Fixture band")).click();
+  await reference.click();
+  await stage.getByText("Chart temporarily unavailable").waitFor();
+  assert.equal(await button("Play").isDisabled(), true);
+  assert.equal(await button("Change song").isEnabled(), true);
+  unavailableChart = "";
+  await button("Retry chart").click();
+  await openingLine.waitFor();
+  assert.equal(await button("Play").isEnabled(), true);
+  await button("Change song").click();
+  await phoneSearch.fill("long closing artist");
+  await row(longRow).click();
+
+  // Older Pis keep the prepared chart local and still use the original Play command.
+  delete state.ready;
+  state.revision++;
+  publish();
+  await reference.click();
+  await stage.getByText("Reference timing map unavailable").waitFor();
+  assert.equal(await button("Play").isDisabled(), true);
+  await button("Change song").click();
+  await phoneSearch.fill("fixture reference");
+  let finishLegacyChart;
+  chartWaits.set(song.id, new Promise(resolve => { finishLegacyChart = resolve; }));
+  const legacyRequest = page.waitForRequest(request => request.url().endsWith("/pack/fixture"));
+  await row(phoneRow("Fixture reference · Fixture band")).click();
+  await legacyRequest;
+  await band.click();
+  await stage.getByRole("heading", { name: song.title, exact: true }).waitFor();
+  assert.equal(await button("Play").isDisabled(), true);
+  await button("Change song").click();
+  await phoneSearch.fill("long closing artist");
+  await row(longRow).click();
+  await band.click();
+  finishLegacyChart();
+  chartWaits.clear();
+  await closingLine.waitFor();
+  assert.equal(await openingLine.count(), 0);
+  await button("Change song").click();
+  await phonePicker.waitFor();
+  await band.click();
+  await button("Play").click();
+  await button("Stop").click();
+  assert.deepEqual(requests.slice(-2).map(command => command.action), ["play", "stop"]);
+  assert.equal(requests.at(-2).song_id, longSong.id);
+  assert.equal(requests.at(-2).mode, "band");
+  state.ready = null;
+  state.revision++;
+  publish();
 
   await page.goto(origin + "/showtime?view=practice&layout=phone");
   await page.getByRole("heading", { name: "Practice downloads" }).waitFor();
@@ -454,7 +595,7 @@ try {
   await browserShowtime.getByRole("button", { name: "Exit Showtime" }).click();
   await browserShowtime.waitForURL(origin + "/");
   assert.deepEqual(errors, []);
-  console.log("Showtime search, sorting, persistent selection, responsive footer, connection icon, role gating, direct Live band and Reference start, downloads, and the compact phone picker and playback header passed.");
+  console.log("Showtime desktop and phone picker, queued charts, delayed track switching, controller and follower roles, legacy Pi, Live band and Reference transport, and Practice downloads passed.");
 } finally {
   clearInterval(heartbeats);
   await browser?.close();
