@@ -907,8 +907,7 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
 .song-chord-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: .7rem; padding: .8rem 1rem; border-bottom: 1px solid var(--border); }
 .song-chord-now strong { font-size: 1.6rem; color: var(--accent, #8be3cf); }
 .song-chord-now small { flex-basis: 100%; opacity: .7; }
-.song-line-chords, .song-chord-strip { display: flex; flex-wrap: wrap; gap: .5rem; }
-.song-line-chords { margin-bottom: .3rem; }
+.song-chord-strip { display: flex; flex-wrap: wrap; gap: .5rem; }
 .song-chord { display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .55rem; border-radius: .4rem; border: 1px solid currentColor; color: #95c7de; font-size: .9rem; font-weight: 650; }
 .song-chord.is-current { background: #b9f0d1; color: #14241e; outline: 2px solid #b9f0d1; outline-offset: 2px; }
 .song-chord-chart { margin: .5rem 0 1rem; }
@@ -1472,13 +1471,50 @@ dialog.song-alignment-dialog > header { padding-block: 8px; }
   color: var(--text);
 }
 .showtime-reading .showtime-lyric-row {
-  display: grid;
   margin: 0;
   max-width: none;
   color: inherit;
   font-size: inherit;
   font-weight: 400;
   line-height: 1.2;
+}
+.showtime-lyric-row,
+.lyric-word-label {
+  display: grid;
+}
+.lyric-word-label > span {
+  grid-area: 1 / 1;
+}
+.lyric-word {
+  display: inline-grid;
+  max-width: 100%;
+  vertical-align: bottom;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.lyric-word-chords {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: .2em;
+  max-width: 100%;
+  font-size: max(.875rem, .62em);
+  line-height: 1.2;
+}
+.lyric-word-run > .lyric-chord-gap {
+  display: inline-grid;
+  max-width: 100%;
+  vertical-align: bottom;
+  padding-inline: .15em;
+  box-sizing: border-box;
+}
+.lyric-word-run > .lyric-chord-gap::after {
+  content: "\00a0";
+}
+.showtime-section-lyrics > .lyric-chord-gap {
+  justify-self: center;
+}
+.song-lyric-section > .lyric-chord-gap {
+  margin-inline-start: 15px;
 }
 .showtime-lyric-row > span {
   grid-area: 1 / 1;
@@ -1659,7 +1695,7 @@ dialog.song-alignment-dialog > header { padding-block: 8px; }
   text-align: left;
   scrollbar-gutter: stable;
 }
-.showtime-stage-tablet .showtime-lyric-entry { justify-self: start; }
+.showtime-stage-tablet :is(.showtime-lyric-entry, .showtime-section-lyrics > .lyric-chord-gap) { justify-self: start; }
 .showtime-stage-tablet .showtime-controls {
   display: grid;
   justify-content: stretch;

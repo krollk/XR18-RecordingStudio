@@ -80,8 +80,17 @@ def test_independent_transcript_recovers_unique_phrase_but_not_repeats():
     recovered=module.transcript_recovery(output,[region])['line_alignments'][0]
     assert recovered['accepted'] and recovered['start_seconds']==21
     assert recovered['end_seconds'] is None and not recovered['ending_measured']
+    assert recovered.get('word_timings') == [
+        {'text':'a','start_seconds':21,'end_seconds':21.5},
+        {'text':'sung','start_seconds':22,'end_seconds':22.5},
+        {'text':'phrase','start_seconds':23,'end_seconds':23.5},
+    ]
     assert not output['line_alignments'][0]['accepted']
     assert not module.transcript_recovery(output,[region,{**region,'start':40,'end':50}])['line_alignments'][0]['accepted']
+    different_words = {**region, 'response':{'words':copy.deepcopy(region['response']['words'])}}
+    different_words['response']['words'][1].update(start=1.6, end=1.8)
+    onset_only = module.transcript_recovery(output, [region, different_words])['line_alignments'][0]
+    assert onset_only['accepted'] and not onset_only.get('word_timings')
 
 
 def test_labelled_slow_ending_preserves_observed_bars():

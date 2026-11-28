@@ -13,6 +13,12 @@ class ResponseRead(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):await read_limited(Stream(),5)
 
 class ForcedQuality(unittest.TestCase):
+    def test_two_lines_cannot_reuse_the_same_observed_word_intervals(self):
+        rows = [{'line_number':n,'text':'Come home'} for n in (1, 2)]
+        phrase = [{'text':'Come','start':2,'end':2.25}, {'text':'home','start':2.5,'end':2.8}]
+        report = assess(rows, {'words':phrase + phrase}, 0, 4, {})
+        self.assertFalse(any(row.get('word_timings') for row in report['lines']))
+
     def test_short_quantized_function_word_is_not_a_collapsed_slot(self):
         row={'line_number':1,'start_seconds':1,'text':'the world'}
         result=assess([row],{'words':[{'text':'the','start':1,'end':1.019},{'text':'world','start':1.1,'end':1.8}]},0,5,{})

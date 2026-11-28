@@ -10,6 +10,7 @@ from .storage import StudioError, atomic_json
 from . import reference_alignment
 from . import chord_measurement, timing_audio_worker
 from .chord_placement import measured_chord, section_segments, UNCERTAIN_CHORD
+from .lyric_words import set_word_timings
 from .timing_cache import matching_timing_jobs
 from .song_forced_quality import assess, read_limited, tokens
 from .song_cue import pair_decision
@@ -102,6 +103,8 @@ def proposals(song, mapping, section_id, decisions):
                      'reasons':reasons, 'start_seconds':decision.get('start_seconds'), 'end_seconds':decision.get('end_seconds'),
                      'repair_position':{'start':start-origin if start is not None else None,
                                         'end':end-origin if end is not None else None}})
+        if not reasons and not decision.get('analysis_variant_used'):
+            set_word_timings(rows[-1], decision.get('word_timings'), mapping.get('audio_sha256'))
     for index, chord in enumerate(section.get('chords', [])):
         start = coordinate(chord.get('start_seconds'), points, mapping)
         fits = start is not None and origin <= start < origin+section['bars']
@@ -135,6 +138,7 @@ def flag_overlapping_proposals(song, mapping, results):
                     changes.extend(((a, right), (b, left)))
     for row, neighbour in changes:
         row['status'] = 'unresolved'
+        set_word_timings(row, None)
         reason = f"A matching proposal in {neighbour['name']} has timing at this onset. Check the section boundary."
         if reason not in row['reasons']:
             row['reasons'].append(reason)

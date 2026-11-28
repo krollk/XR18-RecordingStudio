@@ -130,6 +130,39 @@ async def test_practice_pack_revision_and_asset_allowlist(config, fake_engine, m
         assert third['assets'] == first['assets']
 
 
+async def test_studio_paired_chart_and_practice_pack_share_archived_words(config, fake_engine, monkeypatch):
+    from test_song_reference_store import fixture
+    async with TestClient(TestServer(create_app(config, fake_engine))) as client:
+        studio = client.server.app[STUDIO]
+        _, paired = await member(studio.personal_mixes)
+        headers = {'Authorization': 'Bearer ' + paired['token']}
+        tune, mapping, folder = fixture(studio)
+        line = {'text': 'Wait', 'start_seconds': .2, 'line_number': 1}
+        tune['arrangement']['sections'][0]['lyrics'] = [line]
+        source = tune['audio_quality']['source_manifest']
+        (folder/'reference-manifest.json').write_text(json.dumps(source))
+        (folder.parent/'music-lyric-words.json').write_text(json.dumps({
+            'audio_sha256': source['audio_sha256'], 'lines': [{**line, 'word_timings': [
+                {'text': 'Wait', 'start_seconds': .2, 'end_seconds': .81}]}]}))
+        studio.songs.reference.store.import_map(tune, mapping)
+        monkeypatch.setattr(studio.songs, 'saved_song', lambda _: tune.copy())
+        monkeypatch.setattr(studio.songs.speech, 'prepare', lambda *_: ({}, []))
+        response = await client.post('/api/songs', json={'action': 'playback-arrangement', 'song': tune},
+                                     headers={'X-Studio-Client': '1'})
+        assert response.status == 200
+        arrangement = await response.json()
+        words = arrangement['sections'][0]['lyrics'][0]['word_timings']
+        assert [(w['text'], w['start'], w['end']) for w in words] == [('Wait', 0, .25)]
+        pack = await (await client.get(PATH + 'pack/' + tune['id'], headers=headers)).json()
+        assert pack['song']['arrangement'] == arrangement
+        fake_engine.mode = 'songs'
+        studio.state = 'songs'
+        studio.songs.session = {'run_id': 'active', 'song': tune, 'warnings': [], 'capture': False}
+        live = await (await client.get(PATH + 'chart/active', headers=headers)).json()
+        assert live['song']['arrangement'] == arrangement
+        assert 'word_timings' not in line
+
+
 async def test_catalog_reports_retained_audio_without_hashing_or_leaking_metadata(config, fake_engine, monkeypatch):
     from studio import reference_stems, song_reference_store
     from test_reference_stems import generation

@@ -476,8 +476,10 @@ def resume_bar_check(runner, module, song, quality):
     return True
 
 
-def finish_research(runner, audio, song, quality):
+def finish_research(runner, audio, song, quality, *, reuse_word_index=False):
     from studio.song_research_quality import assessment,completion_issues,detection_summary
+    from studio.song_playability import lyric_rows
+    from studio.lyric_words import fit_archived_words, word_index
     if runner.job.get('song_id'):
         song['id'] = runner.job['song_id']
     quality['research']=assessment(song)
@@ -485,6 +487,13 @@ def finish_research(runner, audio, song, quality):
     quality['issues']=list(dict.fromkeys(quality['research']['issues']+quality['issues']))
     song['verification_notes']=list(dict.fromkeys(list(song.get('verification_notes',[]))+quality['issues']))
     song['audio_quality']=copy.deepcopy(quality)
+    audio_hash = (quality.get('source_manifest') or {}).get('audio_sha256')
+    if audio_hash:
+        rows = [row for row in lyric_rows(song) if row.get('word_timing_audio_sha256') == audio_hash]
+        index_path = runner.folder/'music-lyric-words.json'
+        if not reuse_word_index or not index_path.is_file():
+            audio.save(index_path, word_index(rows, audio_hash))
+        fit_archived_words(song, rows)
     audio.save(runner.folder/'draft.json',song)
     audio.save(runner.folder/'quality-report.json',quality)
     missing=completion_issues(song,quality)
@@ -517,7 +526,7 @@ async def run(runner,audio):
             except (OSError,ValueError,TypeError,KeyError):
                 recovered = False
             if recovered:
-                return finish_research(runner,audio,song,previous)
+                return finish_research(runner,audio,song,previous,reuse_word_index=True)
         runner.job['quality']=quality
         try:
             async with asyncio.timeout(runner.remaining()):

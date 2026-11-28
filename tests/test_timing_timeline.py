@@ -54,6 +54,35 @@ def test_research_preview_starts_empty_and_resolves_research_conflicts(tmp_path)
     assert research_preview(job, 'verse')['chords'] is None
 
 
+def test_word_proposal_survives_preview_and_save_and_is_cleared_on_manual_edit(tmp_path):
+    from studio.timing_repair import proposals
+    _, job, _ = ready(tmp_path)
+    section = job['song']['arrangement']['sections'][1]
+    section['lyrics'][0]['text'] = 'Come back'
+    words = [{'text':'Come', 'start_seconds':3.5, 'end_seconds':3.7},
+             {'text':'back', 'start_seconds':4.1, 'end_seconds':4.5}]
+    job['mapping']['audio_sha256'] = 'recording-fixture'
+    decisions = {1: {'accepted':True, 'start_seconds':3.5, 'end_seconds':4.5, 'word_timings':words}}
+    job['sections'][0]['rows'] = proposals(job['song'], job['mapping'], 'verse', decisions)
+    preview = research_preview(job, 'verse')['lyrics'][0]
+    assert preview.get('word_timings') == words
+    draft = model(job, 'verse', saved_only=True)['lyrics']
+    draft[0].update(preview)
+    saved = copy.deepcopy(job['song'])
+    apply(job, saved, {'section_id':'verse', 'view':'saved', 'lyrics':draft})
+    line = saved['arrangement']['sections'][1]['lyrics'][0]
+    assert line['word_timings'] == words
+    assert line['word_timing_audio_sha256'] == 'recording-fixture'
+    saved_job = {**job, 'song':saved}
+    for field, replacement in [('start', 4), ('text', 'Come again')]:
+        edited = copy.deepcopy(saved)
+        markers = model(saved_job, 'verse', saved_only=True)['lyrics']
+        assert markers[0].get('word_timings') == words
+        markers[0][field] = replacement
+        apply(saved_job, edited, {'section_id':'verse', 'view':'saved', 'lyrics':markers})
+        assert not edited['arrangement']['sections'][1]['lyrics'][0].get('word_timings')
+
+
 async def test_lyric_text_and_insert_survive_save_and_version_undo(tmp_path):
     repair, job, document = ready(tmp_path)
     before = document.read()

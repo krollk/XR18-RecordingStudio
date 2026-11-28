@@ -1,4 +1,11 @@
 export type LyricLine = {
+  word_timings?: {
+    text: string;
+    start_seconds: number;
+    end_seconds: number;
+    start?: number;
+    end?: number;
+  }[];
   repair_position?: {start: number | null; end: number | null};
   timing_review?: {status:string; reasons:string[]; job_id:string};
   text: string | null;

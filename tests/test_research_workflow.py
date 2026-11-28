@@ -17,6 +17,40 @@ def module(name):
 music=module('song_music_cloud'); research=module('song_native_research'); worker=module('song_cloud_runner')
 
 
+def test_full_research_archives_accepted_words_even_when_the_saved_song_is_near_its_size_limit(tmp_path):
+    from studio.songs import check_record
+    from studio.storage import atomic_json
+    from test_songs import song as library_song
+    chart = library_song()
+    line = {'line_number': 1, 'text': 'Hello there', 'start_seconds': 2.0}
+    chart['arrangement']['sections'][0]['lyrics'] = [line]
+    chart['existing_metadata'] = ''
+    def finish(folder):
+        folder.mkdir()
+        runner = SimpleNamespace(folder=folder, job={}, save=lambda *_: None)
+        research.finish_research(runner, SimpleNamespace(save=atomic_json), copy.deepcopy(chart),
+                                 {'source_manifest': {'audio_sha256':'recording'}, 'issues':[]})
+        return json.loads((folder/'draft.json').read_bytes())
+    baseline = finish(tmp_path/'baseline')
+    chart['existing_metadata'] = 'x' * (256*1024-10-len(json.dumps(baseline).encode()))
+    words = [{'text':'Hello', 'start_seconds':2, 'end_seconds':2.3},
+             {'text':'there', 'start_seconds':2.7, 'end_seconds':3.1}]
+    line.update(word_timings=words, word_timing_audio_sha256='recording')
+    saved = finish(tmp_path/'fresh')
+    index = tmp_path/'fresh'/'music-lyric-words.json'
+    assert index.is_file()
+    assert json.loads(index.read_bytes()) == {'audio_sha256':'recording', 'lines':[
+        {'line_number':1, 'text':'Hello there', 'start_seconds':2.0, 'word_timings':words}]}
+    check_record(saved)
+    assert not saved['arrangement']['sections'][0]['lyrics'][0].get('word_timings')
+    assert saved['existing_metadata'] == chart['existing_metadata']
+    archived = index.read_bytes()
+    runner = SimpleNamespace(folder=index.parent, job={}, save=lambda *_: None)
+    research.finish_research(runner, SimpleNamespace(save=atomic_json), saved, saved['audio_quality'],
+                             reuse_word_index=True)
+    assert index.read_bytes() == archived
+
+
 def test_research_history_skips_unreadable_and_partial_archives(tmp_path, monkeypatch):
     from uuid import uuid4
 

@@ -16,15 +16,16 @@ import {
   lyricTimeline,
   lyricCueAt,
   chordCueAt,
-  chordsForLine,
+  sectionLyricChart,
   type ChordEntry,
-  type LyricEntry,
+  type LyricChartRow,
 } from "./lyric-timeline";
 import {
   referenceLyricPosition,
   referenceSongPosition,
   type ReferenceInfo,
 } from "./useReferencePlayback";
+import { ChartChord, ChordGap, LyricChartLine } from "./LyricChartLine";
 import { SongLyrics } from "./SongLyrics";
 import type { SongPosition } from "./song-types";
 
@@ -44,10 +45,6 @@ function revealCurrentCue(viewport: HTMLElement) {
   }
 }
 
-type ShowtimeLyricRow = {
-  line: LyricEntry;
-  chords: { entry: ChordEntry; fraction: number }[];
-};
 const idleSample = {
   position: null,
   lyricCue: null,
@@ -56,39 +53,16 @@ const idleSample = {
   stale: false,
 };
 
-function ShowtimeChordChip({
-  entry,
-  current,
-  showUntimed = false,
-}: {
-  entry: ChordEntry;
-  current: boolean;
-  showUntimed?: boolean;
-}) {
-  const basis =
-    entry.chord.timing_basis === "estimated"
-      ? "Estimated timing"
-      : "Chart timing";
-  return (
-    <span
-      className="showtime-chord-chip"
-      aria-current={current || undefined}
-      title={entry.start === null ? "Chord timing unavailable" : basis}
-    >
-      <strong>{entry.chord.chord}</strong>
-      {showUntimed && entry.start === null && <small>Untimed</small>}
-    </span>
-  );
-}
-
 function ShowtimeSectionChart({
   rows,
+  tail,
   sectionChords,
   activeLine,
   activeChord,
   chordRemaining,
 }: {
-  rows: ShowtimeLyricRow[];
+  rows: LyricChartRow[];
+  tail: ChordEntry[];
   sectionChords: ChordEntry[];
   activeLine?: string;
   activeChord: string | null;
@@ -133,7 +107,7 @@ function ShowtimeSectionChart({
       mounted = false;
       observer.disconnect();
     };
-  }, [rows, sectionChords]);
+  }, [rows, tail, sectionChords]);
 
   useLayoutEffect(() => {
     if (reading.current) revealCurrentCue(reading.current);
@@ -149,46 +123,15 @@ function ShowtimeSectionChart({
       tabIndex={overflowing ? 0 : undefined}
     >
       <div ref={lyrics} className="showtime-section-lyrics">
-        {rows.map(({ line, chords }) => (
-          <div key={line.id} className="showtime-lyric-entry">
-            {chords.length > 0 && (
-              <div
-                className="showtime-inline-chords"
-                role="group"
-                aria-label="Chords for this line"
-              >
-                {chords.map(({ entry, fraction }, index) => (
-                  <Fragment key={entry.id}>
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        flexGrow: fraction - (chords[index - 1]?.fraction ?? 0),
-                      }}
-                    />
-                    <ShowtimeChordChip
-                      entry={entry}
-                      current={entry.id === activeChord}
-                    />
-                  </Fragment>
-                ))}
-                <span
-                  aria-hidden="true"
-                  style={{ flexGrow: 1 - (chords.at(-1)?.fraction ?? 0) }}
-                />
-              </div>
-            )}
-            <p
-              className="showtime-lyric-row"
-              aria-current={line.id === activeLine || undefined}
-            >
-              {/* Reserve room for bold text so cues cannot move or rewrap the other rows. */}
-              <span className="showtime-lyric-sizing" aria-hidden="true">
-                {line.line.text}
-              </span>
-              <span>{line.line.text}</span>
-            </p>
-          </div>
+        {rows.map(row => (
+          <Fragment key={row.line.id}>
+            <ChordGap chords={row.before} activeChord={activeChord}/>
+            <div className="showtime-lyric-entry">
+              <LyricChartLine row={row} active={row.line.id === activeLine} activeChord={activeChord}/>
+            </div>
+          </Fragment>
         ))}
+        <ChordGap chords={tail} activeChord={activeChord}/>
         {instrumental && sectionChords.length > 0 && (
           <section className="showtime-instrumental">
             <h2>Instrumental chords</h2>
@@ -200,10 +143,10 @@ function ShowtimeSectionChart({
             )}
             <div className="showtime-chord-sequence">
               {sectionChords.map((entry) => (
-                <ShowtimeChordChip
+                <ChartChord
                   key={entry.id}
                   entry={entry}
-                  current={entry.id === activeChord}
+                  activeChord={activeChord}
                   showUntimed
                 />
               ))}
@@ -371,39 +314,16 @@ export function Showtime({
     cueLine && (cue?.active || earlyPickup)
       ? cueLine.sectionId
       : playbackSectionId;
-  const sectionLines = useMemo(
-    () =>
-      timeline.lines.filter(
-        (line) => line.sectionId === sectionId && line.line.text?.trim(),
-      ),
-    [timeline, sectionId],
-  );
-  const { rows, sectionChords } = useMemo(() => {
-    const inlineIds = new Set<string>();
-    const rows = sectionLines.map((line): ShowtimeLyricRow => {
-      const { start, end } = line;
-      if (start === null || end === null || end <= start)
-        return { line, chords: [] };
-      // Show a sustained chord once. Later lines need a badge only for a change.
-      const chords = [];
-      for (const entry of chordsForLine(timeline, line)) {
-        if (entry.start === null || inlineIds.has(entry.id)) continue;
-        inlineIds.add(entry.id);
-        // Allocate the space between badges by the fraction of the lyric's time elapsed.
-        const fraction = Math.max(
-          0,
-          Math.min(1, (entry.start - start) / (end - start)),
-        );
-        chords.push({ entry, fraction });
-      }
-      return { line, chords };
-    });
-    if (rows.length) return { rows, sectionChords: [] };
-    const sectionChords = timeline.chords
-      .filter((chord) => chord.sectionId === sectionId)
-      .sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity));
-    return { rows, sectionChords };
-  }, [timeline, sectionId, sectionLines]);
+  const { rows, tail, sectionChords } = useMemo(() => {
+    const chart = sectionLyricChart(timeline, sectionId);
+    return {
+      rows: chart.rows.filter(row => row.line.line.text?.trim()),
+      tail: chart.tail,
+      sectionChords: timeline.chords.filter(chord => chord.sectionId === sectionId)
+        .sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity)),
+    };
+  }, [timeline, sectionId]);
+  const sectionLines = rows.map(row => row.line);
   const hasUntimed = sectionLines.some((l) => l.start === null);
   const hasTimed = sectionLines.some((l) => l.start !== null);
   const lyricNote = hasUntimed
@@ -531,16 +451,18 @@ export function Showtime({
           <SongLyrics
             initialFollow={false}
             song={song}
-            feed={feed}
+            timeline={timeline}
             runId={runId}
-            bypassSectionBpm={bypassSectionBpm}
-            reference={reference}
+            lineId={cue?.active ? cue.id : null}
+            chordId={completed ? null : sample.chord}
+            sectionId={sectionId ?? ""}
           />
         </div>
       ) : rows.length || sectionChords.length ? (
         <ShowtimeSectionChart
           key={sectionId}
           rows={rows}
+          tail={tail}
           sectionChords={sectionChords}
           activeLine={cue?.active ? cue.id : undefined}
           activeChord={sample.chord}

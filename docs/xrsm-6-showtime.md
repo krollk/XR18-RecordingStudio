@@ -93,3 +93,11 @@ On 17 November 2026 the Pi was updated to `studio-20261117-showtime-centered` fr
 Chromium used simulated playback against the Pi-served UI. It confirmed that lines of different lengths stayed centered at two window widths and in fullscreen, that later chords appeared farther along their lyric lines, and that the instrumental chord list and progress worked.
 
 The owner approved the centered Showtime layout after it was deployed to the Pi. This is visual acceptance of the layout. [XRSM-30](https://kelvinkroll.atlassian.net/browse/XRSM-30)
+
+## Word-aligned chord changes
+
+Showtime, Browse lyrics and Practice can place a chord above the word being sung. Changes during a held word appear in order above that word. Changes in a vocal rest appear between words or lines. Playback still highlights the whole lyric line and switches chords on their saved beats. Lines with unavailable word evidence keep their line-level layout, including in older offline packs.
+
+Whole-song and section research retain word spans in recording seconds when the text and timing checks pass. When a chart opens, Studio can also reuse earlier research for the same recording and lyric occurrence. It maps words through the playback beat grid, preserves manual marker edits and skips spans across unmapped audio. Opening a chart uses local evidence and makes no provider requests. Downloading an updated Practice pack includes the word positions for offline playback.
+
+In a local Chromium replay using the Pi’s saved “Summer of 69” chart and its later research draft, the bar 11 change appeared before “Me” and the bar 12 A5 appeared between “school” and “Had”. The saved chart and draft kept their own chord symbols and beat positions. Desktop and phone checks covered wrapping and the highlight at each boundary. These checks establish display and clock behavior. Word boundaries are model estimates. [XRSM-86](https://kelvinkroll.atlassian.net/browse/XRSM-86)

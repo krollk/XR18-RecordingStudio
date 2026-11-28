@@ -40,7 +40,10 @@ const requests = [];
 const clients = new Set();
 const song = {
   id: "fixture", title: "Fixture reference", artist: "Fixture band", bpm: 120, meter: "4/4",
-  arrangement: { sections: [{ id: "intro", name: "Intro", bars: 8, lyrics: [] }], cues: [] },
+  arrangement: { sections: [{ id: "intro", name: "Intro", bars: 8,
+    lyrics: [{text: "Halfway through the beat", repair_position: {start: .125, end: .25}}],
+    chords: [{chord: "Am", bar: 1, beat: 1.5, timing_basis: "transcription"}],
+  }], cues: [] },
 };
 const longSong = { ...song, id: "long", title: "A very long closing song title for the phone stage next to Exit",
   artist: "Closing artist", audio_availability: "reference_and_stems" };
@@ -61,9 +64,11 @@ let pauseStart;
 let finishStart;
 let playingSong = song;
 let clockRequests = 0;
+let clockAvailable = false;
+let sampleAgeMs = 0;
 const json = (response, value, status = 200) =>
   response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
-const send = response => response.write("data: " + JSON.stringify(state) + "\n\n");
+const send = response => response.write("data: " + JSON.stringify({...state, sampled_ms: performance.now() - sampleAgeMs}) + "\n\n");
 const publish = () => { if (broadcasting) for (const response of clients) send(response); };
 
 const server = createServer(async (request, response) => {
@@ -79,6 +84,10 @@ const server = createServer(async (request, response) => {
   }
   if (path === api + "clock") {
     clockRequests++;
+    if (clockAvailable) {
+      const now = performance.now();
+      return json(response, {instance: "pi", received_ms: now, sent_ms: now});
+    }
     return json(response, { error: "Clock fixture unavailable" }, 503);
   }
   if (path === api + "catalog") {
@@ -231,6 +240,31 @@ try {
   assert.deepEqual(await color(connected), startingColor);
   await reference.click();
   await button("Pause").click();
+  clockAvailable = true;
+  state.cursor.seconds = .35;
+  publish();
+  await page.locator('.showtime-reading .showtime-chord-chip[aria-current="true"]').getByText("Am").waitFor();
+  await button("More").click();
+  await button("Browse lyrics").click();
+  const sharedLyric = page.locator('.song-lyric-line[aria-current="true"]');
+  await sharedLyric.waitFor({timeout: 3000});
+  assert.equal(await sharedLyric.locator("p span:last-child").textContent(), "Halfway through the beat");
+  assert.equal(await page.locator('.song-chord-now strong').textContent(), "Am");
+  state.cursor.seconds = .15;
+  publish();
+  await sharedLyric.waitFor({state: "hidden"});
+  // The last reported cursor precedes the onset at .25 s. Only the live clock crosses it.
+  state.cursor.paused = false;
+  sampleAgeMs = 125;
+  publish();
+  await sharedLyric.waitFor();
+  assert.equal(await page.locator('.song-chord-now strong').textContent(), "Am");
+  state.cursor.paused = true;
+  sampleAgeMs = 0;
+  publish();
+  await button("More").click();
+  await button("Resume following").click();
+  clockAvailable = false;
   assert.equal(await exit.count(), 1);
   await button("Play").click();
   await button("More").click();

@@ -1,90 +1,41 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Song } from "./song-types";
-import type { SongClockFeed } from "./song-clock";
-import { referenceLyricPosition, type ReferenceInfo } from './useReferencePlayback';
-import {
-  lyricAt,
-  lyricTimeline,
-  chordAt,
-  chordsForLine,
-} from "./lyric-timeline";
+import { sectionLyricChart, type LyricTimeline } from "./lyric-timeline";
+import { ChordGap, LyricChartLine } from "./LyricChartLine";
 
 export const SongLyrics = memo(function SongLyrics({
   song,
-  feed,
+  timeline,
   runId,
-  bypassSectionBpm = false,
-  reference,
+  lineId,
+  chordId,
+  sectionId,
   initialFollow = true,
 }: {
   song: Song;
-  feed: Pick<SongClockFeed, "read">;
+  timeline: LyricTimeline;
   runId?: string;
-  bypassSectionBpm?: boolean;
-  reference?: ReferenceInfo|null;
+  lineId: string | null;
+  chordId: string | null;
+  sectionId: string;
   initialFollow?: boolean;
 }) {
-  const timeline = useMemo(() => lyricTimeline(song, bypassSectionBpm), [song, bypassSectionBpm]);
-  const rows = useMemo(
-    () =>
-      new Map(
-        timeline.lines.map((line) => [line.id, chordsForLine(timeline, line)]),
-      ),
-    [timeline],
-  );
+  const sections = useMemo(() => (song.arrangement?.sections ?? []).map(section => ({
+    section, chart: sectionLyricChart(timeline, section.id, true),
+  })), [timeline, song]);
   const [follow, setFollow] = useState(initialFollow);
-  const [current, setCurrent] = useState<{
-    line: string | null;
-    section: string;
-    phase: string;
-    chord: string | null;
-  }>({ line: null, section: "", phase: "", chord: null });
   const pane = useRef<HTMLDivElement>(null);
   const nodes = useRef(new Map<string, HTMLElement>());
   const lastTarget = useRef("");
   const lastSection = useRef("");
-  const referenceState=useRef(reference);
-  referenceState.current=reference;
-  const useReference=reference!==undefined;
-  useEffect(() => {
-    if (!runId) return;
-    let animation = 0,
-      key = "";
-    const tick = () => {
-      const position = useReference ? referenceLyricPosition(song, referenceState.current ?? null) : feed.read(runId);
-      // Keep the last confirmed lyric on a stale connection; do not run ahead.
-      if (position || useReference) {
-        const line = position ? lyricAt(timeline, position) : null;
-        const chord = position ? chordAt(timeline, position) : null;
-        const next = JSON.stringify([
-          line,
-          position?.section_id ?? "",
-          position?.phase ?? "",
-          chord,
-        ]);
-        if (next !== key) {
-          key = next;
-          setCurrent({
-            line,
-            section: position?.section_id ?? "",
-            phase: position?.phase ?? "",
-            chord,
-          });
-        }
-      }
-      animation = requestAnimationFrame(tick);
-    };
-    tick();
-    return () => cancelAnimationFrame(animation);
-  }, [feed, runId, timeline, useReference, song]);
   useEffect(() => {
     if (!follow || !runId || !pane.current) return;
-    const sectionChanged = lastSection.current !== current.section;
-    lastSection.current = current.section;
+    const sectionChanged = lastSection.current !== sectionId;
+    lastSection.current = sectionId;
     const target =
-      current.line ||
+      lineId ||
       (sectionChanged || !lastTarget.current
-        ? `section:${current.section}`
+        ? `section:${sectionId}`
         : "");
     if (!target || target === lastTarget.current) return;
     const element = nodes.current.get(target);
@@ -106,7 +57,7 @@ export const SongLyrics = memo(function SongLyrics({
         ? "auto"
         : "smooth",
     });
-  }, [current, follow, runId]);
+  }, [sectionId, lineId, follow, runId]);
   function resume() {
     lastTarget.current = "";
     lastSection.current = "";
@@ -116,7 +67,7 @@ export const SongLyrics = memo(function SongLyrics({
     (line) => line.line.text?.trim() && line.start === null,
   );
   const activeChord = runId
-    ? timeline.timedChords.find((c) => c.id === current.chord)
+    ? timeline.timedChords.find((c) => c.id === chordId)
     : undefined;
   const nextChord = activeChord
     ? timeline.timedChords[timeline.timedChords.indexOf(activeChord) + 1]
@@ -188,7 +139,7 @@ export const SongLyrics = memo(function SongLyrics({
             setFollow(false);
         }}
       >
-        {(song.arrangement?.sections || []).map((section) => (
+        {sections.map(({section, chart}) => (
           <section key={section.id} className="song-lyric-section">
             <h4
               ref={(node) => {
@@ -216,9 +167,9 @@ export const SongLyrics = memo(function SongLyrics({
                     .map((entry) => (
                       <span
                         key={entry.id}
-                        className={`song-chord${runId && entry.id === current.chord ? " is-current" : ""}`}
+                        className={`song-chord${runId && entry.id === chordId ? " is-current" : ""}`}
                         aria-current={
-                          runId && entry.id === current.chord
+                          runId && entry.id === chordId
                             ? "true"
                             : undefined
                         }
@@ -237,42 +188,22 @@ export const SongLyrics = memo(function SongLyrics({
               </details>
             )}
             {section.lyrics.length ? (
-              timeline.lines
-                .filter((line) => line.sectionId === section.id)
-                .map((entry) => (
+              chart.rows.map(row => {
+                const entry = row.line;
+                return <Fragment key={entry.id}>
+                  <ChordGap chords={row.before} activeChord={runId ? chordId : null}/>
                   <div
-                    key={entry.id}
                     ref={(node) => {
                       if (node) nodes.current.set(entry.id, node);
                       else nodes.current.delete(entry.id);
                     }}
-                    className={`song-lyric-line${runId && entry.id === current.line ? " is-current" : ""}`}
+                    className={`song-lyric-line${runId && entry.id === lineId ? " is-current" : ""}`}
                     aria-current={
-                      runId && entry.id === current.line ? "true" : undefined
+                      runId && entry.id === lineId ? "true" : undefined
                     }
                   >
-                    {!!rows.get(entry.id)?.length && (
-                      <div
-                        className="song-line-chords"
-                        aria-label="Chords during this line"
-                      >
-                        {rows.get(entry.id)!.map((chord) => (
-                          <span
-                            key={chord.id}
-                            className={`song-chord${runId && chord.id === current.chord ? " is-current" : ""}`}
-                            aria-current={
-                              runId && chord.id === current.chord
-                                ? "true"
-                                : undefined
-                            }
-                            title={`${chord.chord.timing_basis === "estimated" ? "Estimated" : "Chart"} alignment; ${chord.chord.bar !== null ? `section bar ${chord.chord.bar}, beat ${chord.chord.beat ?? "unknown"}` : "recording timestamp"}`}
-                          >
-                            {chord.chord.chord}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    <p>{entry.line.text ?? "Lyric text unavailable"}</p>
+                    <LyricChartLine row={row} active={!!runId && entry.id === lineId}
+                      activeChord={runId ? chordId : null}/>
                     {entry.start === null && <small>Timing unavailable</small>}
                     {entry.line.timing_review && <small>{entry.line.timing_review.status === 'unresolved' ? 'Needs review: ' + entry.line.timing_review.reasons.join(' ') : 'Researched timing · estimate'}</small>}
                     {entry.start !== null && song.audio_quality?.lyric_measurements
@@ -281,10 +212,12 @@ export const SongLyrics = memo(function SongLyrics({
                     {entry.start !== null && song.audio_quality?.lyrics?.some(item => item.line_number === entry.line.line_number && item.status === 'source_estimate') &&
                       <small>Source timing · not confirmed by audio</small>}
                   </div>
-                ))
+                </Fragment>;
+              })
             ) : (
               <p className="hint song-instrumental">Instrumental</p>
             )}
+            <ChordGap chords={chart.tail} activeChord={runId ? chordId : null}/>
           </section>
         ))}
         {!song.arrangement?.sections.length && (

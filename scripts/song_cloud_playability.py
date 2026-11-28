@@ -370,14 +370,28 @@ def reference_limitations(song,quality,manifest):
         song.setdefault('verification_notes',[]).append(note)
 
 
+def check_research_record(song):
+    """Validate the savable chart while keeping all observations for the job index."""
+    from studio.songs import check_record
+    from studio.lyric_words import fit_archived_words
+    from studio.storage import StudioError
+    try:
+        return check_record(song)
+    except StudioError:
+        compact = copy.deepcopy(song)
+        if not fit_archived_words(compact, lyric_rows(compact)):
+            raise
+        return check_record(compact)
+
+
 def project_playback(candidate, structure, chords, lyrics, manifest, plan, retained_map=None):
-    from studio.songs import check_record, issues
+    from studio.songs import issues
     from studio.storage import StudioError
 
     def checked_projection(harmony):
         updated, projected = apply_plan(candidate, structure, harmony, lyrics, manifest, plan, retained_map)
         helper("song_form_recovery").clock_coordinates(updated)
-        problems = issues(check_record(updated))
+        problems = issues(check_research_record(updated))
         if problems:
             raise ValueError("Playback validation failed: " + "; ".join(problems))
         return updated, projected
@@ -582,8 +596,8 @@ async def analyse(runner,reference,manifest,song,*,enrich=None):
     if not review_input and finished.exists():
         cached=json.loads(finished.read_text())
         if cached.get('fingerprint')==fingerprint:
-            from studio.songs import check_record,issues
-            if issues(check_record(cached['song'])):raise ValueError('Cached repaired map failed playback validation.')
+            from studio.songs import issues
+            if issues(check_research_record(cached['song'])):raise ValueError('Cached repaired map failed playback validation.')
             song.clear();song.update(copy.deepcopy(cached['song']))
             if not uncapped:
                 runner.job['shared_budget']={'limit_usd':budget['limit_usd'],'committed_guard_usd':transport.committed(budget),
@@ -725,6 +739,7 @@ async def analyse(runner,reference,manifest,song,*,enrich=None):
             quality['issues'].append('Independent transcript fallback unavailable: '+str(error))
     if lyric_output is None:
         lyric_output = {'line_alignments':[]}
+    lyric_output = {**lyric_output, 'audio_sha256': manifest['audio_sha256']}
     if sourced and lyric_output.get('line_alignments') and lyric_output.get('provider') != 'Independent transcript':
         # Keep the conflict gate even when a repair provider is down.
         repair = helper('song_lyric_repair')
@@ -741,6 +756,8 @@ async def analyse(runner,reference,manifest,song,*,enrich=None):
 
     recovered = copy.deepcopy(song)
     lyric_report = retain_lyric_measurements(recovered,lyric_output,duration)
+    from studio.lyric_words import word_index
+    transport.save(runner.folder/'music-lyric-words.json', word_index(lyric_rows(recovered), digest))
     if song.get('cloud_form_required'):
         starts = [s.get('start_seconds') for s in recovered['arrangement']['sections']]
         place_researched_lyrics(recovered,starts,duration)
@@ -887,12 +904,12 @@ async def analyse(runner,reference,manifest,song,*,enrich=None):
         updated, projected = project_playback(candidate,structure,chords,lyric_output,manifest,plan,retained_map)
         if chart.get('sections'):
             from studio.song_chart_recovery import fill_chart_gaps
-            from studio.songs import check_record, issues
+            from studio.songs import issues
             proposed = copy.deepcopy(updated)
             inserted = fill_chart_gaps(proposed,chart,grid,chord_gaps(chords,duration))
             if inserted:
                 helper('song_form_recovery').clock_coordinates(proposed)
-                if not issues(check_record(proposed)):
+                if not issues(check_research_record(proposed)):
                     updated = proposed
                     quality['published_chart']['placed_candidates'] = inserted
                     quality['chord_gaps_need_review'] = True
@@ -944,7 +961,9 @@ async def review_candidate(runner, song, structure, grid, lyric_output, plan):
         evidence['musician_review_request'] = runner.review_input
         focus = 'Check the requested correction against the current chart and flag unrelated changes to manual edits. '
     evidence['sources'] = song.get('sources',[])
-    evidence['lyric_alignment_checks'] = lyric_output.get('line_alignments',[])
+    evidence['lyric_alignment_checks'] = [
+        {k: v for k, v in line.items() if k != 'word_timings'}
+        for line in lyric_output.get('line_alignments', [])]
     evidence['playback_contract'] = 'A pickup may precede its section. A lyric may sustain across a boundary. Audio seconds govern display.'
     prompt = ('Review the proposed playback map using the supplied evidence. Flag holes, conflicting boundaries, '
               'uncertain chords and lyric occurrences without support. Give the stable section ID and audio time when known. '

@@ -23,6 +23,7 @@ from .storage import StudioError, atomic_json, utcnow
 
 METERS = ("2/4", "3/4", "4/4", "5/4", "7/4", "6/8", "7/8", "9/8", "12/8")
 MIN_BPM, MAX_BPM = 30, 300
+MAX_SONG_BYTES = 256 * 1024
 
 # Keep the source comparison fields used by section-timing-warnings.ts.
 CATALOG_TIMING_FIELDS = {
@@ -240,7 +241,7 @@ def check_record(song):
             if cue.get("bar") is not None and type(cue["bar"]) is not int: raise StudioError("Cue bars must be whole numbers.", 400)
     try: encoded = json.dumps(song, allow_nan=False).encode()
     except (ValueError, TypeError): raise StudioError("Invalid song JSON.", 400) from None
-    if len(encoded) > 256*1024: raise StudioError("This song exceeds the 256 KB limit.", 400)
+    if len(encoded) > MAX_SONG_BYTES: raise StudioError("This song exceeds the 256 KB limit.", 400)
     return song
 
 
@@ -338,6 +339,8 @@ class Songs:
         self.capture = None
         from .song_reference_transport import ReferenceTransport
         self.reference = ReferenceTransport(self)
+        from .playback_words import WordArchives
+        self.word_archives = WordArchives(studio.config.routing_backup.parent)
         from .timing_repair import TimingRepair
         self.timing_repair = TimingRepair(self)
         from .song_versions import SongVersions
@@ -477,6 +480,10 @@ class Songs:
             "draft": saved is None or arrangement_version(saved) != arrangement_version(song),
         }
 
+    def playback_arrangement(self, song, alignment=None):
+        from .playback_words import playback_arrangement
+        return playback_arrangement(song, self.reference.store, self.word_archives, alignment)
+
     def save(self, payload):
         current = self.document.read()
         if payload.get('revision') != current['revision']:
@@ -564,6 +571,9 @@ class Songs:
             async with self.io_lock:
                 return await asyncio.to_thread(self.read_song, identifier, payload.get('catalog_revision'))
         if action == "session": return copy.deepcopy(self.session)
+        if action == 'playback-arrangement':
+            song = check_record(payload.get('song'))
+            return await asyncio.to_thread(self.playback_arrangement, song, payload.get('alignment'))
         if action == "transport-recover":
             async with self.studio.lock:
                 # A reply can disappear before or after the start reaches the Pi.

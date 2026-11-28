@@ -3,6 +3,7 @@ import asyncio,copy,hashlib,json,math,statistics,time
 from pathlib import Path
 import aiohttp
 from .provider_credentials import runtime_token,check_key
+from .lyric_words import match_word_timings
 from .song_forced_quality import assess,read_limited,tokens
 
 VERSION='cue-source-first-v2'
@@ -43,7 +44,7 @@ def pair_decision(row,first,second,first_bounds,second_bounds,variant=False):
     # A shortened hypothesis does not measure the ending of the full source line.
     if variant:end_ok=False
     accepted=not reasons
-    return {'line_number':row['line_number'],'text':row['text'],'accepted':accepted,
+    decision = {'line_number':row['line_number'],'text':row['text'],'accepted':accepted,
         'start_seconds':statistics.mean([a['start_seconds'],b['start_seconds']]) if accepted else row.get('start_seconds'),
         'end_seconds':statistics.mean([a['end_seconds'],b['end_seconds']]) if accepted and end_ok else None,
         'scope':'line boundaries' if accepted and end_ok else 'line onset' if accepted else 'source estimate',
@@ -52,6 +53,21 @@ def pair_decision(row,first,second,first_bounds,second_bounds,variant=False):
         'ending_measured':bool(accepted and end_ok),'reasons':list(dict.fromkeys(reasons)),
         'limitations':(['Analysis used a simplified source-text hypothesis; displayed text was not changed.'] if variant else [])+
             (['Ending is unmeasured; playback holds this cue until the next cue or section end.'] if accepted and not end_ok else [])}
+    if accepted and end_ok:
+        words = repeatable_words(row['text'], a, b)
+        if words:
+            decision['word_timings'] = words
+    return decision
+
+
+def repeatable_words(text, first, second):
+    """Use the second window's observations when both give repeatable word boundaries."""
+    a = match_word_timings(text, first.get('word_timings'))
+    b = match_word_timings(text, second.get('word_timings'))
+    if a and b and all(abs(x['start_seconds']-y['start_seconds']) <= .15 and
+                       abs(x['end_seconds']-y['end_seconds']) <= .3 for x, y in zip(a, b)):
+        return b
+    return []
 
 class AlignmentLimit(ValueError):
     pass
@@ -194,6 +210,7 @@ async def align_song(runner,reference,manifest,song,transport,budget):
             if not d['accepted']:runner.save('Lyric '+str(d['line_number'])+' unresolved: '+' '.join(d['reasons']))
         runner.save(f'Lyric alignment: {accepted}/{len(result)} line starts accepted as estimates. Word-level accuracy is not independently verified.')
         output={'id':fingerprint([VERSION,manifest['audio_sha256'],result]),'provider':'ElevenLabs Cue','line_alignments':result,'words':[],
+            'audio_sha256': manifest['audio_sha256'],
             'all_timings_verified':False,'version':VERSION}
         transport.save(runner.folder/'music-cue-alignment.json',{'output':output,'evidence':evidence,'free_allowance_before':cue.account,'new_requests':cue.calls})
         return output

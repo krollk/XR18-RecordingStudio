@@ -224,6 +224,27 @@ def test_invalid_chords_cannot_discard_a_valid_measured_section_grid(tmp_path):
     assert song["arrangement"]["sections"][0].get("bars") is None
 
 
+def test_word_intervals_that_need_the_job_index_do_not_discard_the_chord_lane(tmp_path):
+    worker = module(tmp_path)
+    song = {'id':'fixture', 'title':'Fixture', 'artist':'Fixture', 'recording':'Fixture', 'meter':'4/4',
+            'existing_metadata':'', 'arrangement':{'cues':[], 'sections':[{
+                'id':'verse', 'name':'Verse', 'lyrics':[{'text':'Come back', 'line_number':1}], 'chords':[]}]}}
+    structure = {'downbeats':list(range(0,18,2))}
+    chords = {'chord_segments':[{'chord':'C:maj', 'start_time':2, 'end_time':3}]}
+    plan = {'sections':[{'id':'verse', 'start_index':0}]}
+    manifest = {'decoded_duration_seconds':18, 'audio_sha256':'recording'}
+    decision = {'accepted':True, 'line_number':1, 'text':'Come back', 'start_seconds':4, 'end_seconds':5}
+    lyrics = {'line_alignments':[decision]}
+    baseline, _ = worker.project_playback(song,structure,chords,lyrics,manifest,plan)
+    song['existing_metadata'] = 'x'*(256*1024-len(json.dumps(baseline).encode())-4)
+    decision['word_timings'] = [{'text':'Come','start_seconds':4,'end_seconds':4.2},
+                                {'text':'back','start_seconds':4.5,'end_seconds':5}]
+    updated, _ = worker.project_playback(song,structure,chords,lyrics,manifest,plan)
+    section = updated['arrangement']['sections'][0]
+    assert [c['chord'] for c in section['chords']] == ['C']
+    assert section['lyrics'][0]['word_timings'] == decision['word_timings']
+
+
 def test_reference_cache_never_substitutes_a_different_song_or_audio(tmp_path):
     import hashlib
     worker=module(tmp_path);root=tmp_path/'jobs';prior=root/'first/reference';prior.mkdir(parents=True)

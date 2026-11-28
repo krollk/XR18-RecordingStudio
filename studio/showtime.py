@@ -73,6 +73,7 @@ class Showtime:
         self.packs = {}
         self.presets = Document(studio.config.routing_backup.with_name('showtime-presets.json'), {})
         self.chart_cache = None
+        self.word_chart_cache = None
         self.reference_cache = None
         self.latest = None
         self.closing = False
@@ -185,7 +186,7 @@ class Showtime:
             songs.append(listing)
         return {'songs': songs}
 
-    def running_chart(self, run_id):
+    async def running_chart(self, run_id):
         session = live_run(self.studio)
         if not session or session['run_id'] != run_id:
             raise StudioError('The Pi has moved to a different song.', 409)
@@ -193,6 +194,12 @@ class Showtime:
         result = {'revision': revision, 'song': song}
         if session.get('reference'):
             result['map_revision'], result['reference'] = self.reference_info(self.studio.songs.reference.run)
+        cache_key = (run_id, result.get('map_revision'))
+        if self.word_chart_cache is None or self.word_chart_cache[0] != cache_key:
+            alignment = self.studio.songs.reference.run['alignment'].copy() if session.get('reference') else None
+            arrangement = await asyncio.to_thread(self.studio.songs.playback_arrangement, session['song'], alignment)
+            self.word_chart_cache = (cache_key, {**song, 'arrangement': arrangement})
+        result['song'] = self.word_chart_cache[1]
         return result
 
     def build_pack(self, song, source_key, audio_format):
@@ -269,12 +276,16 @@ class Showtime:
             stamps = []
         return digest([chart(song), song.get('_reference_stems'), (song.get('audio_quality') or {}).get('source_manifest'), stamps])
 
-    async def pack(self, song_id, audio_format=None):
+    async def pack(self, song_id, audio_format=None, *, asset_request=False):
         cache_key = (song_id, audio_format)
         async with self.pack_lock:
             song = await asyncio.to_thread(self.studio.songs.saved_song, song_id)
-            key = await asyncio.to_thread(self.pack_key, song)
+            source_key = await asyncio.to_thread(self.pack_key, song)
             cached = self.packs.get(cache_key)
+            if asset_request and cached is not None and cached[0][0] == source_key:
+                return cached[1:]
+            song['arrangement'] = await asyncio.to_thread(self.studio.songs.playback_arrangement, song)
+            key = (source_key, digest(song['arrangement']))
             if cached is None or cached[0] != key:
                 if self.studio.state != 'idle':
                     raise StudioError('Practice downloads will update when Studio is idle.', 409)

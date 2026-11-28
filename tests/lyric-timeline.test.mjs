@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import ts from '../frontend/node_modules/typescript/lib/typescript.js';
 const js=ts.transpileModule(readFileSync(new URL('../frontend/src/lyric-timeline.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
 const timelineModule='data:text/javascript;base64,'+Buffer.from(js).toString('base64');
-const {lyricAt,lyricTimeline,chordAt,chordsForLine}=await import(timelineModule);
+const {lyricAt,lyricTimeline,chordAt,chordsForLine,sectionLyricChart}=await import(timelineModule);
 const warningJs=ts.transpileModule(readFileSync(new URL('../frontend/src/section-timing-warnings.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
 const moduleUrl=source=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
 const compile=name=>ts.transpileModule(readFileSync(new URL('../frontend/src/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
@@ -97,10 +97,44 @@ test('repeated text has distinct identities and overlaps choose the incoming lin
   const t=lyricTimeline(song([section('verse',2,{lyrics:[{text:'Repeat',start_bar:1,start_beat:1},{text:'Repeat',start_bar:1,start_beat:3}]} )]));
   assert.equal(lyricAt(t,at(1,2)),'verse:0');assert.equal(lyricAt(t,at(1,3)),'verse:1');
 });
+test('identical lines in reordered sections use the word intervals of their own occurrence', () => {
+  const value = song([section('last', 2, {start_bar:3}), section('first', 2, {start_bar:1})]);
+  for (const [i, part] of value.arrangement.sections.entries()) {
+    const onset = i === 0 ? .25 : .75;
+    const seconds = i === 0 ? 4 : 0;
+    part.lyrics = [{text:'“ stay—stay!”', repair_position:{start:0, end:1},
+      word_timings: [
+        {text:'stay', start:0, end:onset, start_seconds:seconds, end_seconds:seconds + 2*onset},
+        {text:'stay', start:onset, end:1, start_seconds:seconds + 2*onset, end_seconds:seconds + 2},
+      ]}];
+    part.chords = [{chord:'Em', bar:1, beat:3}];
+  }
+  const timeline = lyricTimeline(value);
+  const layout = id => sectionLyricChart(timeline, id).rows[0].words;
+  assert.deepEqual(layout('last').map(w => w.chords.map(c => c.id)), [[], ['last:chord:0']]);
+  assert.deepEqual(layout('first').map(w => w.chords.map(c => c.id)), [['first:chord:0'], []]);
+  assert.equal(layout('first').map(w => w.space + w.text).join(''), '“ stay—stay!”');
+});
 test('missing timing, invalid structure and blank text stay unsynchronized',()=>{
   let t=lyricTimeline(song([section('verse',2,{lyrics:[{text:'No timing'},{text:'Unknown downbeat',start_seconds:2},{text:null,start_bar:1,start_beat:1}]} )]));
   assert.equal(t.lines.length,3);assert.equal(t.timed.length,0);assert.equal(lyricAt(t,at(1)),null);
   t=lyricTimeline(song([section('bad',null)]));assert.equal(t.timed.length,0);
+});
+
+test('a measured hold keeps its chord when the next estimated line begins early', () => {
+  const timeline = lyricTimeline(song([section('verse', 2, {
+    lyrics: [
+      {text:'Stay', repair_position:{start:0,end:1}, word_timings:[
+        {text:'Stay', start_seconds:0, end_seconds:2, start:0, end:1},
+      ]},
+      {text:'Continue', repair_position:{start:.875,end:2}},
+    ],
+    chords:[{chord:'C',bar:1,beat:4.5}],
+  })]));
+  const chart = sectionLyricChart(timeline, 'verse');
+  assert.equal(lyricAt(timeline, at(1,4,.5)), 'verse:1');
+  assert.deepEqual(chart.rows[0].words[0].chords.map(c => c.chord.chord), ['C']);
+  assert.equal(chart.rows[1].changes.length, 0);
 });
 
 test('an unknown outro never hides lyrics in the known verse or the outro',()=>{
@@ -125,6 +159,16 @@ test('unknown chord times stay visible but never highlight or get distributed ov
   const t=lyricTimeline(song([section('verse',1,{chords:[{chord:'Em',bar:null,beat:null,start_seconds:null,timing_basis:'estimated',source_url:null}],lyrics:[{text:'Line',start_bar:1,start_beat:1}]})]));
   assert.equal(t.chords.length,1);assert.equal(t.timedChords.length,0);
   assert.deepEqual(chordsForLine(t,t.lines[0]),[]);
+});
+
+test('Browse shows a sustained chord above a line without words in a mixed chart', () => {
+  const t = lyricTimeline(song([section('s', 2, {lyrics: [
+    {text:'Stay',repair_position:{start:0,end:.5},word_timings:[{text:'Stay',start:0,end:.5}]},
+    {text:'Another line',repair_position:{start:1,end:2}}],
+    chords:[{chord:'D',bar:1,beat:1}]})]));
+  const browse = sectionLyricChart(t, 's', true);
+  assert.deepEqual(browse.rows[1].changes.map(c => c.entry.chord.chord), ['D']);
+  assert.deepEqual(sectionLyricChart(t, 's').rows[1].changes, []);
 });
 
 test('partial chart coverage stops the last chord at its stated duration',()=>{

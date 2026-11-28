@@ -14,7 +14,7 @@ const js = ts.transpileModule(
     },
   },
 ).outputText;
-const { snapTime, musicalLabel, moveMarker, addChord, unplaceMarkers, previewChordCopy, applyChordCopy,
+const { draftWithResearch, snapTime, musicalLabel, moveMarker, addChord, unplaceMarkers, previewChordCopy, applyChordCopy,
   captureChordPattern, previewChordPattern, previewUnplacedMarker, selectChordRange, chordSpan, placementIssue, formatChordProgression, parseChordProgression } =
   await import(
     "data:text/javascript;base64," + Buffer.from(js).toString("base64")
@@ -25,6 +25,16 @@ const segments = Array.from({ length: 8 }, (_, i) => ({
   from: i / 4,
   to: (i + 1) / 4,
 }));
+test("section research can supply word timings without moving any markers", () => {
+  const line = { id: "lyric-0", index: 0, text: "Stay", start: 1, note: "Saved lyric" };
+  const words = [{ text: "Stay", start_seconds: 1, end_seconds: 2 }];
+  const draft = { chords: [], lyrics: [line] };
+  const preview = draftWithResearch(draft, { chords: null, suggestions: [],
+    lyrics: [{ ...line, word_timings: words }] }, "job");
+  assert.deepEqual(preview.lyrics[0].word_timings, words);
+  assert.equal(preview.researchJobId, "job");
+  assert.equal(draft.lyrics[0].word_timings, undefined);
+});
 test("versioned clipboard text round-trips compound beat timing and rejects corrupt rows", () => {
   const pattern = {
     name: "Source", meter: "6/8", pulses: 2, bars: 2,

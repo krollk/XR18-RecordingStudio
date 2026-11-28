@@ -15,6 +15,18 @@ const song={lyric_offset_ms:10000,id:'fixture',title:'Showtime · performance ch
 const firstPosition={phase:'song',song_bar:1,section_bar:1,section_id:'verse',section_name:'Verse',section_bars:8,beat:2,beats:4,bpm:120,total_bars:10,upcoming:'Solo'};
 let position=firstPosition;
 const feed={read:()=>position};
+const word=(text,start,end)=>({text,start_seconds:start*2,end_seconds:end*2,start,end});
+window.wordChart=()=>{
+  section.lyrics=[
+    {text:"“DON’T go-go, slowly!”",repair_position:{start:.25,end:1.5},
+      word_timings:[word("don't",.25,.5),word('go',.5,.625),word('go',.75,1),word('slowly',1,1.5)]},
+    {text:'One more time around this garden tonight.',repair_position:{start:2.25,end:4},
+      word_timings:['one','more','time','around','this','garden','tonight'].map((text,i)=>word(text,2.25+i*.25,2.5+i*.25))},
+    {text:'Edited lyric',repair_position:{start:5,end:6},word_timings:[word('old',5,5.5),word('lyric',5.5,6)]},
+  ];
+  section.chords=[['Intro',0],['Dm',.25],['F',.375],['Rest',.625],['C',.75],['Interlude',1.75],['G',3.75],['Legacy',5.5],['Tail',6.25]]
+    .map(([chord,start])=>({chord,repair_position:{start,end:null},bar:null,beat:null,start_seconds:null,timing_basis:'transcription'}));
+};
 function App(){const[open,setOpen]=useState(false),[version,setVersion]=useState(0);window.advance=(bar,beat=1,fraction=0)=>{const current=bar>8?solo:section;position={...firstPosition,song_bar:bar,section_bar:bar>8?bar-8:bar,section_id:current.id,section_name:current.name,section_bars:current.bars,beat,beat_fraction:fraction};};window.stale=()=>{position=null;};window.untimed=()=>{section.lyrics=section.lyrics.map(l=>({text:l.text}));setVersion(v=>v+1);};window.long=()=>{section.lyrics[0].text='Long words '.repeat(150);setVersion(v=>v+1);};return <><button onClick={()=>setOpen(true)}>Enter</button>{open&&<Showtime key={version} song={{...song}} feed={feed} runId="fixture" bypassSectionBpm={false} connectionError={false} completed={false} controls={<button>Stop</button>} onExit={()=>setOpen(false)}/>}</>};createRoot(document.getElementById('root')).render(<App/>);`,
 );
 writeFileSync(
@@ -401,8 +413,63 @@ try {
     await page.evaluate(() => innerHeight),
   );
   assert.deepEqual(errors, []);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.reload();
+  await page.evaluate(() => window.wordChart());
+  await page.getByText("Enter", { exact: true }).click();
+  async function checkWordChart(container, expectWrap) {
+    const words = container.locator(".lyric-word");
+    assert.deepEqual(await words.locator(".lyric-word-text").allTextContents(), [
+      "“DON’T", "go-", "go,", "slowly!”", "One", "more", "time", "around", "this", "garden", "tonight.",
+    ]);
+    const cells = container.locator(".lyric-word, .lyric-chord-gap");
+    const labels = await cells.evaluateAll(elements => elements.map(cell => [
+      cell.querySelector(".lyric-word-text")?.textContent ?? null,
+      [...cell.querySelectorAll(".showtime-chord-chip strong")].map(badge => badge.textContent),
+    ]).filter(([, badges]) => badges.length));
+    assert.deepEqual(labels, [
+      [null, ["Intro"]], ["“DON’T", ["Dm", "F"]], [null, ["Rest"]],
+      ["go,", ["C"]], [null, ["Interlude"]], ["tonight.", ["G"]], [null, ["Tail"]],
+    ]);
+    const alignment = await words.evaluateAll(elements => elements.every(word => {
+      const firstChord = word.querySelector(".showtime-chord-chip")?.getBoundingClientRect();
+      const lyric = word.querySelector(".lyric-word-text").getBoundingClientRect();
+      return !firstChord || (firstChord.bottom <= lyric.top + 1 && Math.abs(firstChord.left - lyric.left) < 1);
+    }));
+    assert.ok(alignment, "A badge stays above its word on wrapped rows");
+    assert.ok(await container.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    if (expectWrap) {
+      assert.ok(await words.nth(10).evaluate(word => word.getBoundingClientRect().top >
+        word.parentElement.querySelector(".lyric-word").getBoundingClientRect().top),
+        "The long line wraps at phone width");
+    }
+  }
+  await checkWordChart(reading, true);
+  const wordLocations = () => reading.locator(".lyric-word-text").evaluateAll(words =>
+    words.map(word => { const {x, y} = word.getBoundingClientRect(); return [x, y]; }));
+  const beforeChange = await wordLocations();
+  await page.evaluate(() => window.advance(1, 2, .499));
+  await reading.locator('.lyric-word .showtime-chord-chip[aria-current="true"]').getByText("Dm", {exact:true}).waitFor();
+  await page.evaluate(() => window.advance(1, 2, .5));
+  await reading.locator('.lyric-word .showtime-chord-chip[aria-current="true"]').getByText("F", {exact:true}).waitFor();
+  assert.equal(await rows.and(page.locator('[aria-current="true"]')).count(), 1);
+  assert.deepEqual(await wordLocations(), beforeChange, "A chord highlight keeps every word in place");
+  await page.evaluate(() => window.advance(1, 3, .5));
+  await reading.locator('.lyric-chord-gap .showtime-chord-chip[aria-current="true"]').getByText("Rest", {exact:true}).waitFor();
+  await page.evaluate(() => window.advance(1, 4));
+  await reading.locator('.lyric-word .showtime-chord-chip[aria-current="true"]').getByText("C", {exact:true}).waitFor();
+  await page.evaluate(() => window.advance(2, 4));
+  await reading.locator('.lyric-chord-gap .showtime-chord-chip[aria-current="true"]').getByText("Interlude", {exact:true}).waitFor();
+  assert.equal(await rows.and(page.locator('[aria-current="true"]')).count(), 0);
+  await page.getByText("Browse lyrics", { exact: true }).click();
+  await checkWordChart(page.locator(".song-live-lyrics"), true);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await checkWordChart(page.locator(".song-live-lyrics"), false);
+  await page.getByText("Resume following", { exact: true }).click();
+  await checkWordChart(reading, false);
+  assert.deepEqual(errors, []);
   console.log(
-    "Showtime browser checks passed: inline chord changes, instrumental countdown, untimed chords, four viewports, fullscreen, lyric cues and gaps, overflow, browse/resume, and stale hold.",
+    "Showtime browser checks passed: word and rest placement, fractional chord changes, wrapping, legacy layouts, instrumental countdown, fullscreen, browse/resume, and stale hold.",
   );
 } finally {
   await browser?.close();

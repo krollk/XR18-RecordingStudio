@@ -1,7 +1,7 @@
 """Reconcile cloud segments with the application's section and pickup rules."""
 import copy,math
 from bisect import bisect_right
-from studio.song_playability import finite,form_from_cloud,grid_from
+from studio.song_playability import finite,form_from_cloud,grid_from,research_section_position,research_lyric_position
 
 def form(song,structure,lyrics,manifest):
     clean=copy.deepcopy(structure);segments=[]
@@ -37,32 +37,16 @@ def clock_coordinates(song):
     """Map audio seconds to the clock actually used in playback, not a different grid."""
     sections=song['arrangement']['sections']
 
-    def local_position(section, seconds):
-        start, end = section['start_seconds'], section['end_seconds']
-        if not finite(seconds) or not start <= seconds < end:
-            return None
-        # Calculate from this section's origin. Subtracting absolute bar
-        # coordinates at a shared boundary can round the first chord to bar 0.
-        bars = section['bars']
-        return min((seconds-start)*bars/(end-start), math.nextafter(bars, -math.inf))
-
-    def lyric_position(seconds):
-        for section in sections:
-            local = local_position(section, seconds)
-            if local is not None:
-                return section['start_bar']+math.floor(local), 1+4*(local%1)
-        return None
-
     for s in sections:
         for row in s['lyrics']:
-            position = lyric_position(row.get('start_seconds'))
+            position = research_lyric_position(sections, row.get('start_seconds'))
             if position is not None:
                 row.update(start_bar=position[0], start_beat=position[1])
         for i,event in enumerate(s['chords']):
             if event.get('repair_position'):
                 # Measured chords already use the reference beat anchors.
                 continue
-            local = local_position(s, event['start_seconds'])
+            local = research_section_position(s, event['start_seconds'])
             if local is not None:
                 event.update(bar=math.floor(local)+1,beat=1+4*(local%1))
                 next_start=s['chords'][i+1]['start_seconds'] if i+1<len(s['chords']) else s['end_seconds']

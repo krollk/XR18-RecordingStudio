@@ -11,6 +11,7 @@ import re
 import statistics
 from collections import Counter
 from .chord_placement import chord_symbol, measured_chord, section_segments
+from .lyric_words import discard_shared_observations, set_word_timings
 from .song_reference_store import research_beat_anchors
 
 
@@ -117,6 +118,22 @@ def source_clock(rows,words,tokens,owners):
             'median_inlier_residual_seconds':statistics.median(inliers),'independently_calibrated':False}
 
 
+def research_section_position(section, seconds):
+    """The section clock used by whole-song research to save a bar and beat."""
+    start, end, bars = section.get('start_seconds'), section.get('end_seconds'), section.get('bars')
+    if not all(finite(n) for n in (start, end, bars, seconds)) or not start <= seconds < end or bars <= 0:
+        return None
+    return min((seconds-start)*bars/(end-start), math.nextafter(bars, -math.inf))
+
+
+def research_lyric_position(sections, seconds):
+    for section in sections:
+        local = research_section_position(section, seconds)
+        if local is not None and finite(section.get('start_bar')):
+            return section['start_bar']+math.floor(local), 1+4*(local%1)
+    return None
+
+
 def lyric_rows(song):
     return [row for section in song['arrangement']['sections'] for row in section.get('lyrics',[])] + song.get('unplaced_lyrics',[])
 
@@ -134,11 +151,14 @@ def align_rows(song, output, duration):
                 accepted=(evidence.get('accepted') is True and evidence.get('text')==row['text'] and
                     finite(start) and 0<=start<duration and (end is None or finite(end) and start<end<=duration+.03))
                 if accepted:row.update(start_seconds=start,end_seconds=end,start_bar=None,start_beat=None)
+                words = evidence.get('word_timings') if accepted and not evidence.get('analysis_variant_used') else None
+                set_word_timings(row, words, output.get('audio_sha256'), duration)
+                audit = {key: value for key, value in evidence.items() if key != 'word_timings'}
                 report.append({'line_number':row.get('line_number'),'source_start_seconds':source,
                     'start_seconds':row.get('start_seconds'),'end_seconds':row.get('end_seconds'),
                     'status':'audio_estimate' if accepted else 'source_estimate' if finite(source) else 'unresolved',
                     'timing_provider':output.get('provider'),
-                    'scope':evidence.get('scope'),'word_timings_verified':False,'alignment_evidence':evidence,
+                    'scope':evidence.get('scope'),'word_timings_verified':False,'alignment_evidence':audit,
                     'source_delta_seconds':round(start-source,3) if accepted and finite(source) else None})
         return report
     original=copy.deepcopy(song)
@@ -146,7 +166,7 @@ def align_rows(song, output, duration):
     rows=[r for s in song['arrangement']['sections'] for r in s.get('lyrics',[])]
     for alternative in output.get('alternatives',[]):
         candidate=copy.deepcopy(original)
-        checked=_align_rows(candidate,alternative,duration)
+        checked=_align_rows(candidate,{**alternative, 'audio_sha256': output.get('audio_sha256')},duration)
         other=[r for s in candidate['arrangement']['sections'] for r in s.get('lyrics',[])]
         for i,(current,new) in enumerate(zip(report,checked)):
             if current['status']!='audio_estimate' and new['status']=='audio_estimate':
@@ -189,12 +209,14 @@ def _align_rows(song, output, duration):
                         if ratio<.85 or (len(wanted)<=2 and got!=wanted):continue
                         candidates.append((ratio,-abs(first['start']-source),selected))
             best=max(candidates,key=lambda x:x[:2]) if candidates else None
+            set_word_timings(row, None)
             snapshots.append(copy.deepcopy(row))
             claims.append({id(w) for w in best[2]} if best else set())
             if best:
                 selected=best[2]
                 row.update(start_seconds=selected[0]['start'],end_seconds=selected[-1]['end'],
                            start_bar=None,start_beat=None)
+                set_word_timings(row, selected, output.get('audio_sha256'), duration)
             report.append({'line_number':row.get('line_number'),'source_start_seconds':source,
                 'start_seconds':row.get('start_seconds'),'end_seconds':row.get('end_seconds'),
                 'status':'audio_estimate' if best else 'source_estimate',
@@ -203,6 +225,7 @@ def _align_rows(song, output, duration):
             if clock:report[-1].update(source_original_start_seconds=original,source_clock=clock)
     # A partial phrase and its later full repetition must not both claim the
     # same observed words. Prefer the closest source occurrence on equal fit.
+    discard_shared_observations(all_rows, [abs(r['source_delta_seconds'] or 0) for r in report])
     occupied=set()
     order=sorted(range(len(report)),key=lambda i:(report[i]['phrase_similarity'] or 0,
         -abs(report[i]['source_delta_seconds'] or 0),len(claims[i])),reverse=True)
@@ -249,6 +272,7 @@ def restore_detected_repeats(song,output,duration):
             if not candidates:continue
             row=copy.deepcopy(template);row.update(start_seconds=start,end_seconds=end,start_bar=None,start_beat=None,
                 cue_bar=None,source_original_start_seconds=None,timing_origin='repeated sourced phrase detected in cloud audio')
+            set_word_timings(row, selected, output.get('audio_sha256'), duration)
             candidates[-1]['lyrics'].append(row);existing.append(row);added+=1
     number=0
     for s in sections:
@@ -380,7 +404,7 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan, retained_map
     if any(type(i) is not int for i in boundaries) or boundaries[0]!=0 or any(b<=a for a,b in zip(boundaries,boundaries[1:])):
         raise ValueError('Reviewed section bar ranges overlap, are empty or leave an invalid origin.')
     if boundaries[-2]>=len(grid)-1:raise ValueError('Section starts beyond the measured recording.')
-    lyric_report=align_rows(song,lyrics,duration)
+    lyric_report=align_rows(song,{**lyrics, 'audio_sha256': manifest.get('audio_sha256')},duration)
     original_chords=copy.deepcopy([s.get('chords',[]) for s in sections])
     for section,start,end,entry in zip(sections,boundaries,boundaries[1:],entries):
         section.update(bars=end-start,bar_count=end-start,start_bar=start+1,end_bar=end,

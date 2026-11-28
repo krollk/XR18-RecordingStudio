@@ -309,6 +309,30 @@ export function Songs() {
   const referenceMode = viewingRun
     ? !!(playingSession?.reference || status.songs?.reference)
     : options.reference;
+  const playbackSource = showtime ? activeSong : null;
+  const playbackOffset = referenceMode ? reference.info?.alignment?.offset_seconds : undefined;
+  const playbackBpm = referenceMode ? reference.info?.alignment?.bpm : undefined;
+  const mapRevision = reference.info?.status_revision;
+  const [wordChart, setWordChart] = useState<{
+    source: Song; song: Song; offset?: number; bpm?: number; revision?: string
+  } | null>(null);
+  useEffect(() => {
+    if (!playbackSource?.audio_quality?.source_manifest?.audio_sha256) {
+      setWordChart(null);
+      return;
+    }
+    let open = true;
+    const alignment = playbackOffset !== undefined && playbackBpm !== undefined
+      ? {offset_seconds: playbackOffset, bpm: playbackBpm} : undefined;
+    void send<Song["arrangement"]>({action: "playback-arrangement", song: playbackSource, alignment})
+      .then(arrangement => {
+        if (open) setWordChart({source: playbackSource, song: {...playbackSource, arrangement},
+          offset: playbackOffset, bpm: playbackBpm, revision: mapRevision});
+      }).catch(() => { if (open) setWordChart(null); });
+    return () => { open = false; };
+  }, [playbackSource, playbackOffset, playbackBpm, mapRevision]);
+  const showtimeSong = wordChart && wordChart.source === activeSong && wordChart.offset === playbackOffset &&
+    wordChart.bpm === playbackBpm && wordChart.revision === mapRevision ? wordChart.song : activeSong;
   const position = viewingRun
     ? referenceMode
       ? activeSong && referenceSongPosition(activeSong, reference.info)
@@ -1057,7 +1081,7 @@ export function Songs() {
           />
         </TimelineDialog>
       )}
-      {showtime && activeSong && <Showtime key={activeSong.id} song={activeSong} feed={songClock}
+      {showtime && showtimeSong && <Showtime key={showtimeSong.id} song={showtimeSong} feed={songClock}
         runId={referenceMode ? reference.position?.run_id : viewingRun ? runId : undefined}
         bypassSectionBpm={bypassSectionBpm} reference={referenceMode?reference.info:undefined}
         connectionError={!connected || (referenceMode && !!reference.error)} completed={autoFinished} onExit={()=>setShowtime(false)}

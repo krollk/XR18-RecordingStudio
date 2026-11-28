@@ -14,6 +14,7 @@ export type TimelineLyric = {
   text: string;
   start: number | null;
   note: string;
+  word_timings?: {text: string; start_seconds: number; end_seconds: number}[];
 };
 type ChordSuggestion = { chord: string; reason: string };
 export type TimelineDraft = {
@@ -24,7 +25,7 @@ export type TimelineDraft = {
 };
 export type TimelineResearch = {
   chords: TimelineChord[] | null;
-  lyrics: { index: number; text: string; start: number; note: string }[];
+  lyrics: (Pick<TimelineLyric, "index" | "text" | "note" | "word_timings"> & { start: number })[];
   suggestions: ChordSuggestion[];
 };
 export type ChordPattern = {
@@ -97,9 +98,11 @@ export function draftWithResearch(draft: TimelineDraft, research: TimelineResear
   const lyrics = draft.lyrics.map(line => {
     const source = lyricSource(line);
     const proposal = source === null ? undefined : byIndex.get(source);
-    return proposal?.text === line.text ? { ...line, start: proposal.start, note: proposal.note } : line;
+    if (!proposal || proposal.text !== line.text) return line;
+    if (line.start === proposal.start && JSON.stringify(line.word_timings) === JSON.stringify(proposal.word_timings)) return line;
+    return { ...line, start: proposal.start, note: proposal.note, word_timings: proposal.word_timings };
   });
-  if (!research.chords?.length && lyrics.every((line, index) => line.start === draft.lyrics[index].start)) return draft;
+  if (!research.chords?.length && lyrics.every((line, index) => line === draft.lyrics[index])) return draft;
   return { chords: research.chords ?? draft.chords, lyrics, researchJobId: jobId, suggestions: research.suggestions };
 }
 

@@ -5,6 +5,7 @@ import wave
 from array import array
 
 from .storage import StudioError
+from .lyric_words import fit_archived_words, match_word_timings, set_word_timings
 from .timing_cache import file_stamp, read_cache, write_cache
 from .timing_repair import grid
 from .chord_placement import at_position, at_time, interval, mapped_chord_span, section_segments
@@ -147,6 +148,8 @@ def research_preview(job, sid):
             if 0 <= index < len(section['lyrics']) and pos is not None and -1 <= pos < section['bars']:
                 lyrics.append({'index': index, 'text': section['lyrics'][index]['text'] or '', 'start': start,
                                'note': ' '.join(row.get('reasons', [])) or 'Research proposal'})
+                if row.get('status') == 'proposed' and row.get('word_timings'):
+                    lyrics[-1]['word_timings'] = row['word_timings']
     return {'chords': chords or None, 'lyrics': lyrics, 'suggestions': suggestions}
 
 
@@ -192,6 +195,14 @@ def model(job, sid, *, saved_only=False):
         if mapped is None or not -1 <= mapped < section['bars']: start = None
         lyrics.append({'id': f'lyric-{i}', 'index': i, 'text': line['text'] or '', 'start': start,
             'note': ' '.join(proposal.get('reasons', [])) or ('Research proposal' if proposal else 'Saved lyric')})
+        evidence = proposal or line
+        if (start is not None and evidence.get('start_seconds') is not None and
+                abs(start - evidence['start_seconds']) <= 1e-8 and
+                evidence.get('status') != 'unresolved' and evidence.get('text') == line['text'] and
+                evidence.get('word_timing_audio_sha256') == job['mapping'].get('audio_sha256')):
+            words = match_word_timings(line['text'], evidence.get('word_timings'))
+            if words:
+                lyrics[-1]['word_timings'] = words
     return {'section_id': sid, 'name': section['name'], 'bars': section['bars'], 'pulses': pulses,
         'meter': section.get('meter') or job['song']['meter'], 'bpm': section.get('bpm') or job['song']['bpm'],
         'segments': segments, 'chords': chords, 'lyrics': lyrics, 'suggestions': suggestions,
@@ -208,6 +219,7 @@ def apply(job, song, payload):
     if payload.get('chords') is None and payload.get('lyrics') is None:
         raise StudioError('Accept a lane before applying changes.', 422)
     review = {'status': 'proposed', 'accepted': True, 'reasons': [], 'job_id': job['id'], 'basis': 'human listening review'}
+    word_changes = []
     if payload.get('chords') is not None:
         rows = payload['chords']
         if not isinstance(rows, list) or len(rows) > 512: raise StudioError('Use at most 512 chord changes.', 422)
@@ -253,6 +265,9 @@ def apply(job, song, payload):
                 [index for index in sources if index is not None] != list(range(len(original)))):
             raise StudioError('Keep every lyric line in its original order.', 422)
         output = []
+        result = next((r for r in job.get('sections', []) if r['section_id'] == sid), {})
+        proposals = {r['index']: r for r in result.get('rows', []) if r.get('status') == 'proposed'}
+        audio_sha256 = job['mapping'].get('audio_sha256')
         for row, index in zip(ordered, sources):
             t = row.get('start')
             pos = at_time(t, segments)
@@ -266,6 +281,19 @@ def apply(job, song, payload):
                     raise StudioError('Enter lyric text of up to 4,000 characters.', 422)
                 if value != (line['text'] or ''):
                     line['text'] = value
+            evidence = original[index] if index is not None else {}
+            proposal = proposals.get(index, {})
+            if row.get('word_timings') and row['word_timings'] == proposal.get('word_timings'):
+                evidence = proposal
+            # Client-supplied intervals cannot create measurements. Use only
+            # evidence for the unchanged text, occurrence, recording and onset.
+            keep = (t is not None and evidence.get('start_seconds') is not None and
+                    abs(t - evidence['start_seconds']) <= 1e-8 and
+                    line['text'] == evidence.get('text') and
+                    audio_sha256 == evidence.get('word_timing_audio_sha256'))
+            set_word_timings(line, evidence.get('word_timings') if keep else None, audio_sha256)
+            if index is not None and line.get('word_timings') != original[index].get('word_timings'):
+                word_changes.append(line)
             line.update(start_seconds=t, end_seconds=None, start_bar=None, start_beat=None, cue_bar=None,
                 repair_position={'start': pos, 'end': None},
                 timing_review=copy.deepcopy(review) if pos is not None else {'status': 'unresolved', 'reasons': ['Unplaced in listening review.'], 'job_id': job['id']})
@@ -275,6 +303,7 @@ def apply(job, song, payload):
         if payload.get(kind) is not None:
             section.setdefault('timing_acceptance', {})[kind] = {'basis': 'human listening review',
                 'job_id': job['id'], 'snapshot': acceptance_snapshot(song, section, kind)}
+    fit_archived_words(song, word_changes)
     return sid
 
 

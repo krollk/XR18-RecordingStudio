@@ -264,6 +264,146 @@ export function chordsForLine(timeline: LyricTimeline, line: LyricEntry) {
   );
 }
 
+type ChartWord = {
+  text: string;
+  space: string;
+  start: number;
+  end: number;
+  before: ChordEntry[];
+  chords: ChordEntry[];
+};
+
+export type LyricChartRow = {
+  line: LyricEntry;
+  words: ChartWord[];
+  before: ChordEntry[];
+  changes: { entry: ChordEntry; fraction: number }[];
+};
+
+function chartWords(line: LyricLine, sectionStart: number): ChartWord[] {
+  const text = line.text ?? "";
+  const timings = line.word_timings;
+  if (!timings?.length) return [];
+  const tokens = [...text.matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)];
+  if (tokens.length !== timings.length) return [];
+  const normalize = (value: string) => value.toLowerCase().replaceAll("’", "'");
+  const words: ChartWord[] = [];
+  let previousEnd = 0;
+  let previousBeatEnd = -Infinity;
+  for (const [i, token] of tokens.entries()) {
+    const timing = timings[i];
+    if (
+      !timing ||
+      typeof timing.text !== "string" ||
+      normalize(timing.text) !== normalize(token[0]) ||
+      !finite(timing.start) ||
+      !finite(timing.end) ||
+      timing.end <= timing.start ||
+      timing.start < previousBeatEnd
+    )
+      return [];
+    // Keep opening punctuation with the following word and closing punctuation with the preceding one.
+    const separator = text.slice(previousEnd, token.index);
+    const [, closing, space, opening] = /^(\S*)(\s*)([\s\S]*)$/.exec(
+      separator,
+    )!;
+    if (i > 0) words[i - 1].text += closing;
+    words.push({
+      text: (i === 0 ? separator : opening) + token[0],
+      space: i === 0 ? "" : space,
+      start: sectionStart + timing.start,
+      end: sectionStart + timing.end,
+      before: [],
+      chords: [],
+    });
+    previousEnd = token.index + token[0].length;
+    previousBeatEnd = timing.end;
+  }
+  words[words.length - 1].text += text.slice(previousEnd);
+  return words;
+}
+
+export function sectionLyricChart(
+  timeline: LyricTimeline,
+  sectionId: string | null,
+  repeatHeld = false,
+) {
+  const span = timeline.sections.find((s) => s.section.id === sectionId);
+  const rows: LyricChartRow[] = timeline.lines
+    .filter((line) => line.sectionId === sectionId)
+    .map((line) => ({
+      line,
+      words: span ? chartWords(line.line, span.start) : [],
+      before: [],
+      changes: [],
+    }));
+  const tail: ChordEntry[] = [];
+  function addLineChange(row: LyricChartRow, entry: ChordEntry) {
+    const { start, end } = row.line;
+    if (start === null || end === null || end <= start) return;
+    row.changes.push({
+      entry,
+      fraction: Math.max(
+        0,
+        Math.min(1, (entry.start! - start) / (end - start)),
+      ),
+    });
+  }
+  if (!rows.some((row) => row.words.length)) {
+    const seen = new Set<string>();
+    for (const row of rows) {
+      for (const chord of chordsForLine(timeline, row.line)) {
+        if (!repeatHeld && seen.has(chord.id)) continue;
+        addLineChange(row, chord);
+        if (row.line.line.text?.trim()) seen.add(chord.id);
+      }
+    }
+    return { rows, tail };
+  }
+
+  const intervals = rows
+    .flatMap((row) => {
+      const start = row.words[0]?.start ?? row.line.start;
+      const end = row.words.at(-1)?.end ?? row.line.end;
+      return start !== null && end !== null && row.line.line.text?.trim()
+        ? [{ row, start, end }]
+        : [];
+    })
+    .sort((a, b) => a.start - b.start);
+  // A line-level cue can change before the previous sung word ends.
+  // Give word evidence priority while leaving the whole-line playback cue alone.
+  const byEvidence = [...intervals].sort((a, b) =>
+    Number(!!b.row.words.length) - Number(!!a.row.words.length) || b.start - a.start,
+  );
+  if (repeatHeld) {
+    for (const {row, start} of intervals) {
+      if (row.words.length) continue;
+      for (const held of chordsForLine(timeline, row.line)) {
+        if (held.start! < start) addLineChange(row, held);
+      }
+    }
+  }
+  for (const chord of timeline.timedChords) {
+    const start = chord.start!;
+    const interval = byEvidence.find(
+      (item) => item.start <= start && start < item.end,
+    );
+    if (interval) {
+      const { row } = interval;
+      if (!row.words.length) {
+        addLineChange(row, chord);
+        continue;
+      }
+      const word = row.words.find((item) => start < item.end)!;
+      (start < word.start ? word.before : word.chords).push(chord);
+    } else if (chord.sectionId === sectionId) {
+      const next = intervals.find((item) => start < item.start);
+      (next?.row.before ?? tail).push(chord);
+    }
+  }
+  return { rows, tail };
+}
+
 export function lyricCueAt(
   timeline: LyricTimeline,
   position: SongPosition & { beat_fraction?: number },
