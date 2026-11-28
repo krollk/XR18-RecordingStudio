@@ -178,6 +178,7 @@ export function Songs() {
   }, []);
   const [closeError, setCloseError] = useState("");
   const bypassClose = useRef(false);
+  const requestMajorOnExit = useRef(false);
   const leavingAfterChoice = useRef(false);
   const draftBase = useRef<Song | null>(null);
   const [filter, setFilter] = useState("");
@@ -373,11 +374,13 @@ export function Songs() {
   const pendingSongEdits = dirty;
   const closeGuard = useBlocker(({ nextLocation }) => {
     if (bypassClose.current || view !== "detail" || !routeId) return false;
-    if (!(pendingSongEdits || pendingReferenceEdits || savedInVisit === routeId || uncertainSave)) return false;
     const nextPath = nextLocation.pathname.replace(/\/$/, "");
     const nextId = nextPath.startsWith(`${libraryPath}/`) ? songIdFromPath(nextPath) :
       nextPath === libraryPath ? (nextLocation.state as SongLocation | null)?.draftId : undefined;
-    return nextId !== routeId;
+    if (nextId === routeId) return false;
+    const prompt = requestMajorOnExit.current || pendingSongEdits || pendingReferenceEdits || savedInVisit === routeId || !!uncertainSave;
+    requestMajorOnExit.current = false;
+    return prompt;
   });
   useEffect(() => {
     if (closeGuard.state === "blocked") leavingAfterChoice.current = false;
@@ -675,9 +678,11 @@ export function Songs() {
   }, [linkedRecord, editingLocked, library?.revision, draft?.id]);
   useEffect(() => {
     const draftId = songLocation?.draftId;
-    if (!draftId || !library?.songs.some(song => song.id === draftId)) return;
+    // The first draft save gives the song a URL. Replacing it while the exit
+    // dialog owns a navigation would cancel the pending return to the list.
+    if (closeGuard.state !== "unblocked" || !draftId || !library?.songs.some(song => song.id === draftId)) return;
     navigate(songPath(draftId), { replace: true, state: { fromLibrary: songLocation.fromLibrary } satisfies SongLocation });
-  }, [library, navigate, songLocation]);
+  }, [library, navigate, songLocation, closeGuard.state]);
   useEffect(() => {
     if (view === "list") {
       setShowtime(false);
@@ -1444,6 +1449,10 @@ export function Songs() {
               <button onClick={() => backToSongs()}>
                 <ArrowLeft size={17} aria-hidden="true" /> Back to songs
               </button>
+              <button type="button" aria-haspopup="dialog" disabled={blocked} onClick={() => {
+                requestMajorOnExit.current = true;
+                backToSongs();
+              }}>Save and exit</button>
               <div className="song-save-actions">
                 <span className="song-save-state" role="status">{saveState}</span>
                 <button className="primary" aria-disabled={!canSave}

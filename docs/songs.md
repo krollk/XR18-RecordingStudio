@@ -122,7 +122,9 @@ Open an amber book in the song list to see which lines or chords triggered it. *
 
 If an unplaced lyric is an extra copy, expand its timed matches, then choose **Mark as duplicate** and **Confirm duplicate** on that row. Confirmation removes that occurrence from the saved chart immediately. The other occurrences keep their timings. **Version history** holds the chart from before the removal.
 
-After listening through the whole recording, open **Version history → Save major revision…** or use the major save offered when leaving an edited song. **I completed a full audio review** starts unchecked each time. The dialog shows how many unplaced lyrics and chords checking it will remove. A checked save records the review on the major revision and keeps a recovery version before removing any entries. A regular major save keeps the chart as it stands. [XRSM-93](https://kelvinkroll.atlassian.net/browse/XRSM-93)
+Choose **Save and exit** beside **Back to songs** to open the major-version dialog, even if you have made no edits. **Save major revision** saves pending song edits, creates the checkpoint and returns to the song list. **Keep editing** returns to the chart. To create a checkpoint and stay in the song, use **Version history → Save major revision…**. [XRSM-94](https://kelvinkroll.atlassian.net/browse/XRSM-94)
+
+**I completed a full audio review** starts unchecked each time. The dialog shows how many unplaced lyrics and chords checking it will remove. A checked save records the review on the major revision and keeps a recovery version before removing any entries. A regular major save keeps the chart as it stands. [XRSM-93](https://kelvinkroll.atlassian.net/browse/XRSM-93)
 
 On an isolated copy of *Dancing in the Dark* from the Pi, marking source line 47 as a duplicate cleared the book warning. The entire arrangement, including all six timed occurrences, matched the original. Restoring the recovery version returned line 47. This checked the editing behavior. Whether the recording contains another sung repeat is a listening decision.
 

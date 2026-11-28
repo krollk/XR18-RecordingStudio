@@ -41,7 +41,7 @@ export function MajorRevisionDialog({ song, busy, disabled, canReview, leaving, 
   const rows = useMemo(() => unplacedSongRows(song), [song]);
   const lyrics = rows.filter(([, lane]) => lane === "lyrics").length;
   const chords = rows.length - lyrics;
-  return <Modal title={leaving ? "Close edited song?" : "Save major revision?"} onClose={onClose} restoreFocusOnClose={restoreFocusOnClose}>
+  return <Modal title={leaving ? "Save a major revision before leaving?" : "Save major revision?"} onClose={onClose} restoreFocusOnClose={restoreFocusOnClose}>
     <p>Save a checkpoint of the current song in Version history.</p>
     <label className="toggle"><input type="checkbox" aria-describedby={cleanupDescription} checked={reviewed} disabled={busy || !canReview}
       onChange={event => setReviewed(event.target.checked)} /> I completed a full audio review</label>

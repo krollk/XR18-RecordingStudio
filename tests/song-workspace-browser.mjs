@@ -756,7 +756,7 @@ try {
 
   const url = `http://127.0.0.1:${port}/static/ui/#/songs`;
   const byButton = (page, name) => page.getByRole("button", { name, exact: true });
-  const closePrompt = (page) => page.getByRole("dialog", { name: "Close edited song?" });
+  const closePrompt = (page) => page.getByRole("dialog", { name: "Save a major revision before leaving?" });
   async function backToList(client, method = "click") {
     await byButton(client, "Back to songs")[method]();
     const list = client.getByRole("textbox", { name: "Search song library" });
@@ -1049,9 +1049,11 @@ try {
   await inFirstView(transport.getByRole("button", { name: "Play song" }));
   const songActions = page.locator(".song-back");
   const back = await byButton(songActions, "Back to songs").boundingBox();
+  const saveAndExit = await byButton(songActions, "Save and exit").boundingBox();
   const save = await byButton(songActions, "Save song").boundingBox();
   const history = await button("Version history").boundingBox();
   assert.ok(Math.abs(back.y - save.y) <= 1 && save.x > back.x && save.y + save.height < history.y);
+  assert.ok(Math.abs(back.y - saveAndExit.y) <= 1 && saveAndExit.x >= back.x + back.width && saveAndExit.x < save.x);
   const primaryTransport = transport.getByRole("group", { name: "Playback", exact: true });
   const icons = primaryTransport.getByRole("button");
   assert.deepEqual(await icons.evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))),
@@ -2316,6 +2318,47 @@ try {
   assert.deepEqual(reviewedMajor.expected_unplaced,[["verse","chords",0]]);
   assert.equal(await byButton(cleanPage,"Review song book warnings").count(),0);
   await cleanPage.close();
+
+  const exitPage = await newClient({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  await exitPage.goto(new URL("#/songs/copy-1",url).href);
+  const exitButton = byButton(exitPage,"Save and exit");
+  const exitDialog = closePrompt(exitPage);
+  const songWrites = () => commands.filter(c => c.action === "save" || c.action === "version-major");
+  const beforeExit = songWrites().length;
+  await exitButton.tap();
+  assert.equal(await exitDialog.getByRole("checkbox").isChecked(),false);
+  await exitDialog.getByRole("checkbox").check();
+  await byButton(exitDialog,"Keep editing").tap();
+  await exitDialog.waitFor({state:"hidden"});
+  assert.ok(exitPage.url().endsWith("#/songs/copy-1"));
+  await byButton(exitPage,"Back to songs").tap();
+  await exitPage.waitForURL(url);
+  assert.equal(songWrites().length,beforeExit);
+  await byButton(exitPage,"Fixture copy 1").tap();
+  await noOverflow(exitPage);
+  await exitButton.tap();
+  assert.equal(await exitDialog.getByRole("checkbox").isChecked(),false);
+  await byButton(exitDialog,"Save major revision").tap();
+  await exitPage.getByRole("textbox",{name:"Search song library"}).waitFor();
+  assert.deepEqual(songWrites().slice(beforeExit).map(c=>[c.action,c.song_id]),[["version-major","copy-1"]]);
+
+  await byButton(exitPage,"New song").tap();
+  await byButton(exitPage,"Song details").tap();
+  const exitDetails = exitPage.getByRole("dialog",{name:"Song details",exact:true});
+  await exitDetails.getByRole("textbox",{name:"Song title"}).fill("Save and exit fixture");
+  await byButton(exitDetails,"Done").tap();
+  await exitButton.tap();
+  rejectMajor = true;
+  await byButton(exitDialog,"Save major revision").tap();
+  await exitDialog.getByRole("alert").filter({hasText:"major revision could not be confirmed"}).waitFor();
+  const exitSong = library.songs.find(s=>s.title==="Save and exit fixture");
+  assert.ok(exitSong);
+  await byButton(exitDialog,"Save major revision").tap();
+  await byButton(exitPage,"Save and exit fixture").waitFor();
+  const exitWrites = songWrites().slice(beforeExit + 1);
+  assert.deepEqual(exitWrites.map(c=>c.action),["save","version-major","version-major"]);
+  assert.ok(exitWrites.slice(1).every(c=>c.song_id===exitSong.id && c.revision===library.revision));
+  await exitPage.close();
 
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);

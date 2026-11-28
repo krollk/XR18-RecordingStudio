@@ -160,13 +160,14 @@
 .song-back {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 16px 24px 0;
 }
 .song-back > button { flex: none; }
 .song-save-actions {
   display: flex;
+  margin-inline-start: auto;
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
