@@ -14,6 +14,7 @@ import type { SongClockFeed } from "./song-clock";
 import {
   lyricTimeline,
   lyricCueAt,
+  nextLyricForPreview,
   chordCueAt,
   type ChordEntry,
 } from "./lyric-timeline";
@@ -314,15 +315,10 @@ export function Showtime({
     cueLine && (cue?.active || earlyPickup)
       ? cueLine.sectionId
       : playbackSectionId;
-  const countInStart = p?.phase === "count-in"
-    ? timeline.sections.find(span => span.section.id === p.section_id)?.start : undefined;
-  const followingLine = readingWindow
-    ? cueLine
-      ? timeline.timed[timeline.timed.findIndex(line => line.id === cueLine.id) + 1]
-      : countInStart !== undefined
-        ? timeline.timed.find(line => line.sectionId === p?.section_id || line.start! >= countInStart)
-        : timeline.timed[0]
-    : undefined;
+  const previewSectionId = sectionId ?? p?.section_id;
+  const followingLine = useMemo(() => readingWindow && !completed
+    ? nextLyricForPreview(timeline, cueLine, previewSectionId)
+    : undefined, [readingWindow, completed, timeline, cueLine, previewSectionId]);
   const sectionLines = useMemo(
     () =>
       timeline.lines.filter(

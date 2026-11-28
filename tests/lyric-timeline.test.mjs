@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import ts from '../frontend/node_modules/typescript/lib/typescript.js';
 const js=ts.transpileModule(readFileSync(new URL('../frontend/src/lyric-timeline.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
 const timelineModule='data:text/javascript;base64,'+Buffer.from(js).toString('base64');
-const {lyricAt,lyricTimeline,chordAt,chordsForLine}=await import(timelineModule);
+const {lyricAt,lyricTimeline,chordAt,chordsForLine,nextLyricForPreview}=await import(timelineModule);
 const warningJs=ts.transpileModule(readFileSync(new URL('../frontend/src/section-timing-warnings.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
 const moduleUrl=source=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
 const compile=name=>ts.transpileModule(readFileSync(new URL('../frontend/src/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
@@ -101,6 +101,36 @@ test('missing timing, invalid structure and blank text stay unsynchronized',()=>
   let t=lyricTimeline(song([section('verse',2,{lyrics:[{text:'No timing'},{text:'Unknown downbeat',start_seconds:2},{text:null,start_bar:1,start_beat:1}]} )]));
   assert.equal(t.lines.length,3);assert.equal(t.timed.length,0);assert.equal(lyricAt(t,at(1)),null);
   t=lyricTimeline(song([section('bad',null)]));assert.equal(t.timed.length,0);
+});
+
+test('preview includes untimed lyrics in chart order without making them active', () => {
+  const timeline = lyricTimeline(song([
+    section('verse', 2, { lyrics: [
+      { text: 'Timed verse', start_bar: 1, start_beat: 1 },
+      { text: 'Untimed verse ending' },
+    ] }),
+    section('chorus', 2, { lyrics: [
+      { text: ' ' },
+      { text: 'Untimed opening', repair_position: { start: null, end: null } },
+      { text: 'Timed second line', start_bar: 3, start_beat: 3 },
+    ] }),
+    section('outro', 1, { lyrics: [{ text: 'Untimed outro' }] }),
+  ]));
+  const verse = timeline.timed[0], chorus = timeline.timed[1];
+  assert.equal(nextLyricForPreview(timeline, verse, 'verse')?.id, 'verse:1');
+  assert.equal(nextLyricForPreview(timeline, verse, 'chorus')?.id, 'chorus:1');
+  assert.equal(nextLyricForPreview(timeline, undefined, 'chorus')?.id, 'chorus:1');
+  assert.equal(lyricAt(timeline, at(3, 2)), null);
+  assert.equal(lyricAt(timeline, at(3, 3)), 'chorus:2');
+  assert.equal(nextLyricForPreview(timeline, chorus, 'chorus')?.id, 'outro:0');
+});
+
+test('preview keeps the confirmed time order when timed chart rows are out of order', () => {
+  const timeline = lyricTimeline(song([section('verse', 2, { lyrics: [
+    { text: 'Later', start_bar: 1, start_beat: 3 },
+    { text: 'Earlier', start_bar: 1, start_beat: 1 },
+  ] })]));
+  assert.equal(nextLyricForPreview(timeline, timeline.timed[0], 'verse')?.id, 'verse:0');
 });
 
 test('an unknown outro never hides lyrics in the known verse or the outro',()=>{

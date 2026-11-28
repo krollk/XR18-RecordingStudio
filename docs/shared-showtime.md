@@ -194,6 +194,12 @@ Timed changes sit above each lyric line. Their spacing follows the musical time 
 
 An Android client paired to the older Showtime API prepares standby locally and still waits for explicit Play. Lyrics reads the paired Practice manifest on that API. Shared standby and its frozen preview are available from the new API.
 
+The reading window includes upcoming lyric lines that have no confirmed
+onset. It shows those lines in chart order, including at section boundaries,
+while the current-line highlight follows the timed chart. The paused Summer
+of 69 chart exposed this distinction because the Chorus 3 opening line has
+no timing marker. The browser regression exercises that transition shape.
+
 The 28 November 2026 candidate passed the 12 paired Showtime HTTP tests,
 24 JavaScript clock and lyric tests, and the Studio production build.
 Chromium fixtures cover explicit Play, viewer permissions, wrapping and

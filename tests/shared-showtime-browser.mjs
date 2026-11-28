@@ -29,7 +29,8 @@ const readingSong = { ...song, id: "reading", title: "Reading window fixture", a
     lyrics: [{ text: "Sing the whole current line across a wrapped stage.", repair_position: { start: 0, end: .5 } }],
     chords: [chord("Am", 1, 1), chord("F", 1, 2)] },
     ...waitingSections, { id: "chorus", name: "Chorus", bars: 2, meter: "3/4",
-      lyrics: [{ text: "The full next line is here before the chorus.", repair_position: { start: 0, end: .5 } },
+      lyrics: [{ text: "The full next line is here before the chorus.", repair_position: { start: null, end: null } },
+        { text: "The first line with confirmed chorus timing.", repair_position: { start: 0, end: .5 } },
         { text: "One more line after the first phrase.", repair_position: { start: .5, end: 1 } }],
       chords: [chord("G", 1, 1), chord("D/F♯", 1, 3)] }],
 } };
@@ -510,6 +511,7 @@ try {
   await assertInside(liveLyrics, sounding.getByText("Em7", { exact: true }));
   await assertInside(liveLyrics, liveLyrics.getByText("Bar 3 · Beat 3", { exact: true }));
   await assertInside(liveLyrics, upcoming);
+  assert.match(await upcoming.textContent(), /full next line/);
   setBandClock({ ...instrumental, beat: 3, audible_frame: instrumental.audible_frame + 48000 });
   await assertInside(liveLyrics, sounding.getByText("Cadd9", { exact: true }));
   await assertInside(liveLyrics, upcoming);
@@ -518,7 +520,7 @@ try {
   await three.locator('[aria-current="true"]').waitFor();
   await assertInside(liveLyrics, active);
   await assertInside(liveLyrics, upcoming);
-  assert.match(await active.textContent(), /full next line/);
+  assert.match(await active.textContent(), /first line with confirmed chorus timing/);
   assert.match(await upcoming.textContent(), /One more line/);
   setBandClock({ ...chorus, beat: 2, audible_frame: chorus.audible_frame + 39000 });
   const activeRow = active.locator("..");

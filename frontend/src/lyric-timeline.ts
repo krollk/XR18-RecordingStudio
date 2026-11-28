@@ -283,3 +283,21 @@ export function lyricAt(
   const cue = lyricCueAt(timeline, position);
   return cue?.active ? cue.id : null;
 }
+
+export function nextLyricForPreview(
+  timeline: LyricTimeline,
+  current: LyricEntry | undefined,
+  sectionId: string | undefined,
+) {
+  const sectionIndex = timeline.sections.findIndex(span => span.section.id === sectionId);
+  const section = timeline.sections[sectionIndex];
+  const nextTimed = current
+    ? timeline.timed[timeline.timed.indexOf(current) + 1]
+    : timeline.timed.find(line => !section || line.sectionId === sectionId || line.start! >= section.start);
+  const after = current ? timeline.lines.indexOf(current) + 1 : 0;
+  const until = nextTimed ? timeline.lines.indexOf(nextTimed) : timeline.lines.length;
+  const finishedSections = new Set(timeline.sections.slice(0, Math.max(0, sectionIndex)).map(span => span.section.id));
+  // A line can be next on the chart even when it has no reliable playback onset.
+  return timeline.lines.slice(after, until).find(line =>
+    line.start === null && !finishedSections.has(line.sectionId) && line.line.text?.trim()) ?? nextTimed;
+}
