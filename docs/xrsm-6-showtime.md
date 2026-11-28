@@ -139,3 +139,9 @@ The Samsung SM-X526B received the dev APK in place (0.2.10-dev, version code 12,
 A follow-up on the same installed Samsung build captured the transition in *Summer of 69*. The tablet followed two muted Live band runs on the Pi. On each run its live chart showed A5 in the gap after “school” and before “Had” while the header still showed bar 12, beat 4. A screen recording of the second run independently captured that combination at 8.192 s into the clip. The next recorded frame, at 8.212 s, showed bar 13, beat 1. The roughly 20 ms interval is between those recorded frames. The earlier 60 ms polling check was too coarse to resolve it.
 
 The Pi returned to idle after both runs. Local review files are under `artifacts/xrsm-89/samsung-live-check/`: `run2.mp4` is the original recording, `run2-bar12-beat4-A5.png` is the extracted frame and `samsung-live-20x-slower.mp4` slows the change for inspection.
+
+### Samsung Backing Track at the bar 13 downbeat
+
+On 28 November 2026, the Samsung SM-X526B followed the Pi playing the saved *Summer of 69* backing track. The Pi’s recording clock advanced with the master track output muted. On the tablet recording, the frame at 8.125 s showed A5 highlighted after “school” and directly above “Had”, with Verse 1 still on bar 12 and beat 4 lit. The footer also showed A5. In the next recorded frame, at 8.136 s, the counter moved to bar 13, beat 1 and A5 stayed active. This checks visual alignment with the saved chart. The Pi returned to idle after the run.
+
+The original recording (`run1.mp4`), extracted frame (`run1-bar12-beat4-A5.png`) and slow-motion excerpt (`samsung-backing-track-20x-slower.mp4`) are in the local `artifacts/xrsm-89/samsung-backing-track-check/` directory.
