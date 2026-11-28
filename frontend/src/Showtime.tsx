@@ -314,11 +314,13 @@ export function Showtime({
     cueLine && (cue?.active || earlyPickup)
       ? cueLine.sectionId
       : playbackSectionId;
+  const countInStart = p?.phase === "count-in"
+    ? timeline.sections.find(span => span.section.id === p.section_id)?.start : undefined;
   const followingLine = readingWindow
     ? cueLine
       ? timeline.timed[timeline.timed.findIndex(line => line.id === cueLine.id) + 1]
-      : p?.phase === "count-in" && p.section_id
-        ? timeline.timed.find(line => line.sectionId === p.section_id)
+      : countInStart !== undefined
+        ? timeline.timed.find(line => line.sectionId === p?.section_id || line.start! >= countInStart)
         : timeline.timed[0]
     : undefined;
   const sectionLines = useMemo(

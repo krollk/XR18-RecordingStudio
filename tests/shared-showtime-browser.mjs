@@ -19,15 +19,19 @@ const song = {
 };
 const longSong = { ...song, id: "long", title: "A very long closing song title for the phone stage next to Exit",
   artist: "Closing artist", audio_availability: "reference_and_stems" };
+const chord = (name, bar, beat) => ({ chord: name, bar, beat, timing_basis: "transcription" });
 const waitingSections = Array.from({ length: 10 }, (_, i) => ({
   id: "break-" + i, name: "Instrumental break " + (i + 1), bars: 1, lyrics: [],
+  chords: i === 0 ? [chord("Em7", 1, 1), chord("Cadd9", 1, 3)] : [],
 }));
 const readingSong = { ...song, id: "reading", title: "Reading window fixture", arrangement: { cues: [],
   sections: [{ id: "verse", name: "Verse", bars: 2,
-    lyrics: [{ text: "Sing the whole current line across a wrapped stage.", repair_position: { start: 0, end: .5 } }] },
+    lyrics: [{ text: "Sing the whole current line across a wrapped stage.", repair_position: { start: 0, end: .5 } }],
+    chords: [chord("Am", 1, 1), chord("F", 1, 2)] },
     ...waitingSections, { id: "chorus", name: "Chorus", bars: 2, meter: "3/4",
       lyrics: [{ text: "The full next line is here before the chorus.", repair_position: { start: 0, end: .5 } },
-        { text: "One more line after the first phrase.", repair_position: { start: .5, end: 1 } }] }],
+        { text: "One more line after the first phrase.", repair_position: { start: .5, end: 1 } }],
+      chords: [chord("G", 1, 1), chord("D/F♯", 1, 3)] }],
 } };
 const songs = [{ ...song, audio_availability: "reference" },
   { id: "zulu", title: "Zulu", artist: "Alpha", meter: "4/4", bpm: 95, audio_availability: "none" }, longSong, readingSong,
@@ -51,11 +55,14 @@ let clockRequests = 0;
 let clockEnabled = false;
 let stageTiming;
 let sequence = 0;
+let legacy = false;
 const json = (response, value, status = 200) =>
   response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
-const send = response => response.write("data: " + JSON.stringify({
-  ...state, ...(state.run_id && stageTiming ? stageTiming() : {}),
-}) + "\n\n");
+const send = response => {
+  const snapshot = { ...state, ...(state.run_id && stageTiming ? stageTiming() : {}) };
+  if (legacy) delete snapshot.ready;
+  response.write("data: " + JSON.stringify(snapshot) + "\n\n");
+};
 const publish = () => { if (broadcasting) for (const response of clients) send(response); };
 
 const server = createServer(async (request, response) => {
@@ -78,9 +85,11 @@ const server = createServer(async (request, response) => {
     return rejectCatalog ? json(response, { error: "Catalog fixture unavailable" }, 503) : json(response, { songs });
   }
   if (path.startsWith(api + "catalog/") && path.endsWith("/chart")) {
+    if (legacy) return json(response, { error: "Not found" }, 404);
     return json(response, { revision: chart.revision, map_revision: null,
       song: songs.find(item => item.id === path.split("/").at(-2)) });
   }
+  if (legacy && path === api + "pack/reading") return json(response, { song: readingSong });
   if (path === api + "chart/playing" || path === api + "chart/ready") {
     const target = path.endsWith("/ready") ? state.ready : state;
     if (!target) return json(response, { error: "Standby changed" }, 409);
@@ -96,13 +105,15 @@ const server = createServer(async (request, response) => {
         command.instance !== state.instance || !state.controller) {
       return json(response, { error: "Playback state changed" }, 409);
     }
-    if (["play", "clear_ready"].includes(command.action) && command.ready_id !== state.ready?.id) {
+    if ((legacy && ["prepare", "clear_ready"].includes(command.action)) ||
+        (!legacy && ["play", "clear_ready"].includes(command.action) && command.ready_id !== state.ready?.id)) {
       return json(response, { error: "Standby changed" }, 409);
     }
     if (command.action === "prepare") {
       await pauseStart;
       playingSong = songs.find(item => item.id === command.song_id);
     }
+    if (legacy && command.action === "play") playingSong = songs.find(item => item.id === command.song_id);
     if (command.action === "play") {
       if (refuseStart) return json(response, { error: "Fixture playback failed" }, 409);
     }
@@ -113,7 +124,7 @@ const server = createServer(async (request, response) => {
     } else if (command.action === "clear_ready") {
       state.ready = null;
     } else if (command.action === "play") {
-      const mode = state.ready.mode;
+      const mode = legacy ? command.mode : state.ready.mode;
       Object.assign(state, { ready: null, run_id: "playing", mode, available: false, controllable: true,
         chart_revision: chart.revision, map_revision: mode === "reference" ? chart.map_revision : null,
         cursor: mode === "reference" ? { song_id: playingSong.id, seconds: 0, anchor, paused: false, pending: false } : undefined,
@@ -450,6 +461,8 @@ try {
     meter: "4/4", offset: 0, audible_frame: 0, bar_frame: 0, beat_frames: 24000 };
   const chorus = { ...verse, song_bar: 13, section_id: "chorus", section_name: "Chorus", beats: 3,
     meter: "3/4", audible_frame: 24 * 48000, bar_frame: 24 * 48000 };
+  const instrumental = { ...verse, song_bar: 3, section_id: "break-0", section_name: "Instrumental break 1",
+    section_bars: 1, audible_frame: 4 * 48000, bar_frame: 4 * 48000 };
   const assertInside = async (region, row) => {
     await row.waitFor();
     const [outer, inner] = await Promise.all([region.boundingBox(), row.boundingBox()]);
@@ -464,6 +477,8 @@ try {
   await lyrics.click();
   await manual.getByRole("heading", { name: "Chorus" }).waitFor();
   assert.equal(await manual.getByText("Instrumental", { exact: true }).count(), 10);
+  await manual.getByText("Bar 3 · Beat 3", { exact: true }).waitFor();
+  assert.equal(await manual.locator('.showtime-chord-chip[aria-current="true"]').count(), 0);
   await manual.evaluate(node => { node.scrollTop = node.scrollHeight; });
   assert.ok(await manual.evaluate(node => node.scrollTop > 0), "The whole arrangement is manually scrollable");
   await button("Back to songs").click();
@@ -481,11 +496,22 @@ try {
   const liveLyrics = page.getByRole("region", { name: "Live lyrics" });
   const active = liveLyrics.locator('.showtime-lyric-row[aria-current="true"]');
   const upcoming = liveLyrics.locator('.showtime-lyric-row[data-upcoming="true"]');
+  const sounding = liveLyrics.locator('.showtime-chord-chip[aria-current="true"]');
   await assertInside(liveLyrics, active);
   await assertInside(liveLyrics, upcoming);
+  await assertInside(liveLyrics, sounding.getByText("Am", { exact: true }));
   assert.match(await upcoming.textContent(), /full next line/);
+  setBandClock({ ...verse, beat: 2, audible_frame: 30000 });
+  await assertInside(liveLyrics, sounding.getByText("F", { exact: true }));
   setBandClock({ ...verse, beat: 3, audible_frame: 48000 });
   await active.waitFor({ state: "hidden" });
+  await assertInside(liveLyrics, upcoming);
+  setBandClock(instrumental);
+  await assertInside(liveLyrics, sounding.getByText("Em7", { exact: true }));
+  await assertInside(liveLyrics, liveLyrics.getByText("Bar 3 · Beat 3", { exact: true }));
+  await assertInside(liveLyrics, upcoming);
+  setBandClock({ ...instrumental, beat: 3, audible_frame: instrumental.audible_frame + 48000 });
+  await assertInside(liveLyrics, sounding.getByText("Cadd9", { exact: true }));
   await assertInside(liveLyrics, upcoming);
   setBandClock(chorus);
   const three = page.getByRole("group", { name: "Beat cue · 3/4", exact: true });
@@ -494,6 +520,12 @@ try {
   await assertInside(liveLyrics, upcoming);
   assert.match(await active.textContent(), /full next line/);
   assert.match(await upcoming.textContent(), /One more line/);
+  setBandClock({ ...chorus, beat: 2, audible_frame: chorus.audible_frame + 39000 });
+  const activeRow = active.locator("..");
+  await active.getByText("One more line after the first phrase.", { exact: true }).last().waitFor();
+  await assertInside(liveLyrics, activeRow.locator('[aria-current="true"].showtime-chord-chip').getByText("G", { exact: true }));
+  setBandClock({ ...chorus, beat: 3, audible_frame: chorus.audible_frame + 51000 });
+  await assertInside(liveLyrics, activeRow.locator('[aria-current="true"].showtime-chord-chip').getByText("D/F♯", { exact: true }));
   await button("Stop").click();
   stageTiming = undefined;
 
@@ -592,6 +624,27 @@ try {
     assert.equal(await page.evaluate(() => window.stageBeatPackets.at(-1).cue), null);
     stageTiming = undefined;
   }
+  legacy = true;
+  await page.goto(origin + "/showtime?layout=phone");
+  await chooseReading();
+  const legacyCount = requests.length;
+  await lyrics.click();
+  await manual.getByText("Bar 3 · Beat 3", { exact: true }).waitFor();
+  await button("Back to songs").click();
+  await band.click();
+  await page.getByText("Press play to start", { exact: true }).waitFor();
+  assert.equal(requests.length, legacyCount, "Older Studio opens Lyrics and standby without starting playback");
+  await button("Clear").click();
+  assert.equal(requests.length, legacyCount, "Clearing standby on older Studio is local");
+  await band.click();
+  await page.getByText("Press play to start", { exact: true }).waitFor();
+  setBandClock(instrumental);
+  await button("Play").click();
+  await assertInside(liveLyrics, sounding.getByText("Em7", { exact: true }));
+  assert.deepEqual(requests.slice(legacyCount).map(({ action, mode, song_id }) => [action, mode, song_id]),
+    [["play", "band", "reading"]]);
+  await button("Stop").click();
+  legacy = false;
   const browserShowtime = await browser.newPage();
   await browserShowtime.goto(origin + "/showtime");
   await browserShowtime.getByRole("button", { name: "Exit Showtime" }).click();

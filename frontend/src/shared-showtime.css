@@ -304,6 +304,14 @@
 }
 .showtime-arrangement-section .showtime-instrumental-label { font-weight: 400; }
 .showtime-arrangement-section .showtime-lyric-entry { justify-self: start; }
+.showtime-arrangement-section .showtime-inline-chords { width: 100%; }
+.showtime-arrangement-section .showtime-timed-chords .showtime-chord-chip {
+  display: grid;
+  justify-items: start;
+  gap: .1em;
+  font-size: max(.875rem, .62em);
+}
+.showtime-arrangement-section .showtime-timed-chords small { white-space: nowrap; }
 .showtime-arrangement-section [data-upcoming="true"] { color: var(--accent); }
 .showtime-arrangement-section progress { width: min(18rem, 100%); }
 

@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "file": "assets/index-D34UpFfF.js",
+    "file": "assets/index-BMIaYFjs.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -8,7 +8,7 @@
       "src/Songs.tsx"
     ],
     "css": [
-      "assets/index-DNQP2iQE.css"
+      "assets/index-BLTZIAt9.css"
     ],
     "assets": [
       "assets/stem-pcm-worklet-9lou8DTr.js",
@@ -16,7 +16,7 @@
     ]
   },
   "src/Songs.tsx": {
-    "file": "assets/Songs-CnGBHEhj.js",
+    "file": "assets/Songs-BWoDLvgz.js",
     "name": "Songs",
     "src": "src/Songs.tsx",
     "isDynamicEntry": true,

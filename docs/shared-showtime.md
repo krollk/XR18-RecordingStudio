@@ -188,6 +188,12 @@ sequence can begin emitting audio before the first beat forecast reaches a
 newly opened stage. Include changes in Android presentation cadence during
 device qualification.
 
+### Chord cues in the reading window
+
+Timed changes sit above each lyric line. Their spacing follows the musical time within the line, and the sounding chord stays highlighted when it carries across a lyric break. During an instrumental section, the reading window shows the chord progression with bar and beat labels alongside the next sung line. Manual Lyrics shows the chart without transport or live highlighting.
+
+An Android client paired to the older Showtime API prepares standby locally and still waits for explicit Play. Lyrics reads the paired Practice manifest on that API. Shared standby and its frozen preview are available from the new API.
+
 The 28 November 2026 candidate passed the 12 paired Showtime HTTP tests,
 24 JavaScript clock and lyric tests, and the Studio production build.
 Chromium fixtures cover explicit Play, viewer permissions, wrapping and

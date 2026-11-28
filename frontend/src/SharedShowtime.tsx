@@ -13,7 +13,7 @@ import { restoreStemMix } from "./stem-mix";
 import { SongClockFeed } from "./song-clock";
 import {
   anchorAt, downloadPack, localPacks, removePack, request, studioRequest, watch,
-  ShowtimeHttpError, type Binding, type LiveChart, type LiveState, type Pack, type SongListing,
+  ShowtimeHttpError, type Binding, type LiveChart, type LiveState, type Manifest, type Pack, type ShowtimeMode, type SongListing,
 } from "./showtime-client";
 import type { ReferenceInfo } from "./useReferencePlayback";
 import "./songs.css";
@@ -317,6 +317,9 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<SongSelection>({ query: "", sort: "title", id: "" });
   const [lyricsId, setLyricsId] = useState("");
+  const [localPreparation, setLocalPreparation] = useState<{
+    song_id: string; mode: ShowtimeMode; binding: Binding; instance: string; revision: number;
+  }>();
   const [nativeCueExited, setNativeCueExited] = useState(false);
   const { show } = useToast();
   const setError = (message: string) => show(message, "error");
@@ -334,11 +337,15 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
   }, [embedded, live.connectionStatus]);
   const state = live.state;
   const controller = state?.controller === true;
-  const ready = state?.ready;
+  const legacy = !!state && state.ready === undefined;
+  const localReady = legacy && !state.run_id && controller && localPreparation?.binding === binding &&
+    localPreparation.instance === state.instance && localPreparation.revision === state.revision ? localPreparation : undefined;
+  const sharedReady = state?.ready;
+  const ready = sharedReady ?? localReady;
   const commandBusy = busy || Boolean(acknowledged && state && acknowledged.instance === state.instance &&
     state.revision < acknowledged.revision);
   const shown = live.chart;
-  const readyChart = ready && live.matching ? shown : null;
+  const readyChart = sharedReady && live.matching ? shown : null;
   const readyTimeline = useMemo(() => readyChart && lyricTimeline(readyChart.song), [readyChart]);
   const liveScreen = !!binding && !downloadsPage && !live.expired && !lyricsId && !!state?.run_id && !!shown;
   useLayoutEffect(() => {
@@ -463,6 +470,11 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
       setError(problem instanceof ShowtimeHttpError ? problem.message : "Pi reply interrupted. Check the current playback before trying again.");
     } finally { commandPending.current = false; setBusy(false); }
   }
+  function prepare(mode: ShowtimeMode, songId: string) {
+    if (!binding || !state || !controller || !state.available || !live.connected || !live.hasRecentState()) return;
+    if (legacy) setLocalPreparation({ song_id: songId, mode, binding, instance: state.instance, revision: state.revision });
+    else void control("prepare", { mode, song_id: songId });
+  }
   async function addPack(id: string) {
     if (!binding || update.current) return;
     const operation = new AbortController();
@@ -573,7 +585,7 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
       <button disabled={busy || !/^\d{6}$/.test(code)}>Pair this device</button>
     </form>}
     {binding && !downloadsPage && !live.expired && <>
-      {lyricsId ? <ManualLyrics key={binding.studio_id + "/" + lyricsId} binding={binding} id={lyricsId}
+      {lyricsId ? <ManualLyrics key={binding.studio_id + "/" + lyricsId} binding={binding} id={lyricsId} legacy={legacy}
         onBack={() => setLyricsId("")} /> :
         state?.run_id ? <p role="status">Loading the current song…</p> :
         ready ? <section className="showtime-standby" aria-label="Showtime standby">
@@ -582,11 +594,12 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
           <p role="status">{controller ? "Press play to start" : "Waiting for controller"}</p>
           {controller && <div className="showtime-standby-actions">
             <button type="button" className="primary" disabled={commandBusy || !live.connected || !state?.available}
-              onClick={() => void control("play", { ready_id: ready.id, accept_unverified: ready.mode === "reference" })}>
+              onClick={() => void control("play", { accept_unverified: ready.mode === "reference",
+                ...(sharedReady ? { ready_id: sharedReady.id } : { mode: ready.mode, song_id: ready.song_id }) })}>
               Play
             </button>
-            <button type="button" disabled={commandBusy || !live.connected}
-              onClick={() => void control("clear_ready", { ready_id: ready.id })}>Clear</button>
+            <button type="button" disabled={commandBusy || (!!sharedReady && !live.connected)}
+              onClick={() => sharedReady ? void control("clear_ready", { ready_id: sharedReady.id }) : setLocalPreparation(undefined)}>Clear</button>
           </div>}
           {readyChart && readyTimeline && <ShowtimeArrangement song={readyChart.song} timeline={readyTimeline} />}
         </section> :
@@ -596,7 +609,7 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
       {songsVisible && <ShowtimeSongPicker songs={catalog} selection={selection}
         onChange={setSelection} blocked={!controller || commandBusy || !state?.available || !live.connected}
         preparing={commandBusy} compact={compact} allowSort={!phone} catalogFailed={catalogFailed} allowFavourites={embedded}
-        onPrepare={(mode, id) => void control("prepare", { mode, song_id: id })} onLyrics={setLyricsId} />}
+        onPrepare={prepare} onLyrics={setLyricsId} />}
     </>}
     {binding && downloadsPage && <>
       <section aria-label="Download songs">
@@ -621,18 +634,22 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
   </main>;
 }
 
-function ManualLyrics({ binding, id, onBack }: { binding: Binding; id: string; onBack: () => void }) {
-  const [chart, setChart] = useState<LiveChart | null>(null);
+function ManualLyrics({ binding, id, legacy, onBack }: { binding: Binding; id: string; legacy: boolean; onBack: () => void }) {
+  const [chart, setChart] = useState<Pick<LiveChart, "song"> | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     const operation = new AbortController();
-    const signal = AbortSignal.any([operation.signal, AbortSignal.timeout(6000)]);
-    void request<LiveChart>("catalog/" + encodeURIComponent(id) + "/chart", binding, { signal })
+    const signal = AbortSignal.any([operation.signal, AbortSignal.timeout(legacy ? 30000 : 6000)]);
+    const songId = encodeURIComponent(id);
+    const pending = legacy ? request<Manifest>("pack/" + songId, binding, { signal })
+      : request<LiveChart>("catalog/" + songId + "/chart", binding, { signal });
+    setError("");
+    void pending
       .then(value => { if (!operation.signal.aborted) setChart(value); })
       .catch(problem => { if (!operation.signal.aborted) setError(
         problem instanceof ShowtimeHttpError ? problem.message : "Could not load the lyrics."); });
     return () => operation.abort();
-  }, [binding, id]);
+  }, [binding, id, legacy]);
   const timeline = useMemo(() => chart && lyricTimeline(chart.song), [chart]);
   return <section className="showtime-manual">
     <div className="showtime-manual-heading">
