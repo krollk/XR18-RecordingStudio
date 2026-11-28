@@ -10,6 +10,8 @@ import math
 import re
 import statistics
 from collections import Counter
+from .chord_placement import chord_symbol, measured_chord, section_segments
+from .song_reference_store import research_beat_anchors
 
 
 def finite(value):
@@ -215,27 +217,6 @@ def _align_rows(song, output, duration):
     return report
 
 
-def chord_symbol(label):
-    if label in ('N','X','no_chord'):return None
-    if re.fullmatch(r'[A-G][#b]?5',label):return label
-    match=re.fullmatch(r'([A-G](?:#|b)?):(maj|min|dim|aug|sus2|sus4|7|maj7|min7)(?:/(b?\d+))?',label)
-    if not match:raise ValueError('Unsupported measured chord label: '+str(label))
-    root,kind,inversion=match.groups()
-    symbol=root+{'maj':'','min':'m','dim':'dim','aug':'aug','sus2':'sus2','sus4':'sus4',
-                 '7':'7','maj7':'maj7','min7':'m7'}[kind]
-    if inversion:
-        semitones={'1':0,'b2':1,'2':2,'b3':3,'3':4,'4':5,'b5':6,'5':7,'b6':8,'6':9,'b7':10,'7':11}
-        pcs={'C':0,'C#':1,'Db':1,'D':2,'D#':3,'Eb':3,'E':4,'F':5,'F#':6,'Gb':6,'G':7,'G#':8,'Ab':8,'A':9,'A#':10,'Bb':10,'B':11}
-        if inversion not in semitones:raise ValueError('Unsupported chord inversion.')
-        notes=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'] if 'b' in root else ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
-        symbol+='/'+notes[(pcs[root]+semitones[inversion])%12]
-    return symbol
-
-
-def supported_chord(event):
-    return chord_symbol(event['chord']) if event.get('supported') is not False else None
-
-
 def restore_detected_repeats(song,output,duration):
     """Restore omitted occurrences only when an existing sourced phrase is heard."""
     if 'line_alignments' in output:return 0
@@ -356,30 +337,38 @@ def infer_plan(song, structure, lyrics, manifest):
     return {'sections':entries,'limitations':['Section labels follow the published form. Boundaries are estimates anchored to measured downbeats and vocal onsets; they have not been checked against a complete bar-counted score.']}
 
 
-def place_measured_chords(sections, boundaries, grid, chords, duration):
+def place_measured_chords(sections, chords, duration, beat_evidence, retained_map=None):
+    anchors = retained_map['anchors'] if retained_map else research_beat_anchors(sections, beat_evidence)[0]
+    by_section = {s['id']:[] for s in sections}
+    for a in anchors:
+        by_section[a['section_id']].append((a['seconds'], a['bar']-1+(a['beat']-1)/4, .25))
+    windows = []
+    for index, section in enumerate(sections):
+        points = by_section[section['id']]
+        if index+1 < len(sections):
+            end, next_pos, _ = by_section[sections[index+1]['id']][0]
+        else:
+            end, next_pos = duration, 0
+        points.append((end, section['bars']+next_pos, .25))
+        segments = section_segments(points, 0, section['bars'], (retained_map or {}).get('gaps', []))
+        windows.append((section, points[0][0], end, segments))
     previous=0
     for event in chords.get('chord_segments',[]):
         begin,finish=event.get('start_time'),event.get('end_time')
         if not finite(begin) or not finite(finish) or not 0<=begin<finish<=duration+.1 or begin<previous:
             raise ValueError('Cloud chord timestamps are invalid or unordered.')
         previous=finish
-        symbol=supported_chord(event)
-        if symbol is None:continue
-        begin=max(grid[0],begin);finish=min(duration,finish)
-        if finish<=begin:continue
         # Split a sustained chord at section boundaries; never let it disappear
         # just because the next section contains no new harmonic attack.
-        for s,start,end in zip(sections,boundaries,boundaries[1:]):
-            a=max(begin,grid[start]);b=min(finish,grid[end])
+        for section,start,end,segments in windows:
+            a=max(begin,start);b=min(finish,end)
             if b<=a:continue
-            p=bar_position(grid,a);q=bar_position(grid,b)
-            local=p-start
-            s['chords'].append({'chord':symbol,'bar':math.floor(local)+1,'beat':1+(local%1)*4,
-                'start_seconds':a,'end_seconds':b,'duration_beats':(q-p)*4,'timing_basis':'estimated',
-                'source_url':chords.get('source_url','https://replicate.com/triadmusic/chord-detection-cnn-lstm')})
+            row = measured_chord(event, a, b, segments, section['bars'], 4, chords.get('source_url'))
+            if row is not None:
+                section['chords'].append(row)
 
 
-def apply_plan(original, structure, chords, lyrics, manifest, plan):
+def apply_plan(original, structure, chords, lyrics, manifest, plan, retained_map=None):
     song=copy.deepcopy(original)
     duration=manifest['decoded_duration_seconds']
     grid,grid_report=grid_from(structure,duration,song['meter'])
@@ -408,7 +397,8 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan):
             row.update(start_bar=math.floor(pos)+1,start_beat=1+(pos%1)*4,cue_bar=None)
             placed.append(row)
         section['lyrics'] = placed
-    place_measured_chords(sections, boundaries, grid, chords, duration)
+    beat_evidence = {'boundaries':grid, 'bars':beat_anchors(structure,grid)}
+    place_measured_chords(sections, chords, duration, beat_evidence, retained_map)
     song.update(duration_seconds=duration,bpm=grid_report['bpm'],first_downbeat_seconds=grid[0])
     notes=[f"Cloud bar grid: {grid_report['measured_bar_intervals']} measured bar intervals; "
            f"{grid_report['estimated_tail_bars']} navigation bars extrapolated over the ending after {grid_report['estimated_tail_start_seconds']:.2f}s.",
@@ -426,8 +416,8 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan):
              'source_manifest':manifest,'grid':grid_report,'lyrics':lyric_report,
              'source_chords':original_chords,'issues':notes+list(plan.get('limitations',[])),
              'section_plan':plan,'cloud_chord_events':len(chords.get('chord_segments',[]))}
-    if anchors := beat_anchors(structure,grid):
-        quality['beat_anchors']={'boundaries':grid,'bars':anchors}
+    if beat_evidence['bars']:
+        quality['beat_anchors']=beat_evidence
     quality['source_clock']=source_clock_fit
     song['audio_quality']=quality
     return song,quality

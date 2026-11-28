@@ -7,6 +7,7 @@ from array import array
 from .storage import StudioError
 from .timing_cache import file_stamp, read_cache, write_cache
 from .timing_repair import grid
+from .chord_placement import at_position, at_time, interval, mapped_chord_span, section_segments
 from .timing_review import overlay
 
 
@@ -57,12 +58,7 @@ def section_grid(job, sid):
     offsets, points = grid(job['song'], job['mapping'])
     origin, pulses = offsets[sid]
     gaps = job['mapping'].get('review', {}).get('unmapped_ranges', [])
-    segments = []
-    for (a, x, pulse), (b, y, _) in zip(points, points[1:]):
-        if (b > a and 0 < y-x <= pulse+1e-8 and
-                not any(g['start'] < b and g['end'] > a for g in gaps)):
-            if y >= origin-1 and x <= origin+section['bars']:
-                segments.append({'start': a, 'end': b, 'from': x-origin, 'to': y-origin})
+    segments = section_segments(points, origin, section['bars'], gaps)
     if not segments:
         raise StudioError('This section has no continuous reference beats. Review its reference alignment first.', 422)
     return section, pulses, segments
@@ -75,43 +71,6 @@ def in_edited_grid(job, sid, state):
 
 def preserve_other_lane(job):
     return bool((job['mapping'].get('review') or {}).get('edited_grid', {}).get('sections'))
-
-
-def at_time(seconds, segments, ending=False):
-    if type(seconds) not in (int, float) or not math.isfinite(seconds):
-        return None
-    for s in segments:
-        if s['start'] <= seconds < s['end'] or (ending and seconds == s['end']):
-            return s['from']+(seconds-s['start'])/(s['end']-s['start'])*(s['to']-s['from'])
-    return None
-
-
-def at_position(position, segments):
-    if type(position) not in (int, float) or not math.isfinite(position):
-        return None
-    for s in segments:
-        if s['from']-1e-9 <= position <= s['to']+1e-9:
-            return s['start']+(position-s['from'])/(s['to']-s['from'])*(s['end']-s['start'])
-    return None
-
-
-def interval(start, end, segments):
-    """Both endpoints and every intervening beat must be mapped."""
-    a, b = at_time(start, segments), at_time(end, segments, ending=True)
-    if a is None or b is None or end <= start:
-        return None
-    cursor = start
-    for s in segments:
-        if s['end'] <= cursor: continue
-        if s['start'] > cursor+1e-7: break
-        cursor = s['end']
-        if cursor >= end-1e-7: return a, b
-    return None
-
-
-def mapped_chord_span(start, end, segments, bars):
-    span = interval(start, end, segments)
-    return span if span and 0 <= span[0] < span[1] <= bars+1e-8 else None
 
 
 def chord_regions(section, pulses, recovered_segments=None):
@@ -166,7 +125,7 @@ def research_preview(job, sid):
             span = mapped_chord_span(start, end, segments, section['bars'])
             symbol = (row.get('chord') or row.get('candidate') or '?').replace(':maj', '').replace(':min', 'm').strip()
             note = row.get('reason') or 'Research proposal'
-            if span and symbol and symbol != '?' and len(symbol) <= 32:
+            if span and symbol and symbol not in ('?', 'X', 'N', 'no_chord') and len(symbol) <= 32:
                 a, b = span
                 overlay(chart, {'chord': symbol, 'repair_position': {'start': a, 'end': b},
                                 'review_note': note}, pulses)
@@ -204,7 +163,7 @@ def model(job, sid, *, saved_only=False):
             end = row.get('end_seconds') or at_position((row.get('repair_position') or {}).get('end'), segments)
             span = interval(start, end, segments) if start is not None and end is not None else None
             symbol = (row.get('chord') or row.get('candidate') or '?').replace(':maj', '').replace(':min', 'm')
-            if span and 0 <= span[0] < span[1] <= section['bars']+1e-8:
+            if span and symbol not in ('?', 'X', 'N', 'no_chord') and 0 <= span[0] < span[1] <= section['bars']+1e-8:
                 a, b = span
                 overlay(chart, {'chord': symbol, 'bar': math.floor(a)+1, 'beat': 1+(a % 1)*pulses,
                     'start_seconds': start, 'duration_beats': (b-a)*pulses,
@@ -215,8 +174,10 @@ def model(job, sid, *, saved_only=False):
     for i, (row, pos, end) in enumerate(chord_regions(chart, pulses, recovered_segments)):
         start_time, end_time = at_position(pos, segments), at_position(end, segments)
         unplaced = mapped_chord_span(start_time, end_time, segments, section['bars']) is None
+        review = row.get('timing_review') or {}
+        note = ' '.join(review.get('reasons', [])) if review.get('status') == 'unresolved' else ''
         chords.append({'id': f'chord-{i}', 'chord': row['chord'], 'start': start_time,
-            'end': end_time, 'note': row.get('review_note', 'Saved chord · Check placement' if recovered_segments else 'Saved chord'),
+            'end': end_time, 'note': row.get('review_note') or note or ('Saved chord · Check placement' if recovered_segments else 'Saved chord'),
             'preserved': unplaced})
     lyrics = []
     for i, line in enumerate(section['lyrics']):

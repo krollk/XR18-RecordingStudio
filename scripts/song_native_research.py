@@ -566,7 +566,7 @@ async def run(runner,audio):
                 if local_only:
                     runner.stage = 'Pi-only audio analysis'
                     quality['issues'].append('Cloud audio analysis is disabled for this uploaded recording.')
-                    quality.update(await module.analyse_private(runner,reference,manifest))
+                    quality.update(await module.analyse_private(runner,reference,manifest,song))
                 else:
                     async def enrich():
                         from studio.song_reconcile_metadata import run as reconcile

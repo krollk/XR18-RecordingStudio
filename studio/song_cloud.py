@@ -51,11 +51,29 @@ def previous_evidence(report, query):
 
 
 class CloudAudioJobs:
-    def __init__(self, state):
+    def __init__(self, state, songs=None):
+        self.songs = songs
         self.root = Path(state) / 'song-cloud-jobs'
         self.uploads = ReferenceUploads(Path(state) / 'song-reference-uploads')
         self.tasks = {}
         self.start_lock = asyncio.Lock()
+
+    def review_chord_map(self, chart):
+        """Freeze the editor's recording-specific beat map, including saved alignment."""
+        if self.songs is None:
+            return None
+        sections = (chart.get('arrangement') or {}).get('sections', [])
+        if not sections or any((s.get('meter') or chart.get('meter')) != '4/4' or not s.get('bars') for s in sections):
+            return None
+        try:
+            saved = self.songs.saved_song(chart['id'])
+            mapping = self.songs.timing_repair.context({**saved, **chart})
+        except StudioError:
+            # A new draft, changed arrangement or stale reference can still be researched.
+            return None
+        return {'audio_sha256':mapping['audio_sha256'], 'anchors':mapping['anchors'],
+                'gaps':mapping.get('review', {}).get('unmapped_ranges', []),
+                'sections':[[s['id'],s.get('bars')] for s in sections]}
 
     def folder(self, identifier):
         if not isinstance(identifier, str) or not re.fullmatch(r'[0-9a-f-]{36}', identifier):
@@ -186,6 +204,9 @@ class CloudAudioJobs:
                 report['previous_research'] = previous_evidence(previous, query)
             if review:
                 atomic_json(folder/'review-input.json', review)
+                chord_map = await asyncio.to_thread(self.review_chord_map, review['current_song'])
+                if chord_map:
+                    atomic_json(folder/'review-chord-map.json', chord_map)
                 report['review_reason'] = review['reason']
             report['query'] = query
             # This policy comes from the controller, including for explicitly resumed jobs.

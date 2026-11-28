@@ -59,6 +59,9 @@ def clock_coordinates(song):
             if position is not None:
                 row.update(start_bar=position[0], start_beat=position[1])
         for i,event in enumerate(s['chords']):
+            if event.get('repair_position'):
+                # Measured chords already use the reference beat anchors.
+                continue
             local = local_position(s, event['start_seconds'])
             if local is not None:
                 event.update(bar=math.floor(local)+1,beat=1+4*(local%1))

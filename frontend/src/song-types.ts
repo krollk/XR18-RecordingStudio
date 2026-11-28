@@ -12,7 +12,7 @@ export type LyricLine = {
 export type ChordEvent = {
   boundary_group?: string;
   repair_position?: {start: number | null; end: number | null};
-  timing_review?: {status:string; reasons:string[]; job_id:string};
+  timing_review?: {status:string; reasons:string[]; job_id?:string};
   chord: string;
   bar: number | null;
   beat: number | null;

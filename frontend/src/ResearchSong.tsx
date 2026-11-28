@@ -128,6 +128,11 @@ export function ResearchSong({ entry, onClose, onResult }:{ entry:ResearchEntry;
     Math.floor(job.activity?.at(-1)?.elapsed_seconds || 0) : 0;
   const clock=(seconds:number)=>`${Math.floor(seconds/60)}:${String(Math.floor(seconds%60)).padStart(2,'0')}`;
   const completeness=job?.quality?.research;
+  const chordReview = (job?.song?.arrangement?.sections || []).map(section => ({
+    section,
+    candidates: (section.chords || []).filter(chord => chord.timing_review?.status === 'unresolved' &&
+      chord.bar != null && chord.beat != null),
+  })).filter(group => group.candidates.length);
   const usingFile = Boolean(audioFile || uploaded);
   const canStart = usingFile ? (!allowCloud || connection.keyReady) : audioReferenceUrl.trim() ? connection.keyReady : connection.available;
   const recordingLabel = usingFile ? 'Supplied audio file' : audioReferenceUrl.trim() ? 'Supplied audio reference' : 'Original album release';
@@ -227,6 +232,15 @@ export function ResearchSong({ entry, onClose, onResult }:{ entry:ResearchEntry;
           </li>)}</ul>
           <p className="hint">{job.quality.published_chart.limitation}</p>
         </details> : null}
+        {!!chordReview.length && <details className="research-activity">
+          <summary>Chords to review ({chordReview.reduce((n, group) => n + group.candidates.length, 0)})</summary>
+          {chordReview.map(({section, candidates}) => <div key={section.id}>
+            <strong>{section.name}</strong>
+            <ul>{candidates.map((chord, i) => <li key={i}>
+              Bar {chord.bar} · beat {Number(chord.beat!.toFixed(2))} · {chord.chord}
+            </li>)}</ul>
+          </div>)}
+        </details>}
         <details open className="research-activity"><summary>Activity log</summary>
           <ol role="log" aria-label="Research activity" aria-live="polite">
             {(job.activity?.length ? job.activity : [{time:job.created_at || '',elapsed_seconds:0,message:job.message}]).map((event,i)=><li key={i}>

@@ -58,7 +58,7 @@ class AISettings:
         self.lookup_lock = asyncio.Lock()
         self.agent_jobs = SongAgentJobs(config.routing_backup.parent)
         self.local_jobs = LocalAudioJobs(config.routing_backup.parent)
-        self.cloud_jobs = CloudAudioJobs(config.routing_backup.parent)
+        self.cloud_jobs = CloudAudioJobs(config.routing_backup.parent, songs)
         self.research_connections = {}
         self.repair = SongRepair(songs) if songs is not None else None
 

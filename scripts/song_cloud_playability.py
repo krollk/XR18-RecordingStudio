@@ -84,7 +84,7 @@ def save_source(query,song):
 def completed_fingerprint(song,manifest):
     from studio.timing_audio_worker import VERSION
     sections = song['arrangement']['sections']
-    return hashlib.sha256(json.dumps({'workflow':'cloud-repair-v5','chord_worker':VERSION,'audio':manifest['audio_sha256'],
+    return hashlib.sha256(json.dumps({'workflow':'cloud-repair-v6','chord_worker':VERSION,'audio':manifest['audio_sha256'],
         'title':song.get('title'),'artist':song.get('artist'),'recording':song.get('recording'),'meter':song.get('meter'),
         'sections':[{key:section.get(key) for key in ('name','bars','start_seconds','end_seconds','chords')}
                     for section in sections],
@@ -370,12 +370,12 @@ def reference_limitations(song,quality,manifest):
         song.setdefault('verification_notes',[]).append(note)
 
 
-def project_playback(candidate, structure, chords, lyrics, manifest, plan):
+def project_playback(candidate, structure, chords, lyrics, manifest, plan, retained_map=None):
     from studio.songs import check_record, issues
     from studio.storage import StudioError
 
     def checked_projection(harmony):
-        updated, projected = apply_plan(candidate, structure, harmony, lyrics, manifest, plan)
+        updated, projected = apply_plan(candidate, structure, harmony, lyrics, manifest, plan, retained_map)
         helper("song_form_recovery").clock_coordinates(updated)
         problems = issues(check_record(updated))
         if problems:
@@ -477,11 +477,24 @@ async def choose_chords(runner, reference, manifest, grid, primary, section_star
     return candidate
 
 
-async def analyse_private(runner,reference,manifest):
-    result = await helper('song_chord_fallback').analyse_local(runner,transport,reference,manifest,[])
+async def analyse_private(runner,reference,manifest,song):
+    from studio.song_playability import place_measured_chords
+    sections = (song.get('arrangement') or {}).get('sections', [])
+    retained = matching_review_map(runner, manifest, [[s['id'],s.get('bars')] for s in sections])
+    duration = manifest['decoded_duration_seconds']
+    beats, starts = review_measurement_grid(retained, duration) if retained else ([], [])
+    result = await helper('song_chord_fallback').analyse_local(runner,transport,reference,manifest,beats,starts)
     output = result['output']
     transport.save(runner.folder/'music-chord-evidence.json',output)
-    return {'methods':[output['provider']], 'chord_analysis':chord_summary(output,manifest['decoded_duration_seconds'])}
+    summary = chord_summary(output,duration)
+    if retained:
+        draft = copy.deepcopy(sections)
+        for section in draft:
+            section['chords'] = []
+        place_measured_chords(draft, output, duration, None, retained)
+        song['arrangement']['sections'] = draft
+    return {'methods':[output['provider']], 'chord_analysis':summary,
+            'chord_gaps_need_review':bool(summary['unresolved_intervals'])}
 
 
 async def refresh_corrected_chords(runner, reference, manifest, candidate):
@@ -500,16 +513,9 @@ async def refresh_corrected_chords(runner, reference, manifest, candidate):
     starts = [s['start_seconds'] for s in sections]
     result = await helper('song_chord_fallback').analyse_local(runner, transport, reference, manifest, beats, starts)
     chords = result['output']
-    # Cached charts use a fixed tempo within each section for playback.
-    grid, boundaries = [], []
     for section in sections:
-        boundaries.append(len(grid))
-        start, end, bars = section['start_seconds'], section['end_seconds'], section['bars']
-        grid.extend(start+(end-start)*i/bars for i in range(bars))
         section['chords'] = []
-    boundaries.append(len(grid))
-    grid.append(duration)
-    place_measured_chords(sections, boundaries, grid, chords, duration)
+    place_measured_chords(sections, chords, duration, quality.get('beat_anchors'))
     if issues(check_record(candidate)):
         raise ValueError('The measured chords did not pass chart validation.')
     quality['chord_analysis'] = chord_summary(chords, duration)
@@ -539,6 +545,25 @@ def chord_measurement_grid(grid, measured_bars, plan):
                 for entry,start,end in zip(entries,indices,indices[1:])]
     anchors, _ = research_beat_anchors(sections, {'boundaries':grid, 'bars':measured_bars})
     return [a['seconds'] for a in anchors]+[grid[-1]], [s['start_seconds'] for s in sections]
+
+
+def matching_review_map(runner, manifest, layout):
+    path = runner.folder/'review-chord-map.json'
+    if not layout or not path.is_file():
+        return None
+    mapping = json.loads(path.read_text())
+    anchors = mapping['anchors']
+    if (mapping['audio_sha256'] == manifest['audio_sha256'] and mapping['sections'] == layout and anchors
+            and 0 <= anchors[0]['seconds'] < anchors[-1]['seconds'] < manifest['decoded_duration_seconds']
+            and {a['section_id'] for a in anchors} == {sid for sid,_ in layout}):
+        return mapping
+    return None
+
+
+def review_measurement_grid(mapping, duration):
+    anchors = mapping['anchors']
+    starts = [a['seconds'] for i,a in enumerate(anchors) if i == 0 or a['section_id'] != anchors[i-1]['section_id']]
+    return [a['seconds'] for a in anchors] + [duration], starts
 
 
 async def analyse(runner,reference,manifest,song,*,enrich=None):
@@ -825,6 +850,14 @@ async def analyse(runner,reference,manifest,song,*,enrich=None):
             plan = None
     if not plan:
         beats, section_starts = chord_measurement_grid(grid, measured_bars, None)
+    retained_map = None
+    if plan:
+        entries = plan['sections']
+        ends = [entry['start_index'] for entry in entries[1:]] + [len(grid)-1]
+        layout = [[entry['id'],end-entry['start_index']] for entry,end in zip(entries,ends)]
+        retained_map = matching_review_map(runner, manifest, layout)
+        if retained_map:
+            beats, section_starts = review_measurement_grid(retained_map, duration)
     change_result = measured['chords']
     change_output = provider_measurement(change_result,folder/'chords','chord_segments')
     primary = {**change_result,'output':change_output} if change_output is not None else None
@@ -851,7 +884,7 @@ async def analyse(runner,reference,manifest,song,*,enrich=None):
         return quality
     try:
         runner.stage = 'playback validation'
-        updated, projected = project_playback(candidate,structure,chords,lyric_output,manifest,plan)
+        updated, projected = project_playback(candidate,structure,chords,lyric_output,manifest,plan,retained_map)
         if chart.get('sections'):
             from studio.song_chart_recovery import fill_chart_gaps
             from studio.songs import check_record, issues

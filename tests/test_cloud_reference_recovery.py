@@ -382,10 +382,79 @@ async def test_corrected_cache_remeasures_only_the_chord_lane(tmp_path, monkeypa
     original = corrected['arrangement']['sections'][0]
     result = song['arrangement']['sections'][0]
     assert {k:v for k,v in result.items() if k!='chords'} == {k:v for k,v in original.items() if k!='chords'}
-    assert [row['chord'] for row in result['chords']] == ['D']
+    assert [row['chord'] for row in result['chords']] == ['D', 'Gm']
+    assert result['chords'][1]['timing_review']['status'] == 'unresolved'
     assert quality['chord_analysis']['unresolved_intervals'][0]['candidate']=='G:min'
     assert json.loads(cache.read_text())['song']==corrected
     assert local.await_args.args[-1] == [0]
+
+
+async def test_draft_and_preview_place_uncertain_chords_on_the_same_beats(tmp_path, monkeypatch):
+    from studio import chord_measurement, timing_repair
+    from studio.song_reference_store import research_beat_anchors
+    from studio.timing_timeline import model, research_preview
+
+    worker = module(tmp_path)
+    song = {'id':'test', 'title':'Test', 'artist':'Artist', 'recording':'Test', 'meter':'4/4', 'arrangement':{
+        'sections':[{'id':sid,'name':sid,'chords':[],'lyrics':[]} for sid in ('intro','verse')], 'cues':[]}}
+    plan = {'sections':[{'id':'intro','start_index':0},{'id':'verse','start_index':2}]}
+    structure = {'downbeats':list(range(0,18,2)), 'beat_positions':[1,2,3,4]*9,
+                 'beats':[bar+t for bar in range(0,18,2) for t in (0,.42,1.05,1.5)]}
+    intervals = [{'chord':label,'start_time':a,'end_time':b,'supported':supported}
+                 for label,a,b,supported in [('D:maj',0,.42,True),('G:min',.42,1.275,False),
+                                             ('D5',1.275,2,True),('X',2,4,False)]]
+    output = {'chord_segments':intervals,'beat_check':{}}
+    draft, quality = worker.project_playback(song,structure,output,{}, {'decoded_duration_seconds':18},plan)
+    intro = draft['arrangement']['sections'][0]
+    assert [(c['chord'],c['beat']) for c in intro['chords']] == [('D',1),('Gm',2),('D5',pytest.approx(3.5))]
+    assert intro['chords'][1]['duration_beats'] == pytest.approx(1.5)
+    assert intro['chords'][1]['timing_review']['status'] == 'unresolved'
+    anchors,_ = research_beat_anchors(draft['arrangement']['sections'],quality['beat_anchors'])
+    mapping = {'anchors':anchors,'audio_sha256':'reference'}
+    monkeypatch.setattr(chord_measurement,'measure_reference',AsyncMock(return_value=output))
+    section = await timing_repair.research_chords(Path('ref'),draft,mapping,'intro',tmp_path)
+    job = {'id':'test','song':draft,'section_ids':['intro'],'mapping':mapping,
+           'sections':[{'section_id':'intro','chords':section}]}
+    saved = model(job,'intro',saved_only=True)['chords']
+    preview = research_preview(job,'intro')['chords']
+    assert [(c['chord'],c['start'],c['end']) for c in saved] == [(c['chord'],c['start'],c['end']) for c in preview]
+    assert saved[1]['note'] == preview[1]['note'] == intro['chords'][1]['timing_review']['reasons'][0]
+
+
+async def test_review_uses_saved_beat_edits_only_for_matching_recording_and_form(tmp_path, monkeypatch):
+    from studio.song_cloud import CloudAudioJobs
+    from studio.song_playability import place_measured_chords
+    from unittest.mock import Mock
+
+    worker = module(tmp_path)
+    song = {'id':'song','meter':'4/4','arrangement':{'sections':[{'id':'intro','bars':2,'chords':[]}]}}
+    anchors = [{'section_id':'intro','bar':i//4+1,'beat':i%4+1,'seconds':t}
+               for i,t in enumerate([.2,.7,1.1,1.7,2.2,2.7,3.2,3.7])]
+    services = Mock()
+    services.saved_song.return_value = {**song, 'audio_quality':{'source_manifest':{'audio_sha256':'recording'}}}
+    services.timing_repair.context.return_value = {'anchors':anchors,'audio_sha256':'recording',
+                                                   'review':{'unmapped_ranges':[{'start':2.2,'end':2.7}]}}
+    mapping = CloudAudioJobs(tmp_path, services).review_chord_map(song)
+    assert services.timing_repair.context.call_args.args[0]['audio_quality']
+    (tmp_path/'review-chord-map.json').write_text(json.dumps(mapping))
+    manifest = {'audio_sha256':'recording','decoded_duration_seconds':4.2}
+    runner = SimpleNamespace(folder=tmp_path)
+    assert not worker.matching_review_map(runner, manifest, [['intro',3]])
+    assert not worker.matching_review_map(runner, {**manifest,'audio_sha256':'other'}, [['intro',2]])
+    intervals = {'provider':'Pi','chord_segments':[
+        {'chord':'D:maj','start_time':.7,'end_time':1.4,'supported':False},
+        {'chord':'A:maj','start_time':2.2,'end_time':2.7,'supported':False}]}
+    local = AsyncMock(return_value={'output':intervals})
+    monkeypatch.setattr(worker, 'helper', lambda name:SimpleNamespace(analyse_local=local))
+    await worker.analyse_private(runner, Path('reference'), manifest, song)
+    assert local.call_args.args[-2:] == ([a['seconds'] for a in anchors]+[4.2],[.2])
+    [row] = song['arrangement']['sections'][0]['chords']
+    assert (row['bar'], row['beat']) == (1,2)
+    assert row['duration_beats'] == pytest.approx(1.5)
+    assert row['timing_review']['status'] == 'unresolved'
+    sections = [{'id':'intro','bars':2,'chords':[]}]
+    place_measured_chords(sections, intervals, 4.2, None, mapping)
+    assert sections[0]['chords'] == [row]
 
 
 async def test_both_entry_points_measure_the_same_audio_window(tmp_path, monkeypatch):

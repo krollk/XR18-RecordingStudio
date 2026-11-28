@@ -8,8 +8,8 @@ import aiohttp
 from .edits import digest, EditConflict
 from .storage import StudioError, atomic_json
 from . import reference_alignment
-from . import chord_measurement
-from .song_playability import supported_chord
+from . import chord_measurement, timing_audio_worker
+from .chord_placement import measured_chord, section_segments, UNCERTAIN_CHORD
 from .timing_cache import matching_timing_jobs
 from .song_forced_quality import assess, read_limited, tokens
 from .song_cue import pair_decision
@@ -212,18 +212,21 @@ async def research_chords(reference,song,mapping,section_id,folder):
     options={'reference_sha256':mapping['audio_sha256'],'grid':[a['seconds'] for a in anchors]+[end]}
     output = await chord_measurement.measure_reference(reference, folder, folder.parent.parent/'numba-cache',
                                                        options, window=(start,end))
+    segments = section_segments(points, origin, section['bars'], mapping.get('review', {}).get('unmapped_ranges', []))
     chart=[];unresolved=[]
+    sample_rate = timing_audio_worker.SAMPLE_RATE
+    origin_seconds = round(start*sample_rate)/sample_rate
     for event in output['chord_segments']:
-        t=start+event['start_time'];position=coordinate(t,points,mapping)
-        finish=coordinate(min(end-1e-5,start+event['end_time']),points,mapping)
-        symbol = supported_chord(event)
-        if symbol is None or position is None or finish is None:
-            unresolved.append({'start_seconds':t,'end_seconds':start+event['end_time'],'candidate':event['chord'],'reason':'Harmonic measurements disagree or lack a clear chord; review this audio passage.'});continue
-        relative=position-origin;ending=finish-origin
-        if not 0<=relative<section['bars']:continue
-        chart.append({'chord':symbol,'bar':math.floor(relative)+1,'beat':1+(relative%1)*count,
-            'start_seconds':t,'duration_beats':(ending-relative)*count,'timing_basis':'estimated','source_url':None,
-            'repair_position':{'start':relative,'end':ending}})
+        onset = start if event['start_time']==0 else round(origin_seconds+event['start_time'],4)
+        finish = round(origin_seconds+event['end_time'],4)
+        if abs(finish-end) < .0001:
+            finish = end
+        row = measured_chord(event, onset, finish, segments, section['bars'], count)
+        if row is None or event.get('supported') is False:
+            unresolved.append({'start_seconds':onset, 'end_seconds':finish, 'candidate':event['chord'],
+                               'reason':UNCERTAIN_CHORD, **({'chord':row['chord']} if row else {})})
+        else:
+            chart.append(row)
     return {'events':chart,'unresolved':unresolved,'beat_check':output['beat_check'],
         'basis':'Fresh harmonic analysis of the synced recording. A 5 suffix indicates a root/fifth estimate with unresolved major/minor quality. Inversions and extensions need listening review.'}
 
