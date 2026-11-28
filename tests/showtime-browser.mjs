@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFileSync, unlinkSync, mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createServer } from "../frontend/node_modules/vite/dist/node/index.js";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright"
@@ -36,10 +37,7 @@ try {
         "react/jsx-dev-runtime",
       ],
     },
-    root: new URL("../frontend", import.meta.url).pathname.replace(
-      /^\/([A-Z]:)/,
-      "$1",
-    ),
+    root: fileURLToPath(new URL("../frontend/", import.meta.url)),
     server: { port: 5199, host: "127.0.0.1" },
   });
   await server.listen();
@@ -123,10 +121,10 @@ try {
     );
     assert.ok(await bottomAligned());
     await page.screenshot({
-      path: new URL(
+      path: fileURLToPath(new URL(
         "../artifacts/xrsm-6/" + width + "x" + height + ".png",
         import.meta.url,
-      ).pathname.replace(/^\/([A-Z]:)/, "$1"),
+      )),
     });
   }
   console.log("viewports passed");

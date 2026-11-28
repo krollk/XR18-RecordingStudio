@@ -3,6 +3,10 @@ import { LogOut, Wifi, WifiOff } from "lucide-react";
 import { ShowtimeSongPicker, type SongSelection } from "./ShowtimeSongPicker";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Showtime } from "./Showtime";
+import { ShowtimeArrangement } from "./ShowtimeChart";
+import { clearNativeBeat, type NativeBeatBridge, type StageBeatSchedule } from "./ShowtimeBeatCue";
+import { lyricTimeline } from "./lyric-timeline";
+import { referenceBeatSchedule } from "./showtime-beats";
 import { Practice } from "./Practice";
 import { StageControls } from "./StageControls";
 import { restoreStemMix } from "./stem-mix";
@@ -17,8 +21,10 @@ import "./shared-showtime.css";
 import { AppearanceSelect } from "./Appearance";
 
 const PAIRING = "xr-showtime-pairing";
+const RENEW_STREAM_MS = 3000;
+const STATE_EXPIRES_MS = 4500;
 type ConnectionStatus = "connecting" | "connected" | "failed";
-type NativeStage = { ready?: () => void; exit?: () => void; connection?: (status: ConnectionStatus) => void };
+type NativeStage = NativeBeatBridge & { ready?: () => void; exit?: () => void; connection?: (status: ConnectionStatus) => void };
 function nativeStage() {
   return (window as Window & { XRPersonalMix?: NativeStage }).XRPersonalMix;
 }
@@ -44,7 +50,7 @@ async function warmOffline() {
 
 function useLive(binding: Binding | null, open: boolean) {
   const [state, setState] = useState<LiveState | null>(null);
-  const [chart, setChart] = useState<LiveChart | null>(null);
+  const [loadedChart, setChart] = useState<{ instance: string; id: string; chart: LiveChart } | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connecting");
   const [reconnecting, setReconnecting] = useState(true);
   const [issue, setIssue] = useState("");
@@ -57,6 +63,13 @@ function useLive(binding: Binding | null, open: boolean) {
   const clock = useRef<{ offset: number; rtt: number; measured: number } | null>(null);
   const receivedRun = useRef<string | null>(null);
   const lastEpoch = useRef<number | undefined>(undefined);
+  const beatGeneration = useRef(0);
+  const target = state && chartTarget(state);
+  const chart = target && loadedChart?.instance === state.instance && loadedChart?.id === target.id
+    ? loadedChart.chart : null;
+  function hasRecentState() {
+    return latest.current !== null && performance.now() - received.current < STATE_EXPIRES_MS;
+  }
 
   useEffect(() => {
     if (!open || !binding) return;
@@ -109,6 +122,7 @@ function useLive(binding: Binding | null, open: boolean) {
     function receive(next: LiveState) {
       if (lifetime.signal.aborted) return;
       const previous = latest.current;
+      const previousOffset = feed.tempoOffset();
       if (previous && next.instance !== previous.instance) {
         offsets.current = [];
         clock.current = null;
@@ -126,27 +140,34 @@ function useLive(binding: Binding | null, open: boolean) {
       streamHealthy = true;
       setConnectionStatus("connected");
       if (next.clock && !next.jump_pending) feed.receive(next.clock);
+      const nextOffset = feed.tempoOffset();
+      if (previous && (previous.run_id !== next.run_id || !!previous.jump_pending !== !!next.jump_pending ||
+        (previous.map_revision ?? null) !== (next.map_revision ?? null) ||
+        (previousOffset !== undefined && nextOffset !== undefined && previousOffset !== nextOffset))) {
+        beatGeneration.current++;
+      }
       setState(next);
-      if (!next.run_id) {
+      const target = chartTarget(next);
+      if (!target) {
         chartFetch?.abort();
         requestedChart = "";
         setChart(null);
         return;
       }
-      const key = [next.instance, next.run_id, next.chart_revision, next.map_revision].join("/");
+      const key = [next.instance, target.id, target.revision, target.map].join("/");
       if (key === requestedChart) return;
       requestedChart = key;
       chartFetch?.abort();
       chartFetch = new AbortController();
       const signal = chartFetch.signal;
-      void request<LiveChart>("chart/" + encodeURIComponent(next.run_id), binding!, { signal })
+      void request<LiveChart>("chart/" + encodeURIComponent(target.id), binding!, { signal })
         .then(value => {
           if (lifetime.signal.aborted || signal.aborted) return;
-          if (value.revision !== next.chart_revision || value.map_revision !== next.map_revision) {
+          if (value.revision !== target.revision || (value.map_revision ?? null) !== target.map) {
             requestedChart = "";
             return;
           }
-          setChart(value);
+          setChart({ instance: next.instance, id: target.id, chart: value });
           setIssue("");
         }).catch(problem => {
           if (lifetime.signal.aborted || signal.aborted) return;
@@ -166,12 +187,13 @@ function useLive(binding: Binding | null, open: boolean) {
       } catch (problem) {
         if (lifetime.signal.aborted) return;
         streamHealthy = false;
-        if (attempt.signal.reason !== resume) setConnectionStatus("failed");
         setReconnecting(true);
         if (problem instanceof ShowtimeHttpError && problem.status === 401) {
+          setConnectionStatus("failed");
           setExpired(true);
           return;
         }
+        if (attempt.signal.reason !== resume && !hasRecentState()) setConnectionStatus("failed");
         retry = window.setTimeout(connect, 400);
       }
     }
@@ -181,27 +203,28 @@ function useLive(binding: Binding | null, open: boolean) {
       const now = performance.now();
       const live = latest.current;
       const age = now - received.current;
-      // Playback commands use a fresh revision. Only stage position needs the clock offset.
-      if (streamHealthy && age > 2000) {
-        streamHealthy = false;
-        setConnectionStatus("failed");
-      }
+      // A replacement stream can confirm the same state before the last snapshot expires.
+      if (live && age >= STATE_EXPIRES_MS) setConnectionStatus("failed");
       const fresh = streamHealthy && age <= (live?.run_id ? 250 : 2000);
       const ready = !!clock.current && now - clock.current.measured < 10000;
       setTimingUncertain(!ready || clock.current!.rtt >= 20);
       setReconnecting(!live || !fresh || !ready);
-      if (connection && !connection.signal.aborted && now - Math.max(received.current, connectingSince) > 3000) {
+      if (connection && !connection.signal.aborted && now - Math.max(received.current, connectingSince) >= RENEW_STREAM_MS) {
         connection.abort();
       }
     }, 40);
     const pings = window.setInterval(ping, 500);
     const onResume = () => {
       if (!document.hidden) {
+        if (streamHealthy && performance.now() - received.current < RENEW_STREAM_MS) {
+          void ping();
+          return;
+        }
+        if (latest.current && !hasRecentState()) setConnectionStatus("failed");
         clock.current = null;
         offsets.current = [];
         feed.reset();
         streamHealthy = false;
-        setConnectionStatus(current => current === "failed" ? current : "connecting");
         setReconnecting(true);
         connection?.abort(resume);
         void ping();
@@ -233,19 +256,44 @@ function useLive(binding: Binding | null, open: boolean) {
       return { ...map, position: { ...cursor, seconds, count_in: { ...count,
         bar: Math.min(count.bars, Math.floor(tick / count.beats) + 1), beat: tick % count.beats + 1 } } };
     }
-    const gap = map.review?.unmapped_ranges?.some(range => range.start <= seconds && seconds < range.end);
-    return { ...map, position: { ...cursor, seconds, count_in: null, anchor: gap ? null : anchorAt(map.anchors, seconds) } };
+    const anchor = anchorAt(map.anchors, seconds);
+    const gap = map.review?.unmapped_ranges?.some(range => range.start <= seconds && (!anchor || anchor.seconds < range.end));
+    return { ...map, position: { ...cursor, seconds, count_in: null, anchor: gap ? null : anchor } };
   }
-  const matching = chart?.revision === state?.chart_revision && chart?.map_revision === state?.map_revision;
-  return { state, chart, matching, connectionStatus, connected: connectionStatus === "connected",
-    reconnecting, timingUncertain, feed, referenceAtFrame, issue, expired };
+  const matching = !!chart && !!target && chart.revision === target.revision && (chart.map_revision ?? null) === target.map;
+  function readBeatCue(): StageBeatSchedule {
+    const current = latest.current, sample = clock.current, now = performance.now();
+    const run = current?.run_id;
+    if (!run) return { epoch: "", schedule: null };
+    const epoch = [current.instance.slice(0, 24), run.slice(0, 48), beatGeneration.current, current.cursor?.epoch ?? 0].join(":");
+    const unavailable = { epoch, schedule: null };
+    if (!sample || sample.rtt >= 20 || now - sample.measured >= 10000 || now - received.current > 250 ||
+      reconnecting || !matching || chart?.revision !== current.chart_revision ||
+      (chart?.map_revision ?? null) !== (current.map_revision ?? null) || current.jump_pending) return unavailable;
+    if (current.sampled_ms === undefined) return unavailable;
+    const validUntil = Math.min(sample.measured + 10000, received.current + 250, current.sampled_ms + sample.offset + 250);
+    if (now >= validUntil) return unavailable;
+    if (current.mode !== "reference") return { epoch, validUntil, schedule: feed.beatSchedule(run, sample.offset) };
+    const cursor = current.cursor, map = referenceAtFrame();
+    if (!cursor || cursor.pending || cursor.paused || !map || !chart) return unavailable;
+    return { epoch, validUntil, schedule: referenceBeatSchedule(chart.song, map, cursor, now, current.sampled_ms + sample.offset) };
+  }
+  return { state, chart, matching, connectionStatus, hasRecentState, connected: connectionStatus === "connected",
+    reconnecting, timingUncertain, feed, referenceAtFrame, readBeatCue, issue, expired };
+}
+
+function chartTarget(state: LiveState) {
+  if (state.run_id) return { id: state.run_id, revision: state.chart_revision, map: state.map_revision ?? null };
+  const ready = state.ready;
+  return ready ? { id: ready.id, revision: ready.chart_revision, map: ready.map_revision ?? null } : null;
 }
 
 export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
   const [binding, setBinding] = useState(readBinding);
   const params = new URLSearchParams(location.search);
   const downloadsPage = params.get("view") === "practice";
-  const phone = !downloadsPage && params.get("layout") === "phone";
+  const phone = params.get("layout") === "phone";
+  const compact = !downloadsPage && (embedded || phone);
   useLayoutEffect(() => {
     if (downloadsPage) return;
     // An embedded Android WebView can resolve viewport units to zero despite a nonzero innerHeight.
@@ -268,6 +316,8 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
   const [practice, setPractice] = useState<Pack | null>(null);
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<SongSelection>({ query: "", sort: "title", id: "" });
+  const [lyricsId, setLyricsId] = useState("");
+  const [nativeCueExited, setNativeCueExited] = useState(false);
   const { show } = useToast();
   const setError = (message: string) => show(message, "error");
   const [busy, setBusy] = useState(false);
@@ -284,9 +334,16 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
   }, [embedded, live.connectionStatus]);
   const state = live.state;
   const controller = state?.controller === true;
+  const ready = state?.ready;
   const commandBusy = busy || Boolean(acknowledged && state && acknowledged.instance === state.instance &&
     state.revision < acknowledged.revision);
   const shown = live.chart;
+  const readyChart = ready && live.matching ? shown : null;
+  const readyTimeline = useMemo(() => readyChart && lyricTimeline(readyChart.song), [readyChart]);
+  const liveScreen = !!binding && !downloadsPage && !live.expired && !lyricsId && !!state?.run_id && !!shown;
+  useLayoutEffect(() => {
+    if (embedded && !liveScreen) clearNativeBeat(nativeStage());
+  }, [embedded, liveScreen]);
   const downbeats = useMemo(() => new Set(shown?.reference?.anchors.filter(anchor =>
     anchor.bar === 1 && anchor.beat === 1 && anchor.seconds >= 0).map(anchor => anchor.section_id)), [shown]);
   useEffect(() => {
@@ -318,7 +375,7 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
         if (downloadsPage) setDownloadsExpired(false);
       }).catch(problem => {
         if (disposed) return;
-        if (phone) setCatalogFailed(true);
+        if (compact) setCatalogFailed(true);
         if (downloadsPage && problem instanceof ShowtimeHttpError && problem.status === 401) {
           setDownloadsExpired(true);
         }
@@ -344,7 +401,7 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
       window.removeEventListener("offline", offline);
       window.clearInterval(catalogTimer);
     };
-  }, [binding, downloadsPage, phone]);
+  }, [binding, downloadsPage, compact]);
   useEffect(() => {
     if (!binding || !downloadsPage || practice) return;
     const refresh = async () => {
@@ -394,7 +451,7 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
     finally { setBusy(false); }
   }
   async function control(action: string, extra: Record<string, unknown> = {}) {
-    if (!binding || !state || !controller || !live.connected || commandBusy || commandPending.current) return;
+    if (!binding || !state || !controller || !live.connected || !live.hasRecentState() || commandBusy || commandPending.current) return;
     commandPending.current = true;
     setBusy(true);
     try {
@@ -424,13 +481,15 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
   }
   function exit() {
     const bridge = nativeStage();
+    if (embedded) setNativeCueExited(true);
+    clearNativeBeat(bridge);
     if (bridge?.exit) bridge.exit(); else location.assign("/");
   }
   useToastNotice(live.issue ?? undefined, "error");
   if (practice) {
     return <Practice pack={practice} onExit={() => setPractice(null)} />;
   }
-  if (binding && !downloadsPage && !live.expired && state?.run_id && shown) {
+  if (liveScreen && state?.run_id && shown) {
     const changing = !live.matching || state.jump_pending || state.cursor?.pending;
     const frozen = live.reconnecting || changing;
     const referenceMode = state.mode === "reference";
@@ -439,12 +498,14 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
     const sections = shown.song.arrangement?.sections ?? [];
     const playable = (section: { id: string }) => !referenceMode || downbeats.has(section.id);
     const jump = (id: string) => void control("jump", { section_id: id });
-    return <Showtime song={shown.song} runId={state.run_id} phone={phone}
+    return <Showtime song={shown.song} runId={state.run_id} phone={compact}
+      readingWindow beatCue={live.readBeatCue} beatBridge={embedded && !nativeCueExited ? nativeStage() : undefined}
       bypassSectionBpm={state.bypass_section_bpm === true} feed={live.feed}
       reference={referenceMode ? shown.reference ?? null : undefined}
       referenceAtFrame={referenceMode ? live.referenceAtFrame : undefined}
       timingStatus={live.timingUncertain ? "Following the Pi · network timing unverified" : "Following the Pi"}
-      staleTimingStatus={live.connected ? "Resyncing · holding last confirmed position" : ""}
+      staleTimingStatus={changing && live.connected ? "Syncing playback with Studio…" : "Holding last confirmed position"}
+      transportStatus={commandBusy ? "Waiting for Studio to confirm the change…" : undefined}
       connectionError={!!frozen} completed={false} onExit={exit}
       headerActions={embedded ? undefined : <ShowtimeActions connection={live.connectionStatus} onExit={exit} />}
       allowFullscreen={!embedded}
@@ -493,9 +554,11 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
   }
   const available = (catalog ?? []).filter(song => (song.title + " " + (song.artist || "")).toLowerCase().includes(search.trim().toLowerCase()));
   const missing = available.filter(song => !packs.some(pack => pack.manifest.song.id === song.id));
-  return <main className={`shared-showtime${downloadsPage ? "" : " shared-showtime-menu"}${phone ? " showtime-phone" : ""}${embedded ? " showtime-embedded" : ""}`}>
+  const songsVisible = binding && !downloadsPage && !live.expired && !state?.run_id && !ready && !lyricsId;
+  const readySong = live.matching ? shown?.song : catalog?.find(song => song.id === ready?.song_id);
+  return <main className={`shared-showtime${downloadsPage ? "" : " shared-showtime-menu"}${compact ? " showtime-phone" : ""}${embedded ? " showtime-embedded" : ""}`}>
     {!embedded && <header>
-      <h1>{downloadsPage ? "Practice downloads" : "Showtime"}</h1>
+      <h1>{downloadsPage ? "Practice downloads" : ready && !lyricsId ? readySong?.title || "Showtime" : "Showtime"}</h1>
       {downloadsPage ? <>
         <AppearanceSelect />
         <button onClick={exit}>Back to mixer</button>
@@ -510,13 +573,30 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
       <button disabled={busy || !/^\d{6}$/.test(code)}>Pair this device</button>
     </form>}
     {binding && !downloadsPage && !live.expired && <>
-      {live.connected && (state?.run_id ? <p role="status">Loading the current song…</p> :
+      {lyricsId ? <ManualLyrics key={binding.studio_id + "/" + lyricsId} binding={binding} id={lyricsId}
+        onBack={() => setLyricsId("")} /> :
+        state?.run_id ? <p role="status">Loading the current song…</p> :
+        ready ? <section className="showtime-standby" aria-label="Showtime standby">
+          {embedded && <h1>{readySong?.title || "Showtime"}</h1>}
+          <p>{ready.mode === "band" ? "Live band" : "Backing Track"}</p>
+          <p role="status">{controller ? "Press play to start" : "Waiting for controller"}</p>
+          {controller && <div className="showtime-standby-actions">
+            <button type="button" className="primary" disabled={commandBusy || !live.connected || !state?.available}
+              onClick={() => void control("play", { ready_id: ready.id, accept_unverified: ready.mode === "reference" })}>
+              Play
+            </button>
+            <button type="button" disabled={commandBusy || !live.connected}
+              onClick={() => void control("clear_ready", { ready_id: ready.id })}>Clear</button>
+          </div>}
+          {readyChart && readyTimeline && <ShowtimeArrangement song={readyChart.song} timeline={readyTimeline} />}
+        </section> :
+        !state ? <p role="status">Connecting to Studio…</p> :
         !controller ? <p role="status">Following only. Enable Can control Showtime in Studio’s Paired phones to use transport.</p> :
-          !state?.available && <p role="status">Studio must be idle and its audio engine online to start playback.</p>)}
-      {controller && !state?.run_id && <ShowtimeSongPicker songs={catalog} selection={selection}
-        onChange={setSelection} blocked={commandBusy || !state?.available || !live.connected}
-        preparing={busy} phone={phone} catalogFailed={catalogFailed} allowFavourites={embedded}
-        onPlay={(mode, id) => void control("play", { mode, song_id: id, accept_unverified: mode === "reference" })} />}
+          !state.available && <p role="status">Studio must be idle and its audio engine online to start playback.</p>}
+      {songsVisible && <ShowtimeSongPicker songs={catalog} selection={selection}
+        onChange={setSelection} blocked={!controller || commandBusy || !state?.available || !live.connected}
+        preparing={commandBusy} compact={compact} allowSort={!phone} catalogFailed={catalogFailed} allowFavourites={embedded}
+        onPrepare={(mode, id) => void control("prepare", { mode, song_id: id })} onLyrics={setLyricsId} />}
     </>}
     {binding && downloadsPage && <>
       <section aria-label="Download songs">
@@ -539,6 +619,29 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
       </section>
     </>}
   </main>;
+}
+
+function ManualLyrics({ binding, id, onBack }: { binding: Binding; id: string; onBack: () => void }) {
+  const [chart, setChart] = useState<LiveChart | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const operation = new AbortController();
+    const signal = AbortSignal.any([operation.signal, AbortSignal.timeout(6000)]);
+    void request<LiveChart>("catalog/" + encodeURIComponent(id) + "/chart", binding, { signal })
+      .then(value => { if (!operation.signal.aborted) setChart(value); })
+      .catch(problem => { if (!operation.signal.aborted) setError(
+        problem instanceof ShowtimeHttpError ? problem.message : "Could not load the lyrics."); });
+    return () => operation.abort();
+  }, [binding, id]);
+  const timeline = useMemo(() => chart && lyricTimeline(chart.song), [chart]);
+  return <section className="showtime-manual">
+    <div className="showtime-manual-heading">
+      <button type="button" onClick={onBack}>Back to songs</button>
+      {chart && <h2>{chart.song.title}</h2>}
+    </div>
+    {chart && timeline ? <ShowtimeArrangement song={chart.song} timeline={timeline} /> :
+      <p role="status">{error || "Loading lyrics…"}</p>}
+  </section>;
 }
 
 function ShowtimeActions({ connection, onExit }: { connection: ConnectionStatus; onExit: () => void }) {

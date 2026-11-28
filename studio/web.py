@@ -167,6 +167,8 @@ async def showtime_request(request):
     if action == 'chart':
         return web.json_response(showtime.running_chart(request.match_info['run_id']))
     if action == 'catalog':
+        if 'song_id' in request.match_info:
+            return web.json_response(await asyncio.to_thread(showtime.catalog_chart, request.match_info['song_id']))
         return web.json_response(await asyncio.to_thread(showtime.catalogue))
     if action in ('pack', 'asset'):
         from .practice_opus import FORMAT as OPUS_FORMAT
@@ -439,6 +441,7 @@ def create_app(config, engine=None):
     app.router.add_get("/api/personal-mix/v1/{action:capabilities}", personal_mix)
     app.router.add_post("/api/personal-mix/v1/{action:manage|pair|member}", personal_mix)
     app.router.add_get(SHOWTIME_API + "{action:state|clock|events|catalog|presets}", showtime_request)
+    app.router.add_get(SHOWTIME_API + "{action:catalog}/{song_id}/chart", showtime_request)
     app.router.add_get(SHOWTIME_API + "{action:chart}/{run_id}", showtime_request)
     app.router.add_get(SHOWTIME_API + "{action:pack}/{song_id}", showtime_request)
     app.router.add_get(SHOWTIME_API + "{action:asset}/{song_id}/{sha}", showtime_request)

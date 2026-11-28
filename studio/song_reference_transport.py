@@ -237,7 +237,7 @@ class ReferenceTransport:
             return {**result,'position':position,'warnings':warnings}
         async with self.studio.lock:
             if showtime_guard:
-                showtime_guard()
+                await showtime_guard()
             if action in ('start', 'stop', 'jump-section', 'mix', 'align', 'revert-alignment', 'pause', 'resume', 'seek'):
                 self.songs.transport_revision = getattr(self.songs, 'transport_revision', 0) + 1
             if action in ('timeline-stop', 'timeline-seek', 'timeline-pause', 'timeline-resume', 'timeline-mix'):

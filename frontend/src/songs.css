@@ -1567,8 +1567,8 @@ dialog.studio-modal:not(.timeline-dialog):has(.timing-repair) > .modal-body { fl
   overflow: visible;
 }
 .showtime-stage {
-  height: 100dvh;
-  max-height: 100dvh;
+  height: var(--showtime-pane-height, 100dvh);
+  max-height: var(--showtime-pane-height, 100dvh);
 }
 
 .showtime-stage-tablet {

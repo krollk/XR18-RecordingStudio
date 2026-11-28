@@ -14,6 +14,16 @@ type Frame = {
   planned?: Frame["position"][];
 };
 export type DisplayPosition = SongPosition & { beat_fraction: number };
+export type Beat = Pick<SongPosition, "beat" | "beats" | "meter">;
+export type BeatAnchor = Beat & { id: string; at_ms: number };
+export type BeatSchedule = { current: Beat; anchors: BeatAnchor[] };
+export const beatLookaheadMs = 650;
+
+export function beatFor(position: SongPosition | null): Beat | null {
+  if (!position || position.phase === "completed" || !Number.isInteger(position.beats) || position.beats < 1 ||
+    !Number.isInteger(position.beat) || position.beat < 1 || position.beat > position.beats) return null;
+  return { beat: position.beat, beats: position.beats, meter: position.meter };
+}
 
 // Audio-frame anchors are transient, independent of the large application status.
 // Local interpolation is bounded to the confirmed bar and expires after 250 ms.
@@ -133,6 +143,27 @@ export class SongClockFeed {
       beat: Math.floor(beat) + 1,
       beat_fraction: beat % 1,
     };
+  }
+
+  beatSchedule(runId: string, offset: number): BeatSchedule | null {
+    const position = this.read(runId), frame = this.frame;
+    const current = beatFor(position);
+    if (!current || !frame) return null;
+    const now = this.now();
+    const anchors = [];
+    for (const planned of frame.planned ?? []) {
+      const at_ms = frame.sampled_ms + offset +
+        (planned.audible_frame - frame.position.audible_frame) * 1000 / frame.sample_rate;
+      if (at_ms <= now) continue;
+      if (at_ms > now + beatLookaheadMs || planned.phase === "completed") break;
+      const beat = beatFor(planned);
+      if (beat) anchors.push({ ...beat, id: "band:" + planned.audible_frame, at_ms });
+    }
+    return { current, anchors };
+  }
+
+  tempoOffset() {
+    return this.frame?.planned?.at(-1)?.offset ?? this.frame?.position.offset;
   }
 
   reset = () => {

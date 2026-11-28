@@ -8,9 +8,13 @@ The Pi owns song playback. A viewer joins the active song at its current positio
 
 In **Paired phones**, enable **Can control Showtime** for each device that operates playback. **Mobile Showtime defaults** stores separate Live band and Reference count-in, audio levels and routing on the Pi. Controllers can start saved songs, stop, jump to or restart sections, adjust levels, nudge Live band BPM and pause or resume Reference. Mobile can also display song recordings in progress.
 
-Authorized devices get a saved-song picker with search and title or artist sorting.
-Select a row, then tap **Live band** or **Reference** to start on the Pi.
-Reference uses the retained timing map. The connection indicator beside the
+Paired devices get a saved-song picker with search and title or artist sorting.
+**Lyrics** opens the full arrangement for manual scrolling. Repeats expand in
+performance order, with headings through instrumental sections.
+**Live band** and **Backing Track** open a shared, silent standby with the prepared
+chart. A device with **Can control Showtime** can press **Play** or **Clear**.
+Other paired devices see **Waiting for controller**. Backing Track uses the
+retained timing map. The connection indicator beside the
 door icon stays green during normal startup and while connected. It turns red
 if the Pi state stream fails or goes stale. Clock synchronisation still drives
 the chart position. The Pi checks the current revision and the device's
@@ -18,7 +22,7 @@ permission before starting a song.
 
 ## Phone Showtime
 
-The Android phone embeds the paired stage at `/showtime?layout=phone`. It opens with search above a title-sorted song list that scrolls on its own. Select a row, then use **Live band** or **Reference** at the bottom. The signal and **Exit Showtime** stay on the right of the title in both views. Tablets and browsers use the existing picker unless they explicitly opt in. Practice download management keeps its own layout.
+The Android phone embeds the paired stage with the phone layout. It opens with search above a title-sorted song list that scrolls on its own. Select a row, then use **Lyrics**, **Live band** or **Backing Track** at the bottom. Practice download management keeps its own layout.
 
 The paired `GET /api/showtime/v1/catalog` response retains its existing song fields and may include `audio_availability` on each song:
 
@@ -161,9 +165,33 @@ dev build, unit test and lint tasks passed.
 
 The existing personal mix capabilities response advertises `showtime: 1`. Paired clients use `/api/showtime/v1/` to read the catalog, current run and frozen chart, clock samples, event stream and practice assets. Commands carry the run ID, service instance, transport revision and a request ID. Audio asset responses are limited to hashes listed by a saved song pack. The engineer interface manages device access and mobile presets.
 
-The Pi publishes timing from its native audible-frame estimates. The Live band engine includes upcoming beat anchors, and Reference uses the adjusted recording map. The Android stage runs in WebView and the iPad path is the HTTPS browser screen. Both use browser frame scheduling. Starts and jumps use the existing Studio transport timing. The planned 300 ms advance scheduling and native Android frame presentation integration are pending.
+Paired clients read the standalone chart at `GET /api/showtime/v1/catalog/{song_id}/chart`.
+The state stream carries `ready` with the standby ID, mode, song ID and chart
+revisions. The same ID reads the frozen chart at `GET /api/showtime/v1/chart/{id}`.
+`prepare` requires an idle transport and creates no run. `play` and `clear_ready`
+target the current standby ID and follow the paired command permission,
+deduplication and revision checks. Play revalidates the source before starting.
+
+The Pi publishes timing from its native audible-frame estimates. Live band
+uses upcoming scheduled engine beats. Backing Track uses the adjusted recording
+map and the Pi's audible position. The reading window keeps the current and next
+lyric lines together across bars, sections and instrumental breaks. The cue
+holds when paused or when timing is stale or unavailable. On Android tablets
+running API 33 or newer, the bundled stage sends future beat deadlines to a native
+view that uses Android's expected frame presentation time. Browser and older
+Android views use browser frame scheduling. Starts and jumps use the existing
+Studio transport timing.
 
 The under-10 ms visible beat requirement remains open. Acceptance requires simultaneous observation of physical display transitions and XR18 output on a common clock. Qualify the actual tablets and intended WLAN with up to ten viewers.
+Check the first count-in pulse in both modes, because the existing start
+sequence can begin emitting audio before the first beat forecast reaches a
+newly opened stage. Include changes in Android presentation cadence during
+device qualification.
+
+The 28 November 2026 candidate passed the 12 paired Showtime HTTP tests,
+24 JavaScript clock and lyric tests, and the Studio production build.
+Chromium fixtures cover explicit Play, viewer permissions, wrapping and
+upcoming lyrics. These runs use simulated playback and display deadlines.
 
 ## Installed candidate
 

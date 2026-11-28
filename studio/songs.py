@@ -608,7 +608,7 @@ class Songs:
             finally: self.preparing = False
         async with self.studio.lock:
             if showtime_guard:
-                showtime_guard()
+                await showtime_guard()
             if action in ("start", "record-start", "stop", "jump-section", "nudge", "live-gains"):
                 self.transport_revision = getattr(self, 'transport_revision', 0) + 1
             if action in ("start", "record-start"):

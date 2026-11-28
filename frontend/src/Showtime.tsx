@@ -1,6 +1,5 @@
 import { useToast } from "./Feedback";
 import {
-  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -16,9 +15,7 @@ import {
   lyricTimeline,
   lyricCueAt,
   chordCueAt,
-  chordsForLine,
   type ChordEntry,
-  type LyricEntry,
 } from "./lyric-timeline";
 import {
   referenceLyricPosition,
@@ -27,6 +24,8 @@ import {
 } from "./useReferencePlayback";
 import { SongLyrics } from "./SongLyrics";
 import type { SongPosition } from "./song-types";
+import { chartRows, ShowtimeArrangement, ShowtimeChartRow, ShowtimeChordChip } from "./ShowtimeChart";
+import { ShowtimeBeatCue, type NativeBeatBridge, type StageBeatSchedule } from "./ShowtimeBeatCue";
 
 function revealCurrentCue(viewport: HTMLElement) {
   const row =
@@ -44,10 +43,6 @@ function revealCurrentCue(viewport: HTMLElement) {
   }
 }
 
-type ShowtimeLyricRow = {
-  line: LyricEntry;
-  chords: { entry: ChordEntry; fraction: number }[];
-};
 const idleSample = {
   position: null,
   lyricCue: null,
@@ -56,31 +51,6 @@ const idleSample = {
   stale: false,
 };
 
-function ShowtimeChordChip({
-  entry,
-  current,
-  showUntimed = false,
-}: {
-  entry: ChordEntry;
-  current: boolean;
-  showUntimed?: boolean;
-}) {
-  const basis =
-    entry.chord.timing_basis === "estimated"
-      ? "Estimated timing"
-      : "Chart timing";
-  return (
-    <span
-      className="showtime-chord-chip"
-      aria-current={current || undefined}
-      title={entry.start === null ? "Chord timing unavailable" : basis}
-    >
-      <strong>{entry.chord.chord}</strong>
-      {showUntimed && entry.start === null && <small>Untimed</small>}
-    </span>
-  );
-}
-
 function ShowtimeSectionChart({
   rows,
   sectionChords,
@@ -88,7 +58,7 @@ function ShowtimeSectionChart({
   activeChord,
   chordRemaining,
 }: {
-  rows: ShowtimeLyricRow[];
+  rows: ReturnType<typeof chartRows>;
   sectionChords: ChordEntry[];
   activeLine?: string;
   activeChord: string | null;
@@ -149,46 +119,8 @@ function ShowtimeSectionChart({
       tabIndex={overflowing ? 0 : undefined}
     >
       <div ref={lyrics} className="showtime-section-lyrics">
-        {rows.map(({ line, chords }) => (
-          <div key={line.id} className="showtime-lyric-entry">
-            {chords.length > 0 && (
-              <div
-                className="showtime-inline-chords"
-                role="group"
-                aria-label="Chords for this line"
-              >
-                {chords.map(({ entry, fraction }, index) => (
-                  <Fragment key={entry.id}>
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        flexGrow: fraction - (chords[index - 1]?.fraction ?? 0),
-                      }}
-                    />
-                    <ShowtimeChordChip
-                      entry={entry}
-                      current={entry.id === activeChord}
-                    />
-                  </Fragment>
-                ))}
-                <span
-                  aria-hidden="true"
-                  style={{ flexGrow: 1 - (chords.at(-1)?.fraction ?? 0) }}
-                />
-              </div>
-            )}
-            <p
-              className="showtime-lyric-row"
-              aria-current={line.id === activeLine || undefined}
-            >
-              {/* Reserve room for bold text so cues cannot move or rewrap the other rows. */}
-              <span className="showtime-lyric-sizing" aria-hidden="true">
-                {line.line.text}
-              </span>
-              <span>{line.line.text}</span>
-            </p>
-          </div>
-        ))}
+        {rows.map(row => <ShowtimeChartRow key={row.line.id} row={row}
+          active={row.line.id === activeLine} activeChord={activeChord} />)}
         {instrumental && sectionChords.length > 0 && (
           <section className="showtime-instrumental">
             <h2>Instrumental chords</h2>
@@ -224,6 +156,7 @@ export function Showtime({
   referenceAtFrame,
   timingStatus,
   staleTimingStatus,
+  transportStatus,
   connectionError,
   completed,
   controls,
@@ -233,6 +166,9 @@ export function Showtime({
   allowFullscreen = true,
   tabletControls,
   transportPaused,
+  readingWindow = false,
+  beatCue,
+  beatBridge,
   onExit,
 }: {
   song: Song;
@@ -243,6 +179,7 @@ export function Showtime({
   referenceAtFrame?: () => ReferenceInfo | null;
   timingStatus?: string;
   staleTimingStatus?: string;
+  transportStatus?: string;
   connectionError: boolean;
   completed: boolean;
   controls?: ReactNode;
@@ -252,6 +189,9 @@ export function Showtime({
   allowFullscreen?: boolean;
   tabletControls?: (sectionId: string | undefined, browseAction: { label: string; toggle: () => void }) => ReactNode;
   transportPaused?: boolean;
+  readingWindow?: boolean;
+  beatCue?: () => StageBeatSchedule;
+  beatBridge?: NativeBeatBridge;
   onExit: () => void;
 }) {
   const timeline = useMemo(
@@ -323,7 +263,8 @@ export function Showtime({
           : feed.read(runId);
       const mappedPosition =
         reference !== undefined
-          ? referenceLyricPosition(song, ref ?? null)
+          ? latest.current.referenceAtFrame && !ref?.position?.anchor && !ref?.position?.count_in
+            ? null : referenceLyricPosition(song, ref ?? null)
           : audible;
       const chordCue = mappedPosition && chordCueAt(timeline, mappedPosition);
       const mappedClockRequired = !latest.current.referenceAtFrame || !ref?.position || ref.position.pending;
@@ -337,7 +278,9 @@ export function Showtime({
                 position: audible
                   ? { ...audible, beat_fraction: undefined }
                   : null,
-                lyricCue: mappedPosition ? lyricCueAt(timeline, mappedPosition) : null,
+                lyricCue: mappedPosition ? lyricCueAt(timeline, mappedPosition)
+                  : readingWindow && ref?.position && !ref.position.count_in && old.lyricCue
+                    ? { ...old.lyricCue, active: false } : null,
                 chord: chordCue?.id ?? null,
                 chordRemaining:
                   chordCue && instrumentalSections.has(chordCue.sectionId)
@@ -351,7 +294,7 @@ export function Showtime({
     };
     tick();
     return () => cancelAnimationFrame(frame);
-  }, [song, timeline, feed, runId, reference !== undefined]);
+  }, [song, timeline, feed, runId, readingWindow, reference !== undefined]);
   const p = sample.position;
   const playbackSectionId =
     p?.phase === "song" && !completed ? p.section_id : null;
@@ -371,6 +314,13 @@ export function Showtime({
     cueLine && (cue?.active || earlyPickup)
       ? cueLine.sectionId
       : playbackSectionId;
+  const followingLine = readingWindow
+    ? cueLine
+      ? timeline.timed[timeline.timed.findIndex(line => line.id === cueLine.id) + 1]
+      : p?.phase === "count-in" && p.section_id
+        ? timeline.timed.find(line => line.sectionId === p.section_id)
+        : timeline.timed[0]
+    : undefined;
   const sectionLines = useMemo(
     () =>
       timeline.lines.filter(
@@ -379,25 +329,7 @@ export function Showtime({
     [timeline, sectionId],
   );
   const { rows, sectionChords } = useMemo(() => {
-    const inlineIds = new Set<string>();
-    const rows = sectionLines.map((line): ShowtimeLyricRow => {
-      const { start, end } = line;
-      if (start === null || end === null || end <= start)
-        return { line, chords: [] };
-      // Show a sustained chord once. Later lines need a badge only for a change.
-      const chords = [];
-      for (const entry of chordsForLine(timeline, line)) {
-        if (entry.start === null || inlineIds.has(entry.id)) continue;
-        inlineIds.add(entry.id);
-        // Allocate the space between badges by the fraction of the lyric's time elapsed.
-        const fraction = Math.max(
-          0,
-          Math.min(1, (entry.start - start) / (end - start)),
-        );
-        chords.push({ entry, fraction });
-      }
-      return { line, chords };
-    });
+    const rows = chartRows(timeline, sectionLines);
     if (rows.length) return { rows, sectionChords: [] };
     const sectionChords = timeline.chords
       .filter((chord) => chord.sectionId === sectionId)
@@ -432,6 +364,20 @@ export function Showtime({
           : p?.phase === "completed"
             ? "Completed"
             : "Playing";
+  const staleNotice = sample.stale || connectionError
+    ? staleTimingStatus ?? (sample.stale ? "Timing updates lost — holding last position" : "Connection unavailable")
+    : undefined;
+  const silent = staleNotice === "";
+  const notice = staleNotice ?? (transportStatus || p?.cue || timingStatus || " ");
+  // Keep even a wrapped cue's space while the stream is silent.
+  const lastNotice = useRef({ runId, text: "" });
+  useLayoutEffect(() => {
+    if (!silent) lastNotice.current = { runId, text: notice };
+  }, [silent, runId, notice]);
+  const initialMeter = p?.meter || song.arrangement?.sections[0]?.meter || song.meter || "4/4";
+  const [numerator, denominator] = initialMeter.split("/").map(Number);
+  const pulseCount = denominator === 8 && song.pulse === "dotted" && [6, 9, 12].includes(numerator)
+    ? numerator / 3 : numerator;
   const browseAction = { label: browse ? "Resume following" : "Browse lyrics", toggle: () => setBrowse(!browse) };
   return createPortal(
     <div
@@ -440,7 +386,7 @@ export function Showtime({
       role="dialog"
       aria-modal="true"
       aria-label="Showtime"
-      className={`showtime-stage${tabletControls ? " showtime-stage-tablet" : ""}${phone ? " showtime-phone" : ""}`}
+      className={`showtime-stage${tabletControls ? " showtime-stage-tablet" : ""}${phone ? " showtime-phone" : ""}${readingWindow ? " showtime-stage-reading-window" : ""}`}
       onKeyDown={(e) => {
         if (e.defaultPrevented || (e.target instanceof Element && e.target.closest("dialog"))) return;
         if (e.key === "Escape") {
@@ -491,6 +437,8 @@ export function Showtime({
           </button>
         )}
         {headerActions}
+        {beatCue && <ShowtimeBeatCue key={runId} bridge={beatBridge} read={beatCue}
+          fallback={{ beats: p?.beats || pulseCount || 4, beat: 0, meter: initialMeter }} />}
       </header>
       <div className="showtime-timing">
         <strong>
@@ -519,14 +467,14 @@ export function Showtime({
           }
         />
       </div>
-      <div className="showtime-notice" role="status">
-        {sample.stale
-          ? staleTimingStatus ?? "Timing updates lost — holding last position"
-          : connectionError
-            ? staleTimingStatus ?? "Connection unavailable"
-            : p?.cue || timingStatus || " "}
+      <div className="showtime-notice" role="status" style={silent ? { visibility: "hidden" } : undefined}>
+        {silent && lastNotice.current.runId === runId ? lastNotice.current.text : notice}
       </div>
-      {browse ? (
+      {readingWindow ? (
+        <ShowtimeArrangement key={browse ? "browse" : "follow"} song={song} timeline={timeline}
+          follow={browse ? undefined : { current: cueLine?.id, next: followingLine?.id, section: sectionId ?? p?.section_id,
+            active: cue?.active === true, chord: sample.chord, chordRemaining: sample.chordRemaining }} />
+      ) : browse ? (
         <div className="showtime-browse">
           <SongLyrics
             initialFollow={false}
