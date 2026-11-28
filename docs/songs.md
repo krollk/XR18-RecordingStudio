@@ -120,6 +120,10 @@ The library headphones shortcut and separate **Checked by ear** workflow were re
 
 For XRSM-91, Chrome verified the amber library book in the desktop list and at a 390-pixel phone width. The phone check also verified the affected section's amber Lyrics icon and the adjacent instrumental section's clear icon. The waveform browser test saved an unplaced line through the local timing API and found its section still flagged. All 97 JavaScript tests and 41 focused Python tests passed. The production bundle built locally for this change.
 
+On 28 November 2026 the Pi activated `studio-20261128-xrsm91-lyric-warnings` from [da6f3f6](https://github.com/krollk/XR18-RecordingStudio/commit/da6f3f60c9c9ead1f2c765e3c0ee876366291b2e). The updater verified 117 release files. The web and engine services came up, all eight UI assets matched over HTTPS, and the saved library and audio engine matched their pre-deployment hashes. The verified rollback release is `studio-20261128-xrsm90-queued-showtime`.
+
+On the live Songs page, Chrome checked all 19 song books at 1440- and 390-pixel widths and all 184 section Lyrics icons against the saved placements. At that revision, 15 books warned of unplaced lyrics and 16 sections had lines without a start. Some songs also had lyric lines awaiting a section. In *Summer of 69*, the Bridge showed one unplaced line and the song had one additional line awaiting a section. The checks were read-only.
+
 For XRSM-39, the production build, 40 JavaScript tests, 38 catalog and timing tests on Ubuntu WSL, and the Songs and timeline browser suites in Windows Chrome passed. The browser checked both book colors, the Lyrics shortcut at 390 pixels, alignment from Sections, and timeline edits and saves against fixtures.
 
 ### Songs library audio and BPM on the Pi
