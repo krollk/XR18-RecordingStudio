@@ -95,3 +95,16 @@ def test_two_saved_lines_cannot_claim_one_archived_occurrence(tmp_path):
     lines.insert(0, {**lines[0], 'start_seconds': 1.09})
     result = project_words(song, mapping, WordArchives(tmp_path))['sections'][0]['lyrics']
     assert [bool(row.get('word_timings')) for row in result] == [False, True, True]
+
+
+def test_old_full_song_transcript_can_be_reused_without_a_cue_report(tmp_path):
+    song, mapping = recording(tmp_path)
+    folder = tmp_path/'song-cloud-jobs'/'job'
+    (folder/'music-cue-alignment.json').unlink()
+    report = {'manifest': {'audio_sha256': mapping['audio_sha256']}, 'lyrics': {'words': [
+        {'type': 'word', 'text': 'Stay', 'start': 4, 'end': 4.8},
+        {'type': 'word', 'text': 'here', 'start': 5, 'end': 6}]}}
+    (folder/'music-playability-evidence.json').write_text(json.dumps(report))
+    lines = project_words(song, mapping, WordArchives(tmp_path))['sections'][0]['lyrics']
+    assert 'word_timings' not in lines[0]
+    assert lines[1]['word_timings'][0]['start'] == 1.25

@@ -101,8 +101,12 @@ def _indexed_words(path, sha, stamp):
 
 
 @lru_cache(maxsize=16)
-def _transcript_windows(path, stamp):
+def _transcript_windows(path, sha, stamp):
     report = _read(path)
+    if path.name == 'music-playability-evidence.json':
+        if (report.get('manifest') or {}).get('audio_sha256') != sha:
+            return []
+        return [(0, _entries(report.get('lyrics') or {}))]
     if path.name == 'music-lyric-independent-repair.json':
         return [(region['start'], _entries(region['response'])) for region in report.get('regions', [])
                 if region.get('status') == 'completed']
@@ -173,10 +177,10 @@ class WordArchives:
                 path = manifest.parents[1]/'music-cue-alignment.json'
                 if stamp := _stamp(path):
                     add(_cloud_words(path, stamp, _stamp(path.with_name('music-reviewed-lyrics.json'))))
-                for name in ('music-lyric-independent-repair.json', 'music-cloud-measurements.json'):
+                for name in ('music-lyric-independent-repair.json', 'music-playability-evidence.json', 'music-cloud-measurements.json'):
                     path = manifest.parents[1]/name
                     if stamp := _stamp(path):
-                        for offset, entries in _transcript_windows(path, stamp):
+                        for offset, entries in _transcript_windows(path, sha, stamp):
                             if entries:
                                 for text, start in requested:
                                     words = _sample(text, start, entries, offset)
