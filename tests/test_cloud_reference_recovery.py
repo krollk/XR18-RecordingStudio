@@ -334,3 +334,101 @@ def test_alternate_downbeats_cannot_hide_a_bad_section_boundary(tmp_path):
     sections[1]['start_seconds']=4.65
     with pytest.raises(ValueError,match='differs from the alternate downbeats'):
         worker.beat_based_form(song,{'downbeats':list(range(0,20,2))},20)
+
+
+async def test_hosted_disagreement_does_not_erase_section_measurement(tmp_path, monkeypatch):
+    worker = module(tmp_path)
+    manifest = {'audio_sha256':'same-recording', 'decoded_duration_seconds':2}
+    local = {'id':'section', 'status':'succeeded', 'output':{
+        'reference_sha256':'same-recording', 'chord_segments':[
+            {'start_time':0, 'end_time':1, 'chord':'D:maj', 'supported':True},
+            {'start_time':1, 'end_time':2, 'chord':'G:min', 'supported':False}]}}
+    hosted = {'status':'succeeded', 'output':{'chord_segments':[
+        {'start_time':0, 'end_time':2, 'chord':'A:maj'}]}}
+    fallback = SimpleNamespace(analyse_local=AsyncMock(return_value=local))
+    monkeypatch.setattr(worker, 'helper', lambda name: fallback)
+    runner = SimpleNamespace(folder=tmp_path, save=lambda message: None)
+    result = await worker.choose_chords(runner, Path('reference'), manifest, [0,1,2], hosted, [0])
+    assert result == local
+    assert worker.chord_gaps(result['output'], 2) == [
+        {'start_seconds':1, 'end_seconds':2, 'reason':'uncertain harmony', 'candidate':'G:min'}]
+    audit = json.loads((tmp_path/'music-chord-reconciliation.json').read_text())
+    assert audit['first']['chord_segments'][0]['chord'] == 'A:maj'
+    assert not audit['output']['chord_segments'][0]['supported']
+    fallback.analyse_local.side_effect = ValueError('section worker unavailable')
+    assert await worker.choose_chords(runner, Path('reference'), manifest, [], hosted) == hosted
+
+
+async def test_corrected_cache_remeasures_only_the_chord_lane(tmp_path, monkeypatch):
+    worker = module(tmp_path)
+    manifest = {'audio_sha256':'a'*64, 'decoded_duration_seconds':18, 'url':'fixture'}
+    section = {'id':'intro','name':'Intro','lyrics':[],'chords':[]}
+    song = {'id':'cached','title':'Fixture','artist':'Fixture','recording':'Fixture','meter':'4/4',
+            'arrangement':{'sections':[section],'cues':[]}}
+    structure = {'downbeats':list(range(0,18,2))}
+    plan = {'sections':[{'id':'intro','start_index':0}]}
+    corrected, _ = worker.project_playback(song, structure, {'chord_segments':[]}, {}, manifest, plan)
+    corrected['arrangement']['sections'][0]['lyrics'] = [{'text':'Corrected line','start_seconds':2.5}]
+    cache = worker.transport.ROOT/manifest['audio_sha256'][:24]/'cue-verified-playable.json'
+    worker.transport.save(cache, {'version':'accuracy-v4','audio_sha256':manifest['audio_sha256'],'song':corrected})
+    worker.transport.job_budget = lambda runner: {}
+    output = {'provider':'section analyser', 'source_url':None, 'chord_segments':[
+        {'chord':'D:maj','supported':True,'start_time':0,'end_time':9},
+        {'chord':'G:min','supported':False,'start_time':9,'end_time':18}]}
+    local = AsyncMock(return_value={'output':output})
+    monkeypatch.setattr(worker,'helper',lambda name:SimpleNamespace(analyse_local=local))
+    runner = SimpleNamespace(folder=tmp_path,job={},save=lambda msg:None)
+    quality = await worker.analyse(runner, Path('reference'), manifest, song)
+    original = corrected['arrangement']['sections'][0]
+    result = song['arrangement']['sections'][0]
+    assert {k:v for k,v in result.items() if k!='chords'} == {k:v for k,v in original.items() if k!='chords'}
+    assert [row['chord'] for row in result['chords']] == ['D']
+    assert quality['chord_analysis']['unresolved_intervals'][0]['candidate']=='G:min'
+    assert json.loads(cache.read_text())['song']==corrected
+    assert local.await_args.args[-1] == [0]
+
+
+async def test_both_entry_points_measure_the_same_audio_window(tmp_path, monkeypatch):
+    import hashlib
+    import math
+    import struct
+    import wave
+    from studio import chord_measurement, timing_repair
+    from studio.song_reference_store import research_beat_anchors
+
+    pytest.importorskip('librosa')
+    if shutil.which('ffmpeg') is None:
+        pytest.skip('Audio parity needs FFmpeg')
+    worker = module(tmp_path)
+    monkeypatch.setattr(chord_measurement, 'PYTHON', Path(sys.executable))
+    reference = tmp_path/'input.wav'
+    rate = 22050
+    with wave.open(str(reference), 'wb') as wav:
+        wav.setparams((1,2,rate,0,'NONE',''))
+        for root in [130.81,146.83,196.,130.81]:
+            wav.writeframes(b''.join(struct.pack('<h', int(4500 * sum(
+                math.sin(2*math.pi*root*ratio*i/rate) for ratio in (1,1.26,1.5))))
+                for i in range(rate*2)))
+    manifest = {'audio_sha256':hashlib.sha256(reference.read_bytes()).hexdigest(), 'decoded_duration_seconds':8}
+    bars = [0.17,2.16,4.14,6.13,8]
+    measured = [None, [2.16,2.6,3.12,3.7], None, None]
+    plan = {'sections':[{'id':'intro','start_index':0}, {'id':'verse','start_index':2}]}
+    beats, starts = worker.chord_measurement_grid(bars, measured, plan)
+    sections = [{'id':'intro','bars':2,'start_seconds':bars[0],'end_seconds':bars[2]},
+                {'id':'verse','bars':2,'start_seconds':bars[2],'end_seconds':bars[-1]}]
+    anchors, _ = research_beat_anchors(sections, {'boundaries':bars,'bars':measured})
+    assert beats == [a['seconds'] for a in anchors] + [8]
+    assert starts == [0.17,4.14]
+    runner = SimpleNamespace(folder=tmp_path, remaining=lambda:300, save=lambda message:None)
+    whole = await worker.choose_chords(runner, reference, manifest, beats, None, starts)
+    mapping = {'audio_sha256':manifest['audio_sha256'], 'anchors':anchors}
+    excerpt = tmp_path/'section'
+    await timing_repair.research_chords(reference, {'meter':'4/4','arrangement':{'sections':sections}},
+                                        mapping, 'intro', excerpt)
+    raw = json.loads((excerpt/'chords.json').read_text())
+    rows = [e for e in whole['output']['chord_segments'] if bars[0]<=e['start_time']<bars[2]]
+    assert len(rows) == len(raw['chord_segments']) and any(e['supported'] for e in rows)
+    for a, b in zip(rows, raw['chord_segments']):
+        assert (a['chord'],a['supported'],a['quality_unresolved']) == (b['chord'],b['supported'],b['quality_unresolved'])
+        assert a['start_time'] == pytest.approx(b['start_time']+bars[0], abs=.0002)
+        assert a['end_time'] == pytest.approx(b['end_time']+bars[0], abs=.0002)

@@ -1,19 +1,19 @@
-"""Bounded local chroma/beat evidence worker; no network or model downloads.
-Derived from the repository cloud chroma analyser. Triad estimates only.
-"""
+"""Shared waveform-to-chord measurement for whole songs and section reviews."""
 import hashlib,json,sys,wave
 from pathlib import Path
-import numpy as np
-from scipy import signal,ndimage
 
-VERSION='timing-chroma-v2'
+VERSION = 'section-chroma-v3'
+SAMPLE_RATE = 16000
 
-def analyse(audio,output,options):
-    with wave.open(str(audio),'rb') as source:
-        sr=source.getframerate()
-        assert source.getnchannels()==1 and source.getsampwidth()==2
-        y=np.frombuffer(source.readframes(source.getnframes()),dtype='<i2').astype(np.float32)/32768
+def measure_window(y, sr, grid):
+    import numpy as np
+    from scipy import signal, ndimage
+    from librosa import effects, feature
+
     duration=len(y)/sr;nfft=8192;hop=1024
+    if len(y) < nfft:
+        return ([{'start_time':0, 'end_time':duration, 'chord':'X', 'supported':False,
+                  'quality_unresolved':True}], [], [], [])
     chroma=[];bass=[];times=[];alternate=[]
     for offset in range(0,len(y),sr*20):
         part=y[max(0,offset-nfft):min(len(y),offset+sr*20+nfft)]
@@ -39,7 +39,7 @@ def analyse(audio,output,options):
         chroma.append(a[:,keep]);alternate.append(c[:,keep]);bass.append(b[:,keep]);times.append(t[keep])
     t=np.concatenate(times);a=np.concatenate(chroma,axis=1);b=np.concatenate(bass,axis=1);c=np.concatenate(alternate,axis=1)
     # Beat positions come from the frozen synced reference map.
-    grid=np.asarray(options.get('grid',[]),float)
+    grid=np.asarray(grid,float)
     if len(grid)>2:
         bounds=np.unique(np.concatenate([np.linspace(x,z,5)[:-1] for x,z in zip(grid,grid[1:])]+[grid[-1:]]))
         bounds=bounds[(bounds>=0)&(bounds<=duration)]
@@ -55,9 +55,8 @@ def analyse(audio,output,options):
     a,b,c=pool(a),pool(b),pool(c)
     # Compare constant-Q harmonic features with the separately computed STFT
     # features; neither is treated as an independently calibrated model.
-    import librosa
-    harmonic_audio=librosa.effects.harmonic(y)
-    cq=librosa.feature.chroma_cqt(y=harmonic_audio,sr=sr,hop_length=512)
+    harmonic_audio=effects.harmonic(y)
+    cq=feature.chroma_cqt(y=harmonic_audio,sr=sr,hop_length=512)
     c=pool(cq,np.arange(cq.shape[1])*512/sr)
     names=[];templates=[];roots=[]
     pitches=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
@@ -100,15 +99,61 @@ def analyse(audio,output,options):
     novelty=np.maximum(0,np.diff(envelope,prepend=envelope[0]))
     onset_times=np.arange(len(novelty))*256/sr
     residuals=[]
+    onset_threshold=np.quantile(novelty,.65)
     for beat in grid:
         near=np.flatnonzero(abs(onset_times-beat)<.18)
-        if len(near) and novelty[near].max()>np.quantile(novelty,.65):
+        if len(near) and novelty[near].max()>onset_threshold:
             residuals.append(float(onset_times[near[np.argmax(novelty[near])]]-beat))
+    return segments, (chosen==other).tolist(), confidence.tolist(), residuals
+
+
+def analyse(audio,output,options):
+    import numpy as np
+
+    segments, agreements, margins, residuals = [], [], [], []
+    with wave.open(str(audio),'rb') as source:
+        sr = source.getframerate()
+        if sr != SAMPLE_RATE or source.getnchannels()!=1 or source.getsampwidth()!=2:
+            raise ValueError('Chord analysis requires 16 kHz mono 16-bit PCM.')
+        frames = source.getnframes()
+        duration = frames/sr
+        # Reset acoustic context at the same section starts the editor uses.
+        boundaries = {0:0., frames:duration}
+        for seconds in options.get('section_starts', []):
+            sample = round(seconds*sr)
+            if 0 < sample < frames:
+                boundaries[sample] = seconds
+        cuts = sorted(boundaries)
+        beats = options.get('grid', [])
+        for left, right in zip(cuts, cuts[1:]):
+            # Bound the harmonic transform's peak memory for long songs and sections.
+            length = right-left
+            count = (length + 60*sr-1) // (60*sr)
+            for part in range(count):
+                start = left + length*part//count
+                stop = left + length*(part+1)//count
+                y = np.frombuffer(source.readframes(stop-start), dtype='<i2').astype(np.float32)/32768
+                grid = [(round(t*sr)-start)/sr for t in beats if start<=round(t*sr)<=stop]
+                rows, agreement, confidence, offsets = measure_window(y, sr, grid)
+                for index, row in enumerate(rows):
+                    row['start_time'] = round(start/sr + row['start_time'], 4)
+                    row['end_time'] = round(start/sr + row['end_time'], 4)
+                    # Match the exact chart boundary so projection cannot create a
+                    # tiny extra chord in the adjacent section through rounding.
+                    if index == 0:
+                        row['start_time'] = boundaries.get(start, start/sr)
+                    if index == len(rows)-1:
+                        row['end_time'] = boundaries.get(stop, stop/sr)
+                    if row['end_time'] > row['start_time']:
+                        segments.append(row)
+                agreements.extend(agreement)
+                margins.extend(confidence)
+                residuals.extend(offsets)
     result={'beat_check':{'sampled_beats':len(residuals),'median_onset_offset_seconds':float(np.median(residuals)) if residuals else None,'note':'Percussive-onset consistency check only; does not establish downbeat or section identity.'},'version':VERSION,'audio_sha256':hashlib.sha256(Path(audio).read_bytes()).hexdigest(),
         'reference_sha256':options['reference_sha256'],'duration_seconds':duration,'chord_segments':segments,
         'provider':'Local recording analysis; fixed chroma DSP','source_url':'https://librosa.org/doc/0.11.0/auto_examples/plot_chroma.html',
-        'quality':{'independently_calibrated':False,'feature_agreement_fraction':float(np.mean(chosen==other)),
-            'median_score_margin':float(np.median(confidence)),
+        'quality':{'independently_calibrated':False,'feature_agreement_fraction':float(np.mean(agreements)) if agreements else 0,
+            'median_score_margin':float(np.median(margins)) if margins else 0,
             'limitations':['Major/minor triad estimates; inversions and extensions are not resolved.',
                 'Changes use the supplied synced beat grid; score margins and feature agreement are not calibrated accuracy probabilities.']}}
     Path(output).write_text(json.dumps(result,allow_nan=False))

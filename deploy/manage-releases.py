@@ -28,7 +28,6 @@ RESEARCH_SCRIPTS = {
     'song_form_recovery.py': 'song_form_recovery.py',
     'song_lyric_repair.py': 'song_lyric_repair.py',
     'song_chord_fallback.py': 'song_chord_fallback.py',
-    'song_cloud_chroma.py': 'song_cloud_chroma.py',
 }
 INSTALLED_WORKER = control.BASE / 'cloud-analysis'
 

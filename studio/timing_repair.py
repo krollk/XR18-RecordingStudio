@@ -8,6 +8,8 @@ import aiohttp
 from .edits import digest, EditConflict
 from .storage import StudioError, atomic_json
 from . import reference_alignment
+from . import chord_measurement
+from .song_playability import supported_chord
 from .timing_cache import matching_timing_jobs
 from .song_forced_quality import assess, read_limited, tokens
 from .song_cue import pair_decision
@@ -199,7 +201,6 @@ async def excerpt(reference,audio,start,end):
 
 
 async def research_chords(reference,song,mapping,section_id,folder):
-    from pathlib import Path
     section=next(s for s in song['arrangement']['sections'] if s['id']==section_id)
     offsets,points=grid(song,mapping);origin,count=offsets[section_id]
     anchors=[a for a in mapping['anchors'] if a['section_id']==section_id]
@@ -208,33 +209,19 @@ async def research_chords(reference,song,mapping,section_id,folder):
     if following is None:raise StudioError('No reference anchor closes this section; chord research cannot infer its ending.',422)
     end=following
     if end-start>150:raise StudioError('Chord research section exceeds 150 seconds.',422)
-    folder.mkdir(parents=True,exist_ok=True)
-    audio=folder/'chords.wav';await excerpt(reference,audio,start,end)
-    options={'reference_sha256':mapping['audio_sha256'],'grid':[a['seconds']-start for a in anchors]+[end-start]}
-    atomic_json(folder/'chord-options.json',options)
-    interpreter=Path('/opt/xr18-studio/song-audio-venv/bin/python')
-    if not interpreter.exists():raise StudioError('Local audio research worker is not installed.',503)
-    # The service has no writable home and the audio environment is immutable.
-    # Numba needs an explicit cache in our writable state directory.
-    cache=folder.parent.parent/'numba-cache';cache.mkdir(exist_ok=True)
-    proc=await asyncio.create_subprocess_exec(str(interpreter),'-B',str(Path(__file__).with_name('timing_audio_worker.py')),str(audio),str(folder/'chords.json'),str(folder/'chord-options.json'),stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE,
-        env={**__import__('os').environ,'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1','NUMBA_NUM_THREADS':'1','NUMBA_CACHE_DIR':str(cache.resolve())})
-    try:_,worker_error=await asyncio.wait_for(proc.communicate(),240)
-    except BaseException:
-        if proc.returncode is None:proc.kill();await proc.wait()
-        raise
-    if proc.returncode:
-        atomic_json(folder/'chord-worker-error.json',{'error':worker_error.decode(errors='replace')[-8000:]})
-        raise StudioError('Local acoustic chord analysis failed; existing chords are preserved.',422)
-    output=json.loads((folder/'chords.json').read_text());chart=[];unresolved=[]
+    options={'reference_sha256':mapping['audio_sha256'],'grid':[a['seconds'] for a in anchors]+[end]}
+    output = await chord_measurement.measure_reference(reference, folder, folder.parent.parent/'numba-cache',
+                                                       options, window=(start,end))
+    chart=[];unresolved=[]
     for event in output['chord_segments']:
         t=start+event['start_time'];position=coordinate(t,points,mapping)
         finish=coordinate(min(end-1e-5,start+event['end_time']),points,mapping)
-        if not event['supported'] or position is None or finish is None:
+        symbol = supported_chord(event)
+        if symbol is None or position is None or finish is None:
             unresolved.append({'start_seconds':t,'end_seconds':start+event['end_time'],'candidate':event['chord'],'reason':'Harmonic measurements disagree or lack a clear chord; review this audio passage.'});continue
         relative=position-origin;ending=finish-origin
         if not 0<=relative<section['bars']:continue
-        chart.append({'chord':event['chord'].replace(':maj','').replace(':min','m'),'bar':math.floor(relative)+1,'beat':1+(relative%1)*count,
+        chart.append({'chord':symbol,'bar':math.floor(relative)+1,'beat':1+(relative%1)*count,
             'start_seconds':t,'duration_beats':(ending-relative)*count,'timing_basis':'estimated','source_url':None,
             'repair_position':{'start':relative,'end':ending}})
     return {'events':chart,'unresolved':unresolved,'beat_check':output['beat_check'],

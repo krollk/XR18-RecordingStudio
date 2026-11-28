@@ -216,7 +216,7 @@ def _align_rows(song, output, duration):
 
 
 def chord_symbol(label):
-    if label in ('N','X'):return None
+    if label in ('N','X','no_chord'):return None
     if re.fullmatch(r'[A-G][#b]?5',label):return label
     match=re.fullmatch(r'([A-G](?:#|b)?):(maj|min|dim|aug|sus2|sus4|7|maj7|min7)(?:/(b?\d+))?',label)
     if not match:raise ValueError('Unsupported measured chord label: '+str(label))
@@ -230,6 +230,10 @@ def chord_symbol(label):
         notes=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'] if 'b' in root else ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
         symbol+='/'+notes[(pcs[root]+semitones[inversion])%12]
     return symbol
+
+
+def supported_chord(event):
+    return chord_symbol(event['chord']) if event.get('supported') is not False else None
 
 
 def restore_detected_repeats(song,output,duration):
@@ -352,6 +356,29 @@ def infer_plan(song, structure, lyrics, manifest):
     return {'sections':entries,'limitations':['Section labels follow the published form. Boundaries are estimates anchored to measured downbeats and vocal onsets; they have not been checked against a complete bar-counted score.']}
 
 
+def place_measured_chords(sections, boundaries, grid, chords, duration):
+    previous=0
+    for event in chords.get('chord_segments',[]):
+        begin,finish=event.get('start_time'),event.get('end_time')
+        if not finite(begin) or not finite(finish) or not 0<=begin<finish<=duration+.1 or begin<previous:
+            raise ValueError('Cloud chord timestamps are invalid or unordered.')
+        previous=finish
+        symbol=supported_chord(event)
+        if symbol is None:continue
+        begin=max(grid[0],begin);finish=min(duration,finish)
+        if finish<=begin:continue
+        # Split a sustained chord at section boundaries; never let it disappear
+        # just because the next section contains no new harmonic attack.
+        for s,start,end in zip(sections,boundaries,boundaries[1:]):
+            a=max(begin,grid[start]);b=min(finish,grid[end])
+            if b<=a:continue
+            p=bar_position(grid,a);q=bar_position(grid,b)
+            local=p-start
+            s['chords'].append({'chord':symbol,'bar':math.floor(local)+1,'beat':1+(local%1)*4,
+                'start_seconds':a,'end_seconds':b,'duration_beats':(q-p)*4,'timing_basis':'estimated',
+                'source_url':chords.get('source_url','https://replicate.com/triadmusic/chord-detection-cnn-lstm')})
+
+
 def apply_plan(original, structure, chords, lyrics, manifest, plan):
     song=copy.deepcopy(original)
     duration=manifest['decoded_duration_seconds']
@@ -381,27 +408,7 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan):
             row.update(start_bar=math.floor(pos)+1,start_beat=1+(pos%1)*4,cue_bar=None)
             placed.append(row)
         section['lyrics'] = placed
-    previous=0
-    for event in chords.get('chord_segments',[]):
-        begin,finish=event.get('start_time'),event.get('end_time')
-        if not finite(begin) or not finite(finish) or not 0<=begin<finish<=duration+.1 or begin<previous:
-            raise ValueError('Cloud chord timestamps are invalid or unordered.')
-        previous=finish
-        if event.get('supported') is False:continue
-        symbol=chord_symbol(event['chord'])
-        if symbol is None:continue
-        begin=max(grid[0],begin);finish=min(duration,finish)
-        if finish<=begin:continue
-        # Split a sustained chord at section boundaries; never let it disappear
-        # just because the next section contains no new harmonic attack.
-        for s,start,end in zip(sections,boundaries,boundaries[1:]):
-            a=max(begin,grid[start]);b=min(finish,grid[end])
-            if b<=a:continue
-            p=bar_position(grid,a);q=bar_position(grid,b)
-            local=p-start
-            s['chords'].append({'chord':symbol,'bar':math.floor(local)+1,'beat':1+(local%1)*4,
-                'start_seconds':a,'end_seconds':b,'duration_beats':(q-p)*4,'timing_basis':'estimated',
-                'source_url':'https://replicate.com/triadmusic/chord-detection-cnn-lstm'})
+    place_measured_chords(sections, boundaries, grid, chords, duration)
     song.update(duration_seconds=duration,bpm=grid_report['bpm'],first_downbeat_seconds=grid[0])
     notes=[f"Cloud bar grid: {grid_report['measured_bar_intervals']} measured bar intervals; "
            f"{grid_report['estimated_tail_bars']} navigation bars extrapolated over the ending after {grid_report['estimated_tail_start_seconds']:.2f}s.",
