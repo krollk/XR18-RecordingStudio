@@ -15,6 +15,7 @@ type Span = {
 };
 export type LyricEntry = {
   id: string;
+  index: number;
   sectionId: string;
   line: LyricLine;
   start: number | null;
@@ -29,6 +30,7 @@ export type LyricTimeline = {
 };
 export type ChordEntry = {
   id: string;
+  index: number;
   sectionId: string;
   chord: ChordEvent;
   sustain?: { start: number; end: number };
@@ -118,6 +120,7 @@ export function lyricTimeline(song: Song, bypassSectionBpm = false): LyricTimeli
         if (!span)
           return {
             id: `${section.id}:${index}`,
+            index,
             sectionId: section.id,
             line,
             start: null,
@@ -150,6 +153,7 @@ export function lyricTimeline(song: Song, bypassSectionBpm = false): LyricTimeli
         if (end !== null && (start === null || end <= start)) end = null;
         return {
           id: `${span.section.id}:${index}`,
+          index,
           sectionId: span.section.id,
           line,
           start,
@@ -190,6 +194,7 @@ export function lyricTimeline(song: Song, bypassSectionBpm = false): LyricTimeli
         }
         return {
           id: `${section.id}:chord:${index}`,
+          index,
           sectionId: section.id,
           chord,
           start,

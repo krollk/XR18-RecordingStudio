@@ -85,6 +85,7 @@ acceptedSection.timing_acceptance = { lyrics: { snapshot: {
   items: [["A fixture line", null, null, 1, 1, null], ["Accepted without an onset", null, null, null, null, null]],
 } } };
 library.songs[1].arrangement.sections[1].chords = [{ chord: "Am" }];
+library.songs[3].unplaced_lyrics = [{text:"A fixture line", line_number:45}];
 const initialLibrary = structuredClone(library);
 const status = {
   state: "idle",
@@ -232,12 +233,12 @@ try {
         const catalog = () => ({...library, reference_audio: Object.fromEntries(
           library.songs.map(song => [song.id, referenceAudio[song.id] ?? "missing"])
         ), songs: library.songs.map(song => {
-          const { source_map, ...summary } = structuredClone(song);
+          const { source_map, unplaced_lyrics, ...summary } = structuredClone(song);
           for (const section of summary.arrangement?.sections ?? []) {
             section._timing_accepted = Object.keys(section.timing_acceptance ?? {});
             delete section.timing_acceptance;
           }
-          return {...summary, _catalog: true};
+          return {...summary, _catalog: true, _has_unassigned_lyrics: unplaced_lyrics?.some(line => line.text?.trim())};
         })});
         switch (body.action) {
           case "read":
@@ -1002,6 +1003,9 @@ try {
   const mobileBook = bookFor(page.locator(".song-card"), "Fixture copy 0", "Song has unplaced lyrics");
   assert.equal(await mobileBook.evaluate(el => getComputedStyle(el).color), palette.warning);
   await mobileBook.click();
+  const mobileReview=page.getByRole("dialog",{name:"Song book · Fixture copy 0"});
+  await mobileReview.getByText("Accepted without an onset",{exact:true}).waitFor();
+  await byButton(mobileReview,"Return to song").click();
   await page.getByRole("heading", { name: "Fixture copy 0", exact: true }).waitFor();
   await expectSections("Fixture copy 0");
   const unplacedLane = button("Review lyric timing for section 2, Verse · 1 unplaced lyric line");
@@ -2238,6 +2242,31 @@ try {
   await lookup.getByText("Provider charges can apply.", { exact: false }).waitFor();
   assert.equal(await lookup.getByText("shared trial limit", { exact: false }).count(), 0);
   await lookup.close();
+
+  const assignmentPage = await newClient();
+  await assignmentPage.goto(url);
+  await assignmentPage.getByRole("row").filter({has: byButton(assignmentPage,"Fixture copy 3")})
+    .getByRole("button",{name:/Song has unplaced lyrics/}).click();
+  const bookReview=assignmentPage.getByRole("dialog",{name:"Song book · Fixture copy 3"});
+  await bookReview.getByText("All lyrics already assigned to sections have playable starts.").waitFor();
+  await bookReview.getByText("1 timed occurrence has the same words").click();
+  await bookReview.getByText(/2\. Verse · line 1 · song bar/).waitFor();
+  await bookReview.getByRole("combobox",{name:/source line 45/}).selectOption("intro");
+  await byButton(bookReview,"Assign to draft").click();
+  await bookReview.getByText("Source line 45 assigned to Percussion intro in the draft.").waitFor();
+  await bookReview.getByText("No start time or beat is saved.",{exact:true}).waitFor();
+  assert.equal(await bookReview.getByRole("combobox", {name:/source line 45/}).count(),0);
+  await byButton(bookReview,"Save song").click();
+  await assignmentPage.locator(".song-save-state").getByText("Saved",{exact:true}).waitFor();
+  const assignedSong=library.songs.find(s=>s.id==="copy-3");
+  assert.equal(assignedSong.unplaced_lyrics,undefined);
+  assert.deepEqual(assignedSong.arrangement.sections[0].lyrics,[{text:"A fixture line",line_number:45}]);
+  assert.equal(assignedSong.arrangement.sections[1].lyrics[0].start_bar,1);
+  await assignmentPage.reload();
+  await byButton(assignmentPage,"Review song book warnings").click();
+  await bookReview.getByRole("heading",{name:"1. Percussion intro"}).waitFor();
+  assert.equal(await bookReview.getByText(/Awaiting a section/).count(),0);
+  await assignmentPage.close();
 
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);

@@ -216,6 +216,8 @@
 }
 .song-title-actions {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 6px;
 }
 .song-tags span,
@@ -1375,6 +1377,15 @@ dialog.song-alignment-dialog > header { padding-block: 8px; }
 .song-indicator.neutral { color:var(--muted); }
 .song-indicator.warning { color:var(--amber); }
 .song-book-alert { position:absolute; top:-4px; right:-4px; border-radius:50%; background:var(--panel); }
+.song-book-review section + section { border-top:1px solid var(--line); margin-top:1.25rem; padding-top:1rem; }
+.song-book-review ol { list-style:none; padding:0; }
+.song-book-review ol > li { border-inline-start:2px solid var(--amber); margin:.75rem 0; padding-inline-start:.75rem; overflow-wrap:anywhere; }
+.song-book-review li > :is(small,strong) { display:block; }
+.song-book-review li p { margin:.25rem 0; }
+.song-book-review details { margin:.5rem 0; }
+.song-book-assignment { display:flex; align-items:end; flex-wrap:wrap; gap:.5rem; margin:.5rem 0 1rem; }
+.song-book-assignment label { display:grid; gap:.25rem; min-width:0; }
+.song-book-assignment select { max-width:100%; }
 .song-indicator.clear { color:var(--accent); }
 .song-indicator-tip { display:none; position:absolute; right:0; bottom:100%; z-index:10; width:210px; white-space:normal; padding:8px; border:1px solid var(--line); background:var(--panel); color:var(--text); font-size:12px; line-height:1.5; }
 .song-indicator:hover .song-indicator-tip,.song-indicator:focus .song-indicator-tip { display:block; }

@@ -3,7 +3,8 @@ import { laneAccepted } from "./timing-acceptance";
 import type { Song, SongSection } from "./song-types";
 
 export type TimingKind = "lyrics" | "chords";
-export type TimingWarnings = Record<TimingKind, string[]> & { unplacedLyrics: number };
+type TimingIssue = { index: number; label: string; reason: string; unplaced: boolean };
+export type TimingWarnings = Record<TimingKind, TimingIssue[]> & { unplacedLyrics: number };
 
 const lyricFields = [
   "text",
@@ -99,51 +100,62 @@ export function sectionTimingWarnings(song: Song, bypassSectionBpm = false) {
   const add = (
     sectionId: string,
     kind: TimingKind,
+    index: number,
     label: string,
     start: number | null,
     flaggedByResearch: boolean,
+    hasCoordinates: boolean,
     review?: { status: string; reasons: string[] },
   ) => {
     if (kind === "lyrics" && start === null) {
       // Accepting a lane can save a line without an onset.
       get(sectionId).unplacedLyrics++;
     } else if (accepted.get(sectionId)?.[kind]) return;
-    if (review?.status === "unresolved" && review.reasons?.length)
-      get(sectionId)[kind].push(`${label} · ${review.reasons.join(" ")}`);
-    else if (start === null)
-      get(sectionId)[kind].push(`${label} · No usable playback timing.`);
-    else if (flaggedByResearch || review?.status === "unresolved")
-      get(sectionId)[kind].push(`${label} · Timing needs review.`);
+    const reasons: string[] = [];
+    if (start === null) reasons.push(hasCoordinates
+      ? "The saved start does not map to a playable beat in the arrangement."
+      : "No start time or beat is saved.");
+    if (review?.status === "unresolved")
+      reasons.push(...(review.reasons?.length ? review.reasons : ["The saved timing review is unresolved."]));
+    else if (flaggedByResearch) reasons.push("The research measurement flagged this timing for review.");
+    if (reasons.length) get(sectionId)[kind].push({ index, label, reason: reasons.join(" "), unplaced: start === null });
   };
-  timeline.lines.forEach(({ sectionId, line, start }, index) => {
+  timeline.lines.forEach(({ sectionId, index: row, line, start }, index) => {
     if (line.text?.trim())
       add(
         sectionId,
         "lyrics",
+        row,
         line.text.trim(),
         start,
         !line.repair_position && lyricFlags.has(index),
+        line.repair_position ? line.repair_position.start !== null : line.start_seconds != null || line.start_bar != null || line.start_beat != null,
         line.timing_review,
       );
   });
-  timeline.chords.forEach(({ sectionId, chord, start }, index) => {
+  timeline.chords.forEach(({ sectionId, index: row, chord, start }, index) => {
     if (chord.chord.trim())
       add(
         sectionId,
         "chords",
+        row,
         chord.chord.trim(),
         start,
         !chord.repair_position && chordFlags.has(index),
+        chord.repair_position ? chord.repair_position.start !== null : chord.start_seconds != null || chord.bar != null || chord.beat != null,
         chord.timing_review,
       );
   });
   return warnings;
 }
 
-export function songBookStatus(song: Song) {
-  const unassigned = song._catalog ? song._has_unassigned_lyrics :
+export function hasUnassignedLyrics(song: Song) {
+  return song._catalog ? song._has_unassigned_lyrics :
     Array.isArray(song.unplaced_lyrics) && song.unplaced_lyrics.some(line => typeof line?.text === "string" && line.text.trim());
-  if (unassigned) return "unplaced";
+}
+
+export function songBookStatus(song: Song) {
+  if (hasUnassignedLyrics(song)) return "unplaced";
   if (!song.arrangement?.sections.length) return "neutral";
   const sections = sectionTimingWarnings(song);
   for (const warning of sections.values()) {

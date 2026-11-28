@@ -26,6 +26,7 @@ import {
 import { api, ApiError } from "./api";
 import { useSongWorkspace } from "./useSongWorkspace";
 import { SongVersionHistory } from "./SongVersionHistory";
+import { SongBookReview } from "./SongBookReview";
 import { equalSongValue, invalidSongTempo, invalidWholeBars, songDifferences } from "./song-draft";
 import type { Status } from "./types";
 import { useApp } from "./store";
@@ -38,7 +39,7 @@ import { Showtime } from "./Showtime";
 import { PlaybackButtons, TransportIconButton } from "./PlaybackButtons";
 import { TimingRepair } from './TimingRepair';
 import { TimelineDialog } from './TimelineDialog';
-import { sectionTimingWarnings, songBookStatus, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
+import { hasUnassignedLyrics, sectionTimingWarnings, songBookStatus, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
 import { AlignmentWorkspace } from './AlignmentWorkspace';
 import { ReferencePlayback } from './ReferencePlayback';
 import { ReferenceStemSplit, useReferenceStems } from './ReferenceStems';
@@ -204,6 +205,8 @@ export function Songs() {
   const alignmentButton = useRef<HTMLButtonElement>(null);
   const alignmentOpen = view === "detail" && !!draft && draft.id === alignmentSongId;
   const [timingToolsSong, setTimingToolsSong] = useState<string>();
+  const [bookReviewId, setBookReviewId] = useState<string>();
+  const bookReviewButton = useRef<HTMLButtonElement>(null);
   const [sectionReview, setSectionReview] = useState<{ songId: string; sectionId: string; kind: TimingKind }>();
   const [busy, setBusy] = useState("");
   const operationPending = useRef(false);
@@ -536,7 +539,8 @@ export function Songs() {
   function canReplaceDraft() {
     return !editingLocked && (!dirty || window.confirm("Discard the unsaved song draft?"));
   }
-  function openDetail(song: Song) {
+  function openDetail(song: Song, reviewBook = false) {
+    setBookReviewId(reviewBook ? song.id : undefined);
     if (routeId === song.id) return;
     if (view === "list") {
       listReturn.current = {
@@ -602,12 +606,12 @@ export function Songs() {
       return {...base, songs: base.songs.map(song => song.id === detail.song.id ? detail.song : song)};
     });
   }
-  function choose(song: Song) {
+  function choose(song: Song, reviewBook = false) {
     if (editingLocked) return;
     if (draft?.id === song.id && (dirty || !song._catalog)) {
       if (!dirty) setDraft(structuredClone(song));
       openSections();
-      openDetail(song);
+      openDetail(song, reviewBook);
       return;
     }
     if (song._catalog) {
@@ -617,7 +621,7 @@ export function Songs() {
         const detail = await readSong(song.id, revision);
         rememberDetail(detail, revision);
         loadSavedSong(detail.song);
-        openDetail(detail.song);
+        openDetail(detail.song, reviewBook);
       });
       return;
     }
@@ -628,7 +632,7 @@ export function Songs() {
     }
     if (!canReplaceDraft()) return;
     loadSavedSong(saved);
-    openDetail(saved);
+    openDetail(saved, reviewBook);
   }
   function loadSavedSong(saved: Song) {
     draftBase.current = saved;
@@ -762,6 +766,7 @@ export function Songs() {
     leavingAfterChoice.current = true;
     setSavedInVisit(undefined);
     setShowtime(false);
+    setBookReviewId(undefined);
     setPlaybackSettingsSongId(undefined);
     closeSongDetails();
     setSectionReview(undefined);
@@ -1047,6 +1052,15 @@ export function Songs() {
   );
   return (
     <div className="songs-page">
+      {view === "detail" && draft && bookReviewId === draft.id && (
+        <SongBookReview key={draft.id} song={draft}
+          warnings={viewingRun ? sectionTimingWarnings(draft) : timingWarnings}
+          locked={blocked || running || !!pendingReferenceEdits} dirty={dirty} onChange={edit}
+          restoreFocus={() => bookReviewButton.current ?? detailHeading.current}
+          onClose={() => setBookReviewId(undefined)}
+          onSave={() => { if (canSave) { setBookReviewId(undefined); void perform("Saving song", () => save()); } }}
+          onTiming={(sectionId, kind) => { setBookReviewId(undefined); openSectionTiming(sectionId, kind); }} />
+      )}
       {sectionReview && reviewEntry && draft && (
         <TimelineDialog
           title={`Timeline · section ${reviewIndex + 1}, ${reviewEntry.section.name || "Unnamed section"}`}
@@ -1354,7 +1368,7 @@ export function Songs() {
                         <td><div className="song-status-cell">
                           <SongListStatus
                             bookStatus={bookStatuses.get(song.id)}
-                            onOpenSections={() => choose(song)}
+                            onOpenSections={review => choose(song, review)}
                             playing={playingSongId === song.id}
                             unsaved={
                               (draft?.id === song.id && dirty)
@@ -1392,7 +1406,7 @@ export function Songs() {
                     </button>
                     <SongListStatus
                       bookStatus={bookStatuses.get(song.id)}
-                      onOpenSections={() => choose(song)}
+                      onOpenSections={review => choose(song, review)}
                       playing={playingSongId === song.id}
                       unsaved={
                         (draft?.id === song.id && dirty)
@@ -1451,6 +1465,11 @@ export function Songs() {
                     {library?.songs.some(song => song.id === draft.id) && (
                       <SongRepairButton key={draft.id} songId={draft.id} revision={library.revision}
                         disabled={aiRepairDisabled || !draft.arrangement?.sections.length} onSaved={applyAIRepair} />
+                    )}
+                    {(timingWarnings.size > 0 || hasUnassignedLyrics(draft)) && (
+                      <button ref={bookReviewButton} aria-haspopup="dialog" onClick={() => setBookReviewId(draft.id)}>
+                        <CircleAlert size={16} aria-hidden="true" /> Review song book warnings
+                      </button>
                     )}
                     <button ref={detailsButton} aria-haspopup="dialog" onClick={() => setDetailsSongId(draft.id)}>
                       Song details
@@ -2788,7 +2807,7 @@ function SongListStatus({
   needsReview,
 }: {
   bookStatus?: ReturnType<typeof songBookStatus>;
-  onOpenSections: () => void;
+  onOpenSections: (review: boolean) => void;
   playing: boolean;
   unsaved: boolean;
   needsReview: boolean;
@@ -2808,7 +2827,7 @@ function SongListStatus({
         <span className="badge">Saved</span>
       )}
       <button type="button" className={`song-indicator ${bookStatus === "unplaced" ? "warning" : bookStatus}`} aria-label={`Open sections: ${bookText}`}
-        onClick={event => { event.stopPropagation(); onOpenSections(); }}>
+        onClick={event => { event.stopPropagation(); onOpenSections(bookStatus === "unplaced" || bookStatus === "warning"); }}>
         <BookOpen size={17} aria-hidden="true" />
         {bookStatus === "unplaced" && <CircleAlert className="song-book-alert" size={12} aria-hidden="true" />}
         <span className="song-indicator-tip" aria-hidden="true">{bookText}</span>
