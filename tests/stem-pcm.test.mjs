@@ -7,12 +7,17 @@ function mixer(rate = 48000) {
   let Processor;
   const messages = [];
   class Base { port = { postMessage: data => messages.push(data) }; }
-  vm.runInNewContext(readFileSync(new URL('../frontend/src/stem-pcm-worklet.js', import.meta.url), 'utf8'), {
-    AudioWorkletProcessor: Base, sampleRate: rate, registerProcessor: (_, value) => { Processor = value; },
-  });
+  const scope = { AudioWorkletProcessor: Base, sampleRate: rate, currentFrame: 0,
+    registerProcessor: (_, value) => { Processor = value; } };
+  vm.runInNewContext(readFileSync(new URL('../frontend/src/stem-pcm-worklet.js', import.meta.url), 'utf8'), scope);
   const node = new Processor();
   const send = (command, extra = {}) => node.port.onmessage({ data: { command, epoch: 1, ...extra } });
-  const process = () => { const output = [new Float32Array(128), new Float32Array(128)]; node.process([], [output]); return output; };
+  const process = () => {
+    const output = [new Float32Array(128), new Float32Array(128)];
+    node.process([], [output]);
+    scope.currentFrame += output[0].length;
+    return output;
+  };
   send('reset', { rate: 48000, total: 96000, frame: 0, scale: 1 });
   return { node, send, process, messages };
 }
@@ -57,6 +62,34 @@ test('a different device rate uses one resampling phase without accumulating ste
   assert.ok(Math.abs(node.frame - (72000 + 128 * 48000 / 44100)) < .00001);
   send('mix', { gains: [0, 0, 1, 0, 0, 0], level: .8 });
   assert.equal(node.epoch, 1);
+});
+
+test('clock reports pair source frames with context time and the contiguous playable limit', () => {
+  const { send, process, messages } = mixer(44100);
+  send('reset', { rate: 48000, total: 1024, frame: 0, scale: 1 });
+  send('chunk', chunk(0, 256));
+  send('chunk', chunk(512, 512));
+  send('play');
+  process();
+  const running = messages.at(-1);
+  assert.equal(running.contextTime, 128 / 44100);
+  assert.ok(Math.abs(running.frame - 128 * 48000 / 44100) < .00001);
+  assert.equal(running.playableThrough, 255, 'A later chunk beyond a gap cannot extend the clock');
+  assert.equal(running.buffering, false);
+  process();
+  assert.equal(messages.at(-1).buffering, true, 'Report a mid-quantum stall immediately');
+  assert.equal(messages.at(-1).contextTime, 256 / 44100);
+  send('chunk', chunk(256, 256));
+  process();
+  assert.equal(messages.at(-1).buffering, false);
+  assert.equal(messages.at(-1).playableThrough, 1024);
+  send('pause');
+  process();
+  assert.equal(messages.at(-1).paused, true);
+  send('play');
+  for (let i = 0; i < 8; i++) process();
+  assert.equal(messages.at(-1).ended, true);
+  assert.equal(messages.at(-1).frame, 1024);
 });
 
 test('downloaded click and voice share exact PCM frames through buffering, pause and seek', () => {

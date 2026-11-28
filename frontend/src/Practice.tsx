@@ -56,7 +56,7 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     return values;
   });
   const guide = useMemo(() => practiceGuide(pack.manifest, spans, mode), [pack.manifest, spans, mode]);
-  const seconds = () => mode === "reference" && reference?.pcm ? elapsed.current :
+  const seconds = () => mode === "reference" && reference?.pcm ? pcm.current?.seconds() ?? elapsed.current :
     audio.current && playing ? Math.max(elapsed.current, audio.current.currentTime - origin.current) : elapsed.current;
   function changeMix(value: Required<StemMix>) {
     setStemMix(value);
@@ -92,8 +92,8 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     setPlaying(false);
     setBuffering(false);
     elapsed.current = at;
+    pcm.current?.seek(at);
     if (resume) void play(at);
-    else pcm.current?.seek(at);
   }
   async function decoded(context: AudioContext, sha: string) {
     const old = clips.current.get(sha);
@@ -102,7 +102,7 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
     clips.current.set(sha, decoded);
     return decoded;
   }
-  async function play(at = elapsed.current) {
+  async function play(at = seconds()) {
     setBusy(true);
     setError("");
     try {
@@ -119,10 +119,10 @@ export function Practice({ pack, onExit }: { pack: Pack; onExit: () => void }) {
           : "");
       if (mode === "reference" && reference?.pcm) {
         if (!pcm.current) {
-          const transport = await PracticePCM.create(context, reference.pcm, pack.files, (at, waiting, ended) => {
+          const transport = await PracticePCM.create(context, reference.pcm, pack.files, (waiting, ended) => {
               if (modeRef.current !== "reference") return;
-              elapsed.current = at; setBuffering(waiting);
-              if (ended) { setPlaying(false); elapsed.current = 0; }
+              setBuffering(waiting);
+              if (ended) setPlaying(false);
             }, message => { setError(message); setPlaying(false); });
           if (!active.current) { transport.dispose(); return; }
           transport.setGuide(guide, clicks.current, clips.current);

@@ -171,6 +171,28 @@ test('Browse shows a sustained chord above a line without words in a mixed chart
   assert.deepEqual(sectionLyricChart(t, 's').rows[1].changes, []);
 });
 
+test('a pre-lyric chord appears once when the first line has only line timing', () => {
+  const t = lyricTimeline(song([section('verse', 6, {
+    lyrics: [
+      {text:'Opening line', repair_position:{start:2.625,end:4.375}},
+      {text:'Return', repair_position:{start:4.375,end:6},
+        word_timings:[{text:'Return',start:4.375,end:6}]},
+    ],
+    chords: [
+      {chord:'D5',repair_position:{start:0,end:4}},
+      {chord:'A5',repair_position:{start:4,end:4.5}},
+      {chord:'D5',repair_position:{start:4.5,end:5}},
+      {chord:'D5',repair_position:{start:5,end:6}},
+    ],
+  })]));
+  for (const repeatHeld of [false, true]) {
+    const [opening, later] = sectionLyricChart(t, 'verse', repeatHeld).rows;
+    assert.deepEqual(opening.before.map(c => c.id), ['verse:chord:0']);
+    assert.deepEqual(opening.changes.map(c => c.entry.id), ['verse:chord:1']);
+    assert.deepEqual(later.words[0].chords.map(c => c.id), ['verse:chord:2', 'verse:chord:3']);
+  }
+});
+
 test('partial chart coverage stops the last chord at its stated duration',()=>{
   const t=lyricTimeline(song([section('outro',12,{chords:[{chord:'E7',bar:4,beat:1,start_seconds:null,timing_basis:'transcription',source_url:null,duration_beats:4}],lyrics:[{text:'Late phrase',start_bar:7,start_beat:1}]})]));
   assert.equal(chordAt(t,at(4,4,.99)),'outro:chord:0');

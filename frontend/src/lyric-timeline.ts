@@ -375,14 +375,6 @@ export function sectionLyricChart(
   const byEvidence = [...intervals].sort((a, b) =>
     Number(!!b.row.words.length) - Number(!!a.row.words.length) || b.start - a.start,
   );
-  if (repeatHeld) {
-    for (const {row, start} of intervals) {
-      if (row.words.length) continue;
-      for (const held of chordsForLine(timeline, row.line)) {
-        if (held.start! < start) addLineChange(row, held);
-      }
-    }
-  }
   for (const chord of timeline.timedChords) {
     const start = chord.start!;
     const interval = byEvidence.find(
@@ -399,6 +391,15 @@ export function sectionLyricChart(
     } else if (chord.sectionId === sectionId) {
       const next = intervals.find((item) => start < item.start);
       (next?.row.before ?? tail).push(chord);
+    }
+  }
+  if (repeatHeld) {
+    for (const { row, start, end } of intervals) {
+      if (row.words.length || end <= start) continue;
+      const held = chordsForLine(timeline, row.line).find(chord => chord.start! < start);
+      // The gap before this lyric already shows any chord that began there.
+      if (held && !row.before.includes(held))
+        row.changes.unshift({ entry: held, fraction: 0 });
     }
   }
   return { rows, tail };

@@ -115,3 +115,9 @@ Two Live band runs of the saved song showed D5 in the gap before “Me” and A5
 Practice played the refreshed download on the tablet using its reference audio and stems. Both chord badges became active in the same gaps. The stored word spans place the end of “’69” at 16.76 s and the start of “Me” at 18.30 s, with D5 at 17.641 s. “School” ends at 20.58 s and “Had” starts at 21.46 s, with A5 at 21.031 s. These times describe the saved reference alignment. The playback checks verify how each display follows it.
 
 On a second Practice pass, the tablet highlighted each chord after the first audio-position update past its saved onset, before the next update. The reference player reported positions about every 27 ms. For A5 the two reports around the saved onset were 21.027 s and 21.053 s. The whole-beat counter had just changed to bar 13 when the badge lit, with “Had” still to come.
+
+### Practice beat counter and opening chord
+
+Downloaded reference Practice now reads the audio render clock between playback reports. It uses that position for both the chord and the beat counter, and stops advancing when playback pauses or reaches the end of buffered audio. In a Chromium replay of the saved “Summer of 69” chart and beat map, A5 became active between “school” and “Had” while the counter still showed bar 12, beat 4. A regression also covers the pair of audio reports recorded on the tablet: the A5 onset at 21.031 s precedes the bar 13 downbeat at 21.050 s.
+
+The opening D5 was already in the gap before the first lyric. Because that line has only a line-level onset, the chart also added the same event as a reminder above the line. The layout now checks whether the gap already shows that event. The first A5 and later returns to D5 keep their saved positions. The section editor and saved song data needed no changes. [XRSM-87](https://kelvinkroll.atlassian.net/browse/XRSM-87)
