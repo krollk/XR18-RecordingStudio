@@ -12,6 +12,8 @@ from .storage import StudioError, atomic_json, read_json, sync_dir, utcnow
 
 
 class SongVersions:
+    TIMING_LOOKBACK = 32
+
     def __init__(self, songs):
         self.songs = songs
         self.document = songs.document
@@ -177,7 +179,7 @@ class SongVersions:
 
     def recent_reference_maps(self, current, song_id, *, include_sidecars=False):
         index = self.document.version_index(current['revision'])
-        for entry in islice(self._history(index, song_id), 32):
+        for entry in islice(self._history(index, song_id), self.TIMING_LOOKBACK):
             key = (entry.get('reference') or {}).get('beat_map')
             if key:
                 try:
