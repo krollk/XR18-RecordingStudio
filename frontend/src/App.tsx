@@ -20,6 +20,7 @@ import {
   AudioLines,
   Disc3,
   FolderOpen,
+  Users,
   SlidersHorizontal,
   Settings,
   Play,
@@ -60,6 +61,7 @@ import { TakeNotes } from "./TakeNotes";
 import { BackupsPanel, BackupNotice } from "./BackupsPanel";
 import { ConflictDialog, SavedDraft } from "./EditHistory";
 import { RoomControl } from "./RoomControl";
+import { MemberProfiles } from "./MemberProfiles";
 import { Meter } from "./DeskControls";
 import type { Annotations, Loop, Mix, Peaks, Selection, Take } from "./types";
 
@@ -71,6 +73,7 @@ const pages = [
   ["/soundcheck", "Soundcheck", AudioLines],
   ["/room", "Room Control", SlidersHorizontal],
   ["/library", "Library", FolderOpen],
+  ["/members", "Member profiles", Users],
   ["/shows", "Shows", Flag],
   ["/songs", "Songs", Music2],
   ["/setup", "Setup", Settings],
@@ -270,6 +273,7 @@ export function App() {
             <Route path="/record" element={<Record />} />
             <Route path="/soundcheck" element={<Soundcheck />} />
             <Route path="/library" element={<Library />} />
+            <Route path="/members" element={<MemberProfiles />} />
             <Route path="/shows" element={<Shows />} />
             <Route
               path="/songs/*"
