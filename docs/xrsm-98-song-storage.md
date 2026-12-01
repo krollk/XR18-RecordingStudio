@@ -82,6 +82,36 @@ Regular saves still rewrite the bounded Undo/Redo journal.
 Ubuntu checks covered song and reference storage, timing recovery, archived
 shared sidecars, a Major beyond the timing lookback, stale inventories, and both
 automatic and manual rollback after an interrupted removal. The disposable
-restore used synthetic recording bytes. The Pi inventory, reclaimable bytes,
-maintenance window, and live playback and timing measurements remain pending
-authenticated access.
+restore used synthetic recording bytes. The live inventory was pending SSH
+access at the end of fixture verification.
+
+## Pi inventory on 1 December 2026
+
+The Pi ran the inventory against the installed
+`studio-20261201-xrsm97-member-menu` release. The temporary maintenance
+overlay used the installed song version module, whose source matched
+`fd16b3f`, and its existing 32-entry timing lookback. The Studio account
+could read the song library. An older research folder required administrator
+access for the full inventory.
+
+Review `e7ebb9f5` found 19 current songs and 418 checkpoints. It would
+retain 363 checkpoints and reclaim 20,639,744 allocated bytes across 64
+files. The candidates cover 55 superseded checkpoints, seven exclusive
+sidecars and two imported legacy journal copies. Seventeen songs have a
+Major. Reptilia and Motorcycle Emptiness keep their full chains. Eight
+current songs differ from their Major and remain active under their current
+saved edits. The report flagged no missing assets for the current songs or
+their retained Majors.
+
+The two largest inventoried categories were stems (15,934,124,032 allocated
+bytes) and reference derivatives (5,936,373,760 allocated bytes). The
+proposed removals are confined to the version archive. Studio reported the
+configured separate backup destination available.
+
+On disposable Pi copies, the installed history reader took about 4–90 ms
+less per song across the nine affected songs. The comparison used medians
+of 21 alternating, warmed samples per song and variant. Lonely Boy went
+from about 180 ms to 90 ms, with 28 checkpoints reduced to 15. The test
+measured history parsing and summaries on the Pi. Browser opening, saving,
+playback and Practice timing remain unmeasured. The production backup and
+cleanup are pending approval of the reviewed list and an idle window.
