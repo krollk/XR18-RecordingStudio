@@ -4,7 +4,7 @@ import json
 from aiohttp.test_utils import TestClient, TestServer
 
 from studio.storage import StudioError
-from studio.web import STUDIO, create_app
+from studio.web import SHOWTIME, STUDIO, create_app
 from test_personal_mix import member
 from test_songs import song
 
@@ -118,6 +118,38 @@ async def test_practice_pack_revision_and_asset_allowlist(config, fake_engine, m
         third = await (await client.get(route, headers=headers)).json()
         assert third['revision'] != first['revision']
         assert third['assets'] == first['assets']
+
+
+async def test_catalog_reuses_only_current_format_specific_pack_revisions(config, fake_engine, monkeypatch):
+    async with TestClient(TestServer(create_app(config, fake_engine))) as client:
+        studio = client.server.app[STUDIO]
+        _, paired = await member(studio.personal_mixes)
+        headers = {'Authorization': 'Bearer ' + paired['token']}
+        tune = song()
+        document = studio.songs.document
+        document.path.parent.mkdir(exist_ok=True, parents=True)
+
+        def save():
+            document.change(document.read()['revision'], {'version': 1, 'songs': [tune]}, label='Edit fixture')
+        save()
+        monkeypatch.setattr(studio.songs.speech, 'prepare', lambda *_: ({}, []))
+        async def revision(query):
+            response = await client.get(PATH + 'catalog' + query, headers=headers)
+            assert response.status == 200
+            return (await response.json())['songs'][0].get('pack_revision')
+
+        query = '?practice_audio=opus-v1'
+        assert await revision(query) is None
+        response = await client.get(PATH + 'pack/' + tune['id'] + query, headers=headers)
+        assert response.status == 200
+        pack = await response.json()
+        # Catalogue receipts outlive the larger manifest/asset cache.
+        client.server.app[SHOWTIME].packs.clear()
+        assert await revision(query) == pack['revision']
+        assert await revision('') is None
+        tune['arrangement']['sections'][0]['bars'] += 1
+        save()
+        assert await revision(query) is None
 
 
 async def test_catalog_reports_retained_audio_without_hashing_or_leaking_metadata(config, fake_engine, monkeypatch):

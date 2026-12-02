@@ -70,6 +70,8 @@ class Showtime:
         self.command_lock = asyncio.Lock()
         self.pack_lock = asyncio.Lock()
         self.packs = {}
+        # Keep tiny revision receipts even when a large manifest leaves the 64-pack cache.
+        self.pack_revisions = {}
         self.presets = Document(studio.config.routing_backup.with_name('showtime-presets.json'), {})
         self.chart_cache = None
         self.reference_cache = None
@@ -173,14 +175,24 @@ class Showtime:
             pass
         return response
 
-    def catalogue(self):
+    def catalogue(self, audio_format=None):
         songs = []
         store = self.studio.songs.reference.store
-        for song in self.studio.songs.showtime_sources():
+        revisions = self.pack_revisions.copy()
+        relevant = {song_id for song_id, fmt in revisions if fmt == audio_format}
+        sources = self.studio.songs.showtime_sources(relevant)
+        song_ids = {song['id'] for song in sources}
+        for key in revisions:
+            if key[0] not in song_ids:
+                self.pack_revisions.pop(key, None)
+        for song in sources:
             listing = {key: song[key] for key in ('id', 'title', 'artist', 'bpm', 'meter') if key in song}
             availability = catalog_audio_availability(store, song)
             if availability is not None:
                 listing['audio_availability'] = availability
+            receipt = revisions.get((song['id'], audio_format))
+            if receipt and receipt[0] == self.pack_key(song):
+                listing['pack_revision'] = receipt[1]
             songs.append(listing)
         return {'songs': songs}
 
@@ -280,6 +292,7 @@ class Showtime:
                 if len(self.packs) >= 64 and cache_key not in self.packs:
                     self.packs.pop(next(iter(self.packs)))
                 self.packs[cache_key] = cached
+                self.pack_revisions[cache_key] = (key, cached[1]['revision'])
             return cached[1:]
 
     async def control(self, payload, token):

@@ -382,10 +382,14 @@ class Songs:
         with self._read_lock:
             return self._catalog_snapshot(self._read_current())
 
-    def showtime_sources(self):
+    def showtime_sources(self, pack_ids=()):
         with self._read_lock:
             sources = []
             for song in self._read_current()['songs']:
+                if song['id'] in pack_ids:
+                    # A private snapshot for checking the pack signature. Only listing fields go on the wire.
+                    sources.append(copy.deepcopy(song))
+                    continue
                 row = {key: song[key] for key in ('id', 'title', 'artist', 'bpm', 'meter') if key in song}
                 quality = song.get('audio_quality')
                 if isinstance(quality, dict):
