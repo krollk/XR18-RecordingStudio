@@ -49,7 +49,7 @@ import { useToastNotice } from "./Feedback";
 import { api, enc, file, time } from "./api";
 import { InputHardware } from "./InputHardware";
 import { SoundcheckDesk } from "./SoundcheckDesk";
-import { AppearanceSelect, AppearanceSwitch } from "./Appearance";
+import { AppearanceSelect, AppearanceSwitch, StudioLayoutSelect } from "./Appearance";
 import { HealthPanel } from "./HealthPanel";
 import { UsbAudioCheck } from "./UsbAudioCheck";
 import { LibraryTools } from "./LibraryTools";
@@ -1517,7 +1517,10 @@ function Setup({ onOpenPower }: { onOpenPower: () => void }) {
       : "connection";
   return (
     <>
-      <Title eyebrow="SYSTEM & CONNECTIONS" title="Setup"><AppearanceSelect /></Title>
+      <Title eyebrow="SYSTEM & CONNECTIONS" title="Setup">
+        <AppearanceSelect />
+        <StudioLayoutSelect />
+      </Title>
       <div className="setup-readiness" role="status">
         <span>
           Audio engine:{" "}

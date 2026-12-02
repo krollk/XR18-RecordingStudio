@@ -166,7 +166,7 @@ input.desk-fader:focus-visible { outline-color: var(--accent); }
   .input-bridge-bank > div:last-child { grid-column: span 2; }
 }
 @media (max-width: 800px), (max-height: 600px) {
-  .appearance-switch { display: none; }
+  :where(html:not([data-studio-layout="desktop"])) .appearance-switch { display: none; }
 }
 @media (min-width: 1150px) and (min-height: 601px) {
   html[data-appearance="daylight"] { scroll-padding-top: 144px; }

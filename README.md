@@ -29,6 +29,8 @@ the physical input. See [the installed release and verification](docs/input-gain
 
 Afterhours is the default studio appearance. To use Daylight Console, use the appearance button in the desktop header, the phone’s screen menu, or **Setup → Appearance**. Each browser remembers its own choice. [Theme design, code review and verification](docs/design/studio-themes/production.md)
 
+On a tablet, open **Setup → Layout → Desktop** to keep the PC navigation and bottom transport. Workspace panels still adapt to the available space. The choice is saved in that browser. Choose **Automatic** to return to the screen menu on smaller displays.
+
 The [studio improvements release](docs/improvements-release.md) adds section pads and shortcuts, waveform zoom and draggable boundaries, optional transition fades, live microphones during soundcheck, recording health, Library search/playlists, Trash/recovery, and local appliance update/rollback controls.
 
 The application has Record, Soundcheck, Room Control, Library, Shows, Songs and Setup workspaces. **Room Control → Export Main LR** replaces the separate Mix & Export workspace. The transport and Return Live control stay visible while navigating. React/TypeScript assets are built with `npm ci && npm run build` in `frontend/` and served locally by aiohttp; no Node server or internet connection is needed on the Pi. Builds must be made before packaging/installing the Python application. The [workflow release](docs/workflow-release.md) documents section dialogs, revision-protected undo, show checklists and opt-in verified backups.

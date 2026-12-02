@@ -1678,35 +1678,7 @@ dialog h2 {
   }
 }
 @media (max-width: 800px) {
-  .sidebar {
-    width: 70px;
-  }
-  .brand {
-    padding: 24px;
-    justify-content: center;
-  }
-  .brand span,
-  .sidebar nav a:not(.active) span,
-  .sidebar-bottom {
-    display: none;
-  }
-  .sidebar nav {
-    padding: 0 5px;
-  }
-  .sidebar nav a {
-    font-size: 0;
-    padding: 16px;
-    gap: 0;
-  }
-  .sidebar nav a svg {
-    width: 23px;
-    height: 23px;
-  }
-  .workspace {
-    margin-left: 70px;
-  }
   .transport {
-    left: 70px;
     padding: 12px;
     gap: 12px;
     flex-wrap: wrap;
@@ -2836,40 +2808,6 @@ main {
   }
 }
 @media (max-width: 800px) {
-  .sidebar {
-    position: static;
-    width: auto;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .brand {
-    display: none;
-  }
-  .sidebar nav {
-    flex-direction: row;
-    overflow-x: auto;
-    gap: 4px;
-    padding: 6px;
-  }
-  .sidebar nav a {
-    flex: 0 0 auto;
-    flex-direction: column;
-    gap: 5px;
-    padding: 9px 12px;
-    font-size: 10px;
-  }
-  .sidebar nav a span,
-  .sidebar nav a:not(.active) span {
-    display: inline;
-  }
-  .sidebar nav a svg {
-    width: 18px;
-    height: 18px;
-  }
-  .workspace {
-    margin-left: 0;
-    padding-bottom: 110px;
-  }
   .topbar {
     height: auto;
     min-height: 52px;
@@ -2883,7 +2821,6 @@ main {
     margin-bottom: 16px;
   }
   .transport {
-    left: 0;
     padding: 8px 12px;
     min-height: 66px;
     gap: 10px;

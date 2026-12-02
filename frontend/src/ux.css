@@ -1184,14 +1184,15 @@ input.db-entry {
   }
 }
 @media (max-width: 800px), (max-height: 600px) {
-  .sidebar {
+  /* Desktop keeps the shared navigation and transport alignment. */
+  :where(html:not([data-studio-layout="desktop"])) .sidebar {
     display: none;
   }
-  .workspace {
+  :where(html:not([data-studio-layout="desktop"])) .workspace {
     margin-left: 0;
     padding-bottom: calc(var(--transport-height) + 20px);
   }
-  .screen-menu {
+  :where(html:not([data-studio-layout="desktop"])) .screen-menu {
     display: flex;
     background: transparent;
     border-color: var(--line);
@@ -1203,13 +1204,13 @@ input.db-entry {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .topbar {
+  :where(html:not([data-studio-layout="desktop"])) .topbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto auto;
     padding: 8px 12px;
     gap: 4px 8px;
   }
-  .topbar .mode {
+  :where(html:not([data-studio-layout="desktop"])) .topbar .mode {
     grid-column: 1/-1;
     grid-row: 2;
     font-size: 12px;
@@ -1231,7 +1232,7 @@ input.db-entry {
     display: inline;
     font-size: 12px;
   }
-  .transport {
+  :where(html:not([data-studio-layout="desktop"])) .transport {
     left: 0;
     padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
   }
@@ -1336,6 +1337,13 @@ input.db-entry {
   .soundcheck-edit .section-pads {
     grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   }
+  :where(html[data-studio-layout="desktop"]) :is(.topbar, .transport) {
+    flex-wrap: wrap;
+  }
+  :where(html[data-studio-layout="desktop"]) .transport .actions {
+    flex-shrink: 1;
+    min-width: 0;
+  }
 }
 @media (max-width: 700px) {
   .room-screen {
@@ -1362,6 +1370,9 @@ input.db-entry {
   }
   .record-screen > .page-title {
     flex-wrap: nowrap;
+  }
+  :where(html[data-studio-layout="desktop"]) .record-screen > .page-title {
+    flex-wrap: wrap;
   }
   .record-screen > .page-title > .actions {
     margin-left: auto;
