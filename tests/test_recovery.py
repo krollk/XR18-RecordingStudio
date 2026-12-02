@@ -173,11 +173,21 @@ def test_drive_check_uses_an_exclusive_readonly_descriptor(appliance, monkeypatc
     monkeypatch.setattr(appliance, "recording_mount", lambda _: (drive, device, "mnt-xr18.mount", filesystem))
     monkeypatch.setattr(appliance, "require_storage_services_offline", lambda: None)
     monkeypatch.setattr(appliance.Path, "is_file", lambda _: True)
-    monkeypatch.setattr(appliance.os, "fstat", lambda fd: device_info)
-    monkeypatch.setattr(appliance.os, "open", lambda path, flags: 18 if path == target and flags == (
-        appliance.os.O_RDONLY | appliance.os.O_EXCL | appliance.os.O_NOFOLLOW) else pytest.fail("Unsafe descriptor"))
     closed = []
-    monkeypatch.setattr(appliance.os, "close", closed.append)
+    flags = appliance.os.O_RDONLY | appliance.os.O_EXCL | appliance.os.O_NOFOLLOW
+
+    def open_device(path, mode):
+        assert path == target and mode == flags, "Unsafe descriptor"
+        return 18
+
+    monkeypatch.setattr(appliance, "os", SimpleNamespace(
+        O_RDONLY=appliance.os.O_RDONLY,
+        O_EXCL=appliance.os.O_EXCL,
+        O_NOFOLLOW=appliance.os.O_NOFOLLOW,
+        open=open_device,
+        fstat=lambda fd: device_info,
+        close=closed.append,
+    ))
     calls = []
 
     def checker(args, **kwargs):

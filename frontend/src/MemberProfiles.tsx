@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
+import type { RoomState } from "./types";
 import { Modal } from "./Modal";
 import { dbText } from "./DeskControls";
 import { balanceText, type SavedPersonalMix } from "./personal-mix";
@@ -56,13 +57,21 @@ type Preview = {
   current: string[];
 };
 
-export function MemberProfiles({
-  onBack,
-  destinations = {},
-}: {
-  onBack: () => void;
-  destinations?: Record<string, string>;
-}) {
+export function MemberProfiles() {
+  const [destinations, setDestinations] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let current = true;
+    api<RoomState>("room", { destination: "main" })
+      .then((room) => {
+        if (current) setDestinations(room.labels);
+      })
+      .catch(() => {
+        // Keep numbered Aux choices available when console labels cannot be read.
+      });
+    return () => {
+      current = false;
+    };
+  }, []);
   const [step, setStep] = useState<"sessions" | "takes" | "detail">("sessions");
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [pairings, setPairings] = useState<Pairing[]>([]);
@@ -208,9 +217,6 @@ export function MemberProfiles({
           <h1>Member profiles</h1>
         </div>
         <div className="actions">
-          <button disabled={busy} onClick={onBack}>
-            <ArrowLeft size={16} /> Live controls
-          </button>
           <button
             disabled={busy || loading}
             onClick={async () => {

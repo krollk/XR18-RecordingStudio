@@ -111,6 +111,8 @@ Browser audio is for saved previews, not live input monitoring. Use XR18 hardwar
 
 ## Pi installation
 
+For this tagged build, follow the [fresh-install and Recovery guide](docs/pi-release-install.md).
+
 Use Raspberry Pi OS Lite **64-bit**, a suitable Pi power supply, and a tested external USB recording drive. Connect the XR18 USB Type-B audio port to the Pi. Connect the Pi and browser device to the same router. Internet access is needed to install dependencies, not for normal operation.
 
 ### 1. Mount the recording drive
