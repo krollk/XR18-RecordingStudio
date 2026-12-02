@@ -31,7 +31,7 @@ async def repair_occurrences(runner,transport,reference,manifest,song,output):
     if not bad:return output
     revised=copy.deepcopy(output);by={r['line_number']:r for r in revised['line_alignments']}
     omitted=[];evidence=[];duration=manifest['decoded_duration_seconds']
-    async with CueClient(runner,reference,manifest,transport,transport.ledger()) as cue:
+    async with CueClient(runner,reference,manifest,transport,transport.job_budget(runner)) as cue:
         for group in occurrence_groups(rows,bad):
             if runner.remaining()<12:break
             # Forced alignment cannot prove that repeated source occurrences
@@ -169,7 +169,7 @@ async def repair_context(runner,transport,reference,manifest,output):
         lo=max(0,i-1);hi=min(len(rows),i+2)
         if groups and lo<=groups[-1][1]:groups[-1]=(groups[-1][0],hi)
         else:groups.append((lo,hi))
-    async with CueClient(runner,reference,manifest,transport,transport.ledger()) as cue:
+    async with CueClient(runner,reference,manifest,transport,transport.job_budget(runner)) as cue:
         for lo,hi in groups[:3]:
             if runner.remaining()<15:break
             group=rows[lo:hi];times=[r.get('start_seconds') for r in group if finite(r.get('start_seconds'))]

@@ -51,6 +51,18 @@ def stage_research_worker(source, studio):
     shutil.copy2(agent / 'cloud-workflow.json', worker / 'workflow.json')
     shutil.copy2(source / 'scripts' / 'song_reconcile_metadata.py', studio / 'song_reconcile_metadata.py')
 
+    # The Pi's local audio worker runs from the active Studio package.
+    audio_tools = studio / 'audio_tools'
+    audio_tools.mkdir(exist_ok=True)
+    (audio_tools / '__init__.py').touch()
+    for script in (
+        'song_audio_music.py',
+        'song_audio_separation.py',
+        'song_audio_worker.py',
+        'verify_song_audio.py',
+    ):
+        shutil.copy2(source / 'scripts' / script, audio_tools / script)
+
 
 def stage(source, name, label, package=None, *, research_worker=False):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):

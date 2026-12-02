@@ -2,8 +2,10 @@
 
 This release brings together the XRSM-94 Studio baseline and the XRSM-97 Member
 profiles navigation deployed to the Pi on 1 December 2026. The checkout includes
-the production browser assets. The installer builds the native engine for the
-machine it runs on.
+the production browser assets and the sources for the active research workers.
+The installer builds the native engine for the machine it runs on. The GitHub
+release also carries a checksummed copy of the original Pi application bundle,
+including the original ARM64 engine, for recovery and file comparison.
 
 ## Install the recorder
 
@@ -19,7 +21,7 @@ separately. Run the base installer on the fresh system.
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y git alsa-utils
+sudo apt-get install -y git curl alsa-utils
 git clone --branch studio-20261201-xrsm97-member-menu --single-branch \
   https://github.com/krollk/XR18-RecordingStudio.git
 cd XR18-RecordingStudio
@@ -68,8 +70,9 @@ sudo python3 deploy/install-recovery.py --hostname YOUR-PI-HOSTNAME
 ```
 
 Trust the new Pi's CA on your browser device, load Studio over HTTPS on port
-8443, and open `/recovery/`. Samba sharing and practice-network DNS depend on
-the installation site. Configure them separately if used.
+8443, and open `/recovery/`. Configure [the local audio verification
+environment](pi-audio-verification.md) if you use that worker. Samba sharing,
+practice-network DNS and optional speech models are configured separately.
 
 ## Rollback
 
