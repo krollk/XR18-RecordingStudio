@@ -1,34 +1,28 @@
-# Install Studio `studio-20261201-xrsm97-member-menu`
+# Install Studio on Raspberry Pi
 
-This release combines the Studio source and research workers from the running
-Pi. Its recovery archive contains the original ARM64 engine and the complete
-application bundle, checked against the active Pi's release manifest.
+The quick start installs the same Studio build as the
+[original Pi release](https://github.com/krollk/XR18-RecordingStudio/releases/tag/studio-20261201-xrsm97-member-menu).
+That release also contains the verified ARM64 recovery archive.
 
-## Run the installer
+## Start setup
 
-Use a fresh 64-bit Raspberry Pi OS Lite system on your trusted recording LAN.
-Connect the XR18 and the existing recording drive. Note the filesystem UUID,
-the Pi's assigned LAN IPv4 address, and the XR18 ALSA device name. Reserve the
-Pi's address on your router so the address and certificate stay valid.
+Boot a fresh Raspberry Pi OS Lite (64-bit) system, connect the XR18 and recording
+drive by USB, and sign in to the Pi over SSH. Paste this block into the Pi's
+terminal.
 
 ```sh
-sudo apt-get update
-sudo apt-get install -y git alsa-utils
-lsblk -o NAME,FSTYPE,UUID,MOUNTPOINTS
-arecord -l
-git clone --branch studio-20261201-xrsm97-member-menu --single-branch \
-  https://github.com/krollk/XR18-RecordingStudio.git
-cd XR18-RecordingStudio
-sudo python3 deploy/install-appliance.py \
-  --drive-uuid YOUR-DRIVE-UUID \
-  --address YOUR-PI-LAN-IPV4 \
-  --hostname xr18-soundengineer.local \
-  --device hw:CARD=XR18,DEV=0
+sudo apt-get update && sudo apt-get install -y git alsa-utils &&
+git clone --single-branch --branch studio-20261202-quick-start \
+  https://github.com/krollk/XR18-RecordingStudio.git "$HOME/xr18-studio-setup" &&
+sudo python3 "$HOME/xr18-studio-setup/deploy/quick-start.py"
 ```
 
-Substitute your actual values. Use `--mixer-ip YOUR-XR18-LAN-IPV4` to configure a
-known mixer address. When omitted, the installer uses an empty mixer address
-and leaves the mixer setup to Studio.
+When GitHub prompts, enter your GitHub username and use a personal access token
+with read access to the private repository as the password. Setup then lists
+eligible ext4 and NTFS volumes by device, size and label. Enter the number for
+your recording drive. If the Pi has several LAN addresses or XR18 devices,
+choose the one you want to use. Studio uses the Pi's hostname with `.local` added.
+Reserve the selected address on your router so the certificate stays valid.
 
 The installer verifies and mounts the ext4 or NTFS recording filesystem.
 It adds a boot mount entry if needed and preserves compatible entries and
@@ -53,10 +47,15 @@ use them. [Local audio setup](pi-audio-verification.md) ·
 ## Resume or roll back
 
 If a step fails, the installer reports the stage and keeps its log at
-`/var/lib/xr18-studio-install/install.log`. Correct the reported problem and
-rerun the same command from the same release. Completed stages are recorded in
-`/var/lib/xr18-studio-install/progress.json`. A completed install can be checked
-again with the same command.
+`/var/lib/xr18-studio-install/install.log`. After correcting the problem, run
+the launcher again. It uses the saved settings and checkpoints.
+
+```sh
+sudo python3 "$HOME/xr18-studio-setup/deploy/quick-start.py"
+```
+
+For unattended provisioning with known values, use
+`sudo python3 deploy/install-appliance.py --help` from the source checkout.
 
 The managed updater keeps the initial package as `before-appliance` and restores
 it if activation fails. Select a rollback release while idle under
