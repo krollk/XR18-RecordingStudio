@@ -52,9 +52,10 @@ def atomic_write(path, contents, mode=0o600):
 
 def live_state(url, context=None, *, release=None):
     error = "no response"
-    for _ in range(20):
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
         try:
-            with urlopen(url + "/api/status", context=context, timeout=3) as reply:
+            with urlopen(url + "/api/status", context=context, timeout=5) as reply:
                 status = json.load(reply)
             if status.get("engine_online") and not status.get("storage_error"):
                 if release is None or status.get("appliance", {}).get("current") == release:

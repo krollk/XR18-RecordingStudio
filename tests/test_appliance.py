@@ -107,6 +107,37 @@ def test_failed_update_restores_previous_pointer_and_keeps_state(appliance, monk
     assert commands[-1] == ("systemctl", "start", "xr18-engine", "xr18-web")
 
 
+def test_release_activation_waits_for_a_slow_cold_start(appliance, monkeypatch, tmp_path):
+    old = {"current": "good", "previous": "older"}
+    appliance.persist(appliance.STATE / "releases.json", old)
+    config = tmp_path / "studio.toml"
+    config.write_text("[studio]\nport = 8080\n")
+    elapsed = 0.0
+    selected = []
+
+    def sleep(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+
+    def get_status(*args, **kwargs):
+        if elapsed < 35:
+            raise ConnectionRefusedError("Web service still starting")
+        return io.StringIO('{"engine_online":true,"state":"idle"}')
+
+    monkeypatch.setattr(appliance, "Path", lambda _: config)
+    monkeypatch.setattr(appliance, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep))
+    monkeypatch.setattr(appliance, "verify_release", lambda name: appliance.BASE / name)
+    monkeypatch.setattr(appliance, "select_release", selected.append)
+    monkeypatch.setattr(appliance, "run", lambda *args: "")
+    monkeypatch.setattr(appliance.urllib.request, "urlopen", get_status)
+
+    appliance.switch_release("new")
+
+    assert selected == ["new"]
+    assert appliance.releases_state() == {"current": "new", "previous": "good"}
+    assert not (appliance.STATE / "pending.json").exists()
+
+
 def test_release_verification_rejects_writable_or_corrupt_files(appliance, monkeypatch):
     folder = appliance.RELEASES / "test"
     folder.mkdir(parents=True)

@@ -382,9 +382,10 @@ def switch_release(name):
         run("systemctl", "start", "xr18-engine", "xr18-web")
         port = tomllib.loads(Path("/etc/xr18-studio.toml").read_text())["studio"].get("port", 8080)
         ready = False
-        for _ in range(30):
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=1) as response:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=3) as response:
                     current = json.load(response)
                 if current.get("engine_online") and current.get("state") == "idle":
                     ready = True

@@ -77,7 +77,8 @@ def rollback(args):
     put(APPLIANCE, original)
     run("systemctl", "daemon-reload")
     run("systemctl", "restart", "xr18-appliance.service", "xr18-web.service")
-    for _ in range(12):
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
         try:
             https(args, "/api/status")
             print("Restored the original direct Studio HTTPS listener.")
@@ -115,7 +116,8 @@ def install(args):
         idle(port)
         run("systemctl", "restart", "xr18-web.service")
         run("systemctl", "enable", "--now", "xr18-gateway.service")
-        for _ in range(12):
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
             try:
                 status = json.loads(https(args, "/recovery/api/status"))
                 if status.get("services", {}).get("web") == "active" and "<h1>Recovery</h1>" in https(args, "/recovery/"):
