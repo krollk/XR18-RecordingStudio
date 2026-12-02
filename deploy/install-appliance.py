@@ -123,7 +123,7 @@ class Install:
             if len(entry.splitlines()) != 1 or entry.split() != [str(disk), expected]:
                 raise ValueError(f"Existing fstab entry for {DRIVE} points to a different disk or driver")
         else:
-            options = "defaults,nofail,noatime,x-systemd.device-timeout=10s"
+            options = "defaults,nofail,noatime,x-systemd.device-timeout=90s"
             if expected == "ntfs3":
                 try:
                     studio = pwd.getpwnam("xr18-studio")
