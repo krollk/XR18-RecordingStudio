@@ -255,10 +255,10 @@ class Install:
     def verify(self):
         self.check_drive()
         self.run("runuser", "-u", "xr18-studio", "--", "test", "-w", DRIVE / "recordings")
-        self.run("systemctl", "is-active", *SERVICES)
-        self.run("nft", "list", "table", "inet", "xr18_local_http")
         for service in SERVICES:
+            self.run("systemctl", "is-active", service)
             self.run("systemctl", "is-enabled", service)
+        self.run("nft", "list", "table", "inet", "xr18_local_http")
         context = self.tls_context()
         live_state(self.https, context, release=RELEASE)
         with urlopen(self.https + "/recovery/api/status", context=context, timeout=8) as reply:
@@ -272,6 +272,22 @@ class Install:
                 remote = hashlib.sha256(reply.read()).digest()
             if remote != hashlib.sha256(path.read_bytes()).digest():
                 raise ValueError(f"Unexpected browser asset served: {path.name}")
+        self.run(self.python, "-c", """
+import asyncio
+import ssl
+import sys
+import aiohttp
+
+async def check():
+    context = ssl.create_default_context(cafile=sys.argv[2])
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as session:
+        async with session.ws_connect(sys.argv[1], ssl=context) as websocket:
+            frame = await asyncio.wait_for(websocket.receive_json(), timeout=8)
+            if not frame.get("engine_online"):
+                raise ValueError("Studio did not report an online engine over its WebSocket")
+
+asyncio.run(check())
+""", f"wss://{self.args.address}:8443/ws", PKI / "ca.crt")
         alsa = self.output("arecord", "-L", accepted=(0, 1)).splitlines()
         if self.args.device in alsa:
             print(f"ALSA capture device detected: {self.args.device}")

@@ -35,7 +35,7 @@ It adds a boot mount entry if needed and preserves compatible entries and
 existing recordings. It installs the build and runtime packages, builds the
 engine, installs and checks the Python package, activates the managed release,
 and sets up HTTPS, Recovery, and LAN hostname advertisement. It checks the
-enabled services, drive access, Studio status, Recovery API, and served UI files.
+enabled services, drive access, Studio status, the WebSocket, Recovery API, and served UI files.
 
 Install the public CA certificate on each browser device. The installer prints
 the address and CA export command. Open Studio over HTTPS on port 8443 and
