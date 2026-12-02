@@ -64,12 +64,12 @@ def stage_research_worker(source, studio):
         shutil.copy2(source / 'scripts' / script, audio_tools / script)
 
 
-def stage(source, name, label, package=None, *, research_worker=False):
+def stage(source, name, label, package=None, *, research_worker=False, engine=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
         raise ValueError("Invalid release identifier")
     source = source.resolve()
     package = package or source / "studio"
-    binary = source / "build/xr18-engine"
+    binary = engine or source / "build/xr18-engine"
     if not (package / "static/ui/index.html").is_file() or not binary.is_file():
         raise ValueError("Build the UI and native engine before staging")
     for item in [package, *package.rglob("*")]:
@@ -78,18 +78,22 @@ def stage(source, name, label, package=None, *, research_worker=False):
     control.RELEASES.mkdir(exist_ok=True, mode=0o755)
     dest = control.RELEASES / name
     dest.mkdir(mode=0o755)  # Never overwrite an existing release.
-    shutil.copytree(package, dest / "studio", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    if research_worker:
-        stage_research_worker(source, dest / 'studio')
-    shutil.copy2(binary, dest / "xr18-engine")
-    for path in (dest / "studio").rglob("*.py"):
-        ast.parse(path.read_text())
-    for path in [dest, *dest.rglob("*")]:
-        os.chown(path, 0, 0)
-        path.chmod(0o755 if path.is_dir() or path.name == "xr18-engine" else 0o644)
-    files = {str(p.relative_to(dest)): hashlib.sha256(p.read_bytes()).hexdigest() for p in dest.rglob("*") if p.is_file()}
-    control.persist(dest / "release.json", {"label": label, "files": files})
-    control.verify_release(name)
+    try:
+        shutil.copytree(package, dest / "studio", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        if research_worker:
+            stage_research_worker(source, dest / 'studio')
+        shutil.copy2(binary, dest / "xr18-engine")
+        for path in (dest / "studio").rglob("*.py"):
+            ast.parse(path.read_text())
+        for path in [dest, *dest.rglob("*")]:
+            os.chown(path, 0, 0)
+            path.chmod(0o755 if path.is_dir() or path.name == "xr18-engine" else 0o644)
+        files = {str(p.relative_to(dest)): hashlib.sha256(p.read_bytes()).hexdigest() for p in dest.rglob("*") if p.is_file()}
+        control.persist(dest / "release.json", {"label": label, "files": files})
+        control.verify_release(name)
+    except BaseException:
+        shutil.rmtree(dest)
+        raise
     print(f"Prepared {name}. Select it in Setup when the recorder is idle.")
 
 
@@ -106,7 +110,8 @@ def install():
         packages = list((control.BASE / ".venv/lib").glob("python*/site-packages/studio"))
         if len(packages) != 1:
             raise ValueError("Cannot identify installed Python package")
-        stage(control.BASE, "before-appliance", "Previous installed release", packages[0])
+        if not (control.RELEASES / "before-appliance").exists():
+            stage(control.BASE, "before-appliance", "Previous installed release", packages[0])
         control.select_release("before-appliance")
         control.persist(control.STATE / "releases.json", {"current": "before-appliance", "previous": ""})
     # Keep a single durable backup of the installation's original service/config files.
@@ -151,6 +156,7 @@ def main():
     create.add_argument("--source", type=Path, required=True)
     create.add_argument("--id", required=True)
     create.add_argument("--label", required=True)
+    create.add_argument("--engine", type=Path)
     create.add_argument("--research-worker", action="store_true")
     activate = sub.add_parser("activate")
     activate.add_argument("id")
@@ -158,7 +164,7 @@ def main():
     if args.op == "install":
         install()
     elif args.op == "stage":
-        stage(args.source, args.id, args.label, research_worker=args.research_worker)
+        stage(args.source, args.id, args.label, research_worker=args.research_worker, engine=args.engine)
     else:
         # Initial migration is administrator-only. Later updates use the app's idle guard.
         config = control.tomllib.loads(Path("/etc/xr18-studio.toml").read_text())["studio"]

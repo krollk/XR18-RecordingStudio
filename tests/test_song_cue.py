@@ -61,7 +61,7 @@ def test_context_repair_requires_stable_neighbouring_controls(monkeypatch):
         rows=[{'line_number':1,'text':'control phrase','accepted':True,'start_seconds':10},
               {'line_number':2,'text':'disputed phrase','accepted':False,'start_seconds':14}]
         runner=SimpleNamespace(remaining=lambda:100,folder=__import__('pathlib').Path('.'),save=lambda *a:None)
-        transport=SimpleNamespace(ledger=lambda:{},save=lambda *a:None)
+        transport=SimpleNamespace(job_budget=lambda runner:{},save=lambda *a:None)
         return await song_lyric_repair.repair_context(runner,transport,None,{'decoded_duration_seconds':20},{'line_alignments':rows})
     assert asyncio.run(run(10))['line_alignments'][1]['accepted']
     assert not asyncio.run(run(10.5))['line_alignments'][1]['accepted']
@@ -80,7 +80,7 @@ def test_overlapping_repeats_do_not_delete_source_lines(monkeypatch):
     rows=[{'line_number':i,'text':'same repeated phrase','start_seconds':10,'accepted':False} for i in (1,2)]
     song={'arrangement':{'sections':[{'lyrics':copy.deepcopy(rows)}]}}
     runner=SimpleNamespace(remaining=lambda:100,folder=Path('.'),save=lambda *a:None)
-    transport=SimpleNamespace(ledger=lambda:{},save=lambda *a:None)
+    transport=SimpleNamespace(job_budget=lambda runner:{},save=lambda *a:None)
     output=asyncio.run(song_lyric_repair.repair_occurrences(runner,transport,None,
         {'audio_sha256':'test','decoded_duration_seconds':30},song,{'line_alignments':rows}))
     assert len(output['line_alignments'])==2 and output['occurrence_groups']==[]

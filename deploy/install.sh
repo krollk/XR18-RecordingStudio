@@ -15,8 +15,8 @@ drive_type=$(findmnt -n -o FSTYPE --target "$drive_path")
 [[ $drive_type == ext4 || $drive_type == ntfs3 ]] || { echo "Use an ext4 filesystem or the kernel ntfs3 driver; FUSE mounts are not supported." >&2; exit 1; }
 [[ $(stat -c %d "$drive_path") != $(stat -c %d /) ]] || { echo "Refusing to use the root filesystem." >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y --no-install-recommends g++ cmake make pkg-config libasound2-dev libsndfile1-dev nlohmann-json3-dev python3-venv ffmpeg alsa-utils rsync
+apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 update
+apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 install -y --no-install-recommends g++ cmake make pkg-config libasound2-dev libsndfile1-dev nlohmann-json3-dev python3-venv ffmpeg alsa-utils rsync
 id xr18-studio &>/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin xr18-studio
 usermod -a -G audio xr18-studio
 source_path=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
