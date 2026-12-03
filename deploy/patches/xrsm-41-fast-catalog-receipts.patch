@@ -1,0 +1,180 @@
+--- a/studio/playback_words.py
++++ b/studio/playback_words.py
+@@ -12,12 +12,22 @@
+ from .song_playability import research_lyric_position
+ from .storage import StudioError
+ from .timing_repair import grid, saved_lyric_onset
++from .timing_cache import file_stamp
++
++
++TRANSCRIPTS = ('music-lyric-independent-repair.json', 'music-playability-evidence.json', 'music-cloud-measurements.json')
++
++
++def _file_stamp(path):
++    try:
++        return tuple(file_stamp(path.stat()))
++    except FileNotFoundError:
++        return None
+
+
+ def _stamp(path):
+     try:
+-        stat = path.stat()
+-        return stat.st_mtime_ns, stat.st_size
++        return _file_stamp(path)
+     except OSError:
+         return None
+
+@@ -153,6 +163,34 @@
+     def __init__(self, state):
+         self.state = state
+
++    def manifests(self):
++        return (self.state/'song-cloud-jobs').glob('*/reference/reference-manifest.json')
++
++    def decisions(self):
++        return (self.state/'timing-repairs').glob('*/*/decisions.json')
++
++    @staticmethod
++    def section_files(decision):
++        work = decision.parent
++        return [work.parent/'job.json', decision, work/'section-0.json', work/'section-1.json',
++                *sorted(work.glob('phrase-*-False-*.json'))]
++
++    def revision(self):
++        """Observe every file that can contribute words, without reading the transcript bodies."""
++        # Traversal order breaks ties between equally close word observations.
++        try:
++            files = []
++            for manifest in self.manifests():
++                root = manifest.parents[1]
++                files.append(manifest)
++                files.extend(root/name for name in ('music-lyric-words.json', 'music-cue-alignment.json',
++                                                     'music-reviewed-lyrics.json', *TRANSCRIPTS))
++            for decision in self.decisions():
++                files.extend(self.section_files(decision))
++            return digest([(str(path), _file_stamp(path)) for path in files])
++        except OSError:
++            return None
++
+     def candidates(self, sha, sections):
+         by_text = {}
+         requested = [(row['text'], row['start_seconds']) for section in sections for row in section.get('lyrics', [])
+@@ -164,7 +202,7 @@
+
+         # Folder names come from the two research stores. The recording hash is
+         # authoritative even when a song was copied or its title was changed.
+-        for manifest in (self.state/'song-cloud-jobs').glob('*/reference/reference-manifest.json'):
++        for manifest in self.manifests():
+             try:
+                 if _manifest_sha(manifest, _stamp(manifest)) != sha:
+                     continue
+@@ -177,7 +215,7 @@
+                 path = manifest.parents[1]/'music-cue-alignment.json'
+                 if stamp := _stamp(path):
+                     add(_cloud_words(path, stamp, _stamp(path.with_name('music-reviewed-lyrics.json'))))
+-                for name in ('music-lyric-independent-repair.json', 'music-playability-evidence.json', 'music-cloud-measurements.json'):
++                for name in TRANSCRIPTS:
+                     path = manifest.parents[1]/name
+                     if stamp := _stamp(path):
+                         for offset, entries in _transcript_windows(path, sha, stamp):
+@@ -189,14 +227,13 @@
+             except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                 continue
+         section_keys = {digest(s['id']) for s in sections}
+-        for path in (self.state/'timing-repairs').glob('*/*/decisions.json'):
++        for path in self.decisions():
+             work = path.parent
+             if work.name not in section_keys:
+                 continue
+             try:
+-                paths = [work.parent/'job.json', path, work/'section-0.json', work/'section-1.json']
+-                paths.extend(sorted(work.glob('phrase-*-False-*.json')))
+-                add(_section_words(work, sha, tuple(_stamp(p) for p in paths)))
++                files = self.section_files(path)
++                add(_section_words(work, sha, tuple((p.name, _stamp(p)) for p in files)))
+             except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                 continue
+         return by_text
+--- a/studio/showtime.py
++++ b/studio/showtime.py
+@@ -265,6 +265,7 @@
+         store = self.studio.songs.reference.store
+         revisions = self.pack_revisions.copy()
+         relevant = {song_id for song_id, fmt in revisions if fmt == audio_format}
++        archives = self.studio.songs.word_archives.revision() if relevant else None
+         sources = self.studio.songs.showtime_sources(relevant)
+         song_ids = {song['id'] for song in sources}
+         for key in revisions:
+@@ -276,9 +277,8 @@
+             if availability is not None:
+                 listing['audio_availability'] = availability
+             receipt = revisions.get((song['id'], audio_format))
+-            if receipt and receipt[0][0] == self.pack_key(song) and receipt[0][1] == digest(
+-                    self.studio.songs.playback_arrangement(song)):
+-                listing['pack_revision'] = receipt[1]
++            if receipt and archives is not None and receipt[0] == archives and receipt[1] == self.pack_key(song):
++                listing['pack_revision'] = receipt[2]
+             songs.append(listing)
+         return {'songs': songs}
+
+@@ -463,11 +463,16 @@
+             store = self.studio.songs.reference.store
+             folder, _ = store.asset(song)
+             map_path = store.map_path(song)
++        except StudioError:
++            paths = []
++        else:
+             paths = [folder / 'reference.webm', map_path, map_path.with_suffix('.alignment.json')]
+-            stamps = [(path.stat().st_mtime_ns, path.stat().st_size) if path.is_file() else None for path in paths]
+-        except StudioError:
+-            stamps = []
+-        return digest([chart(song), song.get('_reference_stems'), (song.get('audio_quality') or {}).get('source_manifest'), stamps])
++        try:
++            stamps = [(str(path), stamp) for path, stamp in file_stamps(paths).items()]
++        except (OSError, StudioError):
++            return None
++        # Projection also consumes saved research evidence outside chart() and the source manifest.
++        return digest([song, stamps])
+
+     async def pack(self, song_id, audio_format=None, *, asset_request=False):
+         cache_key = (song_id, audio_format)
+@@ -475,23 +480,32 @@
+             song = await asyncio.to_thread(self.studio.songs.saved_song, song_id)
+             source_key = await asyncio.to_thread(self.pack_key, song)
+             cached = self.packs.get(cache_key)
+-            if asset_request and cached is not None and cached[0][0] == source_key:
++            if asset_request and source_key is not None and cached is not None and cached[0][0] == source_key:
+                 return cached[1:]
+-            song['arrangement'] = await asyncio.to_thread(self.studio.songs.playback_arrangement, song)
+-            key = (source_key, digest(song['arrangement']))
+-            if cached is None or cached[0] != key:
++            archives = self.studio.songs.word_archives
++            before = await asyncio.to_thread(archives.revision)
++            arrangement = await asyncio.to_thread(self.studio.songs.playback_arrangement, song)
++            key = (source_key, digest(arrangement))
++            if source_key is None or cached is None or cached[0] != key:
+                 if self.studio.state != 'idle':
+                     raise StudioError('Practice downloads will update when Studio is idle.', 409)
+-                build = asyncio.create_task(asyncio.to_thread(self.build_pack, song, key, audio_format))
++                projected = {**song, 'arrangement': arrangement}
++                build = asyncio.create_task(asyncio.to_thread(self.build_pack, projected, key, audio_format))
+                 try:
+                     cached = await asyncio.shield(build)
+                 except asyncio.CancelledError:
+                     await asyncio.gather(build, return_exceptions=True)
+                     raise
++            # A changing input can yield a usable response but cannot certify a later catalogue check.
++            # Refresh the receipt even on a manifest cache hit when the pack itself is identical.
++            if (before is not None and source_key is not None and before == await asyncio.to_thread(archives.revision)
++                    and source_key == await asyncio.to_thread(self.pack_key, song)):
+                 if len(self.packs) >= 64 and cache_key not in self.packs:
+                     self.packs.pop(next(iter(self.packs)))
+                 self.packs[cache_key] = cached
+-                self.pack_revisions[cache_key] = (key, cached[1]['revision'])
++                self.pack_revisions[cache_key] = (before, source_key, cached[1]['revision'])
++            else:
++                self.pack_revisions.pop(cache_key, None)
+             return cached[1:]
+
+     async def control(self, payload, token):
