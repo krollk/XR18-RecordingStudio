@@ -519,3 +519,7 @@ Verification: regression coverage is in `tests/test_songs.py`, `tests/lyric-time
 Verification on 14 November 2026: 42 Python/native regression tests passed on Linux against a fresh isolated engine build; 31 frontend tests passed; TypeScript compilation and the Vite production build passed. The initial Windows recording checks failed at the existing read-only-file `os.fsync` call, and the initial Linux reference check used an older engine binary. Both were resolved for verification by running the suite on Linux against current compiled source. No deployment or physical XR18 listening test was performed.
 
 XRSM-4 was subsequently deployed and verified on the physical studio on 14 November 2026. See [deployment and XR18 evidence](xrsm-4-deployment.md) for the release, rollback check, USB loopback results and verification limits.
+
+## When Songs does not open
+
+A Studio tab left open during a Pi update can still ask for a Songs file from the previous release. If Songs shows **Couldn’t open Songs**, use **Reload Studio** to fetch the current release and return to the same URL. The rest of the Studio navigation stays available while the message is open. On an older version displaying **Unexpected Application Error**, refresh the browser tab. [XRSM-103](https://kelvinkroll.atlassian.net/browse/XRSM-103)
