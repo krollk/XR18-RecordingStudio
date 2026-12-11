@@ -212,6 +212,22 @@ and stop reached the fixture with the expected run and revision. A stale stream
 disabled transport until updates returned. Viewer permissions and the separate
 practice download page passed. The fixture issued no commands to physical hardware.
 
+## Showtime controls rollout — 19 November 2026
+
+The Pi served `studio-20261119-showtime-controls` from `947b6be`.
+The guarded updater installed it, rolled back to `studio-20261119-toast-run-cleanup`,
+and reinstalled it. Both services were active and Studio was idle with live
+routing restored. All 10 served UI files matched the staged release. The other
+97 release files, saved song library and 822 protected timing records matched the
+baseline. Rollback is available under Setup → System & recovery → Updates & rollback.
+
+Studio then advanced to `studio-20261119-chord-countdown-r2` from
+`e0fa2e4`, a descendant of the Showtime fix. The installed tablet
+loaded the new bundle and showed no Practice packs button. It enabled Play
+on Pi for Hypersonic Missiles in Reference mode and opened the separate download
+manager from Settings. The check left Studio idle. The rollback target
+at that point was `studio-20261119-showtime-controls`.
+
 ## Showtime song picker and tablet navigation — 20 November 2026
 
 The production web build, 83 JavaScript unit tests, four-viewport stage test and
