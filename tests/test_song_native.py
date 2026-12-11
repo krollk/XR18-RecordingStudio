@@ -166,7 +166,7 @@ def test_unmatched_lyrics_keep_text_and_matched_rows_clear_stale_playback_coordi
     assert rows[1]['text']=='Missing words' and rows[1]['start_seconds']==30
     assert [r['status'] for r in result]==['audio_estimate','needs_review']
 
-async def test_research_button_reuses_original_job_without_spend_cap(tmp_path,monkeypatch):
+async def test_new_research_keeps_legacy_pilot_separate(tmp_path,monkeypatch):
     import asyncio
     from types import SimpleNamespace
     from studio.song_cloud import CloudAudioJobs
@@ -181,9 +181,10 @@ async def test_research_button_reuses_original_job_without_spend_cap(tmp_path,mo
     result=await jobs.start('test-key',{'mode':'research','job_id':'00000000-0000-0000-0000-000000000001',
         'title':'Sympathy for the Devil','artist':'The Rolling Stones','recording':''})
     await asyncio.gather(*jobs.tasks.values())
-    assert result['id']==old and result['budget']==budget and result['mode']=='research'
+    assert result['id']=='00000000-0000-0000-0000-000000000001' and result['mode']=='research'
     assert result['enforce_spend_cap'] is False
-    assert result['use_saved_research'] and result['compare_models']
+    assert 'previous_job_id' not in result and 'use_saved_research' not in result
+    assert json.loads((folder/'job.json').read_text())['budget'] == budget
 
 
 async def test_uncapped_native_research_keeps_usage_and_uncertain_submission_guards(tmp_path):

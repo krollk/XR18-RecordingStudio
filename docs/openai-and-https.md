@@ -72,7 +72,13 @@ Official references: [API key handling](https://developers.openai.com/api/docs/g
 
 `tests/test_openai_settings.py` exercises encrypted storage, one-time migration, restart, write-only key handling, local key administration, HTTP/origin restrictions, request limits and shared HTTP/HTTPS lifecycle. Cloud worker tests exercise submission above the former Studio cap, usage records and reuse of cached provider receipts. Provider calls use test doubles.
 
-XRSM-58's production build, 146 focused Linux tests, 88 JavaScript tests and the Songs Chromium suite passed. The browser test migrated a fixture key in Setup, confirmed that the passphrase form disappeared, and opened Research song without an unlock. The checks use test keys and mocked providers. A Pi rollout needs the updated web and research-worker modules from the same release.
+XRSM-58's production build, 146 focused Linux tests, 88 JavaScript tests and the Songs Chromium suite passed. The browser test migrated a fixture key in Setup, confirmed that the passphrase form disappeared, and opened Research song without an unlock. The checks use test keys and mocked providers.
+
+## XRSM-58 Pi rollout on 20 November 2026
+
+The Pi serves `studio-20261120-song-lookup-r2` from `463caeb`, which includes the existing Showtime picker and chord countdown. The guarded updater installed it, rolled back to `studio-20261120-showtime-picker`, and reinstalled it. All 10 served UI files, six web modules and six research-worker modules matched the package. The other 85 release files, saved song library, 836 timing records and encrypted credentials matched their baselines. A root-only copy of the original encrypted key is retained on the Pi for rollback after migration.
+
+Trusted HTTPS Chromium checks at 1440 and 390 px confirmed the migration form and rejection of remote key administration. The Pi's isolated runtime fixture verified migration, key access after restart, research above the former Studio cap and reuse of the cached provider response. The user’s saved key is still in its original encrypted format and needs its existing passphrase once. The web and recorder engine services were active and the transport was idle. The XR18 console was offline during routing verification.
 
 ## Installed appliance — 9 November 2026
 

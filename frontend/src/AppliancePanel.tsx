@@ -3,7 +3,7 @@ import { useApp } from "./store";
 import { Modal } from "./Modal";
 import type { Status } from "./types";
 type Appliance = NonNullable<Status["appliance"]>;
-export function AppliancePanel() {
+export function AppliancePanel({ onOpenPower }: { onOpenPower: () => void }) {
   const { status: s, busy, run } = useApp();
   const appliance = (s?.appliance || {}) as Appliance;
   const [action, setAction] = useState(""),
@@ -24,7 +24,6 @@ export function AppliancePanel() {
   const canSetClock = idle && appliance.available && clock?.available && !s?.soundcheck.return_available;
   const names: Record<string, string> = {
     clock: "Set time from this device",
-    shutdown: "Shut down Pi",
     eject: "Eject recording drive",
     update: "Install prepared update",
     rollback: "Restore previous release",
@@ -130,10 +129,11 @@ export function AppliancePanel() {
               Eject drive…
             </button>
             <button
-              disabled={!idle || !appliance.available}
-              onClick={() => setAction("shutdown")}
+              type="button"
+              aria-haspopup="dialog"
+              onClick={onOpenPower}
             >
-              Shut down…
+              Pi power…
             </button>
           </div>
           <p className="hint">
@@ -161,8 +161,6 @@ export function AppliancePanel() {
           <p>
             {action === "clock"
               ? `Set the Pi to ${formatTime(deviceNow)} (${clock?.timezone || "UTC"})? Check that this device's date and time are correct. Existing recording timestamps will stay as they are.`
-              : action === "shutdown"
-              ? "The Pi will stop and the app will disconnect. Power it on again to reconnect."
               : action === "eject"
                 ? "Sharing will stop and the app will briefly restart to release the drive. Wait for “safely ejected” after reconnecting before unplugging it."
                 : `The app will briefly disconnect while switching to ${action === "rollback" ? appliance.previous : release}. Recordings stay on the recording drive.`}

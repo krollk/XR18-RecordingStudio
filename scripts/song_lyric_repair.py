@@ -31,7 +31,7 @@ async def repair_occurrences(runner,transport,reference,manifest,song,output):
     if not bad:return output
     revised=copy.deepcopy(output);by={r['line_number']:r for r in revised['line_alignments']}
     omitted=[];evidence=[];duration=manifest['decoded_duration_seconds']
-    async with CueClient(runner,reference,manifest,transport,transport.ledger()) as cue:
+    async with CueClient(runner,reference,manifest,transport,transport.job_budget(runner)) as cue:
         for group in occurrence_groups(rows,bad):
             if runner.remaining()<12:break
             # Forced alignment cannot prove that repeated source occurrences
@@ -105,6 +105,7 @@ def reject_conflicts(output):
     for row in output['line_alignments']:
         if row['line_number'] in bad and row.get('accepted'):
             row.update(accepted=False,scope='source estimate',end_seconds=None,ending_measured=False)
+            row.pop('word_timings', None)
             row.setdefault('reasons',[]).append('Consecutive lyric occurrences claim the same audio onset.')
     return output
 
@@ -168,7 +169,7 @@ async def repair_context(runner,transport,reference,manifest,output):
         lo=max(0,i-1);hi=min(len(rows),i+2)
         if groups and lo<=groups[-1][1]:groups[-1]=(groups[-1][0],hi)
         else:groups.append((lo,hi))
-    async with CueClient(runner,reference,manifest,transport,transport.ledger()) as cue:
+    async with CueClient(runner,reference,manifest,transport,transport.job_budget(runner)) as cue:
         for lo,hi in groups[:3]:
             if runner.remaining()<15:break
             group=rows[lo:hi];times=[r.get('start_seconds') for r in group if finite(r.get('start_seconds'))]
@@ -189,7 +190,9 @@ async def repair_context(runner,transport,reference,manifest,output):
                 evidence.append({'samples':samples,'decisions':decisions,'controls_passed':controls_ok})
                 if controls_ok:
                     for original,decision in zip(group,decisions):
-                        if original['line_number'] in bad and decision['accepted']:original.update(decision)
+                        if original['line_number'] in bad and decision['accepted']:
+                            original.pop('word_timings', None)
+                            original.update(decision)
             except ValueError as error:
                 runner.save('Context lyric repair stopped: '+str(error));break
     transport.save(runner.folder/'music-lyric-context-repair.json',{'evidence':evidence,'output':revised})
@@ -203,12 +206,13 @@ def transcript_recovery(output,regions):
     Transcript disagreement never rewrites a lyric to fit the recognizer.
     """
     from studio.song_cue import finite
+    from studio.lyric_words import match_word_timings
     revised=copy.deepcopy(output)
     rows=revised['line_alignments']
     occurrences=Counter(tuple(lexical(row['text'])) for row in rows)
     for row in rows:
         if row.get('accepted'):continue
-        phrase=lexical(row['text']);hits=[]
+        phrase=lexical(row['text']);hits=[];observations=[]
         if len(phrase)<3 or occurrences[tuple(phrase)]>1:continue
         for region in regions:
             if region.get('status')!='completed':continue
@@ -223,13 +227,17 @@ def transcript_recovery(output,regions):
                 if any(not finite(w.get('start')) or not finite(w.get('end')) or not 0<=w['start']<w['end']<=region['end']-region['start'] for w in selected):continue
                 if any(b['start']<a['end']-.02 or b['start']-a['end']>2 for a,b in zip(selected,selected[1:])):continue
                 hits.append(region['start']+selected[0]['start'])
+                observations.append(match_word_timings(row['text'], selected, region['start'], region['end']-region['start']))
         hits=sorted(set(hits))
         if len(hits)!=1:continue
         t=hits[0];index=rows.index(row)
         before=[r['start_seconds'] for r in rows[:index] if r.get('accepted') and finite(r.get('start_seconds'))]
         after=[r['start_seconds'] for r in rows[index+1:] if r.get('accepted') and finite(r.get('start_seconds'))]
         if (before and t<=max(before)+.15) or (after and t>=min(after)-.15):continue
-        row.update(accepted=True,start_seconds=t,end_seconds=None,ending_measured=False,
+        row.pop('word_timings', None)
+        if observations[0] and all(words == observations[0] for words in observations):
+            row['word_timings'] = observations[0]
+        row.update(accepted=True,start_seconds=t,end_seconds=None,ending_measured=False,analysis_variant_used=False,
                    scope='line onset',word_timings_verified=False,reasons=[],
                    timing_basis='unique exact independent transcript phrase',
                    limitations=['Independent transcript onset estimate; ending remains unmeasured.'])

@@ -29,7 +29,7 @@ public:
 private:
     double exact_frame = 0, base_bpm;
     std::string base_meter, pulse;
-    int absolute_bar = 0, destination_bar = 1;
+    int absolute_bar = 0, destination_bar = 1, last_bar = 0;
     std::deque<Beat> history;
     static void check(bool good, const char* why) { if (!good) throw std::runtime_error(why); }
     static bool valid_tempo(double value) { return std::isfinite(value) && value >= 30 && value <= 300; }
@@ -43,7 +43,7 @@ private:
         current.bar = destination_bar+std::max(0, absolute_bar-count);
         current.count_bar = absolute_bar+1;
         current.count_bars = count;
-        current.phase = absolute_bar < count ? "count-in" : (!capture && total && current.bar > total ? "completed" : "song");
+        current.phase = absolute_bar < count ? "count-in" : (!capture && last_bar && current.bar > last_bar ? "completed" : "song");
         int target = std::max(1, current.bar), first = 1;
         current.section = sections.empty() ? -1 : int(sections.size())-1;
         for (size_t i=0; i<sections.size(); ++i) {
@@ -113,6 +113,14 @@ public:
             check(std::find(occupied.begin(),occupied.end(),key)==occupied.end(), "Duplicate cue bar"); occupied.push_back(key);
         }
         check(!capture || sections.empty(), "Capture must use a steady base click");
+        last_bar = total;
+        if (plan.contains("audition_range")) {
+            const auto& range = plan.at("audition_range");
+            check(!capture && !preview && !count && range.is_array() && range.size()==2 &&
+                  range[0].is_number_integer() && range[1].is_number_integer(), "Invalid audition range");
+            destination_bar = range[0]; last_bar = range[1];
+            check(destination_bar >= 1 && destination_bar <= last_bar && last_bar <= total, "Audition outside song");
+        }
         enter_bar(0); history.push_back(current);
     }
     void jump(int section, uint64_t frame, int delta) {

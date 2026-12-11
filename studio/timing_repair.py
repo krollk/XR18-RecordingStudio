@@ -8,6 +8,9 @@ import aiohttp
 from .edits import digest, EditConflict
 from .storage import StudioError, atomic_json
 from . import reference_alignment
+from . import chord_measurement, timing_audio_worker
+from .chord_placement import measured_chord, section_segments, UNCERTAIN_CHORD
+from .lyric_words import set_word_timings
 from .timing_cache import matching_timing_jobs
 from .song_forced_quality import assess, read_limited, tokens
 from .song_cue import pair_decision
@@ -100,6 +103,8 @@ def proposals(song, mapping, section_id, decisions):
                      'reasons':reasons, 'start_seconds':decision.get('start_seconds'), 'end_seconds':decision.get('end_seconds'),
                      'repair_position':{'start':start-origin if start is not None else None,
                                         'end':end-origin if end is not None else None}})
+        if not reasons and not decision.get('analysis_variant_used'):
+            set_word_timings(rows[-1], decision.get('word_timings'), mapping.get('audio_sha256'))
     for index, chord in enumerate(section.get('chords', [])):
         start = coordinate(chord.get('start_seconds'), points, mapping)
         fits = start is not None and origin <= start < origin+section['bars']
@@ -133,6 +138,7 @@ def flag_overlapping_proposals(song, mapping, results):
                     changes.extend(((a, right), (b, left)))
     for row, neighbour in changes:
         row['status'] = 'unresolved'
+        set_word_timings(row, None)
         reason = f"A matching proposal in {neighbour['name']} has timing at this onset. Check the section boundary."
         if reason not in row['reasons']:
             row['reasons'].append(reason)
@@ -140,14 +146,9 @@ def flag_overlapping_proposals(song, mapping, results):
 
 async def research(reference, rows, bounds, folder):
     """Paired section alignment, then bounded phrase refinement for failures."""
-    from .provider_credentials import runtime_token, check_key
+    from .provider_credentials import runtime_token
+
     key = runtime_token('elevenlabs')
-    allowance = (await check_key('elevenlabs', key))['allowance']
-    if (allowance.get('tier') != 'free' or allowance.get('allowed_to_extend_character_limit') or
-        allowance.get('max_credit_limit_extension') != 0 or
-        float((allowance.get('current_overage') or {}).get('amount', 0)) != 0 or
-        allowance['character_limit']-allowance['character_count'] < 1000):
-        raise StudioError('Timing research requires included ElevenLabs credits with overages disabled and at least 1,000 credits available.', 422)
     folder.mkdir(parents=True,exist_ok=True)
     calls=0
     async with aiohttp.ClientSession(headers={'xi-api-key':key}, timeout=aiohttp.ClientTimeout(total=40), trust_env=False) as session:
@@ -162,7 +163,8 @@ async def research(reference, rows, bounds, folder):
             form.add_field('text','\n'.join(r['text'] or '' for r in wanted))
             async with session.post('https://api.elevenlabs.io/v1/forced-alignment',data=form,allow_redirects=False) as response:
                 raw=await read_limited(response.content)
-                if response.status!=200: raise StudioError(f'Timing provider returned HTTP {response.status}; song preserved.',422)
+                if response.status != 200:
+                    raise StudioError(f'ElevenLabs forced alignment returned HTTP {response.status}. The saved song was preserved.', 422)
                 result=json.loads(raw)
             atomic_json(folder/(label+'.json'),{'start':start,'end':end,'response':result})
             return assess(wanted,result,start,end-start,{})['lines']
@@ -203,7 +205,6 @@ async def excerpt(reference,audio,start,end):
 
 
 async def research_chords(reference,song,mapping,section_id,folder):
-    from pathlib import Path
     section=next(s for s in song['arrangement']['sections'] if s['id']==section_id)
     offsets,points=grid(song,mapping);origin,count=offsets[section_id]
     anchors=[a for a in mapping['anchors'] if a['section_id']==section_id]
@@ -212,35 +213,24 @@ async def research_chords(reference,song,mapping,section_id,folder):
     if following is None:raise StudioError('No reference anchor closes this section; chord research cannot infer its ending.',422)
     end=following
     if end-start>150:raise StudioError('Chord research section exceeds 150 seconds.',422)
-    folder.mkdir(parents=True,exist_ok=True)
-    audio=folder/'chords.wav';await excerpt(reference,audio,start,end)
-    options={'reference_sha256':mapping['audio_sha256'],'grid':[a['seconds']-start for a in anchors]+[end-start]}
-    atomic_json(folder/'chord-options.json',options)
-    interpreter=Path('/opt/xr18-studio/song-audio-venv/bin/python')
-    if not interpreter.exists():raise StudioError('Local audio research worker is not installed.',503)
-    # The service has no writable home and the audio environment is immutable.
-    # Numba needs an explicit cache in our writable state directory.
-    cache=folder.parent.parent/'numba-cache';cache.mkdir(exist_ok=True)
-    proc=await asyncio.create_subprocess_exec(str(interpreter),'-B',str(Path(__file__).with_name('timing_audio_worker.py')),str(audio),str(folder/'chords.json'),str(folder/'chord-options.json'),stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE,
-        env={**__import__('os').environ,'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1','NUMBA_NUM_THREADS':'1','NUMBA_CACHE_DIR':str(cache.resolve())})
-    try:_,worker_error=await asyncio.wait_for(proc.communicate(),240)
-    except BaseException:
-        if proc.returncode is None:proc.kill();await proc.wait()
-        raise
-    if proc.returncode:
-        atomic_json(folder/'chord-worker-error.json',{'error':worker_error.decode(errors='replace')[-8000:]})
-        raise StudioError('Local acoustic chord analysis failed; existing chords are preserved.',422)
-    output=json.loads((folder/'chords.json').read_text());chart=[];unresolved=[]
+    options={'reference_sha256':mapping['audio_sha256'],'grid':[a['seconds'] for a in anchors]+[end]}
+    output = await chord_measurement.measure_reference(reference, folder, folder.parent.parent/'numba-cache',
+                                                       options, window=(start,end))
+    segments = section_segments(points, origin, section['bars'], mapping.get('review', {}).get('unmapped_ranges', []))
+    chart=[];unresolved=[]
+    sample_rate = timing_audio_worker.SAMPLE_RATE
+    origin_seconds = round(start*sample_rate)/sample_rate
     for event in output['chord_segments']:
-        t=start+event['start_time'];position=coordinate(t,points,mapping)
-        finish=coordinate(min(end-1e-5,start+event['end_time']),points,mapping)
-        if not event['supported'] or position is None or finish is None:
-            unresolved.append({'start_seconds':t,'end_seconds':start+event['end_time'],'candidate':event['chord'],'reason':'Harmonic measurements disagree or lack a clear chord; review this audio passage.'});continue
-        relative=position-origin;ending=finish-origin
-        if not 0<=relative<section['bars']:continue
-        chart.append({'chord':event['chord'].replace(':maj','').replace(':min','m'),'bar':math.floor(relative)+1,'beat':1+(relative%1)*count,
-            'start_seconds':t,'duration_beats':(ending-relative)*count,'timing_basis':'estimated','source_url':None,
-            'repair_position':{'start':relative,'end':ending}})
+        onset = start if event['start_time']==0 else round(origin_seconds+event['start_time'],4)
+        finish = round(origin_seconds+event['end_time'],4)
+        if abs(finish-end) < .0001:
+            finish = end
+        row = measured_chord(event, onset, finish, segments, section['bars'], count)
+        if row is None or event.get('supported') is False:
+            unresolved.append({'start_seconds':onset, 'end_seconds':finish, 'candidate':event['chord'],
+                               'reason':UNCERTAIN_CHORD, **({'chord':row['chord']} if row else {})})
+        else:
+            chart.append(row)
     return {'events':chart,'unresolved':unresolved,'beat_check':output['beat_check'],
         'basis':'Fresh harmonic analysis of the synced recording. A 5 suffix indicates a root/fifth estimate with unresolved major/minor quality. Inversions and extensions need listening review.'}
 
@@ -333,9 +323,9 @@ class TimingRepair:
             raise EditConflict()
         return job, song
 
-    async def timeline_data(self, job, song, section_id):
+    async def timeline_data(self, job, song, section_id, *, saved_only=False):
         from .timing_timeline import model, peaks, review_peaks
-        data = model(job, section_id)
+        data = model(job, section_id, saved_only=saved_only)
         store = self.songs.reference.store
         beginning, ending = self.timeline_bounds(song, data['segments'])
         clip_id = digest({'timeline': data['section_id'], 'mapping': job['mapping'], 'start': beginning, 'end': ending})
@@ -434,10 +424,18 @@ class TimingRepair:
                     path.mkdir(parents=True)
                     atomic_json(path/'job.json', job)
                 if payload.get('include_timeline') is True:
-                    return {
+                    saved_only = payload.get('view') == 'saved'
+                    response = {
                         'id': job['id'], 'status': job['status'], 'section_ids': job['section_ids'],
-                        'timeline': await self.timeline_data(job, song, sid),
+                        'timeline': await self.timeline_data(job, song, sid, saved_only=saved_only),
                     }
+                    if saved_only:
+                        from .timing_timeline import model
+                        response['has_research'] = any(row['section_id'] == sid for row in job['sections'])
+                        if response['has_research']:
+                            prior = model(job, sid)
+                            response['legacy_draft_baseline'] = {lane: prior[lane] for lane in ('chords', 'lyrics')}
+                    return response
                 return job
             if action == 'timing-repair-start':
                 if self.tasks: raise StudioError('Timing research is already running.', 409)
@@ -460,7 +458,11 @@ class TimingRepair:
             if action not in ('timing-repair-apply','timing-repair-review','timing-repair-listen','timing-repair-apply-selected', 'timing-repair-timeline', 'timing-repair-timeline-apply'): raise StudioError('Unknown timing research operation.', 400)
             job, song = self.ready_job(payload, current)
             if action == 'timing-repair-timeline':
-                return await self.timeline_data(job, song, payload.get('section_id'))
+                if payload.get('view') == 'preview':
+                    from .timing_timeline import research_preview
+                    return research_preview(job, payload.get('section_id'))
+                return await self.timeline_data(job, song, payload.get('section_id'),
+                                                saved_only=payload.get('view') == 'saved')
             if action == 'timing-repair-timeline-apply':
                 from .timing_timeline import apply, model
                 from .timing_review import items
@@ -469,6 +471,9 @@ class TimingRepair:
                 sid = apply(job, song, payload)
                 check_record(song)
                 lanes = [lane for lane in ('chords', 'lyrics') if payload.get(lane) is not None]
+                from .timing_health import accept_lanes
+                section = next(row for row in song['arrangement']['sections'] if row['id'] == sid)
+                accept_lanes(section, lanes)
                 updated = await asyncio.to_thread(self.songs.versions.minor, current, song, sid, lanes)
                 job.setdefault('original_song', copy.deepcopy(job['song']))
                 job['song'] = copy.deepcopy(song)
@@ -485,7 +490,7 @@ class TimingRepair:
                 await asyncio.to_thread(atomic_json, self.path(job['id'])/'job.json', job)
                 library = await asyncio.to_thread(self.songs.read)
                 if payload.get('include_timeline'):
-                    return {'library': library, 'timeline': model(job, sid)}
+                    return {'library': library, 'timeline': model(job, sid, saved_only=payload.get('view') == 'saved')}
                 return library
             if action != 'timing-repair-apply':
                 from .timing_review import items, apply_selected

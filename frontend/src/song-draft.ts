@@ -1,4 +1,35 @@
-import type { Song } from "./song-types";
+import type { LyricLine, Song } from "./song-types";
+
+/** Move one occurrence, keeping source line order when the destination has numbered lyrics. */
+export function assignLyricToSection(song: Song, index: number, line: LyricLine, sectionId: string, fromSection?: string): Song {
+  const arrangement = song.arrangement;
+  const target = arrangement?.sections.find(section => section.id === sectionId);
+  const origin = fromSection === undefined ? song.unplaced_lyrics : arrangement?.sections.find(section => section.id === fromSection)?.lyrics;
+  if (!arrangement || !target || fromSection === sectionId || !Array.isArray(origin) || origin[index] !== line)
+    return song;
+  const rows = [...target.lyrics];
+  const sourceNumber = line.line_number;
+  const next = sourceNumber == null ? -1 : rows.findIndex(row => row.line_number != null && row.line_number > sourceNumber);
+  // A repaired offset belongs to the original section. Keep absolute recording coordinates.
+  const moved = { ...line };
+  if (moved.repair_position?.start != null) delete moved.repair_position;
+  if (moved.word_timings?.some(word => word.start != null || word.end != null)) {
+    moved.word_timings = moved.word_timings.map(({ start: _start, end: _end, ...recordingWord }) => recordingWord);
+  }
+  rows.splice(next < 0 ? rows.length : next, 0, moved);
+  const remaining = origin.filter((_, i) => i !== index);
+  const updated = { ...song, arrangement: { ...arrangement,
+    sections: arrangement.sections.map(section => {
+      if (section === target) return { ...section, lyrics: rows };
+      if (section.id === fromSection) return { ...section, lyrics: remaining };
+      return section;
+    }) } };
+  if (fromSection === undefined) {
+    if (remaining.length) updated.unplaced_lyrics = remaining;
+    else delete updated.unplaced_lyrics;
+  }
+  return updated;
+}
 
 export function equalSongValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;

@@ -3,13 +3,15 @@ import { LogOut, Wifi, WifiOff } from "lucide-react";
 import { ShowtimeSongPicker, type SongSelection } from "./ShowtimeSongPicker";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Showtime } from "./Showtime";
+import { renderQueuedShowtime } from "./QueuedShowtime";
+import { playablePreview, previewForMode, useShowtimePreview } from "./showtime-preview";
 import { Practice } from "./Practice";
 import { StageControls } from "./StageControls";
 import { restoreStemMix } from "./stem-mix";
 import { SongClockFeed } from "./song-clock";
 import {
   anchorAt, downloadPack, localPacks, removePack, request, studioRequest, watch,
-  ShowtimeHttpError, type Binding, type LiveChart, type LiveState, type Pack, type SongListing,
+  ShowtimeHttpError, type Binding, type LiveChart, type LiveState, type Pack, type ShowtimeMode, type SongListing,
 } from "./showtime-client";
 import type { ReferenceInfo } from "./useReferencePlayback";
 import "./songs.css";
@@ -42,12 +44,10 @@ async function warmOffline() {
   });
 }
 
-function useLive(binding: Binding | null, open: boolean) {
+function useLive(binding: Binding | null, open: boolean, selectedId: string) {
   const [state, setState] = useState<LiveState | null>(null);
-  const [chart, setChart] = useState<LiveChart | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connecting");
   const [reconnecting, setReconnecting] = useState(true);
-  const [issue, setIssue] = useState("");
   const [expired, setExpired] = useState(false);
   const [timingUncertain, setTimingUncertain] = useState(true);
   const feed = useMemo(() => new SongClockFeed(), []);
@@ -57,23 +57,25 @@ function useLive(binding: Binding | null, open: boolean) {
   const clock = useRef<{ offset: number; rtt: number; measured: number } | null>(null);
   const receivedRun = useRef<string | null>(null);
   const lastEpoch = useRef<number | undefined>(undefined);
+  const legacy = !!state && state.ready === undefined;
+  const preview = useShowtimePreview(open ? binding : null,
+    state?.controller && (!state.run_id || state.song_id === selectedId && !legacy) ? selectedId : undefined,
+    legacy, legacy ? state.instance + "/" + state.revision : state?.instance);
+  const active = useStageChart(open ? binding : null, state, preview.chart);
+  const chart = active.chart;
 
   useEffect(() => {
     if (!open || !binding) return;
     const lifetime = new AbortController();
     let connection: AbortController | undefined;
     let retry = 0;
-    let chartFetch: AbortController | undefined;
-    let requestedChart = "";
     let syncing = false;
     let streamHealthy = false;
     let connectingSince = performance.now();
     const resume = Symbol("resume");
-    setIssue("");
     setExpired(false);
     setConnectionStatus("connecting");
     setState(null);
-    setChart(null);
     setReconnecting(true);
     latest.current = null;
     received.current = 0;
@@ -127,32 +129,6 @@ function useLive(binding: Binding | null, open: boolean) {
       setConnectionStatus("connected");
       if (next.clock && !next.jump_pending) feed.receive(next.clock);
       setState(next);
-      if (!next.run_id) {
-        chartFetch?.abort();
-        requestedChart = "";
-        setChart(null);
-        return;
-      }
-      const key = [next.instance, next.run_id, next.chart_revision, next.map_revision].join("/");
-      if (key === requestedChart) return;
-      requestedChart = key;
-      chartFetch?.abort();
-      chartFetch = new AbortController();
-      const signal = chartFetch.signal;
-      void request<LiveChart>("chart/" + encodeURIComponent(next.run_id), binding!, { signal })
-        .then(value => {
-          if (lifetime.signal.aborted || signal.aborted) return;
-          if (value.revision !== next.chart_revision || value.map_revision !== next.map_revision) {
-            requestedChart = "";
-            return;
-          }
-          setChart(value);
-          setIssue("");
-        }).catch(problem => {
-          if (lifetime.signal.aborted || signal.aborted) return;
-          requestedChart = "";
-          if (!(problem instanceof ShowtimeHttpError && problem.status === 409)) setIssue(problem.message);
-        });
     }
 
     async function connect() {
@@ -210,7 +186,6 @@ function useLive(binding: Binding | null, open: boolean) {
     document.addEventListener("visibilitychange", onResume);
     return () => {
       lifetime.abort();
-      chartFetch?.abort();
       window.clearTimeout(retry);
       window.clearInterval(updates);
       window.clearInterval(pings);
@@ -221,7 +196,7 @@ function useLive(binding: Binding | null, open: boolean) {
   function referenceAtFrame(): ReferenceInfo | null {
     const current = latest.current, map = chart?.reference;
     const cursor = current?.cursor;
-    if (!map || !cursor || cursor.pending || current.map_revision !== chart?.map_revision) return null;
+    if (!map || !cursor || cursor.pending || (current.map_revision ?? null) !== (chart?.map_revision ?? null)) return null;
     const estimate = clock.current;
     const age = performance.now() - ((current.sampled_ms ?? 0) + (estimate?.offset ?? 0));
     if (!estimate || age < -20 || age > 250) return null;
@@ -236,9 +211,55 @@ function useLive(binding: Binding | null, open: boolean) {
     const gap = map.review?.unmapped_ranges?.some(range => range.start <= seconds && seconds < range.end);
     return { ...map, position: { ...cursor, seconds, count_in: null, anchor: gap ? null : anchorAt(map.anchors, seconds) } };
   }
-  const matching = chart?.revision === state?.chart_revision && chart?.map_revision === state?.map_revision;
-  return { state, chart, matching, connectionStatus, connected: connectionStatus === "connected",
-    reconnecting, timingUncertain, feed, referenceAtFrame, issue, expired };
+  return { state, chart, preview, retryChart: active.retry, connectionStatus, connected: connectionStatus === "connected",
+    reconnecting, timingUncertain, feed, referenceAtFrame, issue: active.error, expired };
+}
+
+// Both the saved song and its revisions must match before a chart can cross a ready/run boundary.
+function useStageChart(binding: Binding | null, state: LiveState | null, selected: LiveChart | null) {
+  const id = state?.run_id || state?.ready?.id;
+  const songId = state?.run_id ? state.song_id ?? state.cursor?.song_id : state?.ready?.song_id;
+  const revision = state?.run_id ? state.chart_revision : state?.ready?.chart_revision;
+  const map = (state?.run_id ? state.map_revision : state?.ready?.map_revision) ?? null;
+  const mode = state?.run_id ? state.mode : state?.ready?.mode;
+  const preview = useMemo(() => previewForMode(selected, mode, map), [selected, mode, map]);
+  const instance = state?.instance;
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<{ binding: Binding; instance: string; id: string; chart: LiveChart }>();
+  const [failure, setFailure] = useState<{ binding: Binding; key: string; attempt: number; message: string }>();
+  const key = JSON.stringify([instance, id, songId, revision, map]);
+  function matches(value: LiveChart | null | undefined) {
+    return !!value && value.revision === revision && (value.map_revision ?? null) === map &&
+      (!songId || value.song.id === songId);
+  }
+  const saved = loaded?.binding === binding && loaded.instance === instance && (songId || id === loaded.id)
+    ? loaded.chart : null;
+  const chart = id && matches(saved) ? saved : id && songId && matches(preview) ? preview : null;
+  const error = !chart && failure?.binding === binding && failure.key === key && failure.attempt === attempt
+    ? failure.message : "";
+  useLayoutEffect(() => {
+    if (chart && chart === preview && chart !== saved && binding && instance && id) {
+      setLoaded({ binding, instance, id, chart });
+    }
+  }, [chart, preview, saved, binding, instance, id]);
+  useEffect(() => {
+    if (!binding || !instance || !id || chart) return;
+    const operation = new AbortController();
+    const signal = AbortSignal.any([operation.signal, AbortSignal.timeout(15000)]);
+    void request<LiveChart>("chart/" + encodeURIComponent(id), binding, { signal }).then(value => {
+      if (!matches(value)) throw new Error("Studio returned a different chart revision.");
+      if (!operation.signal.aborted) setLoaded({ binding, instance, id, chart: value });
+    }).catch(problem => {
+      if (!operation.signal.aborted) setFailure({ binding, key, attempt, message: problem.message || "Could not load the chart." });
+    });
+    return () => operation.abort();
+  }, [binding, key, attempt, chart]);
+  useEffect(() => {
+    if (!error || !state?.run_id) return;
+    const timer = window.setTimeout(() => setAttempt(value => value + 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [error, state?.run_id]);
+  return { chart, error, retry: () => setAttempt(value => value + 1) };
 }
 
 export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
@@ -268,22 +289,28 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
   const [practice, setPractice] = useState<Pack | null>(null);
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<SongSelection>({ query: "", sort: "title", id: "" });
+  const [preparation, setPreparation] = useState<{ binding: Binding; instance: string; revision: number;
+    song_id: string; mode: ShowtimeMode }>();
   const { show } = useToast();
   const setError = (message: string) => show(message, "error");
   const [busy, setBusy] = useState(false);
-  const [acknowledged, setAcknowledged] = useState<Pick<LiveState, "instance" | "revision">>();
-  const commandPending = useRef(false);
+  const [acknowledged, setAcknowledged] = useState<Pick<LiveState, "instance" | "revision"> & { action: string }>();
+  const commandPending = useRef("");
   const [downloading, setDownloading] = useState("");
   const [offlineReady, setOfflineReady] = useState(false);
   const [checked, setChecked] = useState(false);
   const packsRef = useRef<Pack[]>([]);
   const update = useRef<AbortController | null>(null);
-  const live = useLive(binding, !downloadsPage);
+  const live = useLive(binding, !downloadsPage, selection.id);
   useEffect(() => {
     if (embedded) nativeStage()?.connection?.(live.connectionStatus);
   }, [embedded, live.connectionStatus]);
   const state = live.state;
   const controller = state?.controller === true;
+  const legacy = !!state && state.ready === undefined;
+  const localReady = controller && preparation?.binding === binding && preparation.instance === state?.instance &&
+    preparation.revision === state.revision ? preparation : undefined;
+  const ready = state?.ready ?? localReady;
   const commandBusy = busy || Boolean(acknowledged && state && acknowledged.instance === state.instance &&
     state.revision < acknowledged.revision);
   const shown = live.chart;
@@ -394,17 +421,24 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
     finally { setBusy(false); }
   }
   async function control(action: string, extra: Record<string, unknown> = {}) {
-    if (!binding || !state || !controller || !live.connected || commandBusy || commandPending.current) return;
-    commandPending.current = true;
+    if (!binding || !state || !controller || !live.connected || commandBusy || commandPending.current) return false;
+    commandPending.current = action;
     setBusy(true);
     try {
       const result = await request<{state: LiveState}>("command", binding, { method: "POST", body: JSON.stringify({
         id: crypto.randomUUID(), instance: state.instance, revision: state.revision, run_id: state.run_id, action, ...extra,
       }), signal: AbortSignal.timeout(90000) });
-      setAcknowledged(result.state);
+      setAcknowledged({ instance: result.state.instance, revision: result.state.revision, action });
+      return true;
     } catch (problem) {
       setError(problem instanceof ShowtimeHttpError ? problem.message : "Pi reply interrupted. Check the current playback before trying again.");
-    } finally { commandPending.current = false; setBusy(false); }
+      return false;
+    } finally { commandPending.current = ""; setBusy(false); }
+  }
+  function prepare(mode: ShowtimeMode, song_id: string) {
+    if (!binding || !state?.available || !controller || !live.connected || commandBusy || commandPending.current) return;
+    setPreparation({ binding, instance: state.instance, revision: state.revision, mode, song_id });
+    if (!legacy) void control("prepare", { mode, song_id }).then(ok => { if (!ok) setPreparation(undefined); });
   }
   async function addPack(id: string) {
     if (!binding || update.current) return;
@@ -430,8 +464,32 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
   if (practice) {
     return <Practice pack={practice} onExit={() => setPractice(null)} />;
   }
+  if (binding && !downloadsPage && !live.expired && state && !state.run_id && ready) {
+    const shared = state.ready;
+    const chart = shared ? shown : live.preview.chart?.song.id === ready.song_id ? live.preview.chart : null;
+    const chartError = shared ? live.issue : legacy ? live.preview.error : "";
+    const canPlay = playablePreview(chart, ready.mode);
+    const confirmed = !!shared || legacy;
+    const pending = commandPending.current || (commandBusy ? acknowledged?.action : undefined);
+    let status = controller ? "Ready" : "Waiting for controller";
+    if (!live.connected) status = "Waiting for Studio";
+    if (!chart || !confirmed || pending === "prepare") status = "Preparing song…";
+    if (chart && !canPlay) status = ready.mode === "reference" ? "Reference timing map unavailable" : "Arrangement unavailable";
+    if (chartError) status = chartError;
+    if (pending === "play") status = "Starting playback…";
+    if (pending === "clear_ready") status = "Changing song…";
+    const enabled = confirmed && !!canPlay && live.connected && state.available && !commandBusy;
+    return renderQueuedShowtime({ songId: ready.song_id, listing: catalog?.find(song => song.id === ready.song_id),
+      mode: ready.mode, chart, status, leadInBars: shared?.count_in_bars, phone, embedded, controller, feed: live.feed, onExit: exit,
+      headerActions: embedded ? undefined : <ShowtimeActions connection={live.connectionStatus} onExit={exit} />,
+      onPlay: enabled ? () => void control("play", { accept_unverified: ready.mode === "reference",
+        ...(shared ? { ready_id: shared.id } : { song_id: ready.song_id, mode: ready.mode }) }) : undefined,
+      onClear: !commandBusy && legacy ? () => setPreparation(undefined) : shared && live.connected && !commandBusy
+        ? () => void control("clear_ready", { ready_id: shared.id }) : undefined,
+      onRetry: chartError ? (shared ? live.retryChart : live.preview.retry) : undefined });
+  }
   if (binding && !downloadsPage && !live.expired && state?.run_id && shown) {
-    const changing = !live.matching || state.jump_pending || state.cursor?.pending;
+    const changing = state.jump_pending || state.cursor?.pending;
     const frozen = live.reconnecting || changing;
     const referenceMode = state.mode === "reference";
     const controlsAvailable = controller && state.controllable === true;
@@ -439,7 +497,7 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
     const sections = shown.song.arrangement?.sections ?? [];
     const playable = (section: { id: string }) => !referenceMode || downbeats.has(section.id);
     const jump = (id: string) => void control("jump", { section_id: id });
-    return <Showtime song={shown.song} runId={state.run_id} phone={phone}
+    return <Showtime key={shown.song.id} song={shown.song} runId={state.run_id} phone={phone} leadInBars={state.count_in_bars}
       bypassSectionBpm={state.bypass_section_bpm === true} feed={live.feed}
       reference={referenceMode ? shown.reference ?? null : undefined}
       referenceAtFrame={referenceMode ? live.referenceAtFrame : undefined}
@@ -516,7 +574,7 @@ export function SharedShowtime({ embedded = false }: { embedded?: boolean }) {
       {controller && !state?.run_id && <ShowtimeSongPicker songs={catalog} selection={selection}
         onChange={setSelection} blocked={commandBusy || !state?.available || !live.connected}
         preparing={busy} phone={phone} catalogFailed={catalogFailed} allowFavourites={embedded}
-        onPlay={(mode, id) => void control("play", { mode, song_id: id, accept_unverified: mode === "reference" })} />}
+        onPlay={prepare} />}
     </>}
     {binding && downloadsPage && <>
       <section aria-label="Download songs">

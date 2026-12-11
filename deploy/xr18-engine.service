@@ -11,6 +11,7 @@ Group=xr18-studio
 SupplementaryGroups=audio
 RuntimeDirectory=xr18-studio
 RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
 ExecStart=/opt/xr18-studio/build/xr18-engine --socket /run/xr18-studio/engine.sock --device @DEVICE@
 Restart=on-failure
 RestartSec=3

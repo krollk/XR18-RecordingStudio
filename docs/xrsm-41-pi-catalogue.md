@@ -27,3 +27,7 @@ The Pi activated `studio-20261203-xrsm41-catalog-r3` through the guarded updater
 On the physical Samsung, three consecutive warm refreshes took 799, 740 and 737 ms. Each made one catalogue request, zero individual pack requests and zero audio requests. Each returned 19 revisions matching the tablet’s local copies. The picker correctly retained the twentieth song, which was absent from the Pi catalogue. A cold server still builds receipts through ordinary manifest checks.
 
 All ten [deployed-variant regression checks](../tests/member_menu_catalog_receipts.py) passed on the isolated Pi package, including archive-order changes, equal timestamps, changed evidence during projection, format isolation and manifest eviction. The upstream Linux Studio suite passed all 939 tests with its native test engine built.
+
+## GitHub integration on 11 December 2026
+
+The current Studio release source uses both catalogue patches directly. The patch files record the original member-menu rollout and remain available for reproducing that release. The integrated tree retains the catalogue and archived-chart regression tests and the Studio Pi mobile route boundary.

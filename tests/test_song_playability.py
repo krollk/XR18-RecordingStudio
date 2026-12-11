@@ -21,6 +21,12 @@ class Playability(unittest.TestCase):
         self.assertEqual(song['arrangement']['sections'][0]['lyrics'][0]['start_seconds'],10)
         self.assertEqual(report[1]['status'],'audio_estimate')
         self.assertEqual(report[1]['start_seconds'],30.2)
+        first, second = song['arrangement']['sections'][0]['lyrics']
+        self.assertFalse(first.get('word_timings'))
+        self.assertEqual(second.get('word_timings'), [
+            {'text':'Hello', 'start_seconds':30.2, 'end_seconds':30.5},
+            {'text':'world', 'start_seconds':30.6, 'end_seconds':31},
+        ])
 
     def test_missed_opening_is_covered_without_moving_measured_downbeats(self):
         measured=[13.27+1.72*i for i in range(12)]
@@ -61,6 +67,13 @@ class Playability(unittest.TestCase):
         self.assertEqual(report[0]['start_seconds'],10)
         self.assertEqual(report[1]['status'],'audio_estimate')
 
+    def test_identical_source_occurrences_with_one_shared_transcript_hit_stay_line_only(self):
+        rows = [{'line_number':i, 'text':'Here again', 'start_seconds':10} for i in (1, 2)]
+        song = {'arrangement':{'sections':[{'lyrics':rows}]}}
+        align_rows(song, {'words':[{'type':'word','text':'Here','start':10,'end':10.3},
+                                   {'type':'word','text':'again','start':11,'end':11.2}]}, 20)
+        self.assertFalse(any(r.get('word_timings') for r in rows))
+
     def test_hyphenated_source_matches_compound_word_without_moving_onset(self):
         song={'arrangement':{'sections':[{'lyrics':[{'text':'Ego-loaded and ready','start_seconds':10}]}]}}
         output={'words':[{'type':'word','text':'Egoloaded','start':10.2,'end':11},
@@ -68,6 +81,7 @@ class Playability(unittest.TestCase):
         row=align_rows(song,output,20)[0]
         self.assertEqual(row['status'],'audio_estimate')
         self.assertEqual(row['start_seconds'],10.2)
+        self.assertFalse(song['arrangement']['sections'][0]['lyrics'][0].get('word_timings'))
 
     def test_chord_inversion_uses_interval_not_literal_degree(self):
         self.assertEqual(chord_symbol('B:maj/3'),'B/D#')

@@ -25,11 +25,13 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { useSongWorkspace } from "./useSongWorkspace";
-import { SongVersionHistory } from "./SongVersionHistory";
+import { MajorRevisionDialog, SongVersionHistory } from "./SongVersionHistory";
+import { SongBookReview } from "./SongBookReview";
 import { equalSongValue, invalidSongTempo, invalidWholeBars, songDifferences } from "./song-draft";
 import type { Status } from "./types";
 import { useApp } from "./store";
-import { ResearchSong } from "./ResearchSong";
+import { ResearchSong, lastResearchActivity, type ResearchEntry } from "./ResearchSong";
+import { SongRepairButton } from "./SongRepair";
 import { useResearchConnection } from "./useResearchConnection";
 import { Modal } from "./Modal";
 import { SongProgress, useSongPosition } from "./SongClock";
@@ -37,8 +39,8 @@ import { Showtime } from "./Showtime";
 import { PlaybackButtons, TransportIconButton } from "./PlaybackButtons";
 import { TimingRepair } from './TimingRepair';
 import { TimelineDialog } from './TimelineDialog';
-import { sectionTimingWarnings, type TimingKind, type TimingWarnings } from "./section-timing-warnings";
-import { ReferenceAlignment } from './ReferenceAlignment';
+import { hasUnassignedLyrics, sectionTimingWarnings, songBookStatus, type TimingKind, type TimingWarnings, type UnplacedRow } from "./section-timing-warnings";
+import { AlignmentWorkspace } from './AlignmentWorkspace';
 import { ReferencePlayback } from './ReferencePlayback';
 import { ReferenceStemSplit, useReferenceStems } from './ReferenceStems';
 import { StemButtons, StemLevelControls } from './StemControls';
@@ -163,6 +165,7 @@ export function Songs() {
   const [dirty, setDirty] = useState(false);
   const [savedInVisit, setSavedInVisit] = useState<string>();
   const [historySong, setHistorySong] = useState<string>();
+  const [majorSong, setMajorSong] = useState<string>();
   const [sectionTimelineDirty, setSectionTimelineDirty] = useState(false);
   const [toolsTimelineDirty, setToolsTimelineDirty] = useState(false);
   const discardSectionTimeline = useRef<() => void>(undefined);
@@ -175,6 +178,7 @@ export function Songs() {
   }, []);
   const [closeError, setCloseError] = useState("");
   const bypassClose = useRef(false);
+  const requestMajorOnExit = useRef(false);
   const leavingAfterChoice = useRef(false);
   const draftBase = useRef<Song | null>(null);
   const [filter, setFilter] = useState("");
@@ -196,9 +200,15 @@ export function Songs() {
   const [playbackSettingsSongId, setPlaybackSettingsSongId] = useState<string>();
   const playbackSettingsOpen = view === "detail" && !!draft && draft.id === playbackSettingsSongId;
   const [alignmentSongId, setAlignmentSongId] = useState<string>();
+  // Starting playback refreshes the reference and can remount the waveform.
+  const [alignmentZoom, setAlignmentZoom] = useState(1);
+  const [markerDirty, setMarkerDirty] = useState(false);
+  const [alignmentSection, setAlignmentSection] = useState<{ sectionId: string; kind: TimingKind; recover: boolean }>();
   const alignmentButton = useRef<HTMLButtonElement>(null);
   const alignmentOpen = view === "detail" && !!draft && draft.id === alignmentSongId;
   const [timingToolsSong, setTimingToolsSong] = useState<string>();
+  const [bookReviewId, setBookReviewId] = useState<string>();
+  const bookReviewButton = useRef<HTMLButtonElement>(null);
   const [sectionReview, setSectionReview] = useState<{ songId: string; sectionId: string; kind: TimingKind }>();
   const [busy, setBusy] = useState("");
   const operationPending = useRef(false);
@@ -206,7 +216,20 @@ export function Songs() {
   const [uncertainTransport, setUncertainTransport] = useState<TransportAttempt | null>(null);
   const [error, setError] = useState("");
   const [options, setOptions] = useState(readOptions);
-  const openAlignment = useCallback((songId: string) => setAlignmentSongId(songId), []);
+  const openAlignment = useCallback((songId: string) => {
+    setAlignmentSection(undefined);
+    setAlignmentZoom(1);
+    setAlignmentSongId(songId);
+  }, []);
+  function openTimingAlignment(songId: string, sectionId: string, kind: TimingKind, recover: boolean) {
+    setAlignmentSection({ sectionId, kind, recover });
+    setAlignmentZoom(1);
+    setAlignmentSongId(songId);
+  }
+  function closeAlignment() {
+    setAlignmentSongId(undefined);
+    setAlignmentSection(undefined);
+  }
   const [session, setSession] = useState<SongSession | null>(null);
   const [boundaries, setBoundaries] = useState<number[]>([1]);
   const captureKey = useRef("");
@@ -217,8 +240,8 @@ export function Songs() {
     warnings: string[];
     recording?: SongRecording;
   } | null>(null);
-  const [research, setResearch] = useState(false);
-  const [researchLog, setResearchLog] = useState(false);
+  const [research, setResearch] = useState<ResearchEntry | null>(null);
+  const activityJob = lastResearchActivity();
   const [showtime, setShowtime] = useState(false);
   const [conflict, setConflict] = useState<SongLibrary | null>(null);
   const [imported, setImported] = useState<{
@@ -252,7 +275,14 @@ export function Songs() {
   const stemsReady = split.status
     ? split.status.available && (!split.status.generation || split.status.generation.audio_sha256 === sourceHash)
     : !!sourceHash && savedStemSong?._reference_stems?.audio_sha256 === sourceHash;
-  const reference = useReferencePlayback(view === "detail" ? activeSong : null,
+  const geometryOf = (item: Song) => [item.bpm, item.meter, item.pulse,
+    item.audio_quality?.source_manifest?.audio_sha256,
+    item.arrangement?.sections.map(section => [section.id, section.bars, section.bpm, section.meter])];
+  const savedReferenceSong = draftBase.current?.id === draft?.id ? draftBase.current : null;
+  const geometryDraft = !!(dirty && savedReferenceSong && draft &&
+    JSON.stringify(geometryOf(savedReferenceSong)) !== JSON.stringify(geometryOf(draft)));
+  const referenceSong = !viewingRun && geometryDraft ? savedReferenceSong : activeSong;
+  const reference = useReferencePlayback(view === "detail" ? referenceSong : null,
     status?.state === "songs" && !mixerPreview ? "songs" : "idle", setSavedInVisit);
   const referenceBusy = reference.busy;
   const playbackLevelsLocked = referenceBusy || (running && !reference.position);
@@ -284,6 +314,30 @@ export function Songs() {
   const referenceMode = viewingRun
     ? !!(playingSession?.reference || status.songs?.reference)
     : options.reference;
+  const playbackSource = showtime ? activeSong : null;
+  const playbackOffset = referenceMode ? reference.info?.alignment?.offset_seconds : undefined;
+  const playbackBpm = referenceMode ? reference.info?.alignment?.bpm : undefined;
+  const mapRevision = reference.info?.status_revision;
+  const [wordChart, setWordChart] = useState<{
+    source: Song; song: Song; offset?: number; bpm?: number; revision?: string
+  } | null>(null);
+  useEffect(() => {
+    if (!playbackSource?.audio_quality?.source_manifest?.audio_sha256) {
+      setWordChart(null);
+      return;
+    }
+    let open = true;
+    const alignment = playbackOffset !== undefined && playbackBpm !== undefined
+      ? {offset_seconds: playbackOffset, bpm: playbackBpm} : undefined;
+    void send<Song["arrangement"]>({action: "playback-arrangement", song: playbackSource, alignment})
+      .then(arrangement => {
+        if (open) setWordChart({source: playbackSource, song: {...playbackSource, arrangement},
+          offset: playbackOffset, bpm: playbackBpm, revision: mapRevision});
+      }).catch(() => { if (open) setWordChart(null); });
+    return () => { open = false; };
+  }, [playbackSource, playbackOffset, playbackBpm, mapRevision]);
+  const showtimeSong = wordChart && wordChart.source === activeSong && wordChart.offset === playbackOffset &&
+    wordChart.bpm === playbackBpm && wordChart.revision === mapRevision ? wordChart.song : activeSong;
   const position = viewingRun
     ? referenceMode
       ? activeSong && referenceSongPosition(activeSong, reference.info)
@@ -316,15 +370,17 @@ export function Songs() {
     () => activeSong ? sectionTimingWarnings(activeSong, bypassSectionBpm) : new Map<string, TimingWarnings>(),
     [activeSong, bypassSectionBpm],
   );
-  const pendingReferenceEdits = sectionTimelineDirty || toolsTimelineDirty || !!reference.info?.alignment_dirty;
+  const pendingReferenceEdits = markerDirty || sectionTimelineDirty || toolsTimelineDirty || !!reference.info?.alignment_dirty;
   const pendingSongEdits = dirty;
   const closeGuard = useBlocker(({ nextLocation }) => {
     if (bypassClose.current || view !== "detail" || !routeId) return false;
-    if (!(pendingSongEdits || pendingReferenceEdits || savedInVisit === routeId || uncertainSave)) return false;
     const nextPath = nextLocation.pathname.replace(/\/$/, "");
     const nextId = nextPath.startsWith(`${libraryPath}/`) ? songIdFromPath(nextPath) :
       nextPath === libraryPath ? (nextLocation.state as SongLocation | null)?.draftId : undefined;
-    return nextId !== routeId;
+    if (nextId === routeId) return false;
+    const prompt = requestMajorOnExit.current || pendingSongEdits || pendingReferenceEdits || savedInVisit === routeId || !!uncertainSave;
+    requestMajorOnExit.current = false;
+    return prompt;
   });
   useEffect(() => {
     if (closeGuard.state === "blocked") leavingAfterChoice.current = false;
@@ -347,7 +403,9 @@ export function Songs() {
   const canStart = connected && status?.state === "idle" && !busy && !referenceBusy &&
     !uncertainTransport && !uncertainSave && !!draft;
   const playLabel = dirty ? "Play draft" : "Play song";
-  const canPlayReference = canStart && ["unverified", "missing"].includes(reference.info?.timing ?? "");
+  const editedGrid = reference.info?.review?.edited_grid;
+  const canPlayReference = canStart && !geometryDraft && (reference.info?.timing === "unverified" ||
+    (reference.info?.timing === "missing" && !editedGrid));
   const canPlay = options.reference ? canPlayReference : canStart;
   const stopLabel = status?.state === "finalising" ? "Saving recording…" :
     status?.state === "recording" ? "Stop & save recording" : "Stop";
@@ -397,9 +455,7 @@ export function Songs() {
         return (a.bpm ?? Infinity) - (b.bpm ?? Infinity) || byTitle;
       return byTitle;
     }), [library, filter, sort]);
-  const bookStatuses = useMemo(() => new Map(library?.songs.map(song => [song.id,
-    !song.arrangement?.sections.length ? "neutral" : sectionTimingWarnings(song).size ? "warning" : "clear",
-  ] as const)), [library]);
+  const bookStatuses = useMemo(() => new Map(library?.songs.map(song => [song.id, songBookStatus(song)] as const)), [library]);
 
   useLayoutEffect(() => {
     if (openingSong) return;
@@ -472,13 +528,13 @@ export function Songs() {
     setPrepared(null);
   }, [draft, options]);
   useEffect(() => {
-    if (!dirty && !reference.info?.alignment_dirty) return;
+    if (!dirty && !markerDirty && !reference.info?.alignment_dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, reference.info?.alignment_dirty]);
+  }, [dirty, markerDirty, reference.info?.alignment_dirty]);
 
   const edit = useCallback((next: Song) => {
     setDraft(next);
@@ -487,7 +543,8 @@ export function Songs() {
   function canReplaceDraft() {
     return !editingLocked && (!dirty || window.confirm("Discard the unsaved song draft?"));
   }
-  function openDetail(song: Song) {
+  function openDetail(song: Song, reviewBook = false) {
+    setBookReviewId(reviewBook ? song.id : undefined);
     if (routeId === song.id) return;
     if (view === "list") {
       listReturn.current = {
@@ -553,12 +610,12 @@ export function Songs() {
       return {...base, songs: base.songs.map(song => song.id === detail.song.id ? detail.song : song)};
     });
   }
-  function choose(song: Song) {
+  function choose(song: Song, reviewBook = false) {
     if (editingLocked) return;
     if (draft?.id === song.id && (dirty || !song._catalog)) {
       if (!dirty) setDraft(structuredClone(song));
       openSections();
-      openDetail(song);
+      openDetail(song, reviewBook);
       return;
     }
     if (song._catalog) {
@@ -568,7 +625,7 @@ export function Songs() {
         const detail = await readSong(song.id, revision);
         rememberDetail(detail, revision);
         loadSavedSong(detail.song);
-        openDetail(detail.song);
+        openDetail(detail.song, reviewBook);
       });
       return;
     }
@@ -579,7 +636,7 @@ export function Songs() {
     }
     if (!canReplaceDraft()) return;
     loadSavedSong(saved);
-    openDetail(saved);
+    openDetail(saved, reviewBook);
   }
   function loadSavedSong(saved: Song) {
     draftBase.current = saved;
@@ -621,9 +678,11 @@ export function Songs() {
   }, [linkedRecord, editingLocked, library?.revision, draft?.id]);
   useEffect(() => {
     const draftId = songLocation?.draftId;
-    if (!draftId || !library?.songs.some(song => song.id === draftId)) return;
+    // The first draft save gives the song a URL. Replacing it while the exit
+    // dialog owns a navigation would cancel the pending return to the list.
+    if (closeGuard.state !== "unblocked" || !draftId || !library?.songs.some(song => song.id === draftId)) return;
     navigate(songPath(draftId), { replace: true, state: { fromLibrary: songLocation.fromLibrary } satisfies SongLocation });
-  }, [library, navigate, songLocation]);
+  }, [library, navigate, songLocation, closeGuard.state]);
   useEffect(() => {
     if (view === "list") {
       setShowtime(false);
@@ -713,6 +772,7 @@ export function Songs() {
     leavingAfterChoice.current = true;
     setSavedInVisit(undefined);
     setShowtime(false);
+    setBookReviewId(undefined);
     setPlaybackSettingsSongId(undefined);
     closeSongDetails();
     setSectionReview(undefined);
@@ -720,7 +780,7 @@ export function Songs() {
     proceed();
   }
 
-  async function closeWithMajor(proceed: () => void) {
+  async function saveMajor(rows?: UnplacedRow[]) {
     if (!draft || operationPending.current || uncertainSave) return;
     const songId = draft.id;
     let saved = false;
@@ -738,8 +798,20 @@ export function Songs() {
         return;
       }
       saved = pendingSongEdits;
-      await send({ action: "version-major", song_id: songId, revision });
-      leaveSong(proceed);
+      const result = await send<{ id: string; library?: SongLibrary }>({ action: "version-major", song_id: songId, revision,
+        ...(rows && { full_audio_review: true, expected_unplaced: rows }) });
+      if (rows && !result.library) throw new Error("Studio did not confirm the full audio review. Reopen Version history to check the checkpoint.");
+      if (result.library) {
+        const reviewedSong = result.library.songs.find(song => song.id === songId);
+        setLibrary(result.library);
+        if (reviewedSong) setDraft(current => current?.id === songId ? reviewedSong : current);
+      }
+      setMajorSong(undefined);
+      if (closeGuard.state === "blocked") leaveSong(closeGuard.proceed);
+      else {
+        setSavedInVisit(undefined);
+        notify("Major revision saved.");
+      }
     } catch (e) {
       const failure = e instanceof Error ? e.message : String(e);
       setCloseError(saved ? `The song edits were saved, but the major revision could not be confirmed: ${failure}` :
@@ -945,6 +1017,12 @@ export function Songs() {
     }
   }
 
+  function applyAIRepair(value: SongLibrary) {
+    applyTimingLibrary(value);
+    notify("AI repair applied. You can recover the previous song from Version history.");
+  }
+  const aiRepairDisabled = blocked || running || pendingSongEdits || pendingReferenceEdits || !!busy;
+
   const reviewIndex = view === "detail" && draft?.id === sectionReview?.songId
     ? entries.findIndex(({ section }) => section.id === sectionReview?.sectionId)
     : -1;
@@ -992,6 +1070,21 @@ export function Songs() {
   );
   return (
     <div className="songs-page">
+      {view === "detail" && draft && bookReviewId === draft.id && (
+        <SongBookReview key={draft.id} song={draft}
+          warnings={viewingRun ? sectionTimingWarnings(draft) : timingWarnings}
+          locked={blocked || running || !!pendingReferenceEdits} dirty={dirty} onChange={edit}
+          onDuplicate={(line, index, sectionId) => void perform("Marking duplicate lyric", async () => {
+            const value = await send<SongLibrary>({ action: "version-lyric-duplicate", revision: library?.revision,
+              song_id: draft.id, section_id: sectionId ?? null, index, lyric: line });
+            applyTimingLibrary(value);
+            notify("Lyric marked as a duplicate. The previous chart is in Version history.");
+          })}
+          restoreFocus={() => bookReviewButton.current ?? detailHeading.current}
+          onClose={() => setBookReviewId(undefined)}
+          onSave={() => { if (canSave) { setBookReviewId(undefined); void perform("Saving song", () => save()); } }}
+          onTiming={(sectionId, kind) => { setBookReviewId(undefined); openSectionTiming(sectionId, kind); }} />
+      )}
       {sectionReview && reviewEntry && draft && (
         <TimelineDialog
           title={`Timeline · section ${reviewIndex + 1}, ${reviewEntry.section.name || "Unnamed section"}`}
@@ -1010,17 +1103,23 @@ export function Songs() {
             mixerPreview={mixerPreview}
             referenceIssue={timingReferenceIssue}
             referenceChecking={checkingTimingReference}
-            onOpenReference={() => {
+            canRecoverReference={reference.info?.asset === "retained" && !reference.info.alignment_dirty}
+            sectionGaps={reference.info?.section_gaps}
+            timelineDirty={sectionTimelineDirty}
+            onOpenReference={(sectionId, recover) => {
               setSectionReview(undefined);
-              openAlignment(draft.id);
+              openTimingAlignment(draft.id, sectionId, sectionReview.kind, recover);
             }}
             onSaved={applyTimingLibrary}
             onDraftChange={onSectionTimelineDraft}
+            repairDisabled={aiRepairDisabled}
+            onRepairSaved={applyAIRepair}
           />
         </TimelineDialog>
       )}
-      {showtime && activeSong && <Showtime key={activeSong.id} song={activeSong} feed={songClock}
+      {showtime && showtimeSong && <Showtime key={showtimeSong.id} song={showtimeSong} feed={songClock}
         runId={referenceMode ? reference.position?.run_id : viewingRun ? runId : undefined}
+        leadInBars={!viewingRun && !reference.position ? Number(options.count_in) || 0 : undefined}
         bypassSectionBpm={bypassSectionBpm} reference={referenceMode?reference.info:undefined}
         connectionError={!connected || (referenceMode && !!reference.error)} completed={autoFinished} onExit={()=>setShowtime(false)}
         trailingControls={stemButtons}
@@ -1036,10 +1135,13 @@ export function Songs() {
           <p>A shared library. One clock on your Pi.</p>
         </div>
         <div className="actions">
-          {localStorage.getItem('xr18-song-research-job') && <button onClick={()=>{setResearchLog(true);setResearch(true);}}>
+          {activityJob && <button onClick={() => setResearch({ kind: "activity", jobId: activityJob })}>
             Research activity
           </button>}
-          <button onClick={() => {setResearchLog(false);setResearch(true);}} disabled={blocked || !researchConnection.available}
+          <button onClick={() => setResearch(view === "detail" && draft
+            ? { kind: "song", song: draft, reference: referenceSong?.id === draft.id ? reference.info : null }
+            : { kind: "new" })}
+            disabled={blocked || openingSong || !researchConnection.available}
             title={researchConnection.available ? "Research a song using the connected agent" : researchConnection.message}>
             <Search size={16} /> Research song
           </button>
@@ -1290,7 +1392,7 @@ export function Songs() {
                         <td><div className="song-status-cell">
                           <SongListStatus
                             bookStatus={bookStatuses.get(song.id)}
-                            onOpenSections={() => choose(song)}
+                            onOpenSections={review => choose(song, review)}
                             playing={playingSongId === song.id}
                             unsaved={
                               (draft?.id === song.id && dirty)
@@ -1328,7 +1430,7 @@ export function Songs() {
                     </button>
                     <SongListStatus
                       bookStatus={bookStatuses.get(song.id)}
-                      onOpenSections={() => choose(song)}
+                      onOpenSections={review => choose(song, review)}
                       playing={playingSongId === song.id}
                       unsaved={
                         (draft?.id === song.id && dirty)
@@ -1347,6 +1449,10 @@ export function Songs() {
               <button onClick={() => backToSongs()}>
                 <ArrowLeft size={17} aria-hidden="true" /> Back to songs
               </button>
+              <button type="button" aria-haspopup="dialog" disabled={blocked} onClick={() => {
+                requestMajorOnExit.current = true;
+                backToSongs();
+              }}>Save and exit</button>
               <div className="song-save-actions">
                 <span className="song-save-state" role="status">{saveState}</span>
                 <button className="primary" aria-disabled={!canSave}
@@ -1384,6 +1490,15 @@ export function Songs() {
                     </span>
                   )}
                   <div className="song-title-actions">
+                    {library?.songs.some(song => song.id === draft.id) && (
+                      <SongRepairButton key={draft.id} songId={draft.id} revision={library.revision}
+                        disabled={aiRepairDisabled || !draft.arrangement?.sections.length} onSaved={applyAIRepair} />
+                    )}
+                    {(timingWarnings.size > 0 || hasUnassignedLyrics(draft)) && (
+                      <button ref={bookReviewButton} aria-haspopup="dialog" onClick={() => setBookReviewId(draft.id)}>
+                        <CircleAlert size={16} aria-hidden="true" /> Review song book warnings
+                      </button>
+                    )}
                     <button ref={detailsButton} aria-haspopup="dialog" onClick={() => setDetailsSongId(draft.id)}>
                       Song details
                     </button>
@@ -1928,12 +2043,17 @@ export function Songs() {
                         mixerPreview={mixerPreview}
                         referenceIssue={timingReferenceIssue}
                         referenceChecking={checkingTimingReference}
-                        onOpenReference={() => {
+                        canRecoverReference={reference.info?.asset === "retained" && !reference.info.alignment_dirty}
+                        sectionGaps={reference.info?.section_gaps}
+                        timelineDirty={toolsTimelineDirty}
+                        onOpenReference={(sectionId, recover) => {
                           closeSongDetails();
-                          openAlignment(draft.id);
+                          openTimingAlignment(draft.id, sectionId, "chords", recover);
                         }}
                         onSaved={applyTimingLibrary}
                         onDraftChange={onToolsTimelineDraft}
+                        repairDisabled={aiRepairDisabled}
+                        onRepairSaved={applyAIRepair}
                       />
                     ) : (
                       <p className="hint">
@@ -2450,11 +2570,11 @@ export function Songs() {
       />
       {research && (
         <ResearchSong
-          initial={!researchLog && view === "detail" ? draft : null}
-          onClose={() => setResearch(false)}
+          entry={research}
+          onClose={() => setResearch(null)}
           onResult={(song) => {
             if (!openDraft(song)) return;
-            setResearch(false);
+            setResearch(null);
             notify(
               "Research is a draft. Review sources, unknowns and every section before saving or playback.",
             );
@@ -2604,69 +2724,88 @@ export function Songs() {
         <Modal
           title="Edit alignment"
           className="song-alignment-dialog"
-          onClose={() => setAlignmentSongId(undefined)}
+          onClose={() => {
+            if (!markerDirty || window.confirm("Discard the unsaved alignment changes?")) closeAlignment();
+          }}
           restoreFocusFallback={() => !captureOpen ? alignmentButton.current : detailsButton.current}
         >
           {transportRecoveryNotice}
           {saveRecoveryNotice}
           <section className="song-alignment-panel" aria-label="Reference controls">
-            <div className="song-alignment-transport" role="group" aria-label="Reference playback controls">
-              <PlaybackButtons {...transport} stop={reference.position ? transport.stop : undefined} stopLabel="Stop"
-                playLabel={reference.position ? transport.playLabel : "Play reference"}
-                playPause={reference.position ? referenceToggle : canPlayReference
-                  ? () => void perform("Preparing reference playback", playReference) : undefined} />
-              {reference.position && <span>{reference.position.seconds.toFixed(1)} s</span>}
-              {busy && <span role="status">{busy}…</span>}
-              {stemButtons}
-            </div>
-            <p role="status">
-              {reference.info?.timing === "unverified"
-                ? "Alignment is unverified. Check it by ear."
-                : reference.info?.timing === "missing"
-                  ? "Play the reference to prepare an estimated bar grid."
-                  : reference.info?.message || "Checking reference audio…"}
-            </p>
-            {activeSong && reference.info?.alignment && (
-              <ReferenceAlignment
-                key={activeSong.id}
-                song={activeSong}
-                info={reference.info}
-                alignment={reference.info.alignment}
+            {draft && (
+              <AlignmentWorkspace key={draft.id} song={referenceSong ?? draft} live={reference.info}
+                gridTools={<>
+                  <div className="song-alignment-transport" role="group" aria-label="Reference playback controls">
+                    <PlaybackButtons {...transport} stop={reference.position ? transport.stop : undefined} stopLabel="Stop"
+                      playLabel={reference.position ? transport.playLabel : "Play reference"}
+                      playPause={reference.position ? referenceToggle : canPlayReference && !markerDirty
+                        ? () => void perform("Preparing reference playback", playReference) : undefined} />
+                    {reference.position && <span>{reference.position.seconds.toFixed(1)} s</span>}
+                    {busy && <span role="status">{busy}…</span>}
+                    {stemButtons}
+                  </div>
+                  <p role="status">
+                    {geometryDraft ? "Showing saved alignment. Save your structural edits to update the reference grid."
+                      : editedGrid?.state === "pending" ? "Some sections need their reference beats recovered."
+                      : editedGrid?.state === "provisional" ? "Affected beats are provisional. Check them against the recording."
+                      : editedGrid?.state === "reused" ? "Saved beats reused. Check the edited section boundaries against the recording."
+                      : reference.info?.timing === "unverified" ? "Alignment is unverified. Check it by ear."
+                      : reference.info?.timing === "missing" ? "Prepare an estimated grid to align the recording."
+                      : reference.info?.message || "Checking reference audio…"}
+                  </p>
+                  {position && reference.info?.review?.sections?.some((s) => s.section_id === position.section_id) && (
+                    <p role="note">{reference.info.review.sections.find((s) => s.section_id === position.section_id)?.note}</p>
+                  )}
+                </>}
+                savedSong={!!library?.songs.some(s=>s.id===draft.id)} activeRun={runId} libraryRevision={library?.revision} idle={status?.state === "idle"}
+                editable={!blocked && !pendingSongEdits && !sectionTimelineDirty && !toolsTimelineDirty &&
+                  !reference.info?.alignment_dirty && !referenceBusy}
+                onDirty={setMarkerDirty} options={options} feed={songClock} onApply={applyTimingLibrary}
                 position={reference.position}
-                disabled={blocked || referenceBusy}
+                zoom={alignmentZoom}
+                onZoomChange={setAlignmentZoom}
+                disabled={blocked || referenceBusy || geometryDraft}
                 onAlign={(value) => perform("Adjusting alignment", () => reference.send("align", value))}
                 onSave={() => void perform("Saving alignment", () => reference.send("save-alignment"))}
                 onRevert={() => void perform("Restoring saved alignment", () => reference.send("revert-alignment"))}
+                recovery={library && reference.info?.asset === "retained" ? {
+                  sectionId: alignmentSection?.sectionId,
+                  open: alignmentSection?.recover,
+                  revision: library.revision,
+                  disabled: blocked || pendingSongEdits || pendingReferenceEdits || status?.state !== "idle" || !!busy || referenceBusy,
+                  onApplied: (value, sectionId) => {
+                    applyTimingLibrary(value);
+                    const kind = alignmentSection?.kind ?? "chords";
+                    closeAlignment();
+                    setSectionReview({ songId: draft.id, sectionId, kind });
+                    notify("Reference timing recovered. Check the edited sections against the recording.");
+                  },
+                } : undefined}
               />
-            )}
-            {position && reference.info?.review?.sections?.some((s) => s.section_id === position.section_id) && (
-              <p role="note">{reference.info.review.sections.find((s) => s.section_id === position.section_id)?.note}</p>
             )}
           </section>
         </Modal>
       )}
       {historySong && view === "detail" && draft?.id === historySong && (
         <SongVersionHistory songId={historySong} canRestore={!pendingSongEdits && !pendingReferenceEdits && !running && !editingLocked}
+          onMajor={() => { setHistorySong(undefined); setMajorSong(draft.id); }}
           onClose={() => setHistorySong(undefined)} onRestore={(value) => {
             applyTimingLibrary(value);
             setHistorySong(undefined);
             notify("Song version restored. The previous state is in Version history.");
           }} />
       )}
-      {closeGuard.state === "blocked" && (
-        <Modal title="Close edited song?" restoreFocusOnClose={() => !leavingAfterChoice.current} onClose={() => {
-          if (operationPending.current) return;
-          setCloseError(""); closeGuard.reset();
-        }}>
-          <p>Save a major revision to mark the song as it stands at the end of this visit. Accepted lane revisions are kept either way.</p>
-          <div className="actions">
-            <button className="primary" disabled={!!busy || !!uncertainSave}
-              onClick={() => void closeWithMajor(closeGuard.proceed)}>Save major revision</button>
-            <button disabled={!!busy || !!uncertainSave} onClick={() => void closeWithoutMajor(closeGuard.proceed)}>
-              Close without a major revision</button>
-            <button disabled={!!busy} onClick={() => { setCloseError(""); closeGuard.reset(); }}>Keep editing</button>
-          </div>
-        </Modal>
+      {draft && (closeGuard.state === "blocked" || (view === "detail" && draft.id === majorSong)) && (
+        <MajorRevisionDialog key={`${draft.id}:${closeGuard.state}`} song={draft} leaving={closeGuard.state === "blocked"} busy={!!busy}
+          disabled={blocked} canReview={status?.state === "idle" && !pendingReferenceEdits}
+          restoreFocusOnClose={() => !leavingAfterChoice.current}
+          onSave={rows => void saveMajor(rows)}
+          onSkip={() => { if (closeGuard.state === "blocked") void closeWithoutMajor(closeGuard.proceed); }}
+          onClose={() => {
+            if (operationPending.current) return;
+            setCloseError(""); setMajorSong(undefined);
+            if (closeGuard.state === "blocked") closeGuard.reset();
+          }} />
       )}
     </div>
   );
@@ -2693,8 +2832,8 @@ function SongListStatus({
   unsaved,
   needsReview,
 }: {
-  bookStatus?: "neutral" | "warning" | "clear";
-  onOpenSections: () => void;
+  bookStatus?: ReturnType<typeof songBookStatus>;
+  onOpenSections: (review: boolean) => void;
   playing: boolean;
   unsaved: boolean;
   needsReview: boolean;
@@ -2702,6 +2841,7 @@ function SongListStatus({
   const bookText = {
     neutral: "No sections",
     warning: "Sections have timing warnings",
+    unplaced: "Song has unplaced lyrics",
     clear: "No section timing warnings",
   }[bookStatus];
   return (
@@ -2712,9 +2852,10 @@ function SongListStatus({
       {!playing && !unsaved && !needsReview && (
         <span className="badge">Saved</span>
       )}
-      <button type="button" className={`song-indicator ${bookStatus}`} aria-label={`Open sections: ${bookText}`}
-        onClick={event => { event.stopPropagation(); onOpenSections(); }}>
+      <button type="button" className={`song-indicator ${bookStatus === "unplaced" ? "warning" : bookStatus}`} aria-label={`Open sections: ${bookText}`}
+        onClick={event => { event.stopPropagation(); onOpenSections(bookStatus === "unplaced" || bookStatus === "warning"); }}>
         <BookOpen size={17} aria-hidden="true" />
+        {bookStatus === "unplaced" && <CircleAlert className="song-book-alert" size={12} aria-hidden="true" />}
         <span className="song-indicator-tip" aria-hidden="true">{bookText}</span>
       </button>
     </span>
@@ -3176,7 +3317,9 @@ const SectionEditor = memo(function SectionEditor({
                   <div className="song-timing-actions">
                     {(["lyrics", "chords"] as const).map(kind => {
                       const needsReview = !!warnings?.[kind].length;
-                      const label = `${needsReview ? 'Review' : 'Edit'} ${kind === "lyrics" ? "lyric" : "chord"} timing for section ${index + 1}, ${section.name || "Unnamed section"}`;
+                      const unplaced = kind === "lyrics" ? warnings?.unplacedLyrics : 0;
+                      const placement = unplaced ? ` · ${unplaced} unplaced lyric ${unplaced === 1 ? "line" : "lines"}` : "";
+                      const label = `${needsReview ? 'Review' : 'Edit'} ${kind === "lyrics" ? "lyric" : "chord"} timing for section ${index + 1}, ${section.name || "Unnamed section"}${placement}`;
                       return (
                         <button key={kind} type="button" aria-label={label} title={label}
                           disabled={readOnly || editingLocked} className={needsReview ? 'needs-review' : ''}

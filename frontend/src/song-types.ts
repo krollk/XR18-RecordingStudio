@@ -1,4 +1,11 @@
 export type LyricLine = {
+  word_timings?: {
+    text: string;
+    start_seconds: number;
+    end_seconds: number;
+    start?: number;
+    end?: number;
+  }[];
   repair_position?: {start: number | null; end: number | null};
   timing_review?: {status:string; reasons:string[]; job_id:string};
   text: string | null;
@@ -10,8 +17,9 @@ export type LyricLine = {
   start_beat?: number | null;
 };
 export type ChordEvent = {
+  boundary_group?: string;
   repair_position?: {start: number | null; end: number | null};
-  timing_review?: {status:string; reasons:string[]; job_id:string};
+  timing_review?: {status:string; reasons:string[]; job_id?:string};
   chord: string;
   bar: number | null;
   beat: number | null;
@@ -47,6 +55,7 @@ export type Arrangement = { sections: SongSection[]; cues: SongCue[] };
 export type Song = {
   _reference_stems?: { audio_sha256: string; generation: string };
   _catalog?: boolean;
+  _has_unassigned_lyrics?: boolean;
   id: string;
   title: string;
   artist: string;
@@ -61,6 +70,7 @@ export type Song = {
   sources?: { description: string; url: string }[];
   verification_notes?: string[];
   source_map?: unknown;
+  unplaced_lyrics?: LyricLine[];
   audio_baseline_job_id?: string;
   audio_quality?: {
     source_manifest?: {audio_sha256?:string};

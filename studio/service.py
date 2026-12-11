@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shutil
 import secrets
 import time
@@ -82,6 +83,17 @@ def valid_mix(mix, manifest):
 
 
 class Studio:
+    @property
+    def state(self):
+        return self._state
+
+    @state.setter
+    def state(self, value):
+        # Showtime must see a run even if it starts and stops between state publications.
+        if value != self._state and value in ('songs', 'playing', 'recording', 'paused'):
+            self.transport_generation += 1
+        self._state = value
+
     def __init__(self, config, engine):
         self.config = config
         self.storage = Storage(config)
@@ -100,7 +112,8 @@ class Studio:
         self.appliance = Appliance(config.appliance_socket)
         self.engine = engine
         self.lock = asyncio.Lock()
-        self.state = "idle"
+        self._state = "idle"
+        self.transport_generation = 0
         self.armed = None
         self.active = None
         self.loaded = None
@@ -687,10 +700,19 @@ class Studio:
                 if self.render_request or self.storage.pins:
                     raise StudioError("Wait for rendering and downloads before maintenance")
                 action = payload.get("action")
-                if action not in ("shutdown", "eject", "update", "rollback") or payload.get("confirmed") is not True:
+                if action not in ("restart", "shutdown", "eject", "update", "rollback") or payload.get("confirmed") is not True:
                     raise StudioError("Review and confirm the appliance action", 400)
                 if self._live_candidate() or self.stereo_return.active:
                     raise StudioError("Use Return Live before appliance maintenance")
+                if action in ("update", "rollback"):
+                    releases = Path(self.config.engine).parent.parent / "releases"
+                    if releases.is_dir():
+                        target = payload.get("release", "")
+                        if action == "rollback":
+                            target = (await self.appliance.call("status")).get("previous", "")
+                        if isinstance(target, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", target):
+                            from .stem_storage import check_legacy_release
+                            await asyncio.to_thread(check_legacy_release, self.storage, releases / target)
                 self.state = "maintenance"
                 operation = asyncio.create_task(self.appliance.call(action, release=payload.get("release", "")))
                 try:

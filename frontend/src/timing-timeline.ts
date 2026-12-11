@@ -10,13 +10,23 @@ export type TimelineChord = {
 export type TimelineLyric = {
   id: string;
   index: number;
+  source_index?: number | null;
   text: string;
   start: number | null;
   note: string;
+  word_timings?: {text: string; start_seconds: number; end_seconds: number}[];
 };
+type ChordSuggestion = { chord: string; reason: string };
 export type TimelineDraft = {
   chords: TimelineChord[];
   lyrics: TimelineLyric[];
+  researchJobId?: string;
+  suggestions?: ChordSuggestion[];
+};
+export type TimelineResearch = {
+  chords: TimelineChord[] | null;
+  lyrics: (Pick<TimelineLyric, "index" | "text" | "note" | "word_timings"> & { start: number })[];
+  suggestions: ChordSuggestion[];
 };
 export type ChordPattern = {
   name: string; bars: number; meter: string; pulses: number;
@@ -24,9 +34,10 @@ export type ChordPattern = {
 };
 export type ChordCopySource = ChordPattern & { id: string; skipped: number };
 export type ChordCopyPreview = { chords: TimelineChord[]; start: number; end: number; error?: string };
-export type TimelineData = TimelineDraft & {
+export type TimelineData = Pick<TimelineDraft, "chords" | "lyrics"> & {
   copy_sources?: ChordCopySource[];
   accepted?: { chords: boolean; lyrics: boolean };
+  preserve_other_lane?: boolean;
   section_id: string;
   name: string;
   bars: number;
@@ -38,9 +49,62 @@ export type TimelineData = TimelineDraft & {
   start_seconds: number;
   end_seconds: number;
   peaks: number[];
-  suggestions: { chord: string; reason: string }[];
+  suggestions: ChordSuggestion[];
 };
 type TimingGrid = Pick<TimelineData, "segments" | "bars">;
+const sharedEdgeTolerance = 0.001;
+export type UnplacedMarker = { id: string; lane: "chords" | "lyrics" };
+
+export function addLyric(draft: TimelineDraft, id: string, text: string, start: number): TimelineDraft {
+  const lyrics = draft.lyrics.map(line => ({ ...line, source_index: lyricSource(line) }));
+  const following = lyrics.findIndex(line => line.start !== null && line.start > start);
+  lyrics.splice(following === -1 ? lyrics.length : following, 0,
+    { id, index: 0, source_index: null, text, start, note: "Added in listening review" });
+  return { ...draft, lyrics: lyrics.map((line, index) => ({ ...line, index })) };
+}
+
+export function lyricSource(line: TimelineLyric) {
+  return line.source_index === undefined ? line.index : line.source_index;
+}
+
+export function unplaceMarkers(draft: TimelineDraft, ids: ReadonlySet<string>, grid: TimingGrid): TimelineDraft {
+  const ends = new Map<string, number>();
+  if (draft.chords.some(c => ids.has(c.id))) {
+    const placed = draft.chords.filter(c => chordSpan(c, grid)).sort((a, b) => a.start! - b.start!);
+    let previousKept: TimelineChord | undefined;
+    for (const [i, chord] of placed.entries()) {
+      const previous = placed[i - 1];
+      if (previous && Math.abs(previous.end! - chord.start!) >= sharedEdgeTolerance) previousKept = undefined;
+      if (ids.has(chord.id)) continue;
+      if (previousKept && previous !== previousKept && chordSpan({start: previousKept.start, end: chord.start}, grid)) {
+        ends.set(previousKept.id, chord.start!);
+      }
+      previousKept = chord;
+    }
+  }
+  return {
+    ...draft,
+    chords: draft.chords.map(chord => {
+      if (ids.has(chord.id)) return { ...chord, start: null, end: null };
+      const end = ends.get(chord.id);
+      return end === undefined ? chord : { ...chord, end };
+    }),
+    lyrics: draft.lyrics.map(line => ids.has(line.id) ? { ...line, start: null } : line),
+  };
+}
+
+export function draftWithResearch(draft: TimelineDraft, research: TimelineResearch, jobId: string): TimelineDraft {
+  const byIndex = new Map(research.lyrics.map(line => [line.index, line]));
+  const lyrics = draft.lyrics.map(line => {
+    const source = lyricSource(line);
+    const proposal = source === null ? undefined : byIndex.get(source);
+    if (!proposal || proposal.text !== line.text) return line;
+    if (line.start === proposal.start && JSON.stringify(line.word_timings) === JSON.stringify(proposal.word_timings)) return line;
+    return { ...line, start: proposal.start, note: proposal.note, word_timings: proposal.word_timings };
+  });
+  if (!research.chords?.length && lyrics.every((line, index) => line === draft.lyrics[index])) return draft;
+  return { chords: research.chords ?? draft.chords, lyrics, researchJobId: jobId, suggestions: research.suggestions };
+}
 
 function positionInSegment(time: number, segment: Segment) {
   return segment.from + ((time - segment.start) / (segment.end - segment.start)) * (segment.to - segment.from);
@@ -168,14 +232,14 @@ export function moveMarker(
       c.id !== id &&
       c.end !== null &&
       chord.start !== null &&
-      Math.abs(c.end - chord.start) < 0.001 && (!grid || chordSpan(c, grid)),
+      Math.abs(c.end - chord.start) < sharedEdgeTolerance && (!grid || chordSpan(c, grid)),
   );
   const following = placed && draft.chords.find(
     (c) =>
       c.id !== id &&
       c.start !== null &&
       chord.end !== null &&
-      Math.abs(c.start - chord.end) < 0.001 && (!grid || chordSpan(c, grid)),
+      Math.abs(c.start - chord.end) < sharedEdgeTolerance && (!grid || chordSpan(c, grid)),
   );
   return {
     ...draft,
@@ -188,6 +252,39 @@ export function moveMarker(
     }),
   };
 }
+export function previewUnplacedMarker(draft: TimelineDraft, marker: UnplacedMarker, time: number, grid: TimingGrid) {
+  const reject = (error: string) => ({ draft: null, error });
+  let next: TimelineDraft;
+  if (marker.lane === "lyrics") {
+    if (!draft.lyrics.some(line => line.id === marker.id && line.start === null)) {
+      return reject("This lyric is already placed.");
+    }
+    next = moveMarker(draft, marker.id, "start", time, grid);
+  } else {
+    const chord = draft.chords.find(item => item.id === marker.id);
+    if (!chord || chordSpan(chord, grid)) return reject("This chord is already placed.");
+    const placed = draft.chords.filter(item => chordSpan(item, grid));
+    if (placed.some(item => Math.abs(time - item.start!) <= 1e-8)) {
+      return reject("A chord already starts here. Drop inside it to split it.");
+    }
+    const containing = placed.find(item => item.start! < time && time < item.end!);
+    next = containing ? {
+      ...draft,
+      chords: draft.chords.map(item => {
+        if (item.id === chord.id) return { ...item, start: time, end: containing.end };
+        if (item.id === containing.id) return { ...item, end: time };
+        return item;
+      }),
+    } : moveMarker(draft, marker.id, "start", time, grid);
+    const candidate = next.chords.find(item => item.id === marker.id)!;
+    if (!chordSpan(candidate, grid)) {
+      return reject(`Choose a start and end for ${chord.chord || "this chord"} inside continuous mapped beats in the section.`);
+    }
+  }
+  const error = placementIssue(draft, next, grid);
+  return error ? reject(error) : { draft: next, error: "" };
+}
+
 export function addChord(
   draft: TimelineDraft,
   id: string,
@@ -217,25 +314,6 @@ export function addChord(
     ],
   };
 }
-export function removeChord(draft: TimelineDraft, id: string, grid?: TimingGrid): TimelineDraft {
-  const item = draft.chords.find((c) => c.id === id);
-  if (!item) return draft;
-  const join = !grid || !!chordSpan(item, grid);
-  return {
-    ...draft,
-    chords: draft.chords
-      .filter((c) => c.id !== id)
-      .map((c) =>
-        join && item.start !== null &&
-        item.end !== null &&
-        c.end !== null &&
-        Math.abs(c.end - item.start) < 0.001 && (!grid || chordSpan(c, grid))
-          ? { ...c, end: item.end }
-          : c,
-      ),
-  };
-}
-
 export function previewChordCopy(source: ChordCopySource, data: TimelineData, bar: number): ChordCopyPreview {
   if (!Number.isInteger(bar) || bar < 1 || bar - 1 + source.bars > data.bars)
     return { chords: [], start: 0, end: 0, error: `The ${source.bars}-bar pattern does not fit from bar ${bar}. Choose an earlier bar or a shorter section.` };

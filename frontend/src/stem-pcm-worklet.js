@@ -11,7 +11,7 @@ class StemPCMProcessor extends AudioWorkletProcessor {
       if (data.command === 'reset') {
         this.epoch = data.epoch; this.blocks = []; this.frame = data.frame;
         this.total = data.total; this.rate = data.rate; this.scale = data.scale;
-        this.running = false;
+        this.running = false; this.reportedState = null;
         const index = this.guide.findIndex(event => event.frame >= this.frame);
         this.guideIndex = index === -1 ? this.guide.length : index;
         this.clickClip = this.voiceClip = null;
@@ -79,10 +79,22 @@ class StemPCMProcessor extends AudioWorkletProcessor {
     }
     for (const channel of output) for (let i = 0; i < channel.length; i++)
       channel[i] = Math.max(-.99, Math.min(.99, channel[i]));
-    if ((this.ticks += output[0].length) >= sampleRate / 40) {
+    if (this.total === undefined) return true;
+    const ended = this.frame >= this.total;
+    const state = ended ? 'ended' : !this.running ? 'paused' : buffering ? 'buffering' : 'playing';
+    this.ticks += output[0].length;
+    if (state !== this.reportedState || (this.running && !ended && this.ticks >= sampleRate / 40)) {
       this.ticks = 0;
-      this.port.postMessage({ epoch: this.epoch, frame: this.frame, buffering,
-        paused: !this.running, ended: this.frame >= this.total });
+      this.reportedState = state;
+      let available = this.frame;
+      for (const block of this.blocks) {
+        if (block.start > available) break;
+        available = Math.max(available, block.start + block.frames);
+      }
+      // The resampler needs the following sample, except at the end of the song.
+      const playableThrough = available >= this.total ? this.total : Math.max(this.frame, available - 1);
+      this.port.postMessage({ epoch: this.epoch, frame: this.frame, buffering, paused: !this.running, ended,
+        contextTime: (currentFrame + output[0].length) / sampleRate, playableThrough });
     }
     return true;
   }

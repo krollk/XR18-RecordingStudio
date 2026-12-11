@@ -6,12 +6,13 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 
 import pytest
 
-from studio import practice_opus, reference_stems as stems, reference_alignment as alignment
+from studio import practice_opus, practice_pcm, reference_stems as stems, reference_alignment as alignment, stem_storage
 from studio.reference_mix import mix_options
 from studio.song_reference_store import ReferenceStore
 from studio.service import Studio
@@ -190,6 +191,107 @@ async def test_completed_stems_change_pack_revision_and_have_verified_assets(con
         stems.load(studio.songs.reference.store, studio.songs.saved_song(song['id']), verify=True)
 
 
+async def test_reclaimed_pcm_serves_both_pack_formats_and_restores_from_backup(config, fake_engine, tmp_path):
+    studio = Studio(config, fake_engine)
+    song, mapping, _ = fixture(studio)
+    studio.songs.save({'songs': [song], 'revision': studio.songs.read()['revision']})
+    studio.songs.reference.store.import_map(song, mapping)
+    root, manifest = generation(studio, song)
+    stems.ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=523:sample_rate=48000:duration=0.1',
+                 '-ac', 2, '-c:a', 'pcm_f32le', root / 'master.wav')
+    for name in stems.STEMS:
+        shutil.copyfile(root / 'master.wav', root / f'{name}.wav')
+    sources = [root / f'{name}.wav' for name in stems.SOURCES]
+    manifest['files'] = dict(zip(stems.SOURCES, map(stems.item, sources)))
+    manifest['chunks'] = stems.pack_pcm(root, sources, manifest['frames'], 1, lambda: None, lambda *_: None)
+    atomic_json(root / 'manifest.json', manifest)
+    job = {'song_id': song['id'], 'status': 'converting',
+           'audio_sha256': manifest['audio_sha256'], 'generation': manifest['generation']}
+    await studio.songs.stems.publish(job, manifest)
+
+    state = config.routing_backup.parent
+    selected = {manifest['generation']}
+    report = stem_storage.maintain(studio.storage, state, 'report', selected, lambda: None)
+    assert report['generations'][0]['binding'] == 'current'
+    assert report['generations'][0]['pcm_candidate_bytes'] > 0
+    assert not (root / stems.PCM_RECIPE).exists()
+    assert (root / 'pcm-0000.pcm').is_file()
+    before = (root / 'manifest.json').read_bytes()
+    compact = stem_storage.maintain(studio.storage, state, 'apply', selected, lambda: None)
+    assert not compact['errors'] and compact['reclaimed_bytes'] > 0
+    assert (root / 'manifest.json').read_bytes() == before
+    assert not list(root.glob('*.pcm'))
+    legacy = tmp_path / 'legacy-release'
+    legacy.mkdir()
+    with pytest.raises(StudioError, match='Rehydrate'):
+        stem_storage.check_legacy_release(studio.storage, legacy)
+    song = studio.songs.saved_song(song['id'])
+    assert stems.playback_sources(studio.songs.reference.store, song) == (tuple(sources), 4800)
+
+    packs = Showtime(studio)
+    opus, paths = await packs.pack(song['id'], practice_opus.FORMAT)
+    assert opus['version'] == 3 and opus['reference']['pcm']['frames'] == 4800
+    assert all(stems.digest(path) == sha for sha, path in paths.items())
+    assert not practice_pcm.cache_path(studio.storage, root).exists()
+    pcm, paths = await packs.pack(song['id'])
+    assert pcm['version'] == 2 and pcm['reference']['pcm']['chunks'][0]['asset'] == manifest['chunks'][0]['sha256']
+    assert all(stems.digest(path) == sha for sha, path in paths.items())
+
+    files, _ = studio.backups.inventory()
+    prefix = root.relative_to(studio.storage.root).as_posix() + '/'
+    assert prefix + stems.PCM_RECIPE in files
+    assert prefix + 'pcm-0000.pcm' not in files
+    backup = config.drive / 'test-backup'
+    backup.mkdir()
+    for name, path in files.items():
+        if name.startswith(prefix):
+            shutil.copyfile(path, backup / path.name)
+    # Rollback rehydrates the original paths using only the backed-up assets.
+    practice_pcm.rehydrate(studio.storage, backup, manifest)
+    assert practice_pcm.matches(studio.storage, backup, manifest['chunks'][0])
+    restored = stem_storage.maintain(studio.storage, state, 'rehydrate', selected, lambda: None)
+    assert not restored['errors'] and practice_pcm.matches(studio.storage, root, manifest['chunks'][0])
+    stem_storage.check_legacy_release(studio.storage, legacy)
+
+
+def test_compaction_preserves_pcm_if_rebuilt_checksums_differ(config, fake_engine, monkeypatch):
+    studio = Studio(config, fake_engine)
+    song, _, _ = fixture(studio)
+    root, manifest = generation(studio, song)
+    old = (root / 'pcm-0000.pcm').read_bytes()
+    monkeypatch.setattr(practice_pcm, 'pack_pcm', lambda *_: [{**manifest['chunks'][0], 'sha256': 'f' * 64}])
+    with pytest.raises(StudioError, match='differs'):
+        stem_storage.compact(studio.storage, root, manifest, lambda: None)
+    assert (root / 'pcm-0000.pcm').read_bytes() == old
+    assert not (root / stems.PCM_RECIPE).exists()
+
+
+def test_failed_job_maintenance_keeps_downloads(config, fake_engine):
+    studio = Studio(config, fake_engine)
+    song, _, _ = fixture(studio)
+    ref = studio.songs.reference.store.retain(song)
+    jobs = studio.songs.stems
+    job = {'id': 'e' * 32, 'song_id': song['id'], 'status': 'failed', 'prediction_id': 'original-prediction',
+           'audio_sha256': ref.name, 'output_format': 'mp3', 'resume_available': True}
+    jobs.save(job)
+    stage = ref / ('stem-work-' + job['id'])
+    stage.mkdir()
+    retained = [stage / 'input.wav', *(stage / f'{name}.mp3' for name in stems.CLOUD_SOURCES)]
+    for path in retained:
+        path.write_bytes(b'retained download')
+    scratch = stage / 'original.raw'
+    scratch.write_bytes(b'intermediate')
+    practice = ref / 'stems' / '.practice-pcm-build-abc12345'
+    practice.mkdir(parents=True)
+    (practice / 'raw').write_bytes(b'intermediate')
+    result = stem_storage.maintain(studio.storage, config.routing_backup.parent, 'apply', set(), lambda: None)
+    assert not result['errors']
+    assert not scratch.exists()
+    assert not practice.exists()
+    assert all(path.read_bytes() == b'retained download' for path in retained)
+    assert jobs.status(song['id'])['prediction_id'] == 'original-prediction'
+
+
 def test_practice_opus_preserves_channels_and_exact_frames_across_chunk_boundaries(config, fake_engine):
     studio = Studio(config, fake_engine)
     song, _, _ = fixture(studio)
@@ -280,7 +382,9 @@ async def test_duplicate_starts_and_explicit_cancel_do_not_submit_twice(config, 
     assert studio.songs.saved_song(song['id']).get('_reference_stems') is None
 
 
-async def test_completed_download_recovery_never_queries_expired_provider_outputs(config, fake_engine, monkeypatch):
+@pytest.mark.parametrize('conversion_error', [None, 409, 422])
+async def test_completed_download_recovery_never_queries_expired_provider_outputs(config, fake_engine, monkeypatch,
+                                                                                 conversion_error):
     from unittest.mock import AsyncMock
     studio = Studio(config, fake_engine)
     song, _, folder = fixture(studio)
@@ -293,11 +397,20 @@ async def test_completed_download_recovery_never_queries_expired_provider_output
     stage = folder / ('stem-work-' + job['id']); stage.mkdir()
     for name in ('input', 'vocals', 'guitar', 'bass', 'drums', 'piano', 'other'):
         (stage / (name + '.wav')).write_bytes(b'completed download')
-    async def finish(job, *_): jobs.save(job, status='ready')
+    async def finish(job, *_):
+        if conversion_error:
+            raise StudioError('Local conversion failed.', conversion_error)
+        jobs.save(job, status='ready')
     monkeypatch.setattr(jobs, 'finish', AsyncMock(side_effect=finish))
     monkeypatch.setattr(jobs, 'client', lambda: pytest.fail('Completed downloads must not require cloud access'))
     await jobs.run(job)
-    assert jobs.status(song['id'])['status'] == 'ready'
+    saved = jobs.status(song['id'])
+    if conversion_error:
+        assert saved['status'] == 'failed'
+        assert saved['resume_available'] is (conversion_error == 409)
+        assert (stage / 'input.wav').is_file()
+    else:
+        assert saved['status'] == 'ready'
 
 
 @pytest.mark.parametrize('output_format', [None, 'mp3'])
@@ -543,8 +656,7 @@ def test_assemble_preserves_frames_combines_piano_and_restores_common_gain(tmp_p
     assert result['frames'] == 4800 and result['alignment_correlation'] > .999
     assert result['provider_peak'] < .002
     assert result['chunks'][0]['bytes'] == 4800 * 24
-    pcm = array('h'); pcm.frombytes((root / result['chunks'][0]['name']).read_bytes())
-    assert abs(pcm[100*12+10] - pcm[100*12+2]*2) <= 2  # Other = piano + other; equal individual sources.
+    assert not list(root.glob('*.pcm'))
     from types import SimpleNamespace
     retained = tmp_path / 'retained'
     destination = retained / 'stems' / result['generation']
@@ -552,6 +664,11 @@ def test_assemble_preserves_frames_combines_piano_and_restores_common_gain(tmp_p
     root.rename(destination)
     store = SimpleNamespace(asset=lambda _: (retained, {'audio_sha256': 'a'*64}),
         storage=SimpleNamespace(safe=lambda p: p, check=lambda _: None, config=SimpleNamespace(reserve_bytes=0)))
+    with practice_pcm.pcm_directory(store.storage, destination, result, lambda: None) as pcm_root:
+        pcm = array('h')
+        pcm.frombytes((pcm_root / result['chunks'][0]['name']).read_bytes())
+        # Other contains piano plus Other. The other individual sources use equal levels.
+        assert abs(pcm[100*12+10] - pcm[100*12+2]*2) <= 2
     bound = {'_reference_stems': {'audio_sha256': 'a'*64, 'generation': result['generation']}}
     for rate, count in ((48000, 4800), (44100, 4410)):
         path, actual = stems.playback(store, bound, rate)

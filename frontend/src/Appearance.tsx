@@ -1,16 +1,22 @@
 import { useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 
-const storageKey = "xr18-appearance";
+const appearanceKey = "xr18-appearance";
+const layoutKey = "xr18-studio-layout";
 type Appearance = "afterhours" | "daylight";
+type StudioLayout = "auto" | "desktop";
 const listeners = new Set<() => void>();
 
-function readPreference(): Appearance {
+function readPreference(key: string) {
   try {
-    return localStorage.getItem(storageKey) === "daylight" ? "daylight" : "afterhours";
+    return localStorage.getItem(key);
   } catch {
-    return "afterhours";
+    return null;
   }
+}
+
+function savePreference(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* Current page still uses the choice. */ }
 }
 
 function applyAppearance(value: Appearance) {
@@ -22,9 +28,23 @@ function applyAppearance(value: Appearance) {
 }
 
 export function initializeAppearance() {
-  applyAppearance(readPreference());
+  const restore = () => applyAppearance(readPreference(appearanceKey) === "daylight" ? "daylight" : "afterhours");
+  restore();
   window.addEventListener("storage", event => {
-    if (event.key === storageKey || event.key === null) applyAppearance(readPreference());
+    if (event.key === appearanceKey || event.key === null) restore();
+  });
+}
+
+function applyLayout(value: StudioLayout) {
+  document.documentElement.dataset.studioLayout = value;
+  listeners.forEach(listener => listener());
+}
+
+export function initializeStudioLayout() {
+  const restore = () => applyLayout(readPreference(layoutKey) === "desktop" ? "desktop" : "auto");
+  restore();
+  window.addEventListener("storage", event => {
+    if (event.key === layoutKey || event.key === null) restore();
   });
 }
 
@@ -39,7 +59,7 @@ function useAppearance() {
 
 function chooseAppearance(value: Appearance) {
   applyAppearance(value);
-  try { localStorage.setItem(storageKey, value); } catch { /* Current page still uses the choice. */ }
+  savePreference(appearanceKey, value);
 }
 
 export function AppearanceSwitch() {
@@ -62,6 +82,21 @@ export function AppearanceSelect() {
     }}>
       <option value="afterhours">Afterhours</option>
       <option value="daylight">Daylight Console</option>
+    </select>
+  </label>;
+}
+
+export function StudioLayoutSelect() {
+  const current = useSyncExternalStore(subscribe, () => document.documentElement.dataset.studioLayout || "auto");
+  return <label className="appearance-choice">
+    Layout
+    <select value={current} onChange={event => {
+      const value = event.target.value === "desktop" ? "desktop" : "auto";
+      applyLayout(value);
+      savePreference(layoutKey, value);
+    }}>
+      <option value="auto">Automatic</option>
+      <option value="desktop">Desktop</option>
     </select>
   </label>;
 }

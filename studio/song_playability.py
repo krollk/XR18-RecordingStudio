@@ -10,6 +10,9 @@ import math
 import re
 import statistics
 from collections import Counter
+from .chord_placement import chord_symbol, measured_chord, section_segments
+from .lyric_words import discard_shared_observations, set_word_timings
+from .song_reference_store import research_beat_anchors
 
 
 def finite(value):
@@ -115,6 +118,22 @@ def source_clock(rows,words,tokens,owners):
             'median_inlier_residual_seconds':statistics.median(inliers),'independently_calibrated':False}
 
 
+def research_section_position(section, seconds):
+    """The section clock used by whole-song research to save a bar and beat."""
+    start, end, bars = section.get('start_seconds'), section.get('end_seconds'), section.get('bars')
+    if not all(finite(n) for n in (start, end, bars, seconds)) or not start <= seconds < end or bars <= 0:
+        return None
+    return min((seconds-start)*bars/(end-start), math.nextafter(bars, -math.inf))
+
+
+def research_lyric_position(sections, seconds):
+    for section in sections:
+        local = research_section_position(section, seconds)
+        if local is not None and finite(section.get('start_bar')):
+            return section['start_bar']+math.floor(local), 1+4*(local%1)
+    return None
+
+
 def lyric_rows(song):
     return [row for section in song['arrangement']['sections'] for row in section.get('lyrics',[])] + song.get('unplaced_lyrics',[])
 
@@ -132,11 +151,14 @@ def align_rows(song, output, duration):
                 accepted=(evidence.get('accepted') is True and evidence.get('text')==row['text'] and
                     finite(start) and 0<=start<duration and (end is None or finite(end) and start<end<=duration+.03))
                 if accepted:row.update(start_seconds=start,end_seconds=end,start_bar=None,start_beat=None)
+                words = evidence.get('word_timings') if accepted and not evidence.get('analysis_variant_used') else None
+                set_word_timings(row, words, output.get('audio_sha256'), duration)
+                audit = {key: value for key, value in evidence.items() if key != 'word_timings'}
                 report.append({'line_number':row.get('line_number'),'source_start_seconds':source,
                     'start_seconds':row.get('start_seconds'),'end_seconds':row.get('end_seconds'),
                     'status':'audio_estimate' if accepted else 'source_estimate' if finite(source) else 'unresolved',
                     'timing_provider':output.get('provider'),
-                    'scope':evidence.get('scope'),'word_timings_verified':False,'alignment_evidence':evidence,
+                    'scope':evidence.get('scope'),'word_timings_verified':False,'alignment_evidence':audit,
                     'source_delta_seconds':round(start-source,3) if accepted and finite(source) else None})
         return report
     original=copy.deepcopy(song)
@@ -144,7 +166,7 @@ def align_rows(song, output, duration):
     rows=[r for s in song['arrangement']['sections'] for r in s.get('lyrics',[])]
     for alternative in output.get('alternatives',[]):
         candidate=copy.deepcopy(original)
-        checked=_align_rows(candidate,alternative,duration)
+        checked=_align_rows(candidate,{**alternative, 'audio_sha256': output.get('audio_sha256')},duration)
         other=[r for s in candidate['arrangement']['sections'] for r in s.get('lyrics',[])]
         for i,(current,new) in enumerate(zip(report,checked)):
             if current['status']!='audio_estimate' and new['status']=='audio_estimate':
@@ -187,12 +209,14 @@ def _align_rows(song, output, duration):
                         if ratio<.85 or (len(wanted)<=2 and got!=wanted):continue
                         candidates.append((ratio,-abs(first['start']-source),selected))
             best=max(candidates,key=lambda x:x[:2]) if candidates else None
+            set_word_timings(row, None)
             snapshots.append(copy.deepcopy(row))
             claims.append({id(w) for w in best[2]} if best else set())
             if best:
                 selected=best[2]
                 row.update(start_seconds=selected[0]['start'],end_seconds=selected[-1]['end'],
                            start_bar=None,start_beat=None)
+                set_word_timings(row, selected, output.get('audio_sha256'), duration)
             report.append({'line_number':row.get('line_number'),'source_start_seconds':source,
                 'start_seconds':row.get('start_seconds'),'end_seconds':row.get('end_seconds'),
                 'status':'audio_estimate' if best else 'source_estimate',
@@ -201,6 +225,7 @@ def _align_rows(song, output, duration):
             if clock:report[-1].update(source_original_start_seconds=original,source_clock=clock)
     # A partial phrase and its later full repetition must not both claim the
     # same observed words. Prefer the closest source occurrence on equal fit.
+    discard_shared_observations(all_rows, [abs(r['source_delta_seconds'] or 0) for r in report])
     occupied=set()
     order=sorted(range(len(report)),key=lambda i:(report[i]['phrase_similarity'] or 0,
         -abs(report[i]['source_delta_seconds'] or 0),len(claims[i])),reverse=True)
@@ -213,23 +238,6 @@ def _align_rows(song, output, duration):
                 rejection_reason='Cloud words are already assigned to a better matching lyric occurrence.')
         else:occupied.update(claims[i])
     return report
-
-
-def chord_symbol(label):
-    if label in ('N','X'):return None
-    if re.fullmatch(r'[A-G][#b]?5',label):return label
-    match=re.fullmatch(r'([A-G](?:#|b)?):(maj|min|dim|aug|sus2|sus4|7|maj7|min7)(?:/(b?\d+))?',label)
-    if not match:raise ValueError('Unsupported measured chord label: '+str(label))
-    root,kind,inversion=match.groups()
-    symbol=root+{'maj':'','min':'m','dim':'dim','aug':'aug','sus2':'sus2','sus4':'sus4',
-                 '7':'7','maj7':'maj7','min7':'m7'}[kind]
-    if inversion:
-        semitones={'1':0,'b2':1,'2':2,'b3':3,'3':4,'4':5,'b5':6,'5':7,'b6':8,'6':9,'b7':10,'7':11}
-        pcs={'C':0,'C#':1,'Db':1,'D':2,'D#':3,'Eb':3,'E':4,'F':5,'F#':6,'Gb':6,'G':7,'G#':8,'Ab':8,'A':9,'A#':10,'Bb':10,'B':11}
-        if inversion not in semitones:raise ValueError('Unsupported chord inversion.')
-        notes=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'] if 'b' in root else ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
-        symbol+='/'+notes[(pcs[root]+semitones[inversion])%12]
-    return symbol
 
 
 def restore_detected_repeats(song,output,duration):
@@ -264,6 +272,7 @@ def restore_detected_repeats(song,output,duration):
             if not candidates:continue
             row=copy.deepcopy(template);row.update(start_seconds=start,end_seconds=end,start_bar=None,start_beat=None,
                 cue_bar=None,source_original_start_seconds=None,timing_origin='repeated sourced phrase detected in cloud audio')
+            set_word_timings(row, selected, output.get('audio_sha256'), duration)
             candidates[-1]['lyrics'].append(row);existing.append(row);added+=1
     number=0
     for s in sections:
@@ -352,7 +361,38 @@ def infer_plan(song, structure, lyrics, manifest):
     return {'sections':entries,'limitations':['Section labels follow the published form. Boundaries are estimates anchored to measured downbeats and vocal onsets; they have not been checked against a complete bar-counted score.']}
 
 
-def apply_plan(original, structure, chords, lyrics, manifest, plan):
+def place_measured_chords(sections, chords, duration, beat_evidence, retained_map=None):
+    anchors = retained_map['anchors'] if retained_map else research_beat_anchors(sections, beat_evidence)[0]
+    by_section = {s['id']:[] for s in sections}
+    for a in anchors:
+        by_section[a['section_id']].append((a['seconds'], a['bar']-1+(a['beat']-1)/4, .25))
+    windows = []
+    for index, section in enumerate(sections):
+        points = by_section[section['id']]
+        if index+1 < len(sections):
+            end, next_pos, _ = by_section[sections[index+1]['id']][0]
+        else:
+            end, next_pos = duration, 0
+        points.append((end, section['bars']+next_pos, .25))
+        segments = section_segments(points, 0, section['bars'], (retained_map or {}).get('gaps', []))
+        windows.append((section, points[0][0], end, segments))
+    previous=0
+    for event in chords.get('chord_segments',[]):
+        begin,finish=event.get('start_time'),event.get('end_time')
+        if not finite(begin) or not finite(finish) or not 0<=begin<finish<=duration+.1 or begin<previous:
+            raise ValueError('Cloud chord timestamps are invalid or unordered.')
+        previous=finish
+        # Split a sustained chord at section boundaries; never let it disappear
+        # just because the next section contains no new harmonic attack.
+        for section,start,end,segments in windows:
+            a=max(begin,start);b=min(finish,end)
+            if b<=a:continue
+            row = measured_chord(event, a, b, segments, section['bars'], 4, chords.get('source_url'))
+            if row is not None:
+                section['chords'].append(row)
+
+
+def apply_plan(original, structure, chords, lyrics, manifest, plan, retained_map=None):
     song=copy.deepcopy(original)
     duration=manifest['decoded_duration_seconds']
     grid,grid_report=grid_from(structure,duration,song['meter'])
@@ -364,7 +404,7 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan):
     if any(type(i) is not int for i in boundaries) or boundaries[0]!=0 or any(b<=a for a,b in zip(boundaries,boundaries[1:])):
         raise ValueError('Reviewed section bar ranges overlap, are empty or leave an invalid origin.')
     if boundaries[-2]>=len(grid)-1:raise ValueError('Section starts beyond the measured recording.')
-    lyric_report=align_rows(song,lyrics,duration)
+    lyric_report=align_rows(song,{**lyrics, 'audio_sha256': manifest.get('audio_sha256')},duration)
     original_chords=copy.deepcopy([s.get('chords',[]) for s in sections])
     for section,start,end,entry in zip(sections,boundaries,boundaries[1:],entries):
         section.update(bars=end-start,bar_count=end-start,start_bar=start+1,end_bar=end,
@@ -381,27 +421,8 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan):
             row.update(start_bar=math.floor(pos)+1,start_beat=1+(pos%1)*4,cue_bar=None)
             placed.append(row)
         section['lyrics'] = placed
-    previous=0
-    for event in chords.get('chord_segments',[]):
-        begin,finish=event.get('start_time'),event.get('end_time')
-        if not finite(begin) or not finite(finish) or not 0<=begin<finish<=duration+.1 or begin<previous:
-            raise ValueError('Cloud chord timestamps are invalid or unordered.')
-        previous=finish
-        if event.get('supported') is False:continue
-        symbol=chord_symbol(event['chord'])
-        if symbol is None:continue
-        begin=max(grid[0],begin);finish=min(duration,finish)
-        if finish<=begin:continue
-        # Split a sustained chord at section boundaries; never let it disappear
-        # just because the next section contains no new harmonic attack.
-        for s,start,end in zip(sections,boundaries,boundaries[1:]):
-            a=max(begin,grid[start]);b=min(finish,grid[end])
-            if b<=a:continue
-            p=bar_position(grid,a);q=bar_position(grid,b)
-            local=p-start
-            s['chords'].append({'chord':symbol,'bar':math.floor(local)+1,'beat':1+(local%1)*4,
-                'start_seconds':a,'end_seconds':b,'duration_beats':(q-p)*4,'timing_basis':'estimated',
-                'source_url':'https://replicate.com/triadmusic/chord-detection-cnn-lstm'})
+    beat_evidence = {'boundaries':grid, 'bars':beat_anchors(structure,grid)}
+    place_measured_chords(sections, chords, duration, beat_evidence, retained_map)
     song.update(duration_seconds=duration,bpm=grid_report['bpm'],first_downbeat_seconds=grid[0])
     notes=[f"Cloud bar grid: {grid_report['measured_bar_intervals']} measured bar intervals; "
            f"{grid_report['estimated_tail_bars']} navigation bars extrapolated over the ending after {grid_report['estimated_tail_start_seconds']:.2f}s.",
@@ -419,8 +440,8 @@ def apply_plan(original, structure, chords, lyrics, manifest, plan):
              'source_manifest':manifest,'grid':grid_report,'lyrics':lyric_report,
              'source_chords':original_chords,'issues':notes+list(plan.get('limitations',[])),
              'section_plan':plan,'cloud_chord_events':len(chords.get('chord_segments',[]))}
-    if anchors := beat_anchors(structure,grid):
-        quality['beat_anchors']={'boundaries':grid,'bars':anchors}
+    if beat_evidence['bars']:
+        quality['beat_anchors']=beat_evidence
     quality['source_clock']=source_clock_fit
     song['audio_quality']=quality
     return song,quality

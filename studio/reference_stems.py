@@ -30,6 +30,7 @@ SETTINGS = {'model_name': 'htdemucs_6s', 'output_format': 'wav', 'float32': True
 RATE = 48000
 CHUNK_SECONDS = 8
 PLAYBACK_VERIFICATION = 'playback-verification-v1.json'
+PCM_RECIPE = 'pcm-recipe.json'
 INPUT_RATE = 44100
 INPUT_ATTENUATION = .125
 # The pinned Demucs MP3 encoder uses LAME without gapless tags (576 + 529 samples).
@@ -59,6 +60,47 @@ def validate_binding(value):
         raise StudioError('Invalid reference stem generation.', 422)
 
 
+def pcm_recipe(manifest):
+    return {'generation': manifest['generation'], 'packer': 'ffmpeg-s16-v1'}
+
+
+def reproducible_pcm(storage, root, manifest):
+    try:
+        return json.loads(storage.safe(root / PCM_RECIPE).read_text()) == pcm_recipe(manifest)
+    except (FileNotFoundError, ValueError):
+        return False
+
+
+def read_manifest(storage, root, binding):
+    manifest = json.loads(storage.safe(root / 'manifest.json').read_text())
+    if (manifest['generation'] != binding['generation'] or manifest['audio_sha256'] != binding['audio_sha256']
+            or manifest['sample_rate'] != RATE or type(manifest['frames']) is not int or manifest['frames'] < 1
+            or set(manifest['files']) != set(SOURCES)):
+        raise ValueError()
+    if not isinstance(manifest['chunks'], list) or not 1 <= len(manifest['chunks']) <= 225:
+        raise ValueError()
+    gain = manifest.get('pcm_gain')
+    if type(gain) not in (int, float) or not math.isfinite(gain) or gain < 1:
+        raise ValueError()
+    end = 0
+    for i, chunk in enumerate(manifest['chunks']):
+        if (chunk['name'] != f'pcm-{i:04d}.pcm' or chunk['start_frame'] != end
+                or type(chunk['frames']) is not int
+                or not 0 < chunk['frames'] <= RATE * CHUNK_SECONDS or chunk['bytes'] != chunk['frames'] * 24):
+            raise ValueError()
+        end += chunk['frames']
+    if end != manifest['frames']:
+        raise ValueError()
+    for name in SOURCES:
+        if manifest['files'][name]['name'] != name + '.wav':
+            raise ValueError()
+    for item in [*manifest['files'].values(), *manifest['chunks']]:
+        if (not isinstance(item['sha256'], str) or not re.fullmatch('[a-f0-9]{64}', item['sha256'])
+                or type(item['bytes']) is not int or item['bytes'] < 1):
+            raise ValueError()
+    return manifest
+
+
 def load(store, song, *, verify=False, playback_only=False):
     binding = song.get('_reference_stems')
     validate_binding(binding)
@@ -69,36 +111,17 @@ def load(store, song, *, verify=False, playback_only=False):
         raise StudioError('Stems belong to another reference recording.', 422)
     root = store.storage.safe(folder / 'stems' / binding['generation'])
     try:
-        manifest = json.loads(store.storage.safe(root / 'manifest.json').read_text())
-        if (manifest['generation'] != binding['generation'] or manifest['audio_sha256'] != binding['audio_sha256']
-                or manifest['sample_rate'] != RATE or type(manifest['frames']) is not int or manifest['frames'] < 1
-                or set(manifest['files']) != set(SOURCES)):
-            raise ValueError()
-        end = 0
-        if not isinstance(manifest['chunks'], list) or not 1 <= len(manifest['chunks']) <= 225:
-            raise ValueError()
-        if type(manifest.get('pcm_gain')) not in (int, float) or not math.isfinite(manifest['pcm_gain']) or manifest['pcm_gain'] < 1:
-            raise ValueError()
-        for chunk in manifest['chunks']:
-            if (chunk['start_frame'] != end or type(chunk['frames']) is not int
-                    or not 0 < chunk['frames'] <= RATE * CHUNK_SECONDS or chunk['bytes'] != chunk['frames'] * 24):
-                raise ValueError()
-            end += chunk['frames']
-        if end != manifest['frames']:
-            raise ValueError()
+        manifest = read_manifest(store.storage, root, binding)
+        wav_only = playback_only or reproducible_pcm(store.storage, root, manifest)
         items = list(manifest['files'].values())
-        if not playback_only:
+        if not wav_only:
             items.extend(manifest['chunks'])
-        cache_path = store.storage.safe(root / PLAYBACK_VERIFICATION) if playback_only else None
+        cache_path = store.storage.safe(root / PLAYBACK_VERIFICATION) if wav_only else None
         previous = read_cache(cache_path) if cache_path else {}
         verified = {}
         for item in items:
             name = item['name']
-            if not re.fullmatch(r'(master|vocals|guitar|bass|drums|other|pcm-[0-9]{4})\.(wav|pcm)', name):
-                raise ValueError()
             expected = item['sha256']
-            if not isinstance(expected, str) or not re.fullmatch('[a-f0-9]{64}', expected):
-                raise ValueError()
             path = store.storage.safe(root / name)
             stat = path.stat()
             if not path.is_file() or stat.st_size != item['bytes']:
@@ -173,7 +196,7 @@ def item(path, **extra):
     return {'name': path.name, 'sha256': digest(path), 'bytes': path.stat().st_size, **extra}
 
 
-def pack_pcm(output, sources, frames, gain, checkpoint, report):
+def pack_pcm(output, sources, frames, gain, checkpoint, report, *, retain=True):
     """Interleave stereo sources and retain synced, frame-exact portable chunks."""
     chunk_frames = RATE * CHUNK_SECONDS
     starts = range(0, frames, chunk_frames)
@@ -201,11 +224,13 @@ def pack_pcm(output, sources, frames, gain, checkpoint, report):
             if path.stat().st_size != count * len(sources) * 4:
                 raise StudioError('Offline stem packing changed the audio frame count.', 422)
             chunks.append(item(path, start_frame=start, frames=count))
-            with path.open('r+b') as stream:
-                os.fsync(stream.fileno())
-            path.replace(output / path.name)
+            if retain:
+                with path.open('r+b') as stream:
+                    os.fsync(stream.fileno())
+                path.replace(output / path.name)
             report(message, {'completed': len(chunks), 'total': len(starts), 'unit': 'blocks'})
-        sync_dir(output)
+        if retain:
+            sync_dir(output)
     return chunks
 
 
@@ -291,6 +316,8 @@ def assemble(stage, source_sha, checkpoint=lambda: None, report=lambda *_: None,
     correlation = cross / math.sqrt(energy * rebuilt_energy) if energy and rebuilt_energy else 0
     if peak >= .999 or correlation < .9:
         raise StudioError('Stem clipping or unexplained timing/reconstruction disagreement. No stems were published.', 422)
+    for name in ('piano', 'other'):
+        (stage / (name + '.raw')).unlink()
     output = stage / 'generation'
     output.mkdir(exist_ok=True)
     report('Preparing studio playback audio.')
@@ -304,6 +331,7 @@ def assemble(stage, source_sha, checkpoint=lambda: None, report=lambda *_: None,
             gain_filter = f'atrim=start_sample={skip}:end_sample={skip + expected // 8},asetpts=N/SR/TB,volume=8'
         convert('-f', 'f32le', '-ar', 44100, '-ac', 2, '-i', stage / (raw + '.raw'),
                '-af', gain_filter, '-ar', RATE, '-c:a', 'pcm_f32le', output / (name + '.wav'))
+        (stage / (raw + '.raw')).unlink()
     manifest = {'version': 1, 'audio_sha256': source_sha, 'separation_key': separation_key,
                 'model': MODEL, 'model_version': VERSION, 'settings': settings,
                 'sample_rate': RATE, 'files': {}, 'alignment_correlation': correlation,
@@ -312,23 +340,26 @@ def assemble(stage, source_sha, checkpoint=lambda: None, report=lambda *_: None,
     # Decode at the same rate for portable chunking; raw float output avoids
     # assumptions about WAV extensible headers produced by FFmpeg.
     playback_verification = {}
+    scan = stage / 'peak-scan.raw'
+    sizes = set()
     for name in SOURCES:
         checkpoint()
         path = output / (name + '.wav')
-        convert('-i', path, '-f', 'f32le', stage / (name + '-48.raw'))
+        convert('-i', path, '-f', 'f32le', scan)
+        sizes.add(scan.stat().st_size)
         manifest['files'][name] = item(path)
         playback_verification[path.name] = [file_stamp(path.stat()), manifest['files'][name]['sha256']]
-        with (stage / (name + '-48.raw')).open('rb') as stream:
+        with scan.open('rb') as stream:
             while values := floats(stream, RATE * 2):
                 checkpoint()
                 peak = max(peak, max(map(abs, values), default=0))
-    sizes = {(stage / (n + '-48.raw')).stat().st_size for n in SOURCES}
+        scan.unlink()
     if len(sizes) != 1:
         raise StudioError('Converted stem lengths differ.', 422)
     frames = sizes.pop() // 8
     manifest.update(frames=frames, pcm_gain=max(1., peak / .98))
     sources = [output / manifest['files'][name]['name'] for name in SOURCES]
-    manifest['chunks'] = pack_pcm(output, sources, frames, manifest['pcm_gain'], checkpoint, report)
+    manifest['chunks'] = pack_pcm(output, sources, frames, manifest['pcm_gain'], checkpoint, report, retain=False)
     # A generation names the actual assets, not just model parameters. The
     # provider can use random shifts, so a later paid run must never silently
     # replace the stems referenced by an earlier song version.
@@ -336,6 +367,7 @@ def assemble(stage, source_sha, checkpoint=lambda: None, report=lambda *_: None,
         separation_key, manifest['files'], manifest['chunks'], manifest['pcm_gain']
     ], sort_keys=True).encode()).hexdigest()
     atomic_json(output / 'manifest.json', manifest)
+    atomic_json(output / PCM_RECIPE, pcm_recipe(manifest))
     write_cache(output / PLAYBACK_VERIFICATION, playback_verification)
     for path in sources:
         checkpoint()

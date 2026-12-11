@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from .reference_stems import RATE, SOURCES, ffmpeg, item
+from .practice_pcm import pcm_directory
 from .song_reference_store import digest
 from .storage import StudioError, atomic_json, sync_dir
 
@@ -57,7 +58,7 @@ def encode(raw, stage, output, frames, checkpoint):
 
 
 def chunks(storage, root, manifest, checkpoint):
-    cache = storage.safe(root.parent / ('.practice-' + FORMAT + '-' + root.name))
+    cache = cache_path(storage, root)
     pcm = manifest['chunks']
     source = [chunk['sha256'] for chunk in pcm]
     timeline = []
@@ -81,9 +82,10 @@ def chunks(storage, root, manifest, checkpoint):
         pass
 
     checkpoint()
-    storage.check(storage.config.reserve_bytes + manifest['frames'] // RATE * 200_000 + 16 * 1024**2)
     try:
-        with tempfile.TemporaryDirectory(prefix='.practice-build-', dir=root.parent) as tmp:
+        with (pcm_directory(storage, root, manifest, checkpoint) as pcm_root,
+              tempfile.TemporaryDirectory(prefix='.practice-build-', dir=root.parent) as tmp):
+            storage.check(storage.config.reserve_bytes + manifest['frames'] // RATE * 200_000 + 16 * 1024**2)
             stage = Path(tmp)
             output = stage / 'output'
             output.mkdir()
@@ -95,11 +97,11 @@ def chunks(storage, root, manifest, checkpoint):
                 after = timing['encoded_frames'] - chunk['frames'] - before
                 with raw.open('wb') as audio:
                     if before:
-                        audio.write(read_context(root / pcm[i - 1]['name'], before, tail=True))
-                    with (root / chunk['name']).open('rb') as source_audio:
+                        audio.write(read_context(pcm_root / pcm[i - 1]['name'], before, tail=True))
+                    with (pcm_root / chunk['name']).open('rb') as source_audio:
                         shutil.copyfileobj(source_audio, audio)
                     if after:
-                        audio.write(read_context(root / pcm[i + 1]['name'], after))
+                        audio.write(read_context(pcm_root / pcm[i + 1]['name'], after))
                 path = output / f'audio-{i:04}.bin'
                 encode(raw, stage, path, timing['encoded_frames'], checkpoint)
                 encoded.append(item(path, **timing))
@@ -111,3 +113,7 @@ def chunks(storage, root, manifest, checkpoint):
             return cache, encoded
     except (OSError, subprocess.SubprocessError):
         raise StudioError('Studio could not prepare the compressed practice audio. Try downloading again.', 503) from None
+
+
+def cache_path(storage, root):
+    return storage.safe(root.parent / ('.practice-' + FORMAT + '-' + root.name))

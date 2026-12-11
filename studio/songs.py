@@ -23,6 +23,7 @@ from .storage import StudioError, atomic_json, utcnow
 
 METERS = ("2/4", "3/4", "4/4", "5/4", "7/4", "6/8", "7/8", "9/8", "12/8")
 MIN_BPM, MAX_BPM = 30, 300
+MAX_SONG_BYTES = 256 * 1024
 
 # Keep the source comparison fields used by section-timing-warnings.ts.
 CATALOG_TIMING_FIELDS = {
@@ -240,7 +241,7 @@ def check_record(song):
             if cue.get("bar") is not None and type(cue["bar"]) is not int: raise StudioError("Cue bars must be whole numbers.", 400)
     try: encoded = json.dumps(song, allow_nan=False).encode()
     except (ValueError, TypeError): raise StudioError("Invalid song JSON.", 400) from None
-    if len(encoded) > 256*1024: raise StudioError("This song exceeds the 256 KB limit.", 400)
+    if len(encoded) > MAX_SONG_BYTES: raise StudioError("This song exceeds the 256 KB limit.", 400)
     return song
 
 
@@ -338,6 +339,8 @@ class Songs:
         self.capture = None
         from .song_reference_transport import ReferenceTransport
         self.reference = ReferenceTransport(self)
+        from .playback_words import WordArchives
+        self.word_archives = WordArchives(studio.config.routing_backup.parent)
         from .timing_repair import TimingRepair
         self.timing_repair = TimingRepair(self)
         from .song_versions import SongVersions
@@ -408,6 +411,12 @@ class Songs:
                 item = {key: song[key] for key in ('id', 'title', 'artist', 'recording', 'bpm', 'key', 'meter',
                     'pulse', 'first_downbeat_seconds') if key in song}
                 item.update(_catalog=True, arrangement=None)
+                unassigned = song.get('unplaced_lyrics')
+                if isinstance(unassigned, list) and any(
+                    isinstance(row, dict) and isinstance(row.get('text'), str) and row['text'].strip()
+                    for row in unassigned
+                ):
+                    item['_has_unassigned_lyrics'] = True
                 if song.get('arrangement'):
                     sections = []
                     for section in song['arrangement']['sections']:
@@ -481,6 +490,10 @@ class Songs:
             "draft": saved is None or arrangement_version(saved) != arrangement_version(song),
         }
 
+    def playback_arrangement(self, song, alignment=None):
+        from .playback_words import playback_arrangement
+        return playback_arrangement(song, self.reference.store, self.word_archives, alignment)
+
     def save(self, payload):
         current = self.document.read()
         if payload.get('revision') != current['revision']:
@@ -513,14 +526,20 @@ class Songs:
                 else:
                     song.pop('_reference_workspace', None)
             if len({s["id"] for s in songs}) != len(songs): raise StudioError("Song IDs must be unique.", 400)
-            from .timing_health import invalidate
+            from .timing_health import geometry, invalidate
+            from .reference_recovery import before_save, stage
             index = self.versions.begin(current)
             for song in songs:
                 old = previous.get(song['id'])
                 if old is not None:
-                    cleared = invalidate(old, song)
-                    if cleared or old.get('bpm') != song.get('bpm'):
+                    planned = before_save(self, current, old, song)
+                    fixed = planned[2] if planned else ()
+                    cleared = invalidate(old, song, fixed)
+                    if cleared or geometry(old) != geometry(song) or any(
+                            old.get(key) != song.get(key) for key in ('bpm', 'meter', 'pulse')):
                         self.versions.stage(index, old, 'recovery', at=utcnow(), reason='Before timing change')
+                    if planned:
+                        stage(self, song, planned)
             self.versions.commit({**current, 'value': {'version': 1, 'songs': songs}}, index=index)
         result = self.read()
         from .reference_song_save import preserve
@@ -532,19 +551,19 @@ class Songs:
                     self.reference.store.prepare_research_grid(song)
         return result
 
-    async def command(self, payload, *, showtime_guard=None):
+    async def command(self, payload, *, showtime_guard=None, showtime_prepared=None):
         action = payload.get("action", "read")
         if action == 'lyric-offset':
             raise StudioError('Song-wide lyric timing offsets have been retired.', 410)
         if isinstance(action, str) and action.startswith('timing-repair-'):
             return await self.timing_repair.command(payload)
         if isinstance(action, str) and action.startswith('reference-'):
-            return await self.reference.command(payload, showtime_guard=showtime_guard)
-        if action in ('version-list', 'version-preview', 'version-major', 'version-restore'):
+            return await self.reference.command(payload, showtime_guard=showtime_guard, showtime_prepared=showtime_prepared)
+        if action in ('version-list', 'version-preview', 'version-major', 'version-restore', 'version-lyric-duplicate'):
             async with self.studio.lock:
                 if self.studio.state in ('backing-up', 'maintenance'):
                     raise StudioError('Wait for maintenance to finish.')
-                if action == 'version-restore':
+                if action in ('version-restore', 'version-lyric-duplicate') or (action == 'version-major' and payload.get('full_audio_review') is True):
                     self.studio._require_idle()
                 async with self.io_lock:
                     try:
@@ -562,6 +581,9 @@ class Songs:
             async with self.io_lock:
                 return await asyncio.to_thread(self.read_song, identifier, payload.get('catalog_revision'))
         if action == "session": return copy.deepcopy(self.session)
+        if action == 'playback-arrangement':
+            song = check_record(payload.get('song'))
+            return await asyncio.to_thread(self.playback_arrangement, song, payload.get('alignment'))
         if action == "transport-recover":
             async with self.studio.lock:
                 # A reply can disappear before or after the start reaches the Pi.
@@ -574,13 +596,26 @@ class Songs:
                 return self.studio.snapshot()
         if action == "save-recover":
             async with self.studio.lock:
+                from .reference_recovery import before_save, restore_lanes
                 from .timing_health import invalidate
-                library = self.read()
-                expected = check_record(copy.deepcopy(payload.get("song")))
-                if payload.get("original") is not None:
-                    invalidate(check_record(copy.deepcopy(payload["original"])), expected)
-                saved = next((song for song in library["songs"] if song["id"] == expected["id"]), None)
-                return {"library": library, "saved": saved == expected}
+                async with self.io_lock:
+                    def recover_save():
+                        library = self.read()
+                        expected = check_record(copy.deepcopy(payload.get("song")))
+                        if payload.get("original") is not None:
+                            original = check_record(copy.deepcopy(payload["original"]))
+                            planned = before_save(self, self.document.read(), original, expected)
+                            invalidate(original, expected, planned[2] if planned else ())
+                            if planned:
+                                restore_lanes(expected, planned[4], planned[2])
+                        saved = next((song for song in library["songs"] if song["id"] == expected["id"]), None)
+                        if saved:
+                            expected["_reference_workspace"] = saved.get("_reference_workspace")
+                            expected["_reference_stems"] = saved.get("_reference_stems")
+                            saved = {**saved, "_reference_workspace": saved.get("_reference_workspace"),
+                                     "_reference_stems": saved.get("_reference_stems")}
+                        return {"library": library, "saved": saved == expected}
+                    return await asyncio.to_thread(recover_save)
         if action == "map": return {"song": to_song(payload.get("source_map"))}
         if action == "import":
             document = payload.get("document")
@@ -606,23 +641,25 @@ class Songs:
                     result = await asyncio.to_thread(self.save, payload)
                     return await asyncio.to_thread(self._with_reference_audio, result, result['songs'])
         if action == "prepare":
-            if self.preparing: raise StudioError("Another song is being prepared.")
-            self.preparing = True
-            try: return await self.prepare(payload)
-            finally: self.preparing = False
+            return await self.prepare(payload)
         async with self.studio.lock:
-            if showtime_guard:
-                showtime_guard()
+            check_access = await showtime_guard() if showtime_guard else None
             if action in ("start", "record-start", "stop", "jump-section", "nudge", "live-gains"):
                 self.transport_revision = getattr(self, 'transport_revision', 0) + 1
             if action in ("start", "record-start"):
                 self.studio._require_idle()
-                prepared = self.prepared.pop(payload.get("token"), None)
-                if not prepared or prepared["expires"] < time.monotonic(): raise StudioError("Prepare the song again before starting.")
+                prepared = showtime_prepared or self.prepared.pop(payload.get("token"), None)
+                if not prepared or (showtime_prepared is None and prepared["expires"] < time.monotonic()): raise StudioError("Prepare the song again before starting.")
                 if self.studio._live_candidate() or self.studio.stereo_return.active or self.studio.room_exports.routing.active:
                     raise StudioError("Use Return Live before starting Songs playback.")
                 run_id = uuid4().hex
                 timeline = prepared["timeline"]
+                if 'marker_revision' in prepared:
+                    identity = self.reference._saved_status({'song_id': prepared['song']['id']})
+                    if (self.document.read()['revision'], identity['status_revision']) != prepared['marker_revision']:
+                        raise EditConflict()
+                    if action != 'start' or self.studio.armed:
+                        raise StudioError('Disarm before auditioning section markers.', 409)
                 destination = None
                 if action == 'record-start':
                     if timeline['capture'] or timeline['preview']:
@@ -630,7 +667,7 @@ class Songs:
                     destination = await self.studio._song_recording_destination(
                         payload.get('recording'), prepared['song'], run_id, timeline['count_in'])
                     destination['song'].update(stop_at_end=timeline['stop_at_end'], record_tail_seconds=timeline['record_tail_seconds'])
-                playback_metadata = self.playback_metadata(prepared["song"])
+                playback_metadata = {"draft": False} if showtime_prepared else self.playback_metadata(prepared["song"])
                 if not self.studio.console.ip:
                     raise StudioError("Connect the XR18 in Setup before starting the click.")
                 attempt = None
@@ -643,6 +680,8 @@ class Songs:
                         directory = self.studio.storage.generation(attempt['session'], attempt['take'], attempt)
                         recording = {'recording': {'directory': str(directory), 'channels': attempt['channels'],
                                                    'reserve_bytes': self.studio.config.reserve_bytes}}
+                    if check_access:
+                        check_access()
                     result = await self.studio.engine.call("song-start", run_id=run_id, rate=self.studio.config.sample_rate, **timeline, **recording)
                     if result.get("error"):
                         raise StudioError(result["error"])
@@ -658,7 +697,7 @@ class Songs:
                     await self.studio._restore_returns()
                     raise
                 self.session = {"run_id": run_id, "song": prepared["song"], **playback_metadata,
-                                "capture": timeline["capture"], "preview": timeline['preview'], "warnings": prepared["warnings"]}
+                                "capture": timeline["capture"], "preview": timeline['preview'] or 'marker_revision' in prepared, "warnings": prepared["warnings"]}
                 self.session.update(click_enabled=timeline['click_volume'] > 0,
                                     voice_enabled=bool(timeline['clips']) and timeline['voice_volume'] > 0)
                 self.session['gains'] = {key: timeline[key + '_volume'] for key in ('click', 'voice')}
@@ -726,6 +765,25 @@ class Songs:
             raise StudioError("Unknown Songs command.", 400)
 
     async def prepare(self, payload):
+        prepared = await self.prepare_timeline(payload)
+        token = uuid4().hex
+        self.prepared = {k: v for k, v in self.prepared.items() if v["expires"] > time.monotonic()}
+        if len(self.prepared) >= 8:
+            self.prepared.pop(next(iter(self.prepared)))
+        self.prepared[token] = {**prepared, "expires": time.monotonic()+600}
+        return {"token": token, "warnings": prepared["warnings"],
+                "voice_available": bool(prepared["timeline"]["clips"]), "timeline_ready": True}
+
+    async def prepare_timeline(self, payload):
+        if self.preparing:
+            raise StudioError("Another song is being prepared.")
+        self.preparing = True
+        try:
+            return await self._build_timeline(payload)
+        finally:
+            self.preparing = False
+
+    async def _build_timeline(self, payload):
         song = copy.deepcopy(check_record(payload.get("song")))
         capturing = payload.get("capture") is True
         checked = {**song, "arrangement": None} if capturing else song
@@ -786,8 +844,4 @@ class Songs:
             timeline['voice_volume'] = 0
         if len(json.dumps(timeline).encode()) > 1000000:
             raise StudioError("This playback timeline is too large. Shorten labels or reduce the number of custom cues.", 400)
-        token = uuid4().hex
-        self.prepared = {k: v for k, v in self.prepared.items() if v["expires"] > time.monotonic()}
-        if len(self.prepared) >= 8: self.prepared.pop(next(iter(self.prepared)))
-        self.prepared[token] = {"song": song, "timeline": timeline, "warnings": warnings, "expires": time.monotonic()+600}
-        return {"token": token, "warnings": warnings, "voice_available": bool(timeline["clips"]), "timeline_ready": True}
+        return {"song": song, "timeline": timeline, "warnings": warnings}

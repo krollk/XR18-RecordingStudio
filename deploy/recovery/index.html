@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recovery · XR18 Studio</title>
+  <link rel="stylesheet" href="/recovery/recovery.css">
+  <script src="/recovery/recovery.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <a href="/">XR18 Studio</a>
+      <h1>Recovery</h1>
+      <p>Check what started on the Pi and reconnect the recording drive.</p>
+    </header>
+    <section aria-labelledby="drive-title">
+      <h2 id="drive-title">Recording drive</h2>
+      <p id="drive">Checking the drive…</p>
+      <p id="drive-check-help">Check Drive runs a read-only filesystem check while the drive is unmounted.</p>
+      <div class="actions">
+        <button id="check-drive" aria-describedby="drive-check-help" disabled>Check Drive</button>
+        <button id="retry" class="secondary" disabled>Retry Drive</button>
+        <button id="refresh" class="secondary">Check again</button>
+      </div>
+      <p id="feedback" role="status"></p>
+    </section>
+    <section aria-labelledby="services-title">
+      <h2 id="services-title">Startup diagnostics</h2>
+      <dl>
+        <div><dt>Recovery page</dt><dd data-state="active">Online</dd></div>
+        <div><dt>Studio web app</dt><dd id="web">Checking…</dd></div>
+        <div><dt>Audio engine</dt><dd id="engine">Checking…</dd></div>
+        <div><dt>Windows file share</dt><dd id="sharing">Checking…</dd></div>
+      </dl>
+    </section>
+  </main>
+</body>
+</html>

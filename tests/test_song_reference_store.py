@@ -2,6 +2,7 @@ import asyncio
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 from unittest.mock import AsyncMock
 import wave
@@ -34,6 +35,29 @@ def test_retained_bytes_survive_job_loss_and_reject_corruption(config,fake_engin
     assert store.retain(value)==folder
     (folder/'reference.webm').write_bytes(b'wrong recording')
     with pytest.raises(StudioError,match='fingerprint'):store.retain(value)
+
+
+def test_unchanged_retained_reference_reuses_verification_and_rechecks_same_size_edits(config, fake_engine, monkeypatch):
+    from studio import song_reference_store
+
+    studio = Studio(config, fake_engine)
+    value, _, _ = fixture(studio)
+    store = studio.songs.reference.store
+    path = store.retain(value) / 'reference.webm'
+    fingerprints = []
+    digest = song_reference_store.digest
+    def counted_digest(source):
+        fingerprints.append(source)
+        return digest(source)
+    monkeypatch.setattr(song_reference_store, 'digest', counted_digest)
+    store.retain(value)
+    store.retain(value)
+    assert fingerprints.count(path) <= 1
+    before = path.stat()
+    path.write_bytes(b'x' * before.st_size)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with pytest.raises(StudioError, match='fingerprint'):
+        store.retain(value)
 
 
 def test_maps_reject_wrong_audio_and_structure_and_never_import_verified(config,fake_engine):

@@ -2,6 +2,7 @@
 import copy
 import math
 from .storage import StudioError
+from .lyric_words import fit_archived_words, set_word_timings
 
 
 def items(job):
@@ -54,6 +55,7 @@ def apply_selected(job, song):
     selected = [key for key, choice in choices.items() if choice == 'accept' and key not in applied]
     if not selected: raise StudioError('Accept at least one change first.', 422)
     evidence = items(job)
+    word_changes = []
     for key in selected:
         if key not in evidence or not evidence[key][3]:
             raise StudioError('Uncertain changes must remain for review.', 422)
@@ -61,8 +63,12 @@ def apply_selected(job, song):
         section = next(s for s in song['arrangement']['sections'] if s['id'] == result['section_id'])
         if kind == 'lyric':
             item = section['lyrics'][row['index']]
+            if row.get('word_timings') != item.get('word_timings'):
+                word_changes.append(item)
             item.update(repair_position=copy.deepcopy(row['repair_position']), start_seconds=row['start_seconds'], end_seconds=row.get('end_seconds'), timing_review={'status':'proposed','accepted':True,'reasons':[],'job_id':job['id']})
+            set_word_timings(item, row.get('word_timings'), job['mapping'].get('audio_sha256'))
         else:
             overlay(section, row, beats(section.get('meter') or song['meter'], song.get('pulse','dotted')))
+    fit_archived_words(song, word_changes)
     return selected
 

@@ -14,8 +14,8 @@ const js = ts.transpileModule(
     },
   },
 ).outputText;
-const { snapTime, musicalLabel, moveMarker, addChord, removeChord, previewChordCopy, applyChordCopy,
-  captureChordPattern, previewChordPattern, selectChordRange, chordSpan, placementIssue, formatChordProgression, parseChordProgression } =
+const { draftWithResearch, snapTime, musicalLabel, moveMarker, addChord, unplaceMarkers, previewChordCopy, applyChordCopy,
+  captureChordPattern, previewChordPattern, previewUnplacedMarker, selectChordRange, chordSpan, placementIssue, formatChordProgression, parseChordProgression } =
   await import(
     "data:text/javascript;base64," + Buffer.from(js).toString("base64")
   );
@@ -25,6 +25,16 @@ const segments = Array.from({ length: 8 }, (_, i) => ({
   from: i / 4,
   to: (i + 1) / 4,
 }));
+test("section research can supply word timings without moving any markers", () => {
+  const line = { id: "lyric-0", index: 0, text: "Stay", start: 1, note: "Saved lyric" };
+  const words = [{ text: "Stay", start_seconds: 1, end_seconds: 2 }];
+  const draft = { chords: [], lyrics: [line] };
+  const preview = draftWithResearch(draft, { chords: null, suggestions: [],
+    lyrics: [{ ...line, word_timings: words }] }, "job");
+  assert.deepEqual(preview.lyrics[0].word_timings, words);
+  assert.equal(preview.researchJobId, "job");
+  assert.equal(draft.lyrics[0].word_timings, undefined);
+});
 test("versioned clipboard text round-trips compound beat timing and rejects corrupt rows", () => {
   const pattern = {
     name: "Source", meter: "6/8", pulses: 2, bars: 2,
@@ -68,6 +78,51 @@ const draft = () => ({
   ],
   lyrics: [{ id: "l", index: 0, start: 3, text: "Fixture" }],
 });
+test("a dropped chord keeps its identity in open space and extends only to the next placed chord", () => {
+  const before = draft();
+  before.chords[0].end = 3;
+  before.chords[1].start = 3.4;
+  const card = { id: "unplaced", chord: "G7", start: null, end: null, note: "Saved chord", preserved: true };
+  before.chords.push(card);
+  const result = previewUnplacedMarker(before, { id: card.id, lane: "chords" }, 3.1, { bars: 2, segments });
+  assert.equal(result.error, "");
+  assert.deepEqual(result.draft.chords, [...before.chords.slice(0, 2), { ...card, start: 3.1, end: 3.4 }]);
+  assert.equal(card.start, null);
+  assert.equal(result.draft.lyrics, before.lyrics);
+});
+
+test("a chord card splits an occupied region and rejects an occupied start or unmapped time", () => {
+  const before = draft();
+  before.chords[1].end = 5;
+  const card = { id: "unplaced", chord: "G7", start: null, end: null, note: "Saved chord" };
+  before.chords.push(card);
+  const grid = { bars: 2, segments: segments.filter(segment => segment.start !== 5) };
+  const marker = { id: card.id, lane: "chords" };
+  const result = previewUnplacedMarker(before, marker, 2.62, grid);
+  assert.equal(result.error, "");
+  assert.deepEqual(result.draft.chords, [
+    { ...before.chords[0], end: 2.62 }, before.chords[1], { ...card, start: 2.62, end: 4 },
+  ]);
+  assert.equal(before.chords[0].end, 4);
+  const occupied = previewUnplacedMarker(before, marker, 4, grid);
+  assert.equal(occupied.draft, null);
+  assert.match(occupied.error, /already starts here/);
+  const unmapped = previewUnplacedMarker(before, marker, 5.25, grid);
+  assert.equal(unmapped.draft, null);
+  assert.match(unmapped.error, /continuous mapped beats/);
+});
+
+test("a lyric card changes only its onset and accepts a mapped pickup", () => {
+  const before = draft();
+  before.lyrics.push({ id: "unplaced", index: 1, text: "Unplaced line", start: null, note: "Saved lyric" });
+  const grid = { bars: 2, segments: [{ start: 0, end: 2, from: -1, to: 0 }, ...segments] };
+  const marker = { id: "unplaced", lane: "lyrics" };
+  const result = previewUnplacedMarker(before, marker, 1.125, grid);
+  assert.equal(result.draft.chords, before.chords);
+  assert.deepEqual(result.draft.lyrics, [before.lyrics[0], { ...before.lyrics[1], start: 1.125 }]);
+  assert.equal(previewUnplacedMarker(before, marker, 6, grid).draft, null);
+});
+
 test("moving a shared chord change adjusts the adjoining boundary without mutating history", () => {
   const before = draft();
   const after = moveMarker(before, "b", "start", 4.5);
@@ -76,13 +131,36 @@ test("moving a shared chord change adjusts the adjoining boundary without mutati
   assert.equal(before.chords[0].end, 4);
   assert.equal(after.chords[1].end, 6);
 });
-test("add splits an interval, remove joins it, lyric drag leaves chord chart unchanged", () => {
+test("deleting an inserted chord rejoins its neighbors, and unplacing a lyric only clears its onset", () => {
   const before = draft(),
     added = addChord(before, "c", "E", 3, { segments, bars: 2 });
   assert.equal(added.chords.find((c) => c.id === "a").end, 3);
   assert.equal(added.chords.find((c) => c.id === "c").end, 4);
-  assert.deepEqual(removeChord(added, "c"), before);
+  const unplaced = unplaceMarkers(added, new Set(["c", "l"]), { segments, bars: 2 });
+  assert.equal(unplaced.chords.find(c => c.id === "a").end, 4);
+  assert.deepEqual(unplaced.chords.find(c => c.id === "c"), {
+    ...added.chords.find(c => c.id === "c"), start: null, end: null,
+  });
+  assert.equal(unplaced.lyrics[0].start, null);
   assert.deepEqual(moveMarker(before, "l", "start", 3.5).chords, before.chords);
+});
+
+test("range deletion follows recording order and preserves rests, unmapped beats and section edges", () => {
+  const before = { chords: [
+    {id:"c", start:3.4, end:4}, {id:"a", start:2, end:2.8},
+    {id:"tray", start:null, end:null}, {id:"d", start:4, end:6}, {id:"b", start:2.8, end:3.4},
+  ], lyrics:[] };
+  const ends = (chords, ids, beats = segments) => Object.fromEntries(
+    unplaceMarkers({...before, chords}, new Set(ids), {segments:beats, bars:2}).chords.map(c => [c.id, c.end]));
+  assert.deepEqual(ends(before.chords, ["c","b"]), {a:4, b:null, c:null, d:6, tray:null});
+  assert.equal(before.chords.find(c => c.id === "a").end, 2.8);
+  for (const id of ["b","c","d"]) {
+    const withRest = before.chords.map(c => c.id === id ? {...c, start:c.start+.1} : c);
+    assert.equal(ends(withRest, ["b","c"]).a, 2.8);
+  }
+  assert.equal(ends(before.chords, ["b","c"], segments.filter(s => s.start !== 3)).a, 2.8);
+  assert.equal(ends(before.chords, ["b","c","d"]).a, 2.8);
+  assert.equal(ends(before.chords, ["a","b","c"]).d, 6);
 });
 
 const copySource = { id: 'verse-1', name: 'Verse 1', bars: 2, meter: '4/4', pulses: 4, skipped: 1,
