@@ -1,5 +1,9 @@
 # Home and road access — 26 October 2026
 
+## First-time visitors on Archer Wi-Fi
+
+See [Joining Studio at practice](practice-https.md) for the Studio QR card, LAN DNS settings and certificate renewal.
+
 ## Preferred Pi address
 
 Use `xr18-soundengineer.local` for Pi development, deployment and hardware verification (confirmed by the project owner on 14 November 2026). SSH: `xradmin@xr18-soundengineer.local`. Studio: `https://xr18-soundengineer.local:8443`. Prefer this hostname over the historical IP addresses below; resolve it on the current network before diagnosing connectivity.

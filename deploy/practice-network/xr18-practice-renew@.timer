@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Studio practice certificate periodically while the Pi is on
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=6h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
