@@ -20,6 +20,7 @@ import {
   AudioLines,
   Disc3,
   FolderOpen,
+  Users,
   SlidersHorizontal,
   Settings,
   Play,
@@ -40,6 +41,7 @@ import {
   Menu,
   Activity,
   Music2,
+  Power,
 } from "lucide-react";
 import { useApp } from "./store";
 import { Modal, Modal as Dialog } from "./Modal";
@@ -47,17 +49,19 @@ import { useToastNotice } from "./Feedback";
 import { api, enc, file, time } from "./api";
 import { InputHardware } from "./InputHardware";
 import { SoundcheckDesk } from "./SoundcheckDesk";
-import { AppearanceSelect, AppearanceSwitch } from "./Appearance";
+import { AppearanceSelect, AppearanceSwitch, StudioLayoutSelect } from "./Appearance";
 import { HealthPanel } from "./HealthPanel";
 import { UsbAudioCheck } from "./UsbAudioCheck";
 import { LibraryTools } from "./LibraryTools";
 import { AppliancePanel } from "./AppliancePanel";
+import { PiPowerDialog } from "./PiPowerDialog";
 import { OpenAISettings } from "./OpenAISettings";
 import { Shows } from "./Shows";
 import { TakeNotes } from "./TakeNotes";
 import { BackupsPanel, BackupNotice } from "./BackupsPanel";
 import { ConflictDialog, SavedDraft } from "./EditHistory";
 import { RoomControl } from "./RoomControl";
+import { MemberProfiles } from "./MemberProfiles";
 import { Meter } from "./DeskControls";
 import type { Annotations, Loop, Mix, Peaks, Selection, Take } from "./types";
 
@@ -69,6 +73,7 @@ const pages = [
   ["/soundcheck", "Soundcheck", AudioLines],
   ["/room", "Room Control", SlidersHorizontal],
   ["/library", "Library", FolderOpen],
+  ["/members", "Member profiles", Users],
   ["/shows", "Shows", Flag],
   ["/songs", "Songs", Music2],
   ["/setup", "Setup", Settings],
@@ -143,6 +148,7 @@ export function App() {
   const screenPath = pathname.startsWith("/songs/") ? "/songs" : pathname;
   const [screensOpen, setScreensOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
+  const [powerOpen, setPowerOpen] = useState(false);
   const currentScreen =
     pages.find(([url]) => url === screenPath)?.[1] || "Record";
   const systemAttention =
@@ -250,6 +256,16 @@ export function App() {
             <ArrowLeft size={16} />
             Return Live
           </button>
+          <button
+            type="button"
+            className="pi-power-button"
+            aria-label="Pi power"
+            title="Pi power"
+            aria-haspopup="dialog"
+            onClick={() => setPowerOpen(true)}
+          >
+            <Power size={19} aria-hidden="true" />
+          </button>
         </header>
         <main id="main-content" tabIndex={-1}>
           <BackupNotice />
@@ -257,6 +273,7 @@ export function App() {
             <Route path="/record" element={<Record />} />
             <Route path="/soundcheck" element={<Soundcheck />} />
             <Route path="/library" element={<Library />} />
+            <Route path="/members" element={<MemberProfiles />} />
             <Route path="/shows" element={<Shows />} />
             <Route
               path="/songs/*"
@@ -268,7 +285,7 @@ export function App() {
             />
             <Route path="/mix" element={<Navigate to="/room" replace />} />
             <Route path="/room" element={<RoomControl />} />
-            <Route path="/setup" element={<Setup />} />
+            <Route path="/setup" element={<Setup onOpenPower={() => setPowerOpen(true)} />} />
             <Route path="*" element={<Navigate to="/record" replace />} />
           </Routes>
         </main>
@@ -288,6 +305,7 @@ export function App() {
           <AppearanceSelect />
         </Modal>
       )}
+      {powerOpen && <PiPowerDialog onClose={() => setPowerOpen(false)} />}
       {statusOpen && (
         <Modal title="System status" onClose={() => setStatusOpen(false)}>
           <dl className="status-facts">
@@ -1486,7 +1504,7 @@ function Soundcheck() {
     </>
   );
 }
-function Setup() {
+function Setup({ onOpenPower }: { onOpenPower: () => void }) {
   const { status: s, busy, run } = useApp();
   const [ip, setIp] = useState("");
   const [setupParams, setSetupParams] = useSearchParams();
@@ -1499,7 +1517,10 @@ function Setup() {
       : "connection";
   return (
     <>
-      <Title eyebrow="SYSTEM & CONNECTIONS" title="Setup"><AppearanceSelect /></Title>
+      <Title eyebrow="SYSTEM & CONNECTIONS" title="Setup">
+        <AppearanceSelect />
+        <StudioLayoutSelect />
+      </Title>
       <div className="setup-readiness" role="status">
         <span>
           Audio engine:{" "}
@@ -1650,7 +1671,7 @@ function Setup() {
       </div>
       {view === "openai" && <OpenAISettings />}
       <div hidden={view !== "system"}>
-        <AppliancePanel />
+        <AppliancePanel onOpenPower={onOpenPower} />
         <section>
           <h2>Editing recovery</h2>
           <p>

@@ -2,6 +2,7 @@
 import copy
 import json
 import re
+from itertools import islice
 from uuid import uuid4
 
 from . import reference_alignment, reference_verification
@@ -174,6 +175,22 @@ class SongVersions:
             yield entry
             key = entry['previous']
 
+    def recent_reference_maps(self, current, song_id, *, include_sidecars=False):
+        index = self.document.version_index(current['revision'])
+        for entry in islice(self._history(index, song_id), 32):
+            key = (entry.get('reference') or {}).get('beat_map')
+            if key:
+                try:
+                    mapping = self.store.validate_map(entry['song'], read_json(self._blob(key)))
+                    if include_sidecars:
+                        sidecars = {name: read_json(self._blob(blob)) for name, blob in entry['reference'].items()
+                                    if name != 'beat_map'}
+                        yield entry['song'], mapping, sidecars
+                    else:
+                        yield entry['song'], mapping
+                except (StudioError, ValueError, OSError):
+                    continue
+
     @staticmethod
     def _summary(entry):
         return {k: v for k, v in entry.items() if k not in ('song', 'reference', 'previous')} | {
@@ -182,7 +199,9 @@ class SongVersions:
     def command(self, payload):
         current = self.document.read()
         action = payload['action']
-        if action in ('version-major', 'version-restore') and payload.get('revision') != current['revision']:
+        if action == 'version-major' and type(payload.get('full_audio_review', False)) is not bool:
+            raise StudioError('Full audio review must be checked or unchecked.', 400)
+        if action in ('version-major', 'version-restore', 'version-lyric-duplicate') and payload.get('revision') != current['revision']:
             raise EditConflict()
         song = next((s for s in current['value']['songs'] if s['id'] == payload.get('song_id')), None)
         if song is None:
@@ -191,6 +210,38 @@ class SongVersions:
         if action == 'version-list':
             self.commit(current, index=index)
             return {'revision': current['revision'], 'versions': [self._summary(e) for e in self._history(index, song['id'])]}
+        if action == 'version-lyric-duplicate' or (action == 'version-major' and payload.get('full_audio_review') is True):
+            from .song_book_review import remove_rows, unplaced_rows
+            candidates = unplaced_rows(song)
+            duplicate = action == 'version-lyric-duplicate'
+            if duplicate:
+                sid, row = payload.get('section_id'), payload.get('index')
+                if (sid is not None and not isinstance(sid, str)) or type(row) is not int:
+                    raise StudioError('Choose one unplaced lyric.', 422)
+                target = (sid, 'lyrics', row)
+                if target not in candidates or candidates[target] != payload.get('lyric'):
+                    raise StudioError('This lyric changed or is already placed. Reopen the song book.', 409)
+                candidates = {target: candidates[target]}
+                line = candidates[target].get('line_number')
+                label = f'source line {line}' if line else f'lyric {row + 1}'
+                if sid is not None:
+                    section = next(s for s in song['arrangement']['sections'] if s['id'] == sid)
+                    label += f" in {section['name']}"
+                reason = f'Before marking {label} as a duplicate'
+            else:
+                if payload.get('expected_unplaced') != [list(key) for key in candidates]:
+                    raise StudioError('The unplaced entries changed. Reopen the saved chart and review them before saving a major revision.', 409)
+                reason = 'Before full audio review'
+            if candidates:
+                self.stage(index, song, 'recovery', at=utcnow(), reason=reason)
+                remove_rows(song, candidates)
+            if duplicate:
+                self.commit(current, index=index, label='Mark unplaced lyric as a duplicate')
+                return self.songs.read()
+            counts = {lane: sum(key[1] == lane for key in candidates) for lane in ('lyrics', 'chords')}
+            key = self.stage(index, song, 'major', at=utcnow(), full_audio_review=True, removed=counts)
+            self.commit(current, index=index, label='Save major revision after full audio review')
+            return {'id': key, 'library': self.songs.read()}
         if action == 'version-major':
             key = self.stage(index, song, 'major', at=utcnow())
             self.commit(current, index=index)

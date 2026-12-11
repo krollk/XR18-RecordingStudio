@@ -8,7 +8,6 @@ import { InputHardware } from "./InputHardware";
 import { MixingDesk } from "./MixingDesk";
 import { InputMeterBridge, RoomMeter } from "./RoomMeter";
 import { RoomScenes } from "./RoomScenes";
-import { MemberProfiles } from "./MemberProfiles";
 import { RoomExport } from "./RoomExport";
 import { GroupOrder } from "./GroupOrder";
 import {
@@ -336,13 +335,6 @@ export function RoomControl() {
       setBusy(false);
     }
   };
-  if (view === "member profiles")
-    return (
-      <MemberProfiles
-        onBack={() => setView("groups")}
-        destinations={room?.labels}
-      />
-    );
   return (
     <div className="room-screen">
       <div className="page-title">
@@ -415,12 +407,6 @@ export function RoomControl() {
             <details className="editing-tools">
               <summary>Room tools</summary>
               <div className="actions">
-                <button
-                  disabled={busy || gesture.current || working.current}
-                  onClick={() => setView("member profiles")}
-                >
-                  Member profiles
-                </button>
                 <button
                   disabled={
                     !connected || busy || gesture.current || working.current

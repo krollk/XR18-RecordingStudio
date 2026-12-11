@@ -1,10 +1,15 @@
 import asyncio
 import copy
+import json
 import os
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
+from studio import provider_credentials, timing_repair
 from studio.edits import Document, EditConflict
-from studio.storage import atomic_json
+from studio.storage import StudioError, atomic_json
 from studio.song_reference_store import ReferenceStore
 from studio.song_versions import SongVersions
 from studio.timing_repair import TimingRepair, proposals
@@ -31,6 +36,82 @@ def test_fixed_structure_pickup_repeats_and_out_of_reference():
     assert rows[0]['repair_position']=={'start':-.25,'end':.25}
     assert rows[1]['repair_position']['start']==.5
     assert rows[0]['index']!=rows[1]['index']
+
+
+def test_oversized_section_save_keeps_existing_words_and_leaves_new_words_in_the_review_job():
+    from studio.timing_review import apply_selected
+    from studio.songs import check_record
+    s, m, decisions = example()
+    m['audio_sha256'] = 'album'
+    original = {'text':'Before', 'start_seconds':1.0, 'word_timing_audio_sha256':'album',
+                'word_timings':[{'text':'Before','start_seconds':1.0,'end_seconds':1.3}]}
+    s['arrangement']['sections'][0]['lyrics'] = [original]
+    check_record(s)
+    s['metadata_padding'] = ''
+    job = {'id':'fixture', 'mapping':m, 'sections':[{'section_id':'verse', 'rows':proposals(s,m,'verse',decisions)}],
+           'choices':{'verse:lyric:1':'accept'}}
+    baseline = copy.deepcopy(s)
+    apply_selected(job, baseline)
+    s['metadata_padding'] = 'x' * (256*1024 - len(json.dumps(baseline).encode()) - 4)
+    words = [{'text':'Repeat', 'start_seconds':5, 'end_seconds':6}]
+    decisions[2]['word_timings'] = words
+    job['sections'][0]['rows'] = proposals(s,m,'verse',decisions)
+    apply_selected(job, s)
+    check_record(s)
+    assert s['arrangement']['sections'][0]['lyrics'][0] == original
+    accepted = s['arrangement']['sections'][1]['lyrics'][1]
+    assert accepted['start_seconds'] == 5 and not accepted.get('word_timings')
+    assert job['sections'][0]['rows'][1]['word_timings'] == words
+
+
+@pytest.mark.parametrize('status', [200, 429])
+async def test_lyric_repair_uses_provider_limits_without_a_subscription_check(tmp_path, monkeypatch, status):
+    key = 'fixture-elevenlabs-key'
+    subscription = AsyncMock(return_value={'allowance': {
+        'tier': 'starter', 'character_count': 1600, 'character_limit': 2000,
+    }})
+    monkeypatch.setattr(provider_credentials, 'check_key', subscription)
+    monkeypatch.setattr(provider_credentials, 'runtime_token', lambda provider: key)
+    bounds = [(1, 5), (.9, 5.1)]
+    calls = []
+
+    async def excerpt(reference, path, start, end):
+        path.write_bytes(b'fixture WAV')
+
+    @asynccontextmanager
+    async def post(url, *, data, allow_redirects):
+        assert url == 'https://api.elevenlabs.io/v1/forced-alignment'
+        assert allow_redirects is False
+        start, _ = bounds[len(calls)]
+        calls.append(url)
+
+        async def chunks(_size):
+            yield json.dumps({'words': [
+                {'text': 'Fixture', 'start': 2 - start, 'end': 2.35 - start},
+            ]}).encode()
+
+        yield SimpleNamespace(status=status, content=SimpleNamespace(iter_chunked=chunks))
+
+    @asynccontextmanager
+    async def session(*, headers, timeout, trust_env):
+        assert headers == {'xi-api-key': key}
+        yield SimpleNamespace(post=post)
+
+    monkeypatch.setattr(timing_repair, 'excerpt', excerpt)
+    monkeypatch.setattr(timing_repair.aiohttp, 'ClientSession', session)
+    rows = [{'text': 'Fixture', 'line_number': 1}]
+    if status == 200:
+        decisions = await timing_repair.research(tmp_path / 'source.webm', rows, bounds, tmp_path / 'result')
+        assert decisions[1]['accepted']
+        assert decisions[1]['start_seconds'] == pytest.approx(2)
+        assert decisions[1].get('word_timings') == [
+            {'text': 'Fixture', 'start_seconds': 2, 'end_seconds': 2.35}]
+        assert len(calls) == 2
+    else:
+        with pytest.raises(StudioError, match='ElevenLabs forced alignment returned HTTP 429'):
+            await timing_repair.research(tmp_path / 'source.webm', rows, bounds, tmp_path / 'result')
+        assert len(calls) == 1
+    subscription.assert_not_awaited()
 
 
 def test_unmapped_range_and_unstable_result_are_unresolved():

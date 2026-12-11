@@ -29,6 +29,8 @@ the physical input. See [the installed release and verification](docs/input-gain
 
 Afterhours is the default studio appearance. To use Daylight Console, use the appearance button in the desktop header, the phone’s screen menu, or **Setup → Appearance**. Each browser remembers its own choice. [Theme design, code review and verification](docs/design/studio-themes/production.md)
 
+On a tablet, open **Setup → Layout → Desktop** to keep the PC navigation and bottom transport. Workspace panels still adapt to the available space. The choice is saved in that browser. Choose **Automatic** to return to the screen menu on smaller displays.
+
 The [studio improvements release](docs/improvements-release.md) adds section pads and shortcuts, waveform zoom and draggable boundaries, optional transition fades, live microphones during soundcheck, recording health, Library search/playlists, Trash/recovery, and local appliance update/rollback controls.
 
 The application has Record, Soundcheck, Room Control, Library, Shows, Songs and Setup workspaces. **Room Control → Export Main LR** replaces the separate Mix & Export workspace. The transport and Return Live control stay visible while navigating. React/TypeScript assets are built with `npm ci && npm run build` in `frontend/` and served locally by aiohttp; no Node server or internet connection is needed on the Pi. Builds must be made before packaging/installing the Python application. The [workflow release](docs/workflow-release.md) documents section dialogs, revision-protected undo, show checklists and opt-in verified backups.
@@ -111,6 +113,8 @@ Browser audio is for saved previews, not live input monitoring. Use XR18 hardwar
 
 ## Pi installation
 
+For this tagged build, follow the [fresh-install and Recovery guide](docs/pi-release-install.md).
+
 Use Raspberry Pi OS Lite **64-bit**, a suitable Pi power supply, and a tested external USB recording drive. Connect the XR18 USB Type-B audio port to the Pi. Connect the Pi and browser device to the same router. Internet access is needed to install dependencies, not for normal operation.
 
 ### 1. Mount the recording drive
@@ -135,7 +139,7 @@ Add the following entry to `/etc/fstab` for boot mounting:
 UUID=YOUR-UUID /mnt/xr18 ext4 defaults,nofail,noatime,x-systemd.device-timeout=10s 0 2
 ```
 
-Both services require this mount. The application also checks its UUID, mount point, permissions, and free space before arming and starting. If the drive is absent it refuses recording rather than writing to the system card. It does not mount or unmount drives itself. Safely stop recording and shut down the Pi before unplugging the drive.
+The audio engine requires this mount. The web interface can open without the drive and report the outage if the bare mountpoint is unwritable by `xr18-studio`. Keep the bare mountpoint owned by `root` with mode `0755`. Before arming or recording, the application checks the mount point, UUID, permissions, and free space. Safely stop recording and shut down the Pi before unplugging the drive. See [recording-drive startup recovery](docs/xrsm-71-startup-recovery.md) for the NTFS recovery steps.
 
 For an existing NTFS drive, first check it with a read-only `ntfs3` mount. Do not use `force` or remove hibernation files if it refuses a clean writable mount; repair/eject it properly from Windows instead. Use mount options that grant the service account's supplementary `audio` group access, for example the following **after verifying the actual audio group ID** with `getent group audio`:
 
@@ -172,6 +176,8 @@ sudo systemctl restart xr18-engine.service
 ```
 
 On the installed Pi, open `https://xr18-soundengineer.local:8443` after trusting its local certificate. Plain HTTP on port 8080 is blocked on network interfaces and retained only through loopback for appliance checks and SSH-protected setup. Use a trusted local network; any device with HTTPS network access can operate the shared transport. HTTPS configuration, certificate installation and the separately locked OpenAI connection are described in [Song lookup and local HTTPS](docs/openai-and-https.md). Browser commands require same-origin JSON and a custom request header. The studio interface uses no third-party scripts, fonts or online assets; explicit song lookups require internet access and separately billed OpenAI API usage.
+
+On appliances with the [Recovery gateway](docs/xrsm-72-recovery-page.md) installed, open `/recovery/` for startup diagnostics and **Retry Drive**. If the main web controller is down, the normal Studio URL opens Recovery automatically.
 
 #### Local hostname on a Pi with two network connections
 

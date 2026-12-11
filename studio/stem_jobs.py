@@ -22,6 +22,32 @@ from .storage import StudioError, atomic_json, utcnow, sync_dir
 PENDING = {'queued', 'preparing', 'submitting', 'running', 'downloading', 'converting'}
 DEADLINE = 900
 RATE_USD = .000225  # T4 public rate, verified 18 November 2026.
+MIB = 1024**2
+
+
+def download_limit(duration):
+    return math.ceil(duration * audio.INPUT_RATE * 16) + MIB
+
+
+def conversion_reserve(duration):
+    # Eight 44.1 kHz float streams cover the decoded input and provider tracks
+    # plus combined Other. Allow for final WAVs, the peak scan and temporary PCM.
+    return math.ceil(duration * (8 * audio.INPUT_RATE * 8 + audio.RATE * (7 * 8 + 24))) + 8 * MIB
+
+
+def split_reserve(duration, stage, output_format):
+    input_bytes = math.ceil(duration * audio.INPUT_RATE * 8) + MIB
+    # A long source may be encoded as FLAC before Studio can check its upload size.
+    flac = math.ceil(duration * audio.INPUT_RATE * 6.1) + MIB if input_bytes > audio.UPLOAD_LIMIT_BYTES else 0
+    download = download_limit(duration)
+    paths = [stage / (name + '.' + output_format) for name in audio.CLOUD_SOURCES]
+    remaining = sum(download for path in paths if not path.is_file())
+    return input_bytes + flac + remaining + conversion_reserve(duration)
+
+
+def local_outputs(stage, output_format):
+    return (stage is not None and (stage / 'input.wav').is_file()
+            and all((stage / (name + '.' + output_format)).is_file() for name in audio.CLOUD_SOURCES))
 
 
 class DownloadInterrupted(StudioError):
@@ -217,6 +243,12 @@ class StemJobs:
     async def finish(self, job, stage, destination):
         self.save(job, status='converting', message='Reading the retained stem files.', progress=None)
         await self.idle(job)
+        song = self.songs.saved_song(job['song_id'])
+        _, source = self.store.asset(song)
+        if source['audio_sha256'] != job['audio_sha256']:
+            raise StudioError('The saved reference changed before stem conversion.', 409)
+        self.store.storage.check(self.store.storage.config.reserve_bytes
+                                 + conversion_reserve(source['decoded_duration_seconds']))
         loop = asyncio.get_running_loop()
 
         def update(message, progress):
@@ -250,7 +282,7 @@ class StemJobs:
         suffix = '.' + job.get('output_format', 'wav')
         remaining = [name for name in names if not (stage / (name + suffix)).is_file()]
         completed = len(names) - len(remaining)
-        size_limit = duration * audio.INPUT_RATE * 2 * 8 + 1024 * 1024
+        size_limit = download_limit(duration)
         if any(not isinstance(outputs.get(name), str) for name in remaining):
             raise StudioError('The cloud model did not return all six required sources.', 422)
         # Output downloads never carry the provider's Authorization header.
@@ -297,9 +329,9 @@ class StemJobs:
 
     async def run(self, job):
         stage = None
+        output_format = job.get('output_format', 'wav')
         try:
             self.check_cancelled(job)
-            output_format = job.get('output_format', 'wav')
             settings = audio.separation_settings(output_format)
             song = self.songs.saved_song(job['song_id'])
             folder, source = self.store.asset(song)
@@ -316,14 +348,13 @@ class StemJobs:
             if existing:
                 await self.publish(job, existing[1])
                 return
-            if (stage / 'input.wav').is_file() and all((stage / (name + '.' + output_format)).is_file()
-                    for name in audio.CLOUD_SOURCES):
+            if local_outputs(stage, output_format):
                 # Completed local downloads survive the provider's retention
                 # deadline; recovery must not query expired output URLs first.
                 await self.finish(job, stage, destination)
                 return
             duration = source['decoded_duration_seconds']
-            self.store.storage.check(self.store.storage.config.reserve_bytes + math.ceil(duration * 7_000_000))
+            self.store.storage.check(self.store.storage.config.reserve_bytes + split_reserve(duration, stage, output_format))
             async with self.client() as session:
                 if not job.get('prediction_id'):
                     if job['status'] == 'submitting':
@@ -371,16 +402,23 @@ class StemJobs:
             latest = self.status(job['song_id']) or job
             cancelled = latest.get('cancel_requested')
             status = 'cancelled' if cancelled else 'uncertain' if job['status'] == 'submitting' else 'failed'
+            local_retry = local_outputs(stage, output_format) and (
+                isinstance(error, OSError) or isinstance(error, StudioError) and error.status in {409, 503})
             message = ('Split cancelled. Existing audio is unchanged.' if cancelled else
                        'Submission outcome is unknown. Check Replicate before an explicit retry.' if status == 'uncertain' else
-                       str(error) if isinstance(error, StudioError) else 'Split interrupted. Saved prediction IDs are retained; check the connection before retrying.')
+                       str(error) if isinstance(error, StudioError) else
+                       'Local conversion was interrupted.' if local_retry else
+                       'Split interrupted. Saved prediction IDs are retained; check the connection before retrying.')
+            if local_retry and status == 'failed':
+                message += ' Resume to use the retained downloads.'
             self.save(job, status=status, message=message,
-                      resume_available=not cancelled and isinstance(error, DownloadInterrupted))
+                      resume_available=not cancelled and bool(job.get('prediction_id')) and (
+                          isinstance(error, DownloadInterrupted) or local_retry))
         finally:
             self.tasks.pop(job['song_id'], None)
             # Keep unfinished provider downloads for recovery. Raw conversion
             # files are never part of the reference manifest or practice packs.
-            if stage and job['status'] == 'ready':
+            if stage and job['status'] in {'ready', 'stale'}:
                 await asyncio.to_thread(shutil.rmtree, stage)
 
     async def close(self):

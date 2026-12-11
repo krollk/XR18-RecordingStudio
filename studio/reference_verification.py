@@ -7,10 +7,14 @@ def section_bases(song,mapping,saved):
     prefix=[];result={}
     for section in song['arrangement']['sections']:
         prefix.append({k:section.get(k) for k in ('id','bars','meter','bpm')})
-        value={'audio':mapping['audio_sha256'],'section':section,'preceding_structure':prefix,
+        content = {key: item for key, item in section.items() if key != 'timing_checked_prefix_signature'}
+        value={'audio':mapping['audio_sha256'],'section':content,'preceding_structure':prefix,
                'meter':song.get('meter'),'pulse':song.get('pulse'),'bpm':song['bpm'],
                'alignment':saved,'anchors':[a for a in mapping['anchors'] if a['section_id']==section['id']],
                'cues':[c for c in song['arrangement'].get('cues',[]) if c['section_id']==section['id']]}
+        edited = (mapping.get('review') or {}).get('edited_grid')
+        if edited and any(item['id'] == edited['section_id'] for item in prefix):
+            value['edited_grid'] = {key: edited[key] for key in ('state', 'section_id', 'boundary_seconds')}
         result[section['id']]=hashlib.sha256(json.dumps(value,sort_keys=True).encode()).hexdigest()
     return result
 

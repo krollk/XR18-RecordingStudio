@@ -16,6 +16,169 @@ def module(name):
     result=importlib.util.module_from_spec(spec);spec.loader.exec_module(result);return result
 music=module('song_music_cloud'); research=module('song_native_research'); worker=module('song_cloud_runner')
 
+
+def test_full_research_archives_accepted_words_even_when_the_saved_song_is_near_its_size_limit(tmp_path):
+    from studio.songs import check_record
+    from studio.storage import atomic_json
+    from test_songs import song as library_song
+    chart = library_song()
+    line = {'line_number': 1, 'text': 'Hello there', 'start_seconds': 2.0}
+    chart['arrangement']['sections'][0]['lyrics'] = [line]
+    chart['existing_metadata'] = ''
+    def finish(folder):
+        folder.mkdir()
+        runner = SimpleNamespace(folder=folder, job={}, save=lambda *_: None)
+        research.finish_research(runner, SimpleNamespace(save=atomic_json), copy.deepcopy(chart),
+                                 {'source_manifest': {'audio_sha256':'recording'}, 'issues':[]})
+        return json.loads((folder/'draft.json').read_bytes())
+    baseline = finish(tmp_path/'baseline')
+    chart['existing_metadata'] = 'x' * (256*1024-10-len(json.dumps(baseline).encode()))
+    words = [{'text':'Hello', 'start_seconds':2, 'end_seconds':2.3},
+             {'text':'there', 'start_seconds':2.7, 'end_seconds':3.1}]
+    line.update(word_timings=words, word_timing_audio_sha256='recording')
+    saved = finish(tmp_path/'fresh')
+    index = tmp_path/'fresh'/'music-lyric-words.json'
+    assert index.is_file()
+    assert json.loads(index.read_bytes()) == {'audio_sha256':'recording', 'lines':[
+        {'line_number':1, 'text':'Hello there', 'start_seconds':2.0, 'word_timings':words}]}
+    check_record(saved)
+    assert not saved['arrangement']['sections'][0]['lyrics'][0].get('word_timings')
+    assert saved['existing_metadata'] == chart['existing_metadata']
+    archived = index.read_bytes()
+    runner = SimpleNamespace(folder=index.parent, job={}, save=lambda *_: None)
+    research.finish_research(runner, SimpleNamespace(save=atomic_json), saved, saved['audio_quality'],
+                             reuse_word_index=True)
+    assert index.read_bytes() == archived
+
+
+def test_research_history_skips_unreadable_and_partial_archives(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    jobs = CloudAudioJobs(tmp_path)
+    def write_job(body):
+        folder = jobs.folder(str(uuid4()))
+        folder.mkdir(parents=True)
+        path = folder / 'job.json'
+        path.write_text(json.dumps(dict(body, id=folder.name)), encoding='utf8')
+        return path
+
+    report = dict(song_id='saved-song', mode='research', status='incomplete')
+    visible = write_job(report)
+    archived = write_job(dict(report, created_at='2026-11-26'))
+    write_job(report).write_text('{', encoding='utf8')
+    original_open = Path.open
+    def restricted_open(path, *args, **kwargs):
+        if path == archived:
+            raise PermissionError(path)
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', restricted_open)
+    assert jobs.latest('saved-song')['id'] == visible.parent.name
+    assert jobs.latest('other-song') is None
+
+
+async def test_song_review_uses_current_chart_and_latest_owned_log_in_discovery(tmp_path, monkeypatch):
+    from uuid import uuid4
+    from studio.storage import atomic_json, StudioError
+    from test_songs import song as library_song, source_map
+
+    jobs = CloudAudioJobs(tmp_path)
+    monkeypatch.setattr('studio.song_cloud.runner_path', lambda mode: SimpleNamespace(
+        is_file=lambda: True, stat=lambda: SimpleNamespace(st_uid=0, st_mode=0o644)))
+    jobs._run = AsyncMock()
+    chart = library_song()
+    chart['id'] = 'two / versions'
+    query = {k: chart[k] for k in ('title', 'artist', 'recording')}
+    def log(owner, created, status):
+        identifier = str(uuid4())
+        folder = jobs.folder(identifier)
+        folder.mkdir(parents=True)
+        atomic_json(folder/'job.json', {'id': identifier, 'mode': 'research', 'query': query,
+            'status': status, 'message': 'Recheck the final bar', 'created_at': created,
+            'song': {**chart, 'id': owner}, 'results': []})
+        return identifier
+    latest = log(chart['id'], '2026-11-22', 'incomplete')
+    log(chart['id'], '2026-11-20', 'ready')
+    other = log('same-title-different-song', '2026-11-23', 'running')
+    assert jobs.latest(chart['id'])['id'] == latest
+    assert jobs.latest('unresearched') is None
+    chart['arrangement']['sections'][0].update(bars=7, lyrics=[{'text':'Corrected line', 'start_seconds':4.75}])
+    chart['reference_timing'] = {'alignment': {'offset_seconds': 0.875, 'bpm': 158}}
+    payload = {**query, 'mode':'research', 'song_id':chart['id'], 'review_reason':'Check my updated entrance',
+               'current_song':chart, 'previous_job_id':latest}
+    with pytest.raises(StudioError, match='Explain what to review'):
+        await jobs.start('test', {**payload, 'review_reason':' '})
+    with pytest.raises(StudioError, match='has changed'):
+        await jobs.start('test', {**payload, 'previous_job_id':other})
+    report = await jobs.start('test', payload)
+    await asyncio.gather(*jobs.tasks.values())
+    assert report['id'] != latest and report['song_id'] == chart['id']
+    assert report['previous_research']['outcome'] == 'Recheck the final bar'
+    folder = jobs.folder(report['id'])
+    review = jobs.audit(report['id'])['files']['review-input.json']
+    outgoing = AsyncMock(return_value={'status':'completed','output':[{'type':'message','content':[
+        {'type':'output_text','text':json.dumps(source_map())}]}]})
+    monkeypatch.setattr('studio.song_lookup.search_lyrics', AsyncMock(return_value=[]))
+    runner = SimpleNamespace(job=report, folder=folder, key='test', review_input=review, save=lambda msg: None)
+    await research.discover(runner, SimpleNamespace(native_request=outgoing, save=atomic_json))
+    prompt = outgoing.await_args.args[-1]['input']
+    assert all(text in prompt for text in [latest, 'Recheck the final bar', 'Check my updated entrance', 'Corrected line', '4.75', '0.875'])
+    assert other not in prompt and review['current_song']['arrangement']['sections'][0]['bars'] == 7
+    assert jobs.latest(chart['id'])['id'] == report['id']
+
+
+async def test_review_without_history_is_scoped_and_duplicate_titles_start_new_songs(tmp_path, monkeypatch):
+    from test_songs import song as library_song
+    jobs = CloudAudioJobs(tmp_path)
+    monkeypatch.setattr('studio.song_cloud.runner_path', lambda mode: SimpleNamespace(
+        is_file=lambda: True, stat=lambda: SimpleNamespace(st_uid=0, st_mode=0o644)))
+    jobs._run = AsyncMock()
+    chart = library_song()
+    query = {'mode':'research', 'title':chart['title'], 'artist':chart['artist']}
+    ids = set()
+    for _ in range(2):
+        fresh = await jobs.start('test', query)
+        await asyncio.gather(*jobs.tasks.values())
+        ids.add(fresh['song_id'])
+        assert 'previous_job_id' not in fresh
+    assert len(ids) == 2
+    first = await jobs.start('test', {**query, 'song_id':chart['id'], 'current_song':chart,
+                                      'review_reason':'Check the ending'})
+    await asyncio.gather(*jobs.tasks.values())
+    assert 'previous_job_id' not in first and first['song_id'] == chart['id']
+    assert jobs.audit(first['id'])['files']['review-input.json']['current_song'] == chart
+
+
+async def test_review_can_reuse_a_claimed_private_upload_without_enabling_cloud_audio(tmp_path, monkeypatch):
+    from uuid import uuid4
+    from studio.storage import atomic_json
+    from test_songs import song as library_song
+    jobs = CloudAudioJobs(tmp_path)
+    monkeypatch.setattr('studio.song_cloud.runner_path', lambda mode: SimpleNamespace(
+        is_file=lambda: True, stat=lambda: SimpleNamespace(st_uid=0, st_mode=0o644)))
+    jobs._run = AsyncMock()
+    chart = library_song()
+    upload = 'c' * 32
+    prior_id = str(uuid4())
+    prior = jobs.folder(prior_id)
+    (prior/'reference').mkdir(parents=True)
+    query = {k:chart[k] for k in ('title','artist','recording')}
+    query.update(upload_id=upload, allow_cloud_audio=False)
+    atomic_json(prior/'job.json', {'id':prior_id, 'song':chart, 'query':query, 'mode':'research',
+                                  'status':'incomplete', 'results':[], 'message':'Check the opening chord'})
+    atomic_json(prior/'reference/reference-manifest.json', {'upload_id':upload})
+    (prior/'reference/reference.webm').write_bytes(b'audio fixture')
+    request = {**query, 'mode':'research', 'song_id':chart['id'], 'current_song':chart,
+               'review_reason':'Check the harmony', 'previous_job_id':prior_id, 'job_id':str(uuid4())}
+    report = await jobs.start('', request)
+    assert (await jobs.start('', request))['id'] == report['id']
+    await asyncio.gather(*jobs.tasks.values())
+    jobs._run.assert_awaited_once()
+    assert report['query']['allow_cloud_audio'] is False
+    assert report['previous_research']['outcome'] == 'Check the opening chord'
+    assert (jobs.folder(report['id'])/'reference/reference.webm').read_bytes() == b'audio fixture'
+    assert (prior/'reference/reference.webm').is_file()
+
 def test_legacy_lyrics_only_research_is_reported_incomplete(tmp_path):
     # A legacy job could be marked ready after obtaining only unsegmented lyrics.
     rows = [{'text': f'Fixture lyric {n}'} for n in range(1, 35)]

@@ -19,6 +19,15 @@ from studio import timing_repair
 
 async def make_app(root):
     repair, job, document = ready(root)
+    # The saved chart has three editable markers. The result should replace it
+    # with just its mapped candidate when the listener chooses to preview.
+    job['song']['arrangement']['sections'][1]['chords'] = [
+        {'chord': symbol, 'bar': bar, 'beat': beat, 'duration_beats': length, 'timing_basis': 'estimated'}
+        for symbol, bar, beat, length in [('A', 1, 1, 2), ('Dm', 1, 3, 2), ('A', 2, 1, 4)]]
+    for line, onset in zip(job['song']['arrangement']['sections'][1]['lyrics'], (3.5, 5)):
+        line['start_seconds'] = onset
+    job['song']['arrangement']['sections'][1]['lyrics'][2]['text'] = (
+        'This full lyric line is too long to fit on its marker card and still needs a place in the song.')
     job['song']['arrangement']['sections'][0]['chords'] = [
         {'chord': 'G', 'bar': 1, 'beat': 1, 'duration_beats': 3, 'timing_basis': 'transcription'},
         {'chord': 'F', 'bar': None, 'beat': None, 'duration_beats': 1, 'timing_basis': 'estimated'},

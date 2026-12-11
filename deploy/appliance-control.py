@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Root-owned, socket-activated controls for this recorder only. No shell or upload API."""
+import errno
 import hashlib
 import json
 import os
@@ -7,11 +8,13 @@ from pathlib import Path
 import pwd
 import re
 import socket
+import stat
 import struct
 import subprocess
 import threading
 import time
 import tomllib
+import urllib.error
 import urllib.request
 
 BASE = Path("/opt/xr18-studio")
@@ -19,6 +22,16 @@ RELEASES = BASE / "releases"
 STATE = Path("/var/lib/xr18-appliance")
 LOCK = threading.Lock()
 JOB = {"state": "idle", "message": ""}
+RECOVERY_AFTER = {}
+RECOVERY_UNITS = {"web": "xr18-web.service", "engine": "xr18-engine.service", "sharing": "smbd.service"}
+OFFLINE = {"inactive", "failed"}
+POWER_COMMANDS = {"shutdown": "poweroff", "restart": "reboot"}
+UNMOUNTED = {"unmounted", "needs-repair", "drive-error"}
+DRIVE_ACTIONS = {"retry_drive": "Retrying the recording drive…", "check_drive": "Running a read-only filesystem check…"}
+DRIVE_CHECKERS = {"ntfs3": ("/usr/bin/ntfsfix", "--no-action"), "ext4": ("/usr/sbin/e2fsck", "-f", "-n")}
+NTFS_REPAIR = ("Shut down the Pi before unplugging the drive. On Windows, back up readable recordings and run "
+               "chkdsk X: /f as administrator, using the drive’s letter. Safely eject the drive, reconnect it to the Pi, "
+               "and choose Retry Drive if it does not mount at startup.")
 
 
 def run(*args):
@@ -141,7 +154,7 @@ def status():
 
 
 def require_idle(allow_stopped_engine=False):
-    config = tomllib.loads(Path("/etc/xr18-studio.toml").read_text())["studio"]
+    config = studio_config()
     with urllib.request.urlopen(f'http://127.0.0.1:{config.get("port",8080)}/api/status', timeout=3) as reply:
         state = json.load(reply)
     if state.get("state") != "maintenance" or state.get("soundcheck", {}).get("return_available"):
@@ -154,12 +167,195 @@ def require_idle(allow_stopped_engine=False):
             with client.makefile("rb") as f:
                 engine = json.loads(f.readline(65536))
     except (FileNotFoundError, ConnectionRefusedError):
-        if not allow_stopped_engine or subprocess.run(["systemctl", "is-active", "--quiet", "xr18-engine"]).returncode == 0:
+        if not allow_stopped_engine or unit_properties(RECOVERY_UNITS["engine"], "ActiveState").get("ActiveState") not in OFFLINE:
             raise
         engine = {"mode": "idle"}
     if engine.get("mode") != "idle":
         raise ValueError("Audio engine is not idle")
     return config
+
+
+def unit_properties(unit, *names):
+    arguments = [f"--property={name}" for name in names]
+    return dict(line.split("=", 1) for line in run("systemctl", "show", *arguments, unit).splitlines() if "=" in line)
+
+
+def recording_mount(config):
+    drive, uuid = config.get("drive", ""), config.get("drive_uuid", "")
+    if (config.get("require_mount", True) is not True or not re.fullmatch(r"/mnt/[A-Za-z0-9_-]+", drive)
+            or not re.fullmatch(r"[A-Za-z0-9-]+", uuid) or Path(drive).resolve() != Path(drive)):
+        raise ValueError("The configured recording mount cannot be verified.")
+    device = Path("/dev/disk/by-uuid") / uuid
+    unit = run("systemd-escape", "--path", "--suffix=mount", drive)
+    properties = unit_properties(unit, "What", "Where", "Type", "Options")
+    options = {item.split("=", 1)[0] for item in properties.get("Options", "").split(",")}
+    if (properties.get("What") != str(device) or properties.get("Where") != drive
+            or properties.get("Type") not in {"ntfs3", "ext4"}
+            or options & {"force", "remove_hiberfile", "ro", "loop", "bind", "rbind", "remount"}):
+        raise ValueError("The systemd mount does not match the configured recording volume and safe mount options.")
+    return Path(drive), device, unit, properties["Type"]
+
+
+def mount_problem(device, filesystem):
+    if not device.exists():
+        return "missing", "Recording drive not detected. Check its USB cable and power."
+    if filesystem == "ntfs3":
+        # Read only matching boot events. Return our own messages, never raw journal text.
+        name = re.escape(device.resolve().name)
+        events = subprocess.run(
+            ["journalctl", "--boot", "--dmesg", "--no-pager", "--output=cat", "-n", "1",
+             f"--grep=ntfs3\\({name}\\):.*(dirty|hibernat|I/O error|chkdsk)"],
+            text=True, capture_output=True, timeout=4).stdout.lower()
+        if "dirty" in events or "hibernat" in events or "chkdsk" in events:
+            return "needs-repair", "NTFS refused the mount. Connect the drive directly to Windows for a filesystem check, then safely eject and reconnect it."
+        if "i/o error" in events:
+            return "drive-error", "The recording drive reported an I/O error. Check the drive and its USB connection."
+    return "unmounted", "The expected recording drive is connected but is not mounted."
+
+
+def inspect_mount(drive, device, filesystem):
+    if not drive.is_mount():
+        return mount_problem(device, filesystem)
+    if not device.exists() or drive.stat().st_dev != device.stat().st_rdev:
+        return "wrong-volume", "A different filesystem is mounted at the recording path."
+    details = run("findmnt", "--mountpoint", str(drive), "--noheadings", "--output=FSTYPE,OPTIONS").split()
+    if len(details) != 2 or details[0] != filesystem or "rw" not in details[1].split(","):
+        return "read-only", "The recording volume is not mounted read-write with its configured driver."
+    writable = subprocess.run(["runuser", "-u", "xr18-studio", "--", "/usr/bin/test", "-w", str(drive)], timeout=4)
+    if writable.returncode:
+        return "read-only", "The Recorder service does not have write permission on the mounted drive."
+    return "ready", "The expected recording volume is mounted read-write."
+
+
+def recovery_status():
+    services = {key: unit_properties(unit, "ActiveState").get("ActiveState", "unknown")
+                for key, unit in RECOVERY_UNITS.items()}
+    try:
+        drive, device, _, filesystem = recording_mount(studio_config())
+        state, message = inspect_mount(drive, device, filesystem)
+        present = device.exists() and stat.S_ISBLK(device.stat().st_mode)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        state, present, filesystem = "unverified", False, ""
+        message = str(error) if isinstance(error, ValueError) else "The configured recording mount could not be inspected."
+    available = (present and state in UNMOUNTED and all(services[key] in OFFLINE for key in ("engine", "sharing"))
+                 and not LOCK.locked())
+    return {"ok": True, "services": services, "drive": {"state": state, "message": message},
+            "can_retry": available, "can_check": available and Path(DRIVE_CHECKERS[filesystem][0]).is_file(),
+            "job": dict(JOB)}
+
+
+def studio_config():
+    return tomllib.loads(Path("/etc/xr18-studio.toml").read_text())["studio"]
+
+
+def require_storage_services_offline():
+    for key in ("engine", "sharing"):
+        if unit_properties(RECOVERY_UNITS[key], "ActiveState").get("ActiveState") not in OFFLINE:
+            raise ValueError("Stop the recording engine and file share before using drive maintenance.")
+
+
+def check_drive():
+    drive, device, _, filesystem = recording_mount(studio_config())
+    if drive.is_mount():
+        raise ValueError("Check Drive requires the recording volume to be unmounted. Stop using the drive and safely eject it first.")
+    require_storage_services_offline()
+    command = DRIVE_CHECKERS[filesystem]
+    if not Path(command[0]).is_file():
+        raise ValueError("The required read-only filesystem checker is unavailable on the Pi.")
+    try:
+        # An exclusive read-only block descriptor prevents another kernel mount and pins the device across USB changes.
+        descriptor = os.open(device.resolve(strict=True), os.O_RDONLY | os.O_EXCL | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        raise ValueError("Recording drive not detected. Check its USB cable and power.") from None
+    except OSError as error:
+        if error.errno == errno.EBUSY:
+            raise ValueError("The recording volume is mounted or in use. Safely eject it before running Check Drive.") from None
+        raise
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISBLK(info.st_mode) or device.stat().st_rdev != info.st_rdev:
+            raise ValueError("The configured recording volume changed. Check the drive and try again.")
+        probe = json.loads(run("/usr/bin/lsblk", "--nodeps", "--json", "--output", "FSTYPE,MOUNTPOINTS", "--", str(device)))
+        volumes = probe.get("blockdevices", [])
+        if len(volumes) != 1 or volumes[0].get("fstype") != ("ntfs" if filesystem == "ntfs3" else "ext4"):
+            raise ValueError("The recording volume’s filesystem does not match the Studio configuration.")
+        if any(volumes[0].get("mountpoints") or ()):
+            raise ValueError("The recording volume is mounted elsewhere. Unmount it before running Check Drive.")
+        ntfs = filesystem == "ntfs3"
+        result = subprocess.run([*command, f"/proc/self/fd/{descriptor}"], pass_fds=(descriptor,),
+                                stdin=subprocess.DEVNULL, text=True, errors="replace",
+                                stdout=subprocess.PIPE if ntfs else subprocess.DEVNULL,
+                                stderr=subprocess.STDOUT if ntfs else subprocess.DEVNULL, timeout=45 if ntfs else 300)
+        if device.stat().st_rdev != info.st_rdev:
+            raise ValueError("The recording volume changed during the check. The result is inconclusive.")
+    except subprocess.TimeoutExpired:
+        raise ValueError("The read-only filesystem check timed out. The result is inconclusive.") from None
+    except FileNotFoundError:
+        raise ValueError("The recording volume or its checker became unavailable. The result is inconclusive.") from None
+    finally:
+        os.close(descriptor)
+    return drive_check_result(filesystem, result.returncode, result.stdout or "")
+
+
+def drive_check_result(filesystem, status, output):
+    if filesystem == "ext4":
+        if status == 0:
+            return "The read-only ext4 check found no filesystem errors. Choose Retry Drive to try mounting it."
+        if status > 0 and status & 4:
+            raise ValueError("The ext4 check found filesystem errors. Back up readable recordings and have the unmounted volume repaired on Linux.")
+        raise ValueError("The ext4 check could not finish. Check the drive’s connection or have the volume diagnosed on Linux.")
+    mismatch = re.search(r"\$MFTMirr does not match \$MFT \(record ([0-9]{1,8})\)", output)
+    if mismatch:
+        raise ValueError(f"NTFS metadata mismatch at record {mismatch[1]}. {NTFS_REPAIR}")
+    if re.search(r"\b(dirty|hibernat\w*)\b", output, re.IGNORECASE):
+        raise ValueError(f"The NTFS volume is marked dirty or hibernated. {NTFS_REPAIR}")
+    if re.search(r"input/output error|\bI/O error\b", output, re.IGNORECASE):
+        raise ValueError("The drive reported a read error. Check its USB cable and power. Back up readable recordings before attempting repair.")
+    if status != 0:
+        raise ValueError(f"The basic NTFS check could not complete. {NTFS_REPAIR}")
+    return "The basic read-only NTFS check reported no issue. If Retry Drive still fails, check the volume in Windows."
+
+
+def retry_drive():
+    config = studio_config()
+    drive, device, unit, filesystem = recording_mount(config)
+    state, message = inspect_mount(drive, device, filesystem)
+    if state == "ready":
+        return "Recording drive is already mounted."
+    if state not in UNMOUNTED or not stat.S_ISBLK(device.stat().st_mode):
+        raise ValueError(message)
+    require_storage_services_offline()
+    port = config.get("port", 8080)
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=2) as response:
+            studio = json.load(response)
+    except urllib.error.URLError as error:
+        if not isinstance(error.reason, ConnectionRefusedError):
+            raise ValueError("Studio did not respond to the idle check. Retry when its controller is stopped.") from None
+    else:
+        if (studio.get("state") != "idle" or studio.get("armed") or studio.get("active")
+                or studio.get("soundcheck", {}).get("return_available")
+                or studio.get("render", {}).get("state") in {"queued", "rendering"}):
+            raise ValueError("Stop Studio activity and return the mixer to Live before retrying the drive.")
+    # Start exactly the configured mount unit, with its existing options.
+    try:
+        run("systemctl", "start", unit)
+    except (OSError, subprocess.SubprocessError):
+        _, message = mount_problem(device, filesystem)
+        raise ValueError(message) from None
+    state, message = inspect_mount(drive, device, filesystem)
+    if state != "ready":
+        raise ValueError(message)
+    # Refresh the web service's private mount namespace before it can use the volume.
+    try:
+        run("systemctl", "restart", RECOVERY_UNITS["web"])
+        run("systemctl", "start", RECOVERY_UNITS["engine"])
+        share = subprocess.run(["systemctl", "is-enabled", "--quiet", RECOVERY_UNITS["sharing"]], timeout=4)
+        if share.returncode == 0:
+            run("systemctl", "start", RECOVERY_UNITS["sharing"])
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("Drive mounted. A Studio service could not start. Check the service statuses below.") from None
+    return "Recording drive mounted. Check the Studio and audio engine status before recording."
 
 
 def select_release(name):
@@ -186,9 +382,10 @@ def switch_release(name):
         run("systemctl", "start", "xr18-engine", "xr18-web")
         port = tomllib.loads(Path("/etc/xr18-studio.toml").read_text())["studio"].get("port", 8080)
         ready = False
-        for _ in range(30):
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=1) as response:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=3) as response:
                     current = json.load(response)
                 if current.get("engine_online") and current.get("state") == "idle":
                     ready = True
@@ -230,16 +427,23 @@ def eject_drive(config):
 def perform(op, name="", config=None):
     global JOB
     try:
-        if op == "shutdown":
-            run("systemctl", "poweroff")
+        if op in DRIVE_ACTIONS:
+            message = retry_drive() if op == "retry_drive" else check_drive()
+            JOB = {"state": "complete", "message": message}
+            return
+        if op in POWER_COMMANDS:
+            run("systemctl", POWER_COMMANDS[op])
+            message = "Restart requested" if op == "restart" else "Shutdown requested"
         elif op == "eject":
             eject_drive(config)
+            message = "Recording drive safely ejected. It can now be unplugged."
         else:
             switch_release(name)
-        message = "Shutdown requested" if op == "shutdown" else "Recording drive safely ejected. It can now be unplugged." if op == "eject" else f"Release {name} installed"
+            message = f"Release {name} installed"
         JOB = {"state": "complete", "message": message}
     except Exception as error:
-        JOB = {"state": "failed", "message": str(error)}
+        message = str(error) if op not in DRIVE_ACTIONS or isinstance(error, ValueError) else "The Pi could not complete the drive operation. Check the connection and try again."
+        JOB = {"state": "failed", "message": message}
     finally:
         LOCK.release()
 
@@ -248,11 +452,26 @@ def handle(request):
     if not isinstance(request, dict):
         raise ValueError("Invalid appliance request")
     op = request.get("op")
+    if request == {"op": "recovery_status"}:
+        return recovery_status()
+    if isinstance(op, str) and op in DRIVE_ACTIONS and request == {"op": op}:
+        if time.monotonic() < RECOVERY_AFTER.get(op, 0):
+            raise ValueError("Wait a few seconds before repeating this drive operation.")
+        if not LOCK.acquire(blocking=False):
+            raise ValueError("Another maintenance operation is running.")
+        try:
+            RECOVERY_AFTER[op] = time.monotonic() + 8
+            JOB.update(state="running", message=DRIVE_ACTIONS[op])
+            threading.Thread(target=perform, args=(op,), daemon=True).start()
+            return {"ok": True, "job": dict(JOB)}
+        except BaseException:
+            LOCK.release()
+            raise
     if set(request) - ({"op", "unix_ms", "requested_ns"} if op == "clock" else {"op", "release"}):
         raise ValueError("Invalid appliance request")
     if op == "status":
         return status()
-    if op not in ("shutdown", "eject", "update", "rollback", "clock"):
+    if op not in ("restart", "shutdown", "eject", "update", "rollback", "clock"):
         raise ValueError("Unsupported appliance operation")
     if op == "clock":
         validate_clock(request.get("unix_ms"))
@@ -260,7 +479,7 @@ def handle(request):
         raise ValueError("Another maintenance operation is running")
     deferred = False
     try:
-        config = require_idle(allow_stopped_engine=op == "shutdown")
+        config = require_idle(allow_stopped_engine=op in POWER_COMMANDS)
         if op == "clock":
             set_clock(request["unix_ms"], request.get("requested_ns"))
             JOB.update(state="complete", message="Pi clock set from your device")

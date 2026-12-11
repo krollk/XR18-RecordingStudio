@@ -85,6 +85,7 @@ acceptedSection.timing_acceptance = { lyrics: { snapshot: {
   items: [["A fixture line", null, null, 1, 1, null], ["Accepted without an onset", null, null, null, null, null]],
 } } };
 library.songs[1].arrangement.sections[1].chords = [{ chord: "Am" }];
+library.songs[3].unplaced_lyrics = [{text:"A fixture line", line_number:45}];
 const initialLibrary = structuredClone(library);
 const status = {
   state: "idle",
@@ -116,8 +117,15 @@ const gridAnchors = [
 const initialAlignment = { offset_seconds: .35, bpm: song.bpm };
 let savedAlignment = initialAlignment, workingAlignment = savedAlignment, referencePosition, referenceOptions;
 let rejectWaveform = true;
+let recoveryPreviewStart = null;
+let recoveryFitsTail = false;
+let measuredRecovery = false;
+let recoveryReferenceRevision = "fixture-saved-grid";
+let conflictOnRecoveryApply = false;
 let delayReferenceStopStatus = false;
 let songLookupReady = true;
+const fullResearchRequests = [];
+const researchReads = [];
 const sockets = new Set();
 let prepared,
   session,
@@ -138,11 +146,10 @@ let researchStatus = "running";
 let researchCount = 0;
 function timelineData(sectionId, job = timingJob) {
   const section = job.song.arrangement.sections.find(s => s.id === sectionId);
-  const suggestedChords = job.sections?.find(s => s.section_id === sectionId)?.chords?.events;
   return { section_id: section.id, name: section.name, bars: section.bars, pulses: 4, bpm: 120, meter: '4/4',
     segments: Array.from({ length: section.bars*4 }, (_, i) => ({ start: i*.5, end: (i+1)*.5, from: i/4, to: (i+1)/4 })),
     start_seconds: 0, end_seconds: section.bars*2, peaks: Array(100).fill(.3), audio: '', suggestions: [],
-    chords: (suggestedChords || section.chords || []).map((c,i) => ({ id: 'chord-'+i, chord: c.chord, start: i*2, end: (i+1)*2, note: 'Fixture chord' })),
+    chords: (section.chords || []).map((c,i) => ({ id: 'chord-'+i, chord: c.chord, start: i*2, end: (i+1)*2, note: 'Fixture chord' })),
     lyrics: section.lyrics.map((l,i) => ({ id: 'lyric-'+i, index: i, text: l.text, start: i*2, note: 'Fixture lyric' })) };
 }
 let pendingReferenceRefresh;
@@ -191,6 +198,8 @@ try {
     args: screenReader ? ["--force-renderer-accessibility"] : [],
   });
   const errors = [];
+  let repairProposal;
+  let repairPolls = 0;
   async function newClient(options = {}) {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
@@ -218,18 +227,18 @@ try {
     await page.route("**/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       const body = route.request().postDataJSON() ?? {};
-      const json = (value) => route.fulfill({ json: value });
+      const json = (value, status = 200) => route.fulfill({ json: value, status });
       if (path === "/api/songs") {
         commands.push(body);
         const catalog = () => ({...library, reference_audio: Object.fromEntries(
           library.songs.map(song => [song.id, referenceAudio[song.id] ?? "missing"])
         ), songs: library.songs.map(song => {
-          const { source_map, ...summary } = structuredClone(song);
+          const { source_map, unplaced_lyrics, ...summary } = structuredClone(song);
           for (const section of summary.arrangement?.sections ?? []) {
             section._timing_accepted = Object.keys(section.timing_acceptance ?? {});
             delete section.timing_acceptance;
           }
-          return {...summary, _catalog: true};
+          return {...summary, _catalog: true, _has_unassigned_lyrics: unplaced_lyrics?.some(line => line.text?.trim())};
         })});
         switch (body.action) {
           case "read":
@@ -281,7 +290,25 @@ try {
               rejectMajor = false;
               return route.fulfill({status: 503, json: {error: "Fixture archive write failed."}});
             }
+            if (body.full_audio_review === true) {
+              const selected = library.songs.find(item => item.id === body.song_id);
+              for (const [sid, lane, index] of [...body.expected_unplaced].reverse()) {
+                const rows = sid === null ? selected.unplaced_lyrics : selected.arrangement.sections.find(s => s.id === sid)[lane];
+                rows.splice(index, 1);
+              }
+              library.revision = String(Number(library.revision) + 1);
+              return json({id: 'major-fixture', library});
+            }
             return json({id: 'major-fixture'});
+          case "version-lyric-duplicate": {
+            assert.equal(body.revision, library.revision);
+            const selected = library.songs.find(item => item.id === body.song_id);
+            const rows = body.section_id === null ? selected.unplaced_lyrics : selected.arrangement.sections.find(s => s.id === body.section_id).lyrics;
+            assert.deepEqual(rows[body.index], body.lyric);
+            rows.splice(body.index, 1);
+            library.revision = String(Number(library.revision) + 1);
+            return json(library);
+          }
           case "version-list":
             return json({revision: library.revision, versions: [{id: 'legacy-fixture', kind: 'legacy',
               source: '4dc19735-sample', at: '2026-11-16T19:17:33.402Z', bpm: 167}]});
@@ -299,6 +326,14 @@ try {
             return json({ songs: body.document.songs, issues: {} });
           case "reference-stems-status":
             return json({ available: fixtureHasStems && body.song_id === song.id, job: body.song_id === song.id ? stemJob : null });
+          case "reference-marker-snapshot": {
+            const saved = library.songs.find(s=>s.id===body.song_id);
+            return json({revision:library.revision, song:saved, reference:body.song_id===song.id ? {
+              ...reference, status_revision:"fixture-marker-grid", audio_sha256:"fixture-waveform",
+              alignment:savedAlignment, saved_alignment:savedAlignment,
+              anchors:gridAnchors.map(a=>({...a,seconds:gridAnchors[0].seconds+(a.seconds-gridAnchors[0].seconds)*song.bpm/savedAlignment.bpm+savedAlignment.offset_seconds}))
+            }:reference});
+          }
           case "reference-status":
             if (pendingReferenceRefresh && body.song.id === timingSong.id) await pendingReferenceRefresh;
             if (body.song.id === song.id) return json({
@@ -314,6 +349,39 @@ try {
             return json(reference);
           case "reference-summary":
             return json(reference);
+          case "reference-recovery-preview": {
+            assert.equal(body.section_id, "edited");
+            assert.equal(body.revision, library.revision);
+            assert.equal(body.status_revision, undefined);
+            const downbeat = body.downbeats.edited;
+            const ready = !!downbeat || recoveryFitsTail || measuredRecovery;
+            const split = body.gap_split ?? 1;
+            return json({basis: "recovery-preview", status_revision: recoveryReferenceRevision, can_apply: ready,
+              gap_repair: measuredRecovery && body.continuous_bars ? {previous: "edited", following: "next",
+                downbeats: [22.5], end_seconds: 24, from_bars: 4, to_bars: 4 + split, following_bar: 8 + split,
+                following_from_bars: 2, following_to_bars: 3 - split, following_seconds: split ? 24 : 22.5, split} : null,
+              preserved_section_ids: ["outro"], spans: [{section_ids: ["edited"],
+                state: ready ? "provisional" : "pending", before_beats: 0, after_beats: ready ? 12 : 0,
+                start_seconds: downbeat ?? recoveryPreviewStart, end_seconds: recoveryFitsTail ? 34 : 24,
+                fit_to_recording_end: recoveryFitsTail, start_basis: measuredRecovery ? "audio-model" : recoveryFitsTail ? "saved" : null,
+                ...(measuredRecovery ? {section_downbeats: {edited: 22.25}, unassigned_bars: 0} : {})}]});
+          }
+          case "reference-recovery-apply":
+            assert.equal(body.basis, "recovery-preview");
+            assert.equal(body.revision, library.revision);
+            assert.equal(body.status_revision, recoveryReferenceRevision);
+            if (conflictOnRecoveryApply) {
+              conflictOnRecoveryApply = false;
+              recoveryReferenceRevision = "fixture-changed-saved-grid";
+              return json({error: "The reference changed. Preview recovery again."}, 409);
+            }
+            if (recoveryFitsTail || measuredRecovery) assert.deepEqual(body.downbeats, {});
+            else assert.ok(body.downbeats.edited > 0);
+            reference.review.edited_grid.state = "provisional";
+            delete reference.section_gaps;
+            reference.status_revision = "fixture-recovered-grid";
+            library = {...library, revision: String(Number(library.revision) + 1)};
+            return json(library);
           case "reference-position":
             return json({ position: referencePosition ?? null });
           case "reference-timeline-start":
@@ -355,8 +423,15 @@ try {
             }
             return json({ position });
           }
+          case "reference-estimate-edited-grid":
+            assert.equal(body.song_id, timingSong.id);
+            assert.equal(body.revision, library.revision);
+            assert.equal(body.status_revision, reference.status_revision);
+            assert.ok(Number.isFinite(body.seconds) && body.seconds > 0);
+            reference.review.edited_grid.state = "provisional";
+            return json(reference);
           case "reference-waveform":
-            assert.equal(body.song.id, song.id);
+            assert.ok(body.song.id === song.id || (body.song.id === timingSong.id && reference.review?.edited_grid));
             if (rejectWaveform) {
               rejectWaveform = false;
               return route.fulfill({ status: 404, json: { error: "Fixture waveform missing" } });
@@ -419,6 +494,9 @@ try {
                 ? timingJob : null });
           case 'timing-repair-timeline-open': {
             assert.equal(body.revision, library.revision);
+            if (body.section_id === "edited" && reference.review?.edited_grid?.state === "pending") {
+              return json({error: "This section needs its reference beat map rebuilt in Edit alignment before the timeline can be saved."}, 422);
+            }
             const owner = library.songs.find(s => s.id === body.song_id);
             if (researchJob?.status === 'ready' && researchJob.song.id === owner.id &&
                 researchJob.revision === body.revision && researchJob.section_ids.includes(body.section_id)) {
@@ -429,6 +507,7 @@ try {
             if (body.include_timeline) return json({
               id: timingJob.id, status: timingJob.status, section_ids: timingJob.section_ids,
               timeline: timelineData(body.section_id),
+              has_research: timingJob.sections?.some(section => section.section_id === body.section_id),
             });
             return json(timingJob);
           }
@@ -436,16 +515,24 @@ try {
             assert.equal(body.revision, library.revision);
             assert.equal(body.id, researchJob.id);
             assert.equal(researchJob.status, 'ready');
-            return json(timelineData(body.section_id, researchJob));
+            assert.equal(body.view, 'preview');
+            const chords = researchJob.sections.find(section => section.section_id === body.section_id)?.chords.events;
+            return json({ chords: chords?.map((chord, index) => ({
+              id: "research-" + index, chord: chord.chord, start: index * 2, end: (index + 1) * 2,
+              note: "Research proposal",
+            })) ?? null, lyrics: [], suggestions: [] });
           case 'timing-repair-timeline-apply': {
             assert.equal(body.revision, library.revision);
+            timingJob = body.id === researchJob?.id ? researchJob : timingJob;
             const result = structuredClone(timingJob.song);
             const section = result.arrangement.sections.find(s => s.id === body.section_id);
-            section.chords = body.chords.map(c => ({ chord: c.chord, bar: 1, beat: 1, timing_basis: 'transcription' }));
+            if (body.chords) section.chords = body.chords.map(c => ({ chord: c.chord, bar: 1, beat: 1, timing_basis: 'transcription' }));
+            if (body.lyrics) section.lyrics = section.lyrics.map((line, i) => ({ ...line, start_seconds: body.lyrics[i].start }));
             library = { ...library, revision: String(Number(library.revision)+1), songs: library.songs.map(s => s.id === result.id ? result : s) };
             timingJob = { ...timingJob, song: result };
             return json(body.include_timeline ? {library, timeline: {
-              accepted: {chords:true, lyrics:false}, chords:body.chords,
+              ...timelineData(body.section_id), accepted: {chords:!!body.chords, lyrics:!!body.lyrics},
+              ...(body.chords ? {chords:body.chords} : {}), ...(body.lyrics ? {lyrics:body.lyrics} : {}),
             }} : library);
           }
           case "timing-repair-start":
@@ -480,6 +567,7 @@ try {
           case "timing-repair-apply-selected": {
             assert.equal(body.id, timingJob.id);
             assert.deepEqual(timingJob.choices, { "edited:chord:0": "accept" });
+            timingJob = body.id === researchJob?.id ? researchJob : timingJob;
             const result = structuredClone(timingJob.song);
             Object.assign(result.arrangement.sections[1].chords[0], { bar: 1, beat: 1 });
             library = { ...library, revision: String(Number(library.revision) + 1),
@@ -580,6 +668,42 @@ try {
       }
       const lookupStatus = () => ({ configured: true, ready: songLookupReady,
         migration_required: !songLookupReady, protected_connection: true, local_setup: false });
+      if (path.startsWith("/api/openai/repair-")) {
+        assert.equal(body.song_id, timingSong.id);
+        const action = path.split("/").at(-1);
+        if (action === "repair-status") {
+          if (repairProposal?.status === "running" && ++repairPolls >= 1)
+            repairProposal.status = "ready";
+          return json(repairProposal ?? null);
+        }
+        if (action === "repair-start") {
+          assert.equal(body.revision, library.revision);
+          assert.equal(body.section_id ?? null, body.prompt.includes("this section") ? "edited" : null);
+          repairPolls = 0;
+          repairProposal = {
+            id: "fixture-ai-repair", revision: body.revision, status: "running", message: "Review the proposed changes.",
+            findings: "The recording grid places the lyric later.", methods: ["Saved lyric timestamps"],
+            sources: [], warnings: [], changes: [{
+              label: "Manually moved line",
+              before: { section: "Edited verse", bar: 1, beat: 2, seconds: 0.5, end: null },
+              after: { section: "Edited verse", bar: 1, beat: 3, seconds: 1, end: null },
+            }],
+          };
+          return json({ ...repairProposal, changes: [] });
+        }
+        assert.equal(body.id, repairProposal.id);
+        if (action === "repair-cancel") {
+          repairProposal = undefined;
+          return json(null);
+        }
+        assert.equal(action, "repair-apply");
+        assert.equal(body.revision, library.revision);
+        const target = library.songs.find(song => song.id === body.song_id);
+        target.arrangement.sections.find(section => section.id === "edited").lyrics[0].start_seconds = 1;
+        library.revision = String(Number(library.revision) + 1);
+        repairProposal = undefined;
+        return json(library);
+      }
       if (path === "/api/openai/status") return json(lookupStatus());
       if (path === "/api/openai/connections") return json({ services: [], public_sources: [] });
       if (path === "/api/openai/migrate") {
@@ -589,19 +713,25 @@ try {
       }
       if (path === "/api/openai/research-ready")
         return json({ available: true, message: "Ready" });
+      if (path === "/api/openai/research-history") {
+        researchReads.push(body.song_id);
+        return json(job?.song.id === body.song_id ? job : null);
+      }
       if (path === "/api/openai/research-start") {
+        fullResearchRequests.push(body);
         job = {
-          id: "research-fixture",
+          id: body.job_id,
           status: "done",
           message: "Research complete",
           results: [],
           query: {
             title: body.title,
             artist: body.artist,
-            recording: "Original album release",
+            recording: body.recording || "Original album release",
+            audio_reference_url: body.audio_reference_url,
           },
           song: {
-            ...makeSong("researched", body.title),
+            ...makeSong(body.song_id || "researched", body.title),
             artist: body.artist,
             bpm: null,
             arrangement: { sections: [{ ...intro, bars: null }, verse], cues: [] },
@@ -610,7 +740,10 @@ try {
         };
         return json(job);
       }
-      if (path === "/api/openai/cloud-status") return json(job);
+      if (path === "/api/openai/cloud-status") {
+        researchReads.push(body.job_id);
+        return json(job);
+      }
       if (path === "/api/shows") return json({version: 1, shows: [], revision: "fixture-shows"});
       unexpected.push({ path, action: body.action });
       return route.fulfill({
@@ -623,7 +756,7 @@ try {
 
   const url = `http://127.0.0.1:${port}/static/ui/#/songs`;
   const byButton = (page, name) => page.getByRole("button", { name, exact: true });
-  const closePrompt = (page) => page.getByRole("dialog", { name: "Close edited song?" });
+  const closePrompt = (page) => page.getByRole("dialog", { name: "Save a major revision before leaving?" });
   async function backToList(client, method = "click") {
     await byButton(client, "Back to songs")[method]();
     const list = client.getByRole("textbox", { name: "Search song library" });
@@ -842,7 +975,8 @@ try {
   assert.deepEqual(commands.slice(beforeList).filter(cmd=>['read','read-song'].includes(cmd.action)).map(cmd=>[cmd.action, cmd.view]), [['read', 'catalog']]);
   const bookFor = (scope, title, status) => scope.filter({ has: button(title) })
     .getByRole("button", { name: `Open sections: ${status}`, exact: true });
-  const clearBook = bookFor(page.getByRole("row"), "Fixture copy 0", "No section timing warnings");
+  const clearBook = bookFor(page.getByRole("row"), "Fixture copy 2", "No section timing warnings");
+  const unplacedBook = bookFor(page.getByRole("row"), "Fixture copy 0", "Song has unplaced lyrics");
   const warningBook = bookFor(page.getByRole("row"), "Fixture copy 1", "Sections have timing warnings");
   const palette = await page.evaluate(() => {
     const probe = document.createElement("span");
@@ -858,6 +992,7 @@ try {
   assert.notEqual(palette.clear, palette.warning);
   assert.equal(await clearBook.evaluate(el => getComputedStyle(el).color), palette.clear);
   assert.equal(await warningBook.evaluate(el => getComputedStyle(el).color), palette.warning);
+  assert.equal(await unplacedBook.evaluate(el => getComputedStyle(el).color), palette.warning);
   assert.equal(await page.getByRole("button", { name: /Open reference alignment/ }).count(), 0);
   assert.equal(commands.slice(beforeList).filter(cmd=>cmd.action === "reference-summaries").length, 0);
   const audioStatuses = [
@@ -883,11 +1018,18 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await checkAudioIcons();
   assert.match(await button("Fixture copy 0").textContent(), /150 BPM/);
-  const mobileBook = bookFor(page.locator(".song-card"), "Fixture copy 0", "No section timing warnings");
-  assert.equal(await mobileBook.evaluate(el => getComputedStyle(el).color), palette.clear);
+  const mobileBook = bookFor(page.locator(".song-card"), "Fixture copy 0", "Song has unplaced lyrics");
+  assert.equal(await mobileBook.evaluate(el => getComputedStyle(el).color), palette.warning);
   await mobileBook.click();
+  const mobileReview=page.getByRole("dialog",{name:"Song book · Fixture copy 0"});
+  await mobileReview.getByText("Accepted without an onset",{exact:true}).waitFor();
+  await byButton(mobileReview,"Return to song").click();
   await page.getByRole("heading", { name: "Fixture copy 0", exact: true }).waitFor();
   await expectSections("Fixture copy 0");
+  const unplacedLane = button("Review lyric timing for section 2, Verse · 1 unplaced lyric line");
+  assert.equal(await unplacedLane.evaluate(el => getComputedStyle(el).color), palette.warning);
+  assert.ok(await button("Edit chord timing for section 2, Verse").isVisible());
+  assert.ok(await button("Edit lyric timing for section 1, Percussion intro").isVisible());
   await page.locator(".song-titlebar").getByText("150 BPM", { exact: true }).waitFor();
   referenceAudio["copy-0"] = "stems";
   await button("Back to songs").click();
@@ -907,9 +1049,11 @@ try {
   await inFirstView(transport.getByRole("button", { name: "Play song" }));
   const songActions = page.locator(".song-back");
   const back = await byButton(songActions, "Back to songs").boundingBox();
+  const saveAndExit = await byButton(songActions, "Save and exit").boundingBox();
   const save = await byButton(songActions, "Save song").boundingBox();
   const history = await button("Version history").boundingBox();
   assert.ok(Math.abs(back.y - save.y) <= 1 && save.x > back.x && save.y + save.height < history.y);
+  assert.ok(Math.abs(back.y - saveAndExit.y) <= 1 && saveAndExit.x >= back.x + back.width && saveAndExit.x < save.x);
   const primaryTransport = transport.getByRole("group", { name: "Playback", exact: true });
   const icons = primaryTransport.getByRole("button");
   assert.deepEqual(await icons.evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))),
@@ -1012,12 +1156,15 @@ try {
   await button("Back to songs").click();
   const majorPrompt = closePrompt(page);
   await majorPrompt.waitFor();
+  assert.equal(await majorPrompt.getByRole("checkbox").isChecked(),false);
+  await majorPrompt.getByRole("checkbox").check();
   await byButton(majorPrompt, "Keep editing").click();
   await majorPrompt.waitFor({ state: "hidden" });
   await expectSections(song.title);
   await page.goBack();
   await majorPrompt.waitFor();
   await byButton(majorPrompt, "Save major revision").click();
+  assert.equal(commands.findLast(c => c.action === "version-major")?.full_audio_review,undefined);
   await search.waitFor();
   assert.equal(commands.filter(({ action }) => action === "save").length, 2);
   assert.equal(commands.filter(({ action }) => action === "version-major").length, 1);
@@ -1230,7 +1377,7 @@ try {
   assert.ok(await alignmentDialog.evaluate(el => el.contains(document.activeElement)));
   await referenceTool.getByRole("alert").filter({ hasText: "Fixture waveform missing" }).waitFor();
   await byButton(referenceTool, "Retry waveform").click();
-  await referenceTool.getByRole("img", { name: "Reference waveform with bar and beat grid" }).waitFor();
+  await referenceTool.getByRole("group", { name: "Reference waveform with bar and beat grid" }).waitFor();
   await page.keyboard.press("Escape");
   await alignmentDialog.waitFor({ state: "detached" });
   await expectSections(song.title);
@@ -1274,17 +1421,30 @@ try {
   await referenceToggle.uncheck();
   await editAlignment.click();
   await alignmentDialog.waitFor();
-  const alignmentWave = referenceTool.getByRole("img", { name: "Reference waveform with bar and beat grid" });
+  await byButton(alignmentDialog, "Recording grid").click();
+  const alignmentWave = referenceTool.getByRole("group", { name: "Reference waveform with bar and beat grid" });
   const offsetField = referenceTool.getByRole("spinbutton", { name: "Alignment offset in seconds" });
-  const alignZoom = referenceTool.getByRole("combobox", { name: "Alignment zoom" });
+  const alignZoom = referenceTool.getByLabel("Zoom level", { exact: true });
+  const alignmentZoomIn = byButton(referenceTool, "Zoom in");
+  const alignmentZoomOut = byButton(referenceTool, "Zoom out");
+  async function zoomAlignment(level) {
+    let current = Number((await alignZoom.textContent()).replace("×", ""));
+    while (current !== level) {
+      await (current < level ? alignmentZoomIn : alignmentZoomOut).click();
+      current = Number((await alignZoom.textContent()).replace("×", ""));
+    }
+  }
   const alignPan = referenceTool.getByRole("slider", { name: "Scroll alignment timeline" });
   const saveAlignment = byButton(referenceTool, "Save alignment");
   await alignmentWave.waitFor();
-  assert.equal(await offsetField.isDisabled(), true, "Idle reference is view only");
+  assert.equal(await offsetField.isDisabled(), false, "The saved reference can be aligned while stopped");
   assert.ok((await alignmentWave.textContent()).includes("Percussion intro"));
   assert.ok((await alignmentWave.textContent()).includes(`Bar ${savedBars() + 1}`), "Bar numbers continue across the meter change");
+  const gridBeforeZoom = await alignmentWave.locator(".reference-wave-section line").first().getAttribute("x1");
+  await zoomAlignment(8);
   await byButton(referenceTool, "Play reference").click();
   await referenceTool.getByText("Wait for the count-in to finish before adjusting alignment.").waitFor();
+  assert.equal(await alignZoom.textContent(), "8×", "Starting playback keeps the preselected alignment zoom");
   assert.equal(referenceOptions.reference_source, "stems");
   assert.equal(referenceOptions.stems.vocals.enabled, false);
   const referenceRun = referencePosition.run_id;
@@ -1299,11 +1459,22 @@ try {
   assert.equal(await offsetField.isDisabled(), true);
   referencePosition = { ...referencePosition, seconds: 2, anchor: gridAnchors[3], count_in: null };
   await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "true");
-  const gridBeforeZoom = await alignmentWave.locator(".reference-wave-section line").first().getAttribute("x1");
-  await alignZoom.selectOption("8");
   await alignPan.waitFor();
   await page.waitForFunction((prior) => document.querySelector(".reference-wave-section line")?.getAttribute("x1") !== prior, gridBeforeZoom);
   assert.ok(await alignmentWave.locator(".reference-wave-beat").count(), "Zoom shows beat lines");
+  for (const [seconds, min, max] of [[0.5, 0, .35], [15, .49, .51], [33.9, .8, 1]]) {
+    referencePosition = { ...referencePosition, seconds };
+    await page.waitForFunction(({ min, max }) => {
+      const line = document.querySelector(".reference-wave-playhead");
+      const fraction = line.x1.baseVal.value / line.ownerSVGElement.viewBox.baseVal.width;
+      return fraction >= min && fraction <= max;
+    }, { min, max });
+  }
+  await zoomAlignment(128);
+  assert.ok(await alignmentZoomIn.isDisabled());
+  await zoomAlignment(8);
+  referencePosition = { ...referencePosition, seconds: 2, paused: true };
+  await page.waitForFunction(() => !document.querySelector('input[aria-label="Scroll alignment timeline"]').disabled);
   await alignPan.press("End");
   assert.equal(await alignmentWave.locator(".reference-wave-playhead").evaluate(el => Number(el.getAttribute("x1")) < 0), true);
   await byButton(referenceTool, "Show playhead").click();
@@ -1336,6 +1507,7 @@ try {
   assert.equal(await page.getByRole("region", { name: "Reference playback position" }).count(), 0);
   await editAlignment.click();
   await referenceTool.getByText("Unsaved alignment", { exact: true }).waitFor();
+  assert.equal(await alignZoom.textContent(), "1×", "Reopening alignment starts a fresh view");
   assert.ok(Math.abs(Number(await offsetField.inputValue()) - afterDrag.at(-1).offset_seconds) < .001);
   await byButton(referenceTool, "Revert").click();
   await referenceTool.getByText("Saved alignment", { exact: true }).waitFor();
@@ -1352,7 +1524,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await noOverflow(page);
   assert.equal(await alignmentDialog.locator(".modal-body").evaluate(el => el.scrollWidth > el.clientWidth), false);
-  await alignZoom.selectOption("8");
+  await zoomAlignment(8);
   await alignmentWave.scrollIntoViewIfNeeded();
   const mobileWave = await alignmentWave.boundingBox();
   const touch = await page.context().newCDPSession(page);
@@ -1379,6 +1551,7 @@ try {
   await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await touch.detach();
   await page.setViewportSize({ width: 1440, height: 900 });
+  await byButton(referenceTool, "Resume").click();
   await byButton(referenceTool, "Pause").click();
   await byButton(referenceTool, "Resume").waitFor();
   assert.equal(referencePosition.paused, true);
@@ -1414,8 +1587,8 @@ try {
     broadcast();
   }
   await dialogToast("Fixture backup unavailable.").getByRole("button", { name: "Dismiss notification" }).click();
-  await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "false");
-  assert.equal(await offsetField.inputValue(), "0.420");
+  await page.waitForFunction(() => document.querySelector(".reference-wave")?.dataset.editable === "true"
+    && document.querySelector('[aria-label="Alignment offset in seconds"]')?.value === "0.420");
   await page.keyboard.press("Escape");
   await alignmentDialog.waitFor({ state: "detached" });
   await referenceToggle.uncheck();
@@ -1459,8 +1632,13 @@ try {
   await button("Imported song").click();
   await expectSections("Imported song");
   await button("Back to songs").click();
+  await page.evaluate(() => localStorage.setItem("xr18-song-research-job", "unrelated-running-job"));
   await button("Research song").click();
   const dialog = page.getByRole("dialog", { name: "Research song" });
+  assert.equal(await dialog.getByLabel("Song title").inputValue(), "");
+  assert.equal(await dialog.getByLabel("Artist", {exact: true}).inputValue(), "");
+  assert.equal(await dialog.getByRole("region", {name: "Research progress"}).count(), 0);
+  assert.equal(await dialog.getByLabel("What should Studio review?").count(), 0);
   await dialog
     .getByRole("textbox", { name: "Song title" })
     .fill("Researched song");
@@ -1469,6 +1647,11 @@ try {
     .getByRole("button", { name: "Research song", exact: true })
     .click();
   await button("Review researched song").click();
+  const freshJob = fullResearchRequests.at(-1);
+  assert.equal(freshJob.song_id, undefined);
+  assert.equal(freshJob.previous_job_id, undefined);
+  assert.equal(freshJob.resume, undefined);
+  assert.ok(!researchReads.includes("unrelated-running-job"));
   await expectSections("Researched song");
   await page
     .getByText("Unsaved changes", { exact: true })
@@ -1486,6 +1669,25 @@ try {
   await byButton(page, "Set bars for section 1, Percussion intro").click();
   assert.ok(await waitForFocus(page.locator("#song-section-intro-bars")));
   assert.match(await summaries(page).first().ariaSnapshot(), /bar range unknown.*\[expanded\]/);
+  await page.locator("#song-section-intro-bars").fill("7");
+  await page.getByLabel("Lyrics for this section", {exact:false}).first().fill("My corrected opening line");
+  await page.evaluate(() => localStorage.setItem("xr18-song-research-job", "another-song-job"));
+  await button("Research song").click();
+  await dialog.getByText("This review includes the last research log for this song.").waitFor();
+  assert.equal(await dialog.getByLabel("Song title").inputValue(), "Researched song");
+  assert.ok(await dialog.getByRole("button", {name:"Start review"}).isDisabled());
+  await dialog.getByLabel("What should Studio review?").fill("Check the new opening length and vocal entrance.");
+  await dialog.getByRole("button", {name:"Start review"}).click();
+  await button("Review researched song").waitFor();
+  const followup = fullResearchRequests.at(-1);
+  assert.equal(followup.song_id, "researched");
+  assert.equal(followup.previous_job_id, freshJob.job_id);
+  assert.notEqual(followup.job_id, freshJob.job_id);
+  assert.equal(followup.review_reason, "Check the new opening length and vocal entrance.");
+  assert.equal(followup.current_song.arrangement.sections[0].bars, 7);
+  assert.equal(followup.current_song.arrangement.sections[0].lyrics[0].text, "My corrected opening line");
+  assert.deepEqual(followup.current_song.arrangement.sections[1].lyrics[0], verse.lyrics[0]);
+  assert.ok(!researchReads.includes("another-song-job"));
   await page.close();
 
   library = structuredClone(initialLibrary);
@@ -1696,12 +1898,12 @@ try {
   // Clean sections expose both lanes, too.
   assert.equal(await reviewPage.getByRole("button", { name: /Edit .* timing for section 4/ }).count(), 2);
   await lyricWarning.press("Enter");
-  const review = reviewPage.getByRole("dialog", { name: "Timeline · section 2, Edited verse" });
+  const review = reviewPage.getByRole("dialog", { name: /^Timeline · / });
   await review.getByText(/current arrangement needs a matching timing map/).waitFor();
   assert.equal(await review.getByRole("button", { name: "Research this section", exact: true }).count(), 0);
-  await review.getByRole("button", { name: "Open reference controls" }).click();
+  await review.getByRole("button", { name: "Recover section timing" }).click();
   const reviewAlignment = reviewPage.getByRole("dialog", { name: "Edit alignment" });
-  await reviewAlignment.getByText("Play the reference to prepare an estimated bar grid.").waitFor();
+  await reviewAlignment.getByText("Prepare an estimated grid to align the recording.").waitFor();
   assert.ok(await reviewAlignment.evaluate(el => el.contains(document.activeElement)));
   await byButton(reviewAlignment, "Close dialog").click();
   assert.equal(commands.filter(command => command.action === "timing-repair-start").length, 0);
@@ -1728,9 +1930,25 @@ try {
   const mixerWaveform = await wave.elementHandle();
   assert.equal(await playback.getByLabel("Listening output").inputValue(), "mixer");
   assert.equal(await review.locator("audio").count(), 0);
+  for (let step = 0; step < 3; step++) await byButton(review, "Zoom in").click();
   await byButton(playback, "Play").click();
   await byButton(playback, "Pause").waitFor();
-  await byButton(playback, "Pause").click();
+  for (const [seconds, min, max] of [[.15, .1, .2], [3, .49, .51], [7.85, .8, .9], [.15, .1, .2]]) {
+    timelinePlayback.position.seconds = seconds;
+    await reviewPage.waitForFunction(({ min, max }) => {
+      const line = document.querySelector(".tw-playhead");
+      const fraction = line.x1.baseVal.value / line.ownerSVGElement.viewBox.baseVal.width;
+      return fraction >= min && fraction <= max;
+    }, { min, max });
+  }
+  await byButton(review, "Zoom in").focus();
+  await reviewPage.keyboard.press("Insert");
+  const insert = reviewPage.getByRole("dialog", { name: "Insert at playhead" });
+  await insert.waitFor();
+  assert.equal(timelinePlayback.position.paused, true);
+  await reviewPage.keyboard.press("Escape");
+  await insert.waitFor({ state: "detached" });
+  for (let step = 0; step < 3; step++) await byButton(review, "Zoom out").click();
   await byButton(playback, "Play").waitFor();
   await wave.press("ArrowRight");
   await playback.getByText("0.50s in recording", { exact: true }).waitFor();
@@ -1775,7 +1993,9 @@ try {
   await research.getByRole("status").filter({ hasText: "Listening to the fixture recording." }).waitFor();
   assert.ok(await singleResearch.isDisabled());
   assert.ok(await waveformBeforeResearch.evaluate(node => node.isConnected));
+  await byButton(review, "Edit selected chord").click();
   await symbol.fill("F#");
+  await symbol.press("Enter");
   await byButton(research, "Cancel research").click();
   await research.getByRole("status").filter({ hasText: "Research cancelled." }).waitFor();
   assert.equal(await symbol.inputValue(), "F#");
@@ -1788,28 +2008,38 @@ try {
 
   researchStatus = "ready";
   await combinedResearch.click();
-  await research.getByText("Undo your timeline edits", { exact: false }).waitFor();
-  assert.ok(await reviewSuggestions.isDisabled());
+  await reviewSuggestions.waitFor();
+  assert.ok(await reviewSuggestions.isEnabled());
   assert.equal(await symbol.inputValue(), "F#");
   assert.ok(await waveformBeforeResearch.evaluate(node => node.isConnected));
   assert.equal(await review.locator(".modal-body").evaluate(body => body.scrollWidth > body.clientWidth), false);
   assert.equal(commands.filter(command => command.action === "timing-repair-timeline").length, 0);
-  assert.deepEqual(library, beforeResearch);
-  await byButton(review, "Undo edit").click();
-  assert.equal(await symbol.inputValue(), "D");
   await reviewSuggestions.click();
-  await reviewPage.waitForFunction(() => document.querySelector(".timeline-dialog .tw-editor input")?.value === "Dm");
-  assert.ok(await review.isVisible());
-  assert.equal(await symbol.inputValue(), "Dm");
-  assert.equal(await waveformBeforeResearch.evaluate(node => node.isConnected), false);
+  await byButton(research, "Cancel preview").waitFor();
+  assert.deepEqual(await wave.locator(".tw-chord-label text").allTextContents(), ["Dm"]);
+  assert.ok(await byButton(review, "Accept and save chords").isDisabled());
+  await byButton(research, "Cancel preview").click();
+  assert.equal(await symbol.inputValue(), "F#");
+  await reviewSuggestions.click();
+  await byButton(research, "Apply preview").click();
+  assert.ok(await waveformBeforeResearch.evaluate(node => node.isConnected));
+  assert.deepEqual(await wave.locator(".tw-chord-label text").allTextContents(), ["Dm"]);
+  await byButton(review, "Undo edit").click();
+  assert.deepEqual(await wave.locator(".tw-chord-label text").allTextContents(), ["F#"]);
+  await byButton(review, "Undo edit").click();
+  assert.deepEqual(await wave.locator(".tw-chord-label text").allTextContents(), ["D"]);
   assert.deepEqual(library, beforeResearch);
   await reviewPage.keyboard.press('Escape');
   assert.ok(await waitForFocus(chordWarning));
   await byButton(reviewPage, 'Review chord timing for section 3, Chorus').click();
-  const resumed = reviewPage.getByRole('dialog', { name: 'Timeline · section 3, Chorus' });
+  const resumed = reviewPage.getByRole('dialog', { name: /^Timeline · / });
   await resumed.locator('.tw-wave').waitFor();
   await resumed.getByLabel('Timeline section').selectOption('edited');
-  await resumed.getByText('Listening workbench · Edited verse', { exact: true }).waitFor();
+  await resumed.getByRole("heading", { name: /section 2, Edited verse/ }).waitFor();
+  await resumed.locator(".tw-wave").waitFor();
+  const resumedResearch = resumed.getByRole("region", { name: "Research new suggestions" });
+  await byButton(resumedResearch, "Review suggestions").click();
+  await byButton(resumedResearch, "Apply preview").click();
   const waveformBeforeSave = await resumed.locator('.tw-wave').elementHandle();
   const resumedPlayback = resumed.getByRole("region", { name: "Playback and navigation" });
   await byButton(resumedPlayback, "Play").click();
@@ -1832,7 +2062,7 @@ try {
   const corrected = library.songs.find(item => item.id === timingSong.id);
   assert.deepEqual(corrected.arrangement.sections.map(section => [section.id, section.bars, section.lyrics]), timingSong.arrangement.sections.map(section => [section.id, section.bars, section.lyrics]));
   await byButton(reviewPage, 'Edit chord timing for section 4, Outro').click();
-  const clean = reviewPage.getByRole('dialog', { name: 'Timeline · section 4, Outro' });
+  const clean = reviewPage.getByRole('dialog', { name: /^Timeline · / });
   await clean.locator('.tw-wave').waitFor();
   assert.equal(await clean.getByLabel('Chord symbol').inputValue(), 'G');
   assert.equal(commands.filter(command => command.action === 'timing-repair-start').length, 3);
@@ -1866,18 +2096,161 @@ try {
   await reviewPhone.goto(url);
   await byButton(reviewPhone, 'Edited after minor').tap();
   await byButton(reviewPhone, 'Edit chord timing for section 4, Outro').tap();
-  const phoneTimeline = reviewPhone.getByRole('dialog', { name: 'Timeline · section 4, Outro' });
+  const phoneTimeline = reviewPhone.getByRole('dialog', { name: /^Timeline · / });
   await phoneTimeline.locator('.tw-wave').waitFor();
   await checkResearchCard(phoneTimeline);
   await noOverflow(reviewPhone);
   await reviewPhone.screenshot({ path: fileURLToPath(new URL('default-timeline-phone.png', output)) });
   await reviewPhone.keyboard.press('Escape');
   await byButton(reviewPhone, 'Review lyric timing for section 2, Edited verse').tap();
-  const lyricReview = reviewPhone.getByRole('dialog', { name: 'Timeline · section 2, Edited verse' });
+  const lyricReview = reviewPhone.getByRole('dialog', { name: /^Timeline · / });
   await lyricReview.locator('.tw-wave').waitFor();
   assert.equal(await lyricReview.getByLabel('Selected marker').inputValue(), 'lyric-0');
   await noOverflow(reviewPhone);
-  await reviewPhone.close();
+  const beforeAIRepair = structuredClone(library);
+  const sectionRepairButton = byButton(lyricReview, 'Ask AI to fix this section');
+  await sectionRepairButton.tap();
+  const sectionRepairDialog = reviewPhone.getByRole('dialog', { name: 'AI repair · Edited verse' });
+  await sectionRepairDialog.getByRole('textbox', { name: 'What would you like fixed?' }).fill('Check the lyric in this section');
+  await byButton(sectionRepairDialog, 'Research fix').tap();
+  await sectionRepairDialog.getByText('The recording grid places the lyric later.').waitFor();
+  await sectionRepairDialog.getByRole('heading', { name: 'Proposed changes (1)' }).waitFor();
+  assert.deepEqual(library, beforeAIRepair);
+  await noOverflow(reviewPhone);
+  await byButton(sectionRepairDialog, 'Dismiss proposal').tap();
+  await sectionRepairDialog.getByRole('region', { name: 'Repair findings' }).waitFor({ state: 'hidden' });
+  assert.deepEqual(library, beforeAIRepair);
+  await reviewPhone.keyboard.press('Escape');
+  await sectionRepairDialog.waitFor({ state: 'hidden' });
+  await lyricReview.locator('.tw-wave').waitFor();
+  await reviewPhone.keyboard.press('Escape');
+  await lyricReview.waitFor({ state: 'hidden' });
+
+  const songRepairButton = byButton(reviewPhone, 'Ask AI to fix song');
+  await songRepairButton.tap();
+  const songRepairDialog = reviewPhone.getByRole('dialog', { name: 'AI song repair' });
+  await songRepairDialog.getByRole('textbox', { name: 'What would you like fixed?' })
+    .fill('Keep the structure and remap the lyrics');
+  await byButton(songRepairDialog, 'Research fix').tap();
+  await songRepairDialog.getByText('Edited verse · bar 1, beat 3 · 1 s', { exact: true }).waitFor();
+  assert.deepEqual(library, beforeAIRepair);
+  await reviewPhone.screenshot({ path: fileURLToPath(new URL('ai-repair-review-phone.png', output)) });
+  await byButton(songRepairDialog, 'Close').tap();
+  await songRepairButton.tap();
+  await byButton(songRepairDialog, 'Apply changes').tap();
+  await songRepairDialog.waitFor({ state: 'hidden' });
+  await reviewPhone.getByText('AI repair applied. You can recover the previous song from Version history.').waitFor();
+  const repaired = library.songs.find(song => song.id === timingSong.id);
+  assert.equal(repaired.arrangement.sections.find(section => section.id === 'edited').lyrics[0].start_seconds, 1);
+  const gapPhone = await newClient({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  for (const [index, page] of [reviewPhone, await newClient(), await newClient(), await newClient(), gapPhone].entries()) {
+    recoveryFitsTail = index === 2;
+    measuredRecovery = index >= 3;
+    conflictOnRecoveryApply = index === 1;
+    recoveryReferenceRevision = "fixture-saved-grid";
+    recoveryPreviewStart = index === 1 ? null : 22.25;
+    reference.review = { edited_grid: { state: "pending", section_id: "edited",
+      boundary_seconds: null, calibration: { offset_seconds: .621, bpm: 117 } } };
+    if (measuredRecovery) {
+      reference.review.edited_grid.state = "provisional";
+      reference.section_gaps = [{previous: "edited", following: "next"}];
+    }
+    reference.status_revision = "fixture-edited-grid";
+    reference.audio_sha256 = "fixture-waveform";
+    await page.goto(url);
+    await byButton(page, repaired.title).click();
+    await byButton(page, "Review lyric timing for section 2, Edited verse").click();
+    const timeline = page.getByRole("dialog", { name: /^Timeline · / });
+    if (measuredRecovery) {
+      await byButton(timeline, "Review gap between sections").click();
+    } else {
+      await timeline.getByRole("alert").filter({ hasText: /beat map rebuilt/ }).waitFor();
+      await byButton(timeline, "Recover section timing").click();
+    }
+    const editGrid = page.getByRole("dialog", { name: "Edit alignment" });
+    assert.match(await editGrid.getByLabel("Section to recover").locator("option:checked").textContent(), /Edited verse · bars/);
+    const beforePreview = structuredClone(library);
+    await byButton(editGrid, "Preview recovery").click();
+    if (measuredRecovery) {
+      await editGrid.getByText(/Use beats measured by the audio model/).waitFor();
+      await editGrid.getByText(/Edited verse.*starts at 22\.25 s/).waitFor();
+      await editGrid.getByText(/Extend Edited verse from 4 to 5 bars/).waitFor();
+      await editGrid.getByLabel("Listen across the proposed section boundary").waitFor();
+      assert.equal(await editGrid.locator('line.reference-wave-downbeat[data-preview="true"]').count(), 1);
+      await editGrid.getByRole("combobox", {name: /Downbeat for /}).selectOption("0");
+      await editGrid.getByText(/Extend .* from 2 to 3 bars/).waitFor();
+    } else if (recoveryFitsTail) {
+      await editGrid.getByText(/The remaining bars are fitted to the available recording time/).waitFor();
+      assert.ok(await byButton(editGrid, "Apply recovery").isEnabled());
+      assert.equal(await byButton(editGrid, "Pick downbeat on waveform").isVisible(), false);
+      const adjust = editGrid.getByText("Adjust downbeat", { exact: true });
+      await adjust.click();
+      assert.ok(await byButton(editGrid, "Pick downbeat on waveform").isVisible());
+      await adjust.click();
+    } else {
+      await editGrid.getByText(/Choose the first downbeat to continue/).waitFor();
+      assert.equal(await byButton(editGrid, "Apply recovery").count(), 0);
+      const pick = byButton(editGrid, "Pick downbeat on waveform");
+      await pick.click();
+      const waveform = editGrid.getByRole("group", { name: "Reference waveform with bar and beat grid" });
+      await editGrid.getByText(/Click or tap the waveform at beat 1 of Edited verse/).waitFor();
+      assert.equal(await waveform.getAttribute("data-picking"), "true");
+      assert.equal(await waveform.evaluate(svg => getComputedStyle(svg).cursor), "crosshair");
+      const guide = waveform.locator(".reference-wave-downbeat[data-preview=true]");
+      if (recoveryPreviewStart !== null) {
+        await guide.waitFor({ state: "attached" });
+        await editGrid.getByText(/Guide at 22\.250 s/).waitFor();
+        assert.equal(await editGrid.getByLabel("Zoom level", { exact: true }).textContent(), "4×");
+        await byButton(editGrid, "Cancel picking").click();
+        assert.equal(await waveform.getAttribute("data-picking"), "false");
+        await pick.click();
+      } else {
+        assert.equal(await guide.count(), 0);
+        assert.equal(await editGrid.getByLabel("Zoom level", { exact: true }).textContent(), "1×");
+      }
+      const point = await waveform.evaluate(svg => {
+        const guide = svg.querySelector(".reference-wave-downbeat");
+        const view = svg.viewBox.baseVal;
+        const position = new DOMPoint(guide?.x1.baseVal.value ?? view.width / 2, view.height / 2)
+          .matrixTransform(svg.getScreenCTM());
+        return { x: position.x, y: position.y, visible: svg.contains(document.elementFromPoint(position.x, position.y)) };
+      });
+      assert.ok(point.visible, "Picking must scroll the waveform into view before the pointer click");
+      if (page === reviewPhone) await page.touchscreen.tap(point.x, point.y);
+      else await page.mouse.click(point.x, point.y);
+      const selectedBoundary = await editGrid.getByLabel(/First downbeat of Edited verse/).inputValue();
+      assert.ok(Number(selectedBoundary) > 0);
+      if (recoveryPreviewStart !== null) assert.ok(Math.abs(Number(selectedBoundary) - recoveryPreviewStart) < 0.08);
+      await editGrid.getByText(/Downbeat selected at .* Preview recovery below/).waitFor();
+      assert.equal(await waveform.getAttribute("data-picking"), "false");
+      await byButton(editGrid, "Preview recovery").click();
+    }
+    await editGrid.getByText(/0 → 12 mapped beats/).waitFor();
+    assert.deepEqual(library, beforePreview);
+    await noOverflow(page);
+    if (conflictOnRecoveryApply) {
+      const downbeats = commands.findLast(command => command.action === "reference-recovery-preview").downbeats;
+      await byButton(editGrid, "Apply recovery").click();
+      await editGrid.getByRole("alert").filter({ hasText: "The reference changed. Preview recovery again." }).waitFor();
+      assert.equal(await byButton(editGrid, "Apply recovery").count(), 0);
+      assert.deepEqual(library, beforePreview);
+      await byButton(editGrid, "Preview recovery").click();
+      await byButton(editGrid, "Apply recovery").waitFor();
+      assert.deepEqual(commands.findLast(command => command.action === "reference-recovery-preview").downbeats, downbeats);
+    }
+    await byButton(editGrid, measuredRecovery ? "Apply bar counts and timing" : "Apply recovery").click();
+    await timeline.locator(".tw-wave").waitFor();
+    assert.equal(await timeline.getByLabel("Selected marker").inputValue(), "lyric-0");
+    await byButton(timeline, "Accept and save lyrics").click();
+    await timeline.getByText(/Lyrics accepted and saved/).waitFor();
+    const laneSave = commands.findLast(command => command.action === "timing-repair-timeline-apply");
+    assert.ok(laneSave.lyrics && !laneSave.chords);
+    await noOverflow(page);
+    await page.close();
+  }
+  delete reference.review;
+  delete reference.status_revision;
+  delete reference.audio_sha256;
 
   songLookupReady = false;
   const lookup = await newClient();
@@ -1892,6 +2265,100 @@ try {
   await lookup.getByText("Provider charges can apply.", { exact: false }).waitFor();
   assert.equal(await lookup.getByText("shared trial limit", { exact: false }).count(), 0);
   await lookup.close();
+
+  const assignmentPage = await newClient();
+  await assignmentPage.goto(url);
+  await assignmentPage.getByRole("row").filter({has: byButton(assignmentPage,"Fixture copy 3")})
+    .getByRole("button",{name:/Song has unplaced lyrics/}).click();
+  const bookReview=assignmentPage.getByRole("dialog",{name:"Song book · Fixture copy 3"});
+  await bookReview.getByText("All lyrics already assigned to sections have playable starts.").waitFor();
+  await bookReview.getByText("1 timed occurrence has the same words").click();
+  await bookReview.getByText(/2\. Verse · line 1 · song bar/).waitFor();
+  await byButton(bookReview,"Mark as duplicate").click();
+  await bookReview.getByText(/Remove source line 45 from the saved chart/).waitFor();
+  await byButton(bookReview,"Cancel").click();
+  await bookReview.getByRole("combobox",{name:/source line 45/}).selectOption("intro");
+  await byButton(bookReview,"Assign to draft").click();
+  await bookReview.getByText("Source line 45 assigned to Percussion intro in the draft.").waitFor();
+  await bookReview.getByText("No start time or beat is saved.",{exact:true}).waitFor();
+  assert.equal(await bookReview.getByRole("combobox", {name:/source line 45/}).count(),0);
+  await byButton(bookReview,"Save song").click();
+  await assignmentPage.locator(".song-save-state").getByText("Saved",{exact:true}).waitFor();
+  const assignedSong=library.songs.find(s=>s.id==="copy-3");
+  const placedLyrics=structuredClone(assignedSong.arrangement.sections[1].lyrics);
+  assert.equal(assignedSong.unplaced_lyrics,undefined);
+  assert.deepEqual(assignedSong.arrangement.sections[0].lyrics,[{text:"A fixture line",line_number:45}]);
+  assert.equal(assignedSong.arrangement.sections[1].lyrics[0].start_bar,1);
+  await assignmentPage.reload();
+  await byButton(assignmentPage,"Review song book warnings").click();
+  await bookReview.getByRole("heading",{name:"1. Percussion intro"}).waitFor();
+  assert.equal(await bookReview.getByText(/Awaiting a section/).count(),0);
+  await byButton(bookReview,"Mark as duplicate").click();
+  await byButton(bookReview,"Cancel").click();
+  assert.equal(commands.some(c => c.action === "version-lyric-duplicate"),false);
+  await byButton(bookReview,"Mark as duplicate").click();
+  await byButton(bookReview,"Confirm duplicate").click();
+  await bookReview.getByText("No outstanding song book warnings.").waitFor();
+  assert.deepEqual(library.songs.find(s=>s.id==="copy-3").arrangement.sections[1].lyrics,placedLyrics);
+  await assignmentPage.close();
+
+  const cleanPage = await newClient({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  await cleanPage.goto(new URL("#/songs/copy-1",url).href);
+  await byButton(cleanPage,"Version history").click();
+  await byButton(cleanPage,"Save major revision…").click();
+  const checkpoint = cleanPage.getByRole("dialog",{name:"Save major revision?"});
+  assert.equal(await checkpoint.getByRole("checkbox").isChecked(),false);
+  await checkpoint.getByText(/0 unplaced lyrics and 1 unplaced chord/).waitFor();
+  await checkpoint.getByRole("checkbox").check();
+  await noOverflow(cleanPage);
+  await byButton(checkpoint,"Save major revision").click();
+  await checkpoint.waitFor({state:"hidden"});
+  const reviewedMajor = commands.findLast(c=>c.action==="version-major");
+  assert.equal(reviewedMajor.full_audio_review,true);
+  assert.deepEqual(reviewedMajor.expected_unplaced,[["verse","chords",0]]);
+  assert.equal(await byButton(cleanPage,"Review song book warnings").count(),0);
+  await cleanPage.close();
+
+  const exitPage = await newClient({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  await exitPage.goto(new URL("#/songs/copy-1",url).href);
+  const exitButton = byButton(exitPage,"Save and exit");
+  const exitDialog = closePrompt(exitPage);
+  const songWrites = () => commands.filter(c => c.action === "save" || c.action === "version-major");
+  const beforeExit = songWrites().length;
+  await exitButton.tap();
+  assert.equal(await exitDialog.getByRole("checkbox").isChecked(),false);
+  await exitDialog.getByRole("checkbox").check();
+  await byButton(exitDialog,"Keep editing").tap();
+  await exitDialog.waitFor({state:"hidden"});
+  assert.ok(exitPage.url().endsWith("#/songs/copy-1"));
+  await byButton(exitPage,"Back to songs").tap();
+  await exitPage.waitForURL(url);
+  assert.equal(songWrites().length,beforeExit);
+  await byButton(exitPage,"Fixture copy 1").tap();
+  await noOverflow(exitPage);
+  await exitButton.tap();
+  assert.equal(await exitDialog.getByRole("checkbox").isChecked(),false);
+  await byButton(exitDialog,"Save major revision").tap();
+  await exitPage.getByRole("textbox",{name:"Search song library"}).waitFor();
+  assert.deepEqual(songWrites().slice(beforeExit).map(c=>[c.action,c.song_id]),[["version-major","copy-1"]]);
+
+  await byButton(exitPage,"New song").tap();
+  await byButton(exitPage,"Song details").tap();
+  const exitDetails = exitPage.getByRole("dialog",{name:"Song details",exact:true});
+  await exitDetails.getByRole("textbox",{name:"Song title"}).fill("Save and exit fixture");
+  await byButton(exitDetails,"Done").tap();
+  await exitButton.tap();
+  rejectMajor = true;
+  await byButton(exitDialog,"Save major revision").tap();
+  await exitDialog.getByRole("alert").filter({hasText:"major revision could not be confirmed"}).waitFor();
+  const exitSong = library.songs.find(s=>s.title==="Save and exit fixture");
+  assert.ok(exitSong);
+  await byButton(exitDialog,"Save major revision").tap();
+  await byButton(exitPage,"Save and exit fixture").waitFor();
+  const exitWrites = songWrites().slice(beforeExit + 1);
+  assert.deepEqual(exitWrites.map(c=>c.action),["save","version-major","version-major"]);
+  assert.ok(exitWrites.slice(1).every(c=>c.song_id===exitSong.id && c.revision===library.revision));
+  await exitPage.close();
 
   assert.deepEqual(errors, []);
   assert.deepEqual(unexpected, []);

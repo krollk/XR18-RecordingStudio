@@ -1,0 +1,191 @@
+# Stem storage maintenance and recovery
+
+[XRSM-76](https://kelvinkroll.atlassian.net/browse/XRSM-76)
+
+Studio keeps six 48 kHz float WAVs for live playback. New generations still
+calculate the checksums for the eight-second practice PCM blocks. A
+`pcm-recipe.json` beside the generation manifest records that the blocks can
+be rebuilt from the WAVs. The temporary PCM used by a successful split is
+released when it has been hashed. The song and version bindings continue to
+point at the original generation ID and its manifest.
+
+For a new practice download, Studio can rebuild the PCM on the USB drive while
+idle. Version 3 Opus encoding uses a temporary PCM copy unless a verified
+version 2 cache is already available. Version 2 downloads use a cache published
+after every block matches its original checksum. A later maintenance window
+can reclaim these caches. The download protocol and the device's existing
+verified-pack replacement behavior are the same.
+
+The split checks space for retained cloud downloads, local conversion scratch,
+final WAVs and temporary practice PCM, plus the recording reserve. Before
+conversion it checks again. A failed local conversion with a complete input and
+downloads can resume locally. Failed-job cleanup retains those paid downloads
+and their prediction ID.
+
+## Report and reclaim
+
+Run the command from the candidate release directory on the Pi. The default
+action reports allocated file bytes, free bytes on both filesystems, each
+generation's library binding, and qualifying caches and job workspaces.
+`pcm_candidate_bytes` reports legacy PCM that still needs a checksum comparison.
+Check the JSON `errors` array and the process exit status.
+
+```sh
+sudo -u xr18-studio /opt/xr18-studio/.venv/bin/python -B -m studio.stem_storage
+```
+
+For a pilot, select the full generation IDs from the report. Repeat
+`--generation` to select a current generation and a historical one. Verify the
+separate backup and leave enough USB space to rebuild one generation. At the
+approved maintenance window, stop both Studio services and run the change as
+the Studio user.
+
+```sh
+sudo systemctl stop xr18-web.service xr18-engine.service
+sudo -u xr18-studio /opt/xr18-studio/.venv/bin/python -B -m studio.stem_storage \
+  --apply --generation CURRENT_GENERATION --generation HISTORICAL_GENERATION
+sudo systemctl start xr18-engine.service xr18-web.service
+```
+
+Review any error before starting playback checks. A checksum mismatch leaves
+the original PCM in place. Omitting the ID filter also includes eligible stem
+workspaces. The command preserves unknown workspaces and the provider files
+needed to resume a failed split. It reports both the bytes of files removed and
+the change in filesystem free bytes. The small recipe files and concurrent
+filesystem activity can affect the latter.
+
+## Backup and release rollback
+
+Backups retain the six WAVs, generation manifest, and either the verified
+recipe or the original PCM. Keep any existing backup through the pilot. To
+recover from a compact snapshot, restore its generation files to the same
+reference and generation paths along with the saved song and version files.
+Studio verifies practice PCM against the saved manifest when it rebuilds it.
+
+Before switching to a release that requires PCM in the generation directories,
+stop both Studio services and run the rehydration command from the new
+release. Run it across the whole library. It uses the recording drive and may
+need space for both a temporary rebuild and the restored files. After it
+finishes successfully, restart the current release and use the guarded
+rollback control. Studio checks for missing legacy paths before switching to
+an older staged release.
+
+```sh
+sudo -u xr18-studio /opt/xr18-studio/.venv/bin/python -B -m studio.stem_storage --rehydrate
+```
+
+## Pi observations
+
+Before the pilot, the Pi reported about 1.97 TB free on the USB drive and
+2.44 GB free on the microSD system filesystem, which reported 92% use.
+The SSH account could read about 506 MB in the user's pip cache and 454 MB
+in a worker pip unpack directory. Both were dated 11 November 2026, and
+the process listing showed no installer process under that account at the
+time. These are candidates for review during system-card maintenance. The
+worker environment, model caches and private job state require an inventory
+and dependency check before reclamation.
+
+An isolated fixture on the Pi USB drive used two 9.25-second synthetic
+generations, one current and one historical. Compaction reclaimed
+21,315,584 allocated PCM bytes. Filesystem free space increased by 21,311,488
+bytes. Both Opus and PCM built and matched their expected checksums. A separate
+simulated native engine switched stems and sought to frame 60,000 before and
+after compaction. In this fixture the first advancing frame arrived in
+49–57 ms before compaction and about 35 ms after it. Cache and system load
+were uncontrolled. Rehydration restored both original PCM sets. The fixture
+used synthetic audio and simulated output.
+
+The final Linux pass reported 158 checks passed. Two drive-check cases
+were excluded after reproducing the same missing mock stat field on the
+untouched baseline. All four JavaScript PCM worklet checks and the Chrome
+practice playback fixture passed. A separate Chrome check downloaded new PCM
+and Opus packs and interrupted each refresh. IndexedDB still supplied both
+previous complete packs with networking disabled.
+
+## Production deployment
+
+On 22 November 2026, the Pi activated `studio-20261122-xrsm-76-stem-storage`
+from [dbac5e1](https://github.com/krollk/XR18-RecordingStudio/commit/dbac5e1a2210688d76fbe6a43385862dd83a24f1)
+through Studio's guarded updater. The candidate used the installed
+`studio-20261122-xrsm-74-pi-power` package as its base. The six modified
+backend files matched their Git baselines after line-ending normalization.
+Eight backend files changed in the package. The other 122 runtime files,
+including the UI, research worker and engine, matched the installed base.
+
+The root-owned package passed all 130 file checksum checks. After
+activation Studio reported idle, the engine reported stem support, and
+the USB drive was mounted read-write. The served UI checksum matched the
+release. The Songs API returned the same full-library checksum before and
+after activation, with 15 songs and 12 stem bindings.
+After removing the temporary staging copy, the system card reported about
+2.42 GB free.
+
+`studio-20261122-xrsm-74-pi-power` remains the rollback target. All 128
+files in its release manifest passed checksum verification. The isolated
+fixture checks covered PCM rehydration.
+
+## Production stem reclamation
+
+On 22 November 2026, the USB drive gained **4,119,625,728 bytes** of free
+space. Free space went from 1,968,677,089,280 to 1,972,796,715,008 bytes.
+The 12 saved stem generations yielded 3,840,372,736 allocated bytes in
+PCM and 279,171,072 allocated bytes in derived practice caches. The
+dry run found 12 current generations.
+
+An administrator ran the read-only inventory because an older root-owned
+job directory blocked the service-account report. The Studio service
+account then ran the installed compaction and cache checks on the 12
+reviewed generations. The backup service was unconfigured. Each set's
+retained PCM and six playback WAVs matched the committed checksums before
+reclamation, and regenerated PCM matched every committed chunk. The first
+production set also passed on-demand PCM regeneration after reclamation.
+
+The maintenance run took about seven minutes and 15 seconds. Studio
+returned idle with the audio engine online and XRSM-76 active. The saved
+library fingerprint matched across the restart. All 426 protected files
+matched their pre-cleanup hashes, including retained references, timing
+and version records, stem manifests and take metadata.
+
+The older-release guard correctly requested PCM rehydration. Physical
+XR18 playback qualification remains pending.
+
+## System-card cleanup and home directory audit
+
+On 22 November 2026, the system card gained **956,739,584 bytes** of free
+space. Free space went from 2,416,590,848 to 3,373,330,432 bytes, and
+reported use fell from 92% to 89%. The full administrator-readable
+`/home/xradmin` inventory went from 8,759,205,888 to 7,802,466,304
+allocated bytes.
+
+The Pi checked running installers, process paths and open files, then
+purged xradmin's pip cache through pip and removed 89 reviewed
+`pip-unpack-*` directories as xradmin. All 89 were at least ten days
+old and contained wheels, source archives or wheel metadata. The cache
+released 498,651,136 allocated bytes and the unpack directories
+released 458,088,448. Studio stayed idle with its engine online on
+`studio-20261122-xrsm-76-stem-storage`. The USB drive reported
+1,972,796,715,008 free bytes on both measurements.
+
+| Remaining home candidate | Allocated size | Evidence and follow-up |
+| --- | ---: | --- |
+| `song-audio-worker/venv` | 1,721,511,936 bytes | Both Python environments have the same 72 package metadata entries. The installed local audio and timing-repair code points to `/opt/xr18-studio/song-audio-venv`. Check any manual scripts and archived research before moving the home environment. |
+| `xrsm-3` | 1,068,326,912 bytes | Prior test material includes retained reference baselines. Verify an archive before reclaiming this space. |
+| `.cache/huggingface` | 2,101,063,680 bytes | Model cache. Confirm which offline jobs need these files before reclaiming space. |
+
+### Rust cache and incomplete installer archive
+
+The second pass on 22 November 2026 reclaimed **1,009,782,784 bytes**.
+The system card went from 3,373,330,432 to 4,383,113,216 free bytes, and
+use fell from 89% to 85%. Allocated space under `/home/xradmin` fell
+from 7,802,466,304 to 6,792,683,520 bytes.
+
+The two targets were the 768,344,064-byte `.cache/puccinialin` Rust
+and Cargo build cache and the 241,438,720-byte
+`song-audio-worker/tmp/tmp11kvvabn` installer artifact. The file had
+a ZIP entry for `functorch/` and its central directory was unreadable.
+The Pi checked running builds, open files, toolchain aliases and the
+installed Studio configuration before removal. The two paths were moved
+aside as xradmin, Studio health was checked, and their contents were
+then removed. Studio reported idle with its engine online. The USB
+drive reported 1,972,796,715,008 free bytes at both checkpoints.
+Future Rust package builds may need to download the cache again.

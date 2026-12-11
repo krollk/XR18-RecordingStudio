@@ -82,6 +82,7 @@ async def test_single_song_read_and_catalog_timing_follow_the_saved_revision(con
 
     songs = Studio(config, fake_engine).songs
     original = song()
+    original['unplaced_lyrics'] = [{'text': 'Awaiting a section'}]
     section = original['arrangement']['sections'][0]
     line = {'text':'A reviewed line', 'repair_position':{'start':None, 'end':None}}
     section['lyrics'] = [line]
@@ -101,6 +102,7 @@ async def test_single_song_read_and_catalog_timing_follow_the_saved_revision(con
     intro, verse, *_ = summary['arrangement']['sections']
     assert intro['_timing_accepted'] == ['lyrics']
     assert intro['lyrics'] == [line]
+    assert summary['_has_unassigned_lyrics'] and 'unplaced_lyrics' not in summary
     assert 'timing_acceptance' not in intro
     chord_fields = {key: value for key, value in chord.items() if key != 'source_url'}
     assert verse['chords'] == [chord_fields]
@@ -114,11 +116,14 @@ async def test_single_song_read_and_catalog_timing_follow_the_saved_revision(con
 
     # An external edit invalidates acceptance and brings back a coherent catalog.
     line['repair_position']['start'] = 1
+    original['unplaced_lyrics'] = [{'text': '  '}, {'text': None}]
     atomic_json(songs.document.path, {'version':1, 'songs':[original, other]})
     changed = await songs.command(request)
     assert changed['revision'] != catalog['revision']
     assert changed['catalog']['revision'] == changed['revision']
     assert '_timing_accepted' not in changed['catalog']['songs'][0]['arrangement']['sections'][0]
+    assert '_has_unassigned_lyrics' not in changed['catalog']['songs'][0]
+    assert changed['catalog']['songs'][1]['_has_unassigned_lyrics']
     assert changed['song']['arrangement']['sections'][0]['lyrics'][0]['repair_position']['start'] == 1
     with pytest.raises(StudioError, match='no longer in the library'):
         await songs.command({**request, 'song_id':'absent'})

@@ -17,7 +17,7 @@ def redact(value):
 
 def export_job(folder):
     folder=Path(folder)
-    names=['job.json','draft.json','quality-report.json','discovery-result.json','discovery-trace.json',
+    names=['job.json','review-input.json','draft.json','quality-report.json','discovery-result.json','discovery-trace.json',
            'discover-song.json','find-album-audio.json','selected-reference.json','audio-candidates.json','activity.json']
     if not (folder/'reference').is_symlink():
         names.append('reference/provider-lookup.json')

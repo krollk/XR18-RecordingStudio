@@ -1,5 +1,6 @@
 """Immutable recording assets and explicit musical anchors on the recording drive."""
 import hashlib
+from functools import lru_cache
 import json
 import math
 import os
@@ -11,6 +12,39 @@ import subprocess
 import tempfile
 import wave
 from .storage import StudioError, atomic_json
+from .timing_cache import file_stamp
+
+
+def research_beat_anchors(sections, evidence):
+    """Build the beat times used for both chord measurement and the section editor."""
+    anchors = []
+    from .song_playability import finite
+    total = sum(section['bars'] for section in sections)
+    if not isinstance(evidence,dict):
+        evidence = {}
+    boundaries, measured = evidence.get('boundaries'), evidence.get('bars')
+    if not (isinstance(boundaries,list) and len(boundaries)==total+1 and all(finite(t) for t in boundaries)
+            and all(a < b for a,b in zip(boundaries,boundaries[1:]))
+            and isinstance(measured,list) and len(measured)==total):
+        boundaries = measured = None
+    cursor = model_bars = 0
+    for section in sections:
+        start, end = section['start_seconds'], section['end_seconds']
+        count = section['bars']
+        use_anchors = boundaries and boundaries[cursor]==start and boundaries[cursor+count]==end
+        for index in range(count):
+            left,right = (boundaries[cursor+index:cursor+index+2] if use_anchors else
+                          (start+(end-start)*index/count,start+(end-start)*(index+1)/count))
+            times = measured[cursor+index] if use_anchors else None
+            if (isinstance(times,list) and len(times)==4 and all(finite(t) for t in times)
+                    and times[0]==left and all(a < b for a,b in zip(times,[*times[1:],right]))):
+                model_bars += 1
+            else:
+                times = [left+(right-left)*i/4 for i in range(4)]
+            anchors.extend({'seconds':t,'section_id':section['id'],'bar':index+1,'beat':beat}
+                           for beat,t in enumerate(times,1))
+        cursor += count
+    return anchors, model_bars
 
 
 def digest(path):
@@ -18,6 +52,12 @@ def digest(path):
     with path.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024*1024), b''): h.update(chunk)
     return h.hexdigest()
+
+
+@lru_cache(maxsize=128)
+def verified_reference(path, expected, stamp):
+    if digest(path) != expected or tuple(file_stamp(path.stat())) != stamp:
+        raise StudioError('Retained reference failed its fingerprint check. Original audio must be recovered.', 422)
 
 
 def structure(song):
@@ -81,10 +121,9 @@ class ReferenceStore:
     def retain(self, song):
         self.storage.check()
         folder, manifest = self.asset(song)
-        target = folder / 'reference.webm'
+        target = self.storage.safe(folder / 'reference.webm')
         if target.exists():
-            if digest(target) != manifest['audio_sha256']:
-                raise StudioError('Retained reference failed its fingerprint check. Original audio must be recovered.', 422)
+            verified_reference(target, manifest['audio_sha256'], tuple(file_stamp(target.stat())))
             return folder
         for group in ('song-cloud-jobs', 'song-local-jobs', 'song-playability'):
             for source in (self.state / group).rglob('reference.webm'):
@@ -122,8 +161,8 @@ class ReferenceStore:
         if value.get('structure_sha256') != structure(song):
             raise StudioError('Timing map does not match this arrangement. Review its section and bar assignments.', 422)
         anchors = value.get('anchors')
-        if not isinstance(anchors, list) or not 2 <= len(anchors) <= 20000:
-            raise StudioError('Timing map needs 2–20,000 explicit beat anchors.', 422)
+        if not isinstance(anchors, list) or len(anchors) > 20000:
+            raise StudioError('Timing maps can contain up to 20,000 explicit beat anchors.', 422)
         from .songs import beats, METERS
         section_list=(song.get('arrangement') or {}).get('sections', [])
         sections = {s['id']: s for s in section_list}
@@ -149,6 +188,31 @@ class ReferenceStore:
         def text(value,limit):
             if not isinstance(value,str) or len(value)>limit: raise StudioError('Invalid timing review text.',422)
             return value
+        edited = review.get('edited_grid')
+        if edited is not None:
+            fields = {'state', 'section_id', 'boundary_seconds', 'origin_seconds', 'calibration'}
+            if (not isinstance(edited, dict) or set(edited) - {'sections'} != fields
+                    or edited['state'] not in ('pending', 'provisional', 'reused')
+                    or not isinstance(edited['section_id'], str) or edited['section_id'] not in sections):
+                raise StudioError('Invalid edited timing span.', 422)
+            if 'sections' in edited:
+                states = edited['sections']
+                if (not isinstance(states, dict) or set(states) - sections.keys()
+                        or any(state not in ('pending', 'provisional', 'reused') for state in states.values())
+                        or states.get(edited['section_id']) != edited['state']):
+                    raise StudioError('Invalid recovery state for this section.', 422)
+            for field in ('boundary_seconds', 'origin_seconds'):
+                t = edited[field]
+                if t is not None and (type(t) not in (int, float) or not 0 <= t < manifest['decoded_duration_seconds']):
+                    raise StudioError('Invalid edited timing boundary.', 422)
+            if edited['calibration'] is not None:
+                from .reference_alignment import validate
+                from .songs import tempo
+                if not isinstance(edited['calibration'], dict) or edited['origin_seconds'] is None or not tempo(song.get('bpm')):
+                    raise StudioError('Invalid saved calibration for the edited timing.', 422)
+                edited = {**edited, 'calibration': validate(edited['calibration'], song['bpm'])}
+        if len(anchors) < 2 and (not edited or edited['state'] != 'pending'):
+            raise StudioError('Timing map needs at least two explicit beat anchors.', 422)
         notes=review.get('sections',[]);limitations=review.get('limitations',[]);ranges=review.get('unmapped_ranges',[])
         if not all(isinstance(v,list) for v in (notes,limitations,ranges)) or len(notes)>len(sections) or len(limitations)>100 or len(ranges)>1000:
             raise StudioError('Invalid timing review entries.',422)
@@ -169,6 +233,8 @@ class ReferenceStore:
             clean_ranges.append({'start':a,'end':b,'reason':text(entry.get('reason'),1000)});end=b
         clean_review={'summary':text(review.get('summary',''),2000),'sections':clean_notes,
                       'limitations':[text(v,3000) for v in limitations],'unmapped_ranges':clean_ranges}
+        if edited is not None:
+            clean_review['edited_grid'] = edited
         return {'version':1,'audio_sha256':manifest['audio_sha256'],'structure_sha256':structure(song),
                 'verified':False,'anchors':anchors,'review':clean_review}
 
@@ -191,8 +257,13 @@ class ReferenceStore:
             path = self.map_path(song)
             if path.exists():
                 value = self.validate_map(song, json.loads(path.read_text()))
-                result.update(timing='unverified',anchors=value['anchors'],review=value['review'],
-                    message='Unverified timing map: beat positions have not been acoustically confirmed. Gaps and the tail have no inferred clicks.')
+                result.update(anchors=value['anchors'], review=value['review'])
+                edited = value['review'].get('edited_grid')
+                if len(value['anchors']) >= 2:
+                    result.update(timing='unverified',
+                        message='Unverified timing map: beat positions have not been acoustically confirmed. Gaps and the tail have no inferred clicks.')
+                if edited and edited['state'] == 'pending':
+                    result['message'] = 'Earlier reference beats retained. Estimate or remap the affected timing.'
             elif research_grid_sections(song, manifest['decoded_duration_seconds']):
                 result['can_prepare_review'] = True
                 result['message'] = 'Research timing is available. Open a section timeline to prepare the review map.'
@@ -218,34 +289,8 @@ class ReferenceStore:
         sections = research_grid_sections(song, manifest['decoded_duration_seconds'])
         if not sections:
             return False
-        anchors = []
-        from .song_playability import finite
-        evidence = quality.get('beat_anchors')
-        if not isinstance(evidence,dict):
-            evidence = {}
-        boundaries, measured = evidence.get('boundaries'), evidence.get('bars')
         total = sum(section['bars'] for section in sections)
-        if not (isinstance(boundaries,list) and len(boundaries)==total+1 and all(finite(t) for t in boundaries)
-                and all(a < b for a,b in zip(boundaries,boundaries[1:]))
-                and isinstance(measured,list) and len(measured)==total):
-            boundaries = measured = None
-        cursor = model_bars = 0
-        for section in sections:
-            start, end = section['start_seconds'], section['end_seconds']
-            count = section['bars']
-            use_anchors = boundaries and boundaries[cursor]==start and boundaries[cursor+count]==end
-            for index in range(count):
-                left,right = (boundaries[cursor+index:cursor+index+2] if use_anchors else
-                              (start+(end-start)*index/count,start+(end-start)*(index+1)/count))
-                times = measured[cursor+index] if use_anchors else None
-                if (isinstance(times,list) and len(times)==4 and all(finite(t) for t in times)
-                        and times[0]==left and all(a < b for a,b in zip(times,[*times[1:],right]))):
-                    model_bars += 1
-                else:
-                    times = [left+(right-left)*i/4 for i in range(4)]
-                anchors.extend({'seconds':t,'section_id':section['id'],'bar':index+1,'beat':beat}
-                               for beat,t in enumerate(times,1))
-            cursor += count
+        anchors, model_bars = research_beat_anchors(sections, quality.get('beat_anchors'))
         self.import_map(song, {'audio_sha256': manifest['audio_sha256'], 'structure_sha256': structure(song),
             'anchors': anchors, 'review': {
                 'summary': 'Estimated review grid from the research section boundaries and bar counts.',
@@ -342,11 +387,13 @@ class ReferenceStore:
             atomic_json(cache_manifest,{'sha256':digest(output),'frames':frames,'sample_rate':rate})
         return output,frames,value
 
-    def prepare_live(self,song,rate,clips,*,source=None):
+    def prepare_live(self,song,rate,clips,*,source=None,mapping=None):
         """Decode immutable reference once; clicks and speech are mixed by the audio thread."""
         folder=self.retain(song)
-        if not self.map_path(song).is_file():raise StudioError('A matching timing map is required.',422)
-        mapping=self.validate_map(song,json.loads(self.map_path(song).read_text()))
+        if mapping is None:
+            if not self.map_path(song).is_file():raise StudioError('A matching timing map is required.',422)
+            mapping=json.loads(self.map_path(song).read_text())
+        mapping=self.validate_map(song,mapping)
         output, frames = source if source is not None else self._live_decode(song, folder, rate)
         from .reference_mix import cue_events
         events,warnings=cue_events(song,mapping,clips)

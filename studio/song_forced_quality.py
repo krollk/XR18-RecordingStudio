@@ -1,5 +1,6 @@
 """Validate supplied-text alignment without treating model agreement as truth."""
-import math,re,statistics
+import math
+from .lyric_words import discard_shared_observations, match_word_timings, tokens
 
 async def read_limited(stream,limit=4*1024*1024):
     data=bytearray()
@@ -7,9 +8,6 @@ async def read_limited(stream,limit=4*1024*1024):
         data.extend(chunk)
         if len(data)>limit:raise ValueError('Alignment response exceeds size limit.')
     return bytes(data)
-
-def tokens(text):
-    return re.findall(r"[a-z]+(?:'[a-z]+)?",text.lower().replace('’',"'"))
 
 def supplied_lines(song,start=0,end=float('inf')):
     return [r.copy() for s in song['arrangement']['sections'] for r in s.get('lyrics',[])
@@ -54,6 +52,11 @@ def assess(rows,response,offset,duration,previous):
             'structural_checks_passed':not reasons,'rejection_reasons':reasons,
             'previously_unresolved':not control,'control':control,'existing_cue_delta_seconds':delta,
             'word_count':len(selected),'word_losses':[w.get('loss') for w in selected]})
+        if not reasons:
+            words_for_line = match_word_timings(row['text'], selected, offset, duration)
+            if words_for_line:
+                reports[-1]['word_timings'] = words_for_line
+    discard_shared_observations(reports)
     controls=[r for r in reports if r['control']]
     passed=len(controls)>=3 and all(r['structural_checks_passed'] and r['existing_cue_delta_seconds'] is not None and abs(r['existing_cue_delta_seconds'])<=.5 for r in controls)
     passed=passed and any(r['structural_checks_passed'] and r['previously_unresolved'] for r in reports)

@@ -4,9 +4,22 @@ import type { Song, SongOptions, SongPosition } from './song-types';
 export type Anchor = {seconds:number;section_id:string;bar:number;beat:number};
 export type ReferenceInfo = {status_revision?:string; unchanged?:boolean;asset:string;audio_sha256?:string;timing:string;message:string;warnings?:string[];anchors:Anchor[];
   can_prepare_review?:boolean;
+  section_gaps?: { previous: string; following: string }[];
+  review?: {
+    summary?: string;
+    sections?: { section_id: string; note: string }[];
+    limitations?: string[];
+    unmapped_ranges?: { start: number; end: number; reason: string }[];
+    edited_grid?: {
+      state: "pending" | "provisional" | "reused";
+      section_id: string;
+      boundary_seconds: number | null;
+      calibration: { offset_seconds: number; bpm: number } | null;
+      sections?: Record<string, "pending" | "provisional" | "reused">;
+    };
+  };
   alignment?:{offset_seconds:number;bpm:number};saved_alignment?:{offset_seconds:number;bpm:number};
   alignment_dirty?:boolean;base_bpm?:number;live_options?:Partial<SongOptions>;
-  review?:{summary?:string;sections?:{section_id:string;note:string}[];limitations?:string[];unmapped_ranges?:{start:number;end:number;reason:string}[]};
   position?:{run_id:string;song_id:string;seconds:number;paused:boolean;pending:boolean;anchor:Anchor|null;epoch?:number;
     count_in?:{bar:number;bars:number;beat:number;beats:number;bpm:number;section_id?:string;isolated?:boolean;start?:number;end?:number;interval?:number}|null}|null};
 export function useReferencePlayback(song:Song|null,state:string,onSaved?:(songId:string)=>void) {

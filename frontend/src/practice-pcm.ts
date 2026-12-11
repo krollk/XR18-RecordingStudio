@@ -9,35 +9,49 @@ export class PracticePCM {
   private epoch = 0;
   private loaded = new Set<number>();
   private frame = 0;
+  private clock: { contextTime: number; playableThrough: number } | null = null;
   private pumping: Promise<void> | null = null;
   private playing = false;
   private disposed = false;
   private problem = false;
   private constructor(private context: AudioContext, private pcm: PCMReference, private files: Record<string, Blob>,
-    private changed: (seconds: number, buffering: boolean, ended: boolean) => void,
+    private changed: (buffering: boolean, ended: boolean) => void,
     private failed: (message: string) => void) {
     this.node = new AudioWorkletNode(context, "stem-pcm", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     this.node.connect(context.destination);
     this.node.port.onmessage = ({ data }) => {
       if (data.epoch !== this.epoch || this.disposed) return;
-      this.frame = data.frame;
-      this.changed(this.frame / pcm.sample_rate, data.buffering, data.ended);
+      // A report already queued when the user pressed pause belongs to the old motion.
+      if (!this.playing && !data.paused && !data.ended) return;
+      this.frame = data.ended ? 0 : data.frame;
+      this.clock = !data.paused && !data.buffering && !data.ended
+        ? { contextTime: data.contextTime, playableThrough: data.playableThrough } : null;
       if (data.ended) this.playing = false;
+      this.changed(data.buffering, data.ended);
       if (this.playing && !this.pumping) {
+        const epoch = this.epoch;
         this.pumping = this.fill().catch(error => {
-          if (this.disposed) return;
+          if (this.disposed || this.epoch !== epoch) return;
           this.problem = true; this.pause(); this.failed(String(error));
         }).finally(() => { this.pumping = null; });
       }
     };
   }
   static async create(context: AudioContext, pcm: PCMReference, files: Record<string, Blob>,
-    changed: (seconds: number, buffering: boolean, ended: boolean) => void, failed: (message: string) => void) {
+    changed: (buffering: boolean, ended: boolean) => void, failed: (message: string) => void) {
     // Keep the module on the Studio origin so its CSP permits loading it and
     // the practice service worker can cache the emitted asset for offline use.
     const workletUrl = new URL("./stem-pcm-worklet.js?no-inline", import.meta.url);
     await context.audioWorklet.addModule(workletUrl);
     return new PracticePCM(context, pcm, files, changed, failed);
+  }
+  seconds() {
+    const rate = this.pcm.sample_rate;
+    if (!this.clock) return this.frame / rate;
+    // Both timestamps belong to the audio render clock. Message delivery jitter
+    // and suspension therefore do not move the display independently of audio.
+    const sinceReport = Math.max(0, this.context.currentTime - this.clock.contextTime);
+    return Math.min(this.clock.playableThrough / rate, this.frame / rate + sinceReport);
   }
   private post(command: string, extra: object = {}) { this.node.port.postMessage({ command, epoch: this.epoch, ...extra }); }
   setGuide(cues: GuideCue[], clicks: AudioBuffer[], clips: Map<string, AudioBuffer>) {
@@ -97,6 +111,11 @@ export class PracticePCM {
     this.post("mix", { gains: [mix.reference_source === "master" ? 1 : 0,
       ...stemNames.map(name => mix.reference_source === "stems" && mix.stems[name].enabled ? mix.stems[name].volume : 0)], level });
   }
-  pause() { this.playing = false; this.post("pause"); }
+  pause() {
+    this.frame = this.seconds() * this.pcm.sample_rate;
+    this.clock = null;
+    this.playing = false;
+    this.post("pause");
+  }
   dispose() { this.disposed = true; this.pause(); this.node.port.onmessage = null; this.node.disconnect(); this.node.port.close(); }
 }

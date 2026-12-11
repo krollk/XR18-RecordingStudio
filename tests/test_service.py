@@ -28,6 +28,32 @@ async def test_arm_is_read_only_and_requires_start(config, fake_engine):
         await studio.command("start", {})
 
 
+async def test_restart_requires_confirmation_idle_transport_and_live_routing(config, fake_engine, monkeypatch):
+    studio = Studio(config, fake_engine)
+    requests = []
+
+    async def appliance(op, **payload):
+        requests.append((op, payload["release"]))
+        return {"ok": True}
+
+    monkeypatch.setattr(studio.appliance, "call", appliance)
+    command = {"action": "restart", "confirmed": True}
+    with pytest.raises(StudioError, match="Review and confirm"):
+        await studio.command("appliance", {"action": "restart"})
+    studio.state = "armed"
+    with pytest.raises(StudioError):
+        await studio.command("appliance", command)
+    studio.state = "idle"
+    monkeypatch.setattr(studio, "_live_candidate", lambda: True)
+    with pytest.raises(StudioError, match="Return Live"):
+        await studio.command("appliance", command)
+    assert not requests
+    monkeypatch.setattr(studio, "_live_candidate", lambda: None)
+    assert await studio.command("appliance", command) == {"ok": True}
+    assert requests == [("restart", "")]
+    assert studio.state == "maintenance"
+
+
 async def test_load_does_not_arm_and_playback_mapping(config, fake_engine):
     studio = Studio(config, fake_engine)
     await record(studio)

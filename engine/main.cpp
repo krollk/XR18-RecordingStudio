@@ -703,7 +703,7 @@ public:
                 {"reference_frame",reference_frame.load()}, {"reference_epoch",reference_epoch.load()},
                 {"reference_position_age_ms", reference_playback && !paused ? std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-reference_position_at).count() : 0.},
                 {"reference_playback",reference_playback.load()},{"reference_live",reference_live},
-                {"reference_ranges",true}, {"reference_stems",true}, {"reference_direct_audio",true},
+                {"song_audition_ranges",true}, {"reference_ranges",true}, {"reference_stems",true}, {"reference_direct_audio",true},
                 {"reference_pending",reference_pending.load() || reference_request_epoch.load()!=reference_epoch.load()},
                 {"seconds", double(shown_frames) / rate}, {"sample_rate", rate}, {"xruns", xruns.load()},
                 {"capture_queue_high_water_blocks", capture_queue_high_water.load()},

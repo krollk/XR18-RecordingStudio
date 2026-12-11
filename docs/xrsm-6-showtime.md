@@ -93,3 +93,69 @@ On 17 November 2026 the Pi was updated to `studio-20261117-showtime-centered` fr
 Chromium used simulated playback against the Pi-served UI. It confirmed that lines of different lengths stayed centered at two window widths and in fullscreen, that later chords appeared farther along their lyric lines, and that the instrumental chord list and progress worked.
 
 The owner approved the centered Showtime layout after it was deployed to the Pi. This is visual acceptance of the layout. [XRSM-30](https://kelvinkroll.atlassian.net/browse/XRSM-30)
+
+## Word-aligned chord changes
+
+Showtime, Browse lyrics and Practice can place a chord above the word being sung. Changes during a held word appear in order above that word. Changes in a vocal rest appear between words or lines. Playback still highlights the whole lyric line and switches chords on their saved beats. Lines with unavailable word evidence keep their line-level layout, including in older offline packs.
+
+Whole-song and section research retain word spans in recording seconds when the text and timing checks pass. When a chart opens, Studio can also reuse earlier research for the same recording and lyric occurrence. It maps words through the playback beat grid, preserves manual marker edits and skips spans across unmapped audio. Opening a chart uses local evidence and makes no provider requests. Downloading an updated Practice pack includes the word positions for offline playback.
+
+In a local Chromium replay using the Pi’s saved “Summer of 69” chart and its later research draft, the bar 11 change appeared before “Me” and the bar 12 A5 appeared between “school” and “Had”. The saved chart and draft kept their own chord symbols and beat positions. Desktop and phone checks covered wrapping and the highlight at each boundary. These checks establish display and clock behavior. Word boundaries are model estimates. [XRSM-86](https://kelvinkroll.atlassian.net/browse/XRSM-86)
+
+### Device rollout on 28 November 2026
+
+The Samsung SM-X526B received the Personal Mix dev build 0.2.10-dev (12) as an in-place update. The APK read back from the tablet matched the build SHA-256, `50f3eda8ebf9661e9845deed05d06a30c1df5715940f61ee72ccfa87a0e2f42d`. Showtime opened the paired Pi’s song picker. The tablet’s existing “Summer of 69” Practice download had no word timings on the two lines around bars 11–12 and needs a refresh from the updated Pi.
+
+The saved Pi chart puts D5 at bar 11 beat 1.0504 (17.641 s) and A5 at bar 12 beat 4.9549 (21.031 s). The target gaps are before “Me” and between “school” and “Had”. The uploaded candidate for `studio-20261128-xrsm86-word-timing` matched the expected 117-file manifest, and its playback and web modules imported in the Pi service environment. At this check the active release was `studio-20261128-xrsm85-reviewable-chords`. Administrator authentication was pending for staging. Live Showtime and refreshed Practice playback still required verification.
+
+The guarded updater subsequently activated `studio-20261128-xrsm86-word-timing`. All eight served UI files matched the release manifest, and the 19-song library matched its pre-update checksum. The previous XRSM-85 release remains available for rollback. On the Samsung tablet, the single-song Practice update succeeded. The downloaded pack revision changed from `06b09f30` to `f9261294`, with six timed words on the line beginning “Me” and eight on the line beginning “Had”.
+
+Two Live band runs of the saved song showed D5 in the gap before “Me” and A5 after “school” and before “Had” in Pi-served Showtime. In the first run, the Pi clock samples on either side of each visible change bracketed the saved beat. On the second run, Shared Showtime on the Samsung showed D5 becoming active during bar 11 beat 1 and A5 just before bar 13. The Pi finished idle with its audio engine online and its prior routing restored.
+
+Practice played the refreshed download on the tablet using its reference audio and stems. Both chord badges became active in the same gaps. The stored word spans place the end of “’69” at 16.76 s and the start of “Me” at 18.30 s, with D5 at 17.641 s. “School” ends at 20.58 s and “Had” starts at 21.46 s, with A5 at 21.031 s. These times describe the saved reference alignment. The playback checks verify how each display follows it.
+
+On a second Practice pass, the tablet highlighted each chord after the first audio-position update past its saved onset, before the next update. The reference player reported positions about every 27 ms. For A5 the two reports around the saved onset were 21.027 s and 21.053 s. The whole-beat counter had just changed to bar 13 when the badge lit, with “Had” still to come.
+
+### Practice beat counter and opening chord
+
+Downloaded reference Practice now reads the audio render clock between playback reports. It uses that position for both the chord and the beat counter, and stops advancing when playback pauses or reaches the end of buffered audio. In a Chromium replay of the saved “Summer of 69” chart and beat map, A5 became active between “school” and “Had” while the counter still showed bar 12, beat 4. A regression also covers the pair of audio reports recorded on the tablet: the A5 onset at 21.031 s precedes the bar 13 downbeat at 21.050 s.
+
+The opening D5 was already in the gap before the first lyric. Because that line has only a line-level onset, the chart also added the same event as a reminder above the line. The layout now checks whether the gap already shows that event. The first A5 and later returns to D5 keep their saved positions. The section editor and saved song data needed no changes. [XRSM-87](https://kelvinkroll.atlassian.net/browse/XRSM-87)
+
+On 28 November 2026 the Samsung SM-X526B received the [XRSM-87 dev build](https://github.com/krollk/XR-18-Personal-Mixer/commit/f6c6ed846b175b28ae02f346cc9d2ce32a0002e5) in place. The installed APK matched the build SHA-256. During playback of the existing “Summer of 69” reference and stems, D5 lit at bar 11 beat 1 before “Me”. A5 lit between “school” and “Had” while the counter still showed bar 12 beat 4, about 11 ms before the visible counter advanced to bar 13 on that run. Practice and Browse each showed one opening D5 followed by A5 on the first lyric, and all eight saved changes remained in order.
+## Compact playback layout (XRSM-89)
+
+Showtime and mobile Practice use one continuous chart. Small chord symbols sit above their saved word or gap. Section names, bar ranges and a thin rule mark transitions. Follow keeps the current lyric near the top with the previous line and upcoming lyrics visible when space permits. Scroll to read ahead, then choose **Resume following** to return to the performance.
+
+The header groups the source and transport state with the song title. The beat timer has its own space, with the section, bar, tempo and next section alongside it on wide screens. The arrangement strip uses the saved bar counts. Select a section to check its name, length and bar range. Practice also offers **Jump here** where the chosen audio or band chart has a mapped section start.
+
+The production build and 95 JavaScript tests passed. Chromium checks covered Showtime, shared transport and Practice at phone and tablet sizes. Against the saved *Summer of 69* chart, Showtime and a Practice audio-clock replay showed one opening D5, D5 before “Me” at bar 11 beat 1 and A5 before “Had” at bar 12 beat 4. The first chorus lyric was already visible in the last bar of Verse 1.
+
+The Pi runs `studio-20261128-xrsm89-compact-playback`. All eight HTTPS assets matched the release manifest. All 109 non-UI files, the 19-song library and the saved *Summer of 69* revision matched the previous release. Both services were active. The retained rollback target, `studio-20261128-xrsm86-word-timing`, passed its manifest check. The new release was activated through the guarded updater. During a muted live run, the Pi-served chart showed D5 before “Me” at 11:1 and A5 before “Had” at 12:4. Studio returned to idle after the check.
+
+The Samsung SM-X526B received the dev APK in place (0.2.10-dev, version code 12, SHA-256 `9f361adc689ca21fade76d4d5ff96265e979a8f410210ceb0c6c5ffd77df89f5`). Its live Showtime followed the Pi with one 56 px beat timer. Previewing Chorus 1 left the live run in Verse 1. The tablet observer sampled every 60 ms and first saw the live A5 at 13:1. The separate offline Practice check captured the A5 before the downbeat at 12:4. Practice played the retained download, preserved the playhead on section preview, jumped to bar 19 on request and resumed following after manual scroll. These checks compare the displays with the saved chart.
+### Samsung live Showtime at the bar 13 downbeat
+
+A follow-up on the same installed Samsung build captured the transition in *Summer of 69*. The tablet followed two muted Live band runs on the Pi. On each run its live chart showed A5 in the gap after “school” and before “Had” while the header still showed bar 12, beat 4. A screen recording of the second run independently captured that combination at 8.192 s into the clip. The next recorded frame, at 8.212 s, showed bar 13, beat 1. The roughly 20 ms interval is between those recorded frames. The earlier 60 ms polling check was too coarse to resolve it.
+
+The Pi returned to idle after both runs. Local review files are under `artifacts/xrsm-89/samsung-live-check/`: `run2.mp4` is the original recording, `run2-bar12-beat4-A5.png` is the extracted frame and `samsung-live-20x-slower.mp4` slows the change for inspection.
+
+### Samsung Backing Track at the bar 13 downbeat
+
+On 28 November 2026, the Samsung SM-X526B followed the Pi playing the saved *Summer of 69* backing track. The Pi’s recording clock advanced with the master track output muted. On the tablet recording, the frame at 8.125 s showed A5 highlighted after “school” and directly above “Had”, with Verse 1 still on bar 12 and beat 4 lit. The footer also showed A5. In the next recorded frame, at 8.136 s, the counter moved to bar 13, beat 1 and A5 stayed active. This checks visual alignment with the saved chart. The Pi returned to idle after the run.
+
+The original recording (`run1.mp4`), extracted frame (`run1-bar12-beat4-A5.png`) and slow-motion excerpt (`samsung-backing-track-20x-slower.mp4`) are in the local `artifacts/xrsm-89/samsung-backing-track-check/` directory.
+
+### XRSM-90 · Opening chart and lead-in
+
+The [Studio player and Pi queue](https://github.com/krollk/XR18-RecordingStudio/commit/4d448fcf8a20d86afeecf8dd8c96f375819590f9) and [Android dev build](https://github.com/krollk/XR-18-Personal-Mixer/commit/2d7c1e5566bfdf4204c9f002f5cfe7ce3246045d) open the playback chart when a song is queued. A local tablet-size preview used the Pi’s saved *Dancing in the Dark* chart and four-bar count-in. It showed Intro 1, its opening B chord and the following verse before Play, then counted down to the first of the song’s 149 bars. The preview used a simulated transport.
+
+The packaged Android player passed browser checks at 320 × 440, 636 × 920 and 1016 × 636. They covered track changes with delayed responses, viewer permissions, older Pis, and reusing a matching chart when starting playback. The Studio production build, 95 JavaScript tests and 1,047 Python tests passed. One cloud recovery test skipped because its optional audio-analysis dependency was unavailable. The dev APK built and passed Android lint and unit checks. Its SHA-256 is `c9ee8576e3575c466413a2ee4f13f2fe14a22ba08658a0ab743bafebced847e1`. Pi deployment, Samsung installation and a physical playback check are pending.
+
+### XRSM-90 deployment and Samsung playback check, 28 November 2026
+
+The Pi activated `studio-20261128-xrsm90-queued-showtime`. Both services came up, and the eight UI assets served over HTTPS matched the release. The saved 19-song library and audio engine kept their previous hashes. The verified rollback target is `studio-20261128-xrsm89-compact-playback`. The Samsung SM-X526B received the dev build in place and retained its pairing. The APK read back from the tablet matched the SHA-256 above.
+
+Selecting **Backing Track** for *Dancing in the Dark* on the Samsung opened the chart directly. The tablet showed Intro 1 (bars 1–8), its B chord and the opening of Verse 1 while Play was still disabled. On this run the chart appeared 251 ms before Play enabled. The Pi acknowledged the song’s four-bar count-in. After Play, the tablet displayed every remaining click from 16 through 1, followed by **Bar 1 of 149** with beat **1** lit. The same chart stayed on screen. Stopping the test returned the Pi to idle. This was a visual playback check. The screen recording contains no mixer audio.
+
+The local `artifacts/xrsm-90/samsung-live/` directory contains `opening-before-play.png`, the original queue and playback videos, and `take1-trace.json`. `dancing-showtime.mp4` joins the queue and playback excerpts, omitting the wait before pressing Play.

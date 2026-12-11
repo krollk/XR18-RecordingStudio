@@ -50,3 +50,10 @@ Prepared releases are immutable. Administrator diagnostics that import their mod
 5. **Large-library indexing and tablet refinement.** Page search results, cache take summaries by modification time, improve touch handle spacing and add per-user display preferences after testing on the actual tablets used.
 
 These are follow-on proposals, not features included in this release.
+## Pi power controls — 22 November 2026
+
+Open **Pi power** from the right side of the Studio header or from **Setup → System & recovery → Power & drive**. Both open the same confirmation dialog with **Restart Pi** and **Shut down Pi**. Studio requires idle transport and restored live routing before it accepts either action. Restart also works when the audio engine is stopped and the Studio web service is reachable. Systemd performs the ordinary reboot after the browser receives acknowledgement.
+
+The Pi installed `studio-20261122-xrsm-74-pi-power` through the guarded updater. The live frontend was rebuilt from `75b570b`, which reproduced the previous release’s entry assets before the power changes. The candidate retained the installed application files outside the power command allowlist and UI. The current recording drive was mounted read-write and the engine reported online and idle after the switch. The previous release `studio-20261121-xrsm-69-stem-packing` passed manifest verification and remains available for rollback. The previous appliance helper is backed up at `/var/lib/xr18-recovery-install/xrsm-74-appliance.py` for administrator rollback.
+
+Both production frontend builds and 73 focused Linux tests passed. Browser checks covered both launchers, Escape and focus restoration, recording and routing safeguards, and the header placement at 320 and 390 pixels. The fixture intercepted and checked the restart and shutdown requests. The live browser confirmed that both launchers opened the same dialog, and the Pi’s boot ID stayed the same during deployment. [XRSM-74](https://kelvinkroll.atlassian.net/browse/XRSM-74)

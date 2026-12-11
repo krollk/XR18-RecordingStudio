@@ -4,6 +4,9 @@ import { decodePracticeOpus, practiceOpus, supportsPracticeOpus } from "./practi
 
 export type Binding = { token: string; studio_id: string };
 export type Cursor = NonNullable<ReferenceInfo["position"]>;
+export type ShowtimeMode = "band" | "reference";
+export type ReadySong = { id: string; song_id: string; mode: ShowtimeMode; chart_revision: string;
+  map_revision?: string | null; count_in_bars?: number };
 export type LiveState = {
   stem_mix?: import("./stem-mix").StemMix;
   stems_available?: boolean;
@@ -12,9 +15,12 @@ export type LiveState = {
   controller: boolean;
   available: boolean;
   run_id: string | null;
-  mode?: "band" | "reference";
+  song_id?: string;
+  count_in_bars?: number;
+  ready?: ReadySong | null;
+  mode?: ShowtimeMode;
   chart_revision?: string;
-  map_revision?: string;
+  map_revision?: string | null;
   bypass_section_bpm?: boolean;
   clock?: unknown;
   cursor?: Cursor | null;
@@ -24,7 +30,7 @@ export type LiveState = {
   warnings?: string[];
   gains?: Record<string, number>;
 };
-export type LiveChart = { revision: string; song: Song; map_revision?: string; reference?: ReferenceInfo };
+export type LiveChart = { revision: string; song: Song; map_revision?: string | null; reference?: ReferenceInfo };
 export type AudioAvailability = "none" | "reference" | "reference_and_stems";
 export type SongListing = Pick<Song, "id" | "title" | "artist" | "bpm" | "meter"> & {
   audio_availability?: AudioAvailability;

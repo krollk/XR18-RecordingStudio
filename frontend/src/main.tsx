@@ -11,9 +11,10 @@ import "./ux.css";
 import "./room-scenes.css";
 import "./record-inputs.css";
 import "./input-controls.css";
-import { initializeAppearance } from "./Appearance";
+import { initializeAppearance, initializeStudioLayout } from "./Appearance";
 import "./appearance.css";
 initializeAppearance();
+initializeStudioLayout();
 const router = createHashRouter([{ path: "*", element: (
   <Provider><InputHardwareProvider><App /></InputHardwareProvider></Provider>
 ) }]);
