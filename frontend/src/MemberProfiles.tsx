@@ -16,7 +16,7 @@ import {
 import { api } from "./api";
 import { Modal } from "./Modal";
 import { dbText } from "./DeskControls";
-import { balanceText, type SavedPersonalMix } from "./personal-mix";
+import { balanceText, type OutputEq, type SavedPersonalMix } from "./personal-mix";
 import { SavedPersonalMixDetails } from "./SavedPersonalMix";
 import { ShowtimePresets } from "./ShowtimePresets";
 
@@ -54,6 +54,7 @@ type Preview = {
   levels: number[];
   names: string[];
   current: string[];
+  output_eq?: Pick<OutputEq, "sourceBus" | "enabled" | "mode"> & { available: boolean };
 };
 
 export function MemberProfiles({
@@ -86,7 +87,7 @@ export function MemberProfiles({
   } | null>(null);
   const [addressIndex, setAddressIndex] = useState(0);
   const [preview, setPreview] = useState<
-    (Preview & { profile: string }) | null
+    (Preview & { profile: string; applyEq: boolean }) | null
   >(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [remove, setRemove] = useState<Removal | null>(null);
@@ -590,7 +591,13 @@ export function MemberProfiles({
                     id: mix.id,
                     destination: dest,
                   });
-                  if (r) setPreview({ ...r, profile: selected });
+                  if (r) {
+                    setPreview({
+                      ...r,
+                      profile: selected,
+                      applyEq: !!r.output_eq?.available && String(r.output_eq.sourceBus) === r.destination,
+                    });
+                  }
                 }}
               >
                 <AudioLines size={17} />
@@ -723,6 +730,29 @@ export function MemberProfiles({
           <p>
             Review sends by input number. The Aux master volume stays unchanged.
           </p>
+          {preview.output_eq && (
+            <div>
+              <p>
+                Saved EQ from Aux {preview.output_eq.sourceBus} · {preview.output_eq.mode}
+                {preview.output_eq.enabled ? " · On" : " · Bypassed"}
+              </p>
+              {!preview.output_eq.available ? (
+                <p>Studio could not read this output’s EQ. You can still recall the levels.</p>
+              ) : String(preview.output_eq.sourceBus) === preview.destination ? (
+                <p>Apply will restore the saved EQ on this Aux.</p>
+              ) : (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={preview.applyEq}
+                    disabled={busy}
+                    onChange={(event) => setPreview({ ...preview, applyEq: event.target.checked })}
+                  />{" "}
+                  Apply saved EQ to Aux {preview.destination}
+                </label>
+              )}
+            </div>
+          )}
           <div
             className="table-scroll"
             role="region"
@@ -765,17 +795,18 @@ export function MemberProfiles({
               onClick={async () => {
                 const p = preview;
                 setPreview(null);
-                const r = await run({
+                const r = await run<{ eq_applied: boolean }>({
                   action: "apply",
                   profile: p.profile,
                   id: p.id,
                   destination: p.destination,
                   token: p.token,
                   revision: p.revision,
+                  apply_eq: p.applyEq,
                 });
                 if (r)
                   show(
-                    `Recalled ${p.name} to Aux ${p.destination} · ${p.label}.`,
+                    `Recalled ${p.name} to Aux ${p.destination} · ${p.label}${r.eq_applied ? " with saved EQ" : ""}.`,
                   );
               }}
             >

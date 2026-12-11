@@ -139,7 +139,7 @@ def test_wire_curve_and_sends(db):
 class Console(asyncio.DatagramProtocol):
     def __init__(self):
         self.values={"/xinfo":["127.0.0.1","Test console","XR18V2","1.26"],"/config/linkcfg/fdrmute":[1]}
-        self.writes=[];self.reject=None;self.missing=None
+        self.writes=[];self.reject=None;self.missing=None;self.writable_eq=set()
         for d in ["main","1","2","3","4","5","6"]:
             self.values.update({p:[.5] for p in level_paths(d)+[master_path(d)]})
         for i in range(1,18):
@@ -156,7 +156,7 @@ class Console(asyncio.DatagramProtocol):
         if path in ("/xremote","/meters"):return
         if path==self.missing:return
         if args:
-            assert path in {p for d in ("main","1","2","3","4","5","6") for p in level_paths(d)+[master_path(d)]}
+            assert path in self.writable_eq or path in {p for d in ("main","1","2","3","4","5","6") for p in level_paths(d)+[master_path(d)]}
             self.writes.append((path,args[0]))
             if path!=self.reject:self.values[path]=args
             self.transport.sendto(data,addr)

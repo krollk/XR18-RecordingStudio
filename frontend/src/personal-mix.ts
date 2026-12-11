@@ -1,3 +1,11 @@
+export type OutputEq = {
+  sourceBus: number;
+  enabled: boolean;
+  mode: "PEQ" | "GEQ" | "TEQ";
+  bands: { type: "LCut" | "LShv" | "PEQ" | "VEQ" | "HShv" | "HCut"; f: number; g: number; q: number }[];
+  graphic: number[];
+};
+
 export type PersonalMix = {
   version: 1;
   source: { name: string; model: string };
@@ -7,6 +15,7 @@ export type PersonalMix = {
   me: number[];
   meGroups: string[];
   inputIcons: Record<string, string>;
+  outputEq?: OutputEq;
   controls: {
     baseLevels: number[];
     groupGains: Record<string, number>;

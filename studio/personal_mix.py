@@ -9,10 +9,12 @@ import hashlib
 import re
 import secrets
 import time
+from contextlib import suppress
 from uuid import uuid4
 
 from .edits import Document, EditConflict
-from .room_math import ICONS, number, same, wire
+from .output_eq import different_eq_values, output_eq_values, read_output_eq, validate_output_eq
+from .room_math import ICONS, number
 from .storage import StudioError, atomic_json, read_json, utcnow
 
 PERSONAL_ICONS = set(ICONS) - {"toms", "cymbals", "strings", "winds"}
@@ -94,9 +96,12 @@ def validate_mix(value):
     icons = value.get("inputIcons", {})
     if not isinstance(icons, dict) or any(k not in {str(i) for i in range(17)} or v not in PERSONAL_ICONS for k, v in icons.items()):
         raise StudioError("Invalid personal input pictures", 400)
-    return {"version": 1, "source": source, "inputNames": names, "groups": output,
-            "me": me, "meGroups": sorted(me_groups), "inputIcons": icons, "levels": effective,
-            "controls": {"baseLevels": bases, "groupGains": gains, "balance": balance, "groupRestoreGains": restore}}
+    result = {"version": 1, "source": source, "inputNames": names, "groups": output,
+              "me": me, "meGroups": sorted(me_groups), "inputIcons": icons, "levels": effective,
+              "controls": {"baseLevels": bases, "groupGains": gains, "balance": balance, "groupRestoreGains": restore}}
+    if "outputEq" in value:
+        result["outputEq"] = validate_output_eq(value["outputEq"])
+    return result
 
 
 class PersonalMixes:
@@ -120,7 +125,8 @@ class PersonalMixes:
         self.credentials_path.chmod(0o600)
 
     def capabilities(self):
-        return {"version": 1, "studio_id": self.credentials()["studio_id"], "model": "XR18", "destinations": [str(i) for i in range(1, 7)], "showtime": 1}
+        return {"version": 1, "studio_id": self.credentials()["studio_id"], "model": "XR18",
+                "destinations": [str(i) for i in range(1, 7)], "showtime": 1, "output_eq": 1}
 
     def document(self, key):
         if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key): raise StudioError("Invalid member profile", 400)
@@ -236,7 +242,13 @@ class PersonalMixes:
                 mix_id = payload.get("id")
                 if not isinstance(mix_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", mix_id): raise StudioError("Invalid saved mix identifier", 400)
                 entry = {"id": mix_id, "name": text(payload.get("name"), 40), "mix": validate_mix(payload.get("mix"))}
-                if mix: value["mixes"][value["mixes"].index(mix)] = entry
+                if mix:
+                    old_eq = mix["mix"].get("outputEq")
+                    if old_eq is not None and "outputEq" not in entry["mix"]:
+                        if entry["mix"]["source"] != mix["mix"]["source"]:
+                            raise StudioError("This mix has saved EQ for a different XR18. Save a separate mix.", 409)
+                        entry["mix"]["outputEq"] = old_eq
+                    value["mixes"][value["mixes"].index(mix)] = entry
                 else:
                     if len(value["mixes"]) >= 50: raise StudioError("Remove a saved mix before adding another")
                     value["mixes"].append(entry)
@@ -254,6 +266,10 @@ class PersonalMixes:
     async def recall(self, key, current, mix, payload):
         dest = payload.get("destination")
         if dest not in tuple(str(i) for i in range(1, 7)): raise StudioError("Choose Aux 1–6", 400)
+        apply_eq = payload.get("apply_eq", False)
+        if type(apply_eq) is not bool:
+            raise StudioError("Choose whether to apply the saved output EQ", 400)
+        saved_eq = mix["mix"].get("outputEq")
         room = self.studio.room
         owner = payload.get("owner")
         if not isinstance(owner, str) or not 8 <= len(owner) <= 80: raise StudioError("Invalid control owner", 400)
@@ -271,30 +287,70 @@ class PersonalMixes:
             try:
                 source = mix["mix"]["source"]
                 if source["name"] != view["identity"]: raise StudioError("This mix belongs to a different XR18. Check the connected mixer", 409)
+                client = room.client
                 stamp = {"profile": key, "revision": current["revision"], "mix": mix["id"], "destination": dest,
-                         "identity": view["identity"], "epoch": view["epoch"], "room_revision": view["revision"],
+                         "identity": view["identity"], "epoch": view["epoch"], "connection": client,
+                         "room_revision": view["revision"], "label": view["labels"][dest],
                          "before": r["actual"][:], "guards": copy.deepcopy(r["guards"]), "names": r["names"][:], "owner": owner}
+                wanted_eq = output_eq_values(dest, saved_eq) if saved_eq is not None else None
                 if payload["action"] == "preview":
+                    before_eq = None
+                    if wanted_eq is not None:
+                        with suppress(OSError, StudioError):
+                            before_eq = await read_output_eq(client, wanted_eq)
                     now = time.monotonic()
                     self.previews = {k: p for k, p in self.previews.items() if p["expires"] > now}
                     if len(self.previews) >= 128: raise StudioError("Too many open recall previews; wait and retry")
                     token = secrets.token_urlsafe(24)
-                    self.previews[token] = {**stamp, "expires": now + 120}
-                    return {"token": token, "id": mix["id"], "name": mix["name"], "destination": dest, "label": view["labels"][dest],
-                            "before": view["actual_db"], "levels": mix["mix"]["levels"], "names": mix["mix"]["inputNames"], "current": view["names"],
-                            "revision": current["revision"], "identity": view["identity"]}
-                preview = self.previews.pop(payload.get("token"), None)
+                    self.previews[token] = {**stamp, "before_eq": before_eq, "expires": now + 120}
+                    response = {"token": token, "id": mix["id"], "name": mix["name"], "destination": dest, "label": stamp["label"],
+                                "before": view["actual_db"], "levels": mix["mix"]["levels"], "names": mix["mix"]["inputNames"],
+                                "current": view["names"], "revision": current["revision"], "identity": view["identity"]}
+                    if saved_eq is not None:
+                        response["output_eq"] = {k: saved_eq[k] for k in ("sourceBus", "enabled", "mode")}
+                        response["output_eq"]["available"] = before_eq is not None
+                    return response
+                token = payload.get("token")
+                preview = self.previews.pop(token, None) if isinstance(token, str) else None
                 if not preview or preview["expires"] < time.monotonic() or any(preview[k] != v for k, v in stamp.items()): raise EditConflict()
+                eq_changes = {}
+                if apply_eq:
+                    if wanted_eq is None or preview["before_eq"] is None:
+                        raise StudioError("No verified output EQ is available for this recall", 409)
+                    actual_eq = await read_output_eq(client, wanted_eq, stamp["guards"])
+                    if (actual_eq != preview["before_eq"] or room.epoch != stamp["epoch"]
+                            or not room.view(dest)["ready"]):
+                        raise EditConflict()
+                    eq_changes = different_eq_values(actual_eq, wanted_eq)
                 previous = copy.deepcopy(r["value"])
                 r["value"] = {"bases": mix["mix"]["levels"][:], "groups": [], "gains": {}, "icons": {}, "presets": previous.get("presets", [])}
                 try:
                     room.targets(dest, r)
+                    for path, target in eq_changes.items():
+                        client.queue(path, target)
                     await room.verify(dest, r)
+                    if apply_eq:
+                        actual_eq = await read_output_eq(client, wanted_eq, stamp["guards"])
+                        if different_eq_values(actual_eq, wanted_eq) or room.epoch != stamp["epoch"]:
+                            raise StudioError("XR18 did not confirm all saved output EQ settings", 409)
                     room.save(r, f"Recall {current['name']}: {mix['name']}")
-                except BaseException:
+                except BaseException as error:
                     r["value"] = previous
                     room.invalidate_edit(dest, r)
+                    if apply_eq and isinstance(error, (StudioError, OSError)):
+                        remaining = None
+                        if room.epoch == stamp["epoch"]:
+                            with suppress(OSError, StudioError):
+                                remaining = len(different_eq_values(await read_output_eq(client, wanted_eq), wanted_eq))
+                        status = "Output EQ readback unavailable"
+                        if remaining is not None:
+                            status = f"Output EQ readback matched {len(wanted_eq) - remaining} of {len(wanted_eq)} saved parameters"
+                        raise StudioError(f"Recall incomplete on Aux {dest}. {status}. {error}", 409) from error
                     raise
-                return {"applied": True, "destination": dest, "identity": view["identity"], "levels": room.view(dest)["actual_db"], "revision": current["revision"]}
+                response = {"applied": True, "destination": dest, "identity": view["identity"],
+                            "levels": room.view(dest)["actual_db"], "revision": current["revision"]}
+                if "apply_eq" in payload:
+                    response["eq_applied"] = apply_eq
+                return response
             finally:
                 room.leases.release(dest)

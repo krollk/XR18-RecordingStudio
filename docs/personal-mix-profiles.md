@@ -14,6 +14,8 @@ Studio stores named mixes for each band member independently of sessions and rec
 
 Studio can rename members/mixes, delete mixes/profiles and revoke phones. Personal control layouts and More Me are edited in the mobile app. Both apps recall through Studio, which applies the effective send levels and verifies readback. Room Control adopts a neutral baseline for those levels; saved personal control layers are retained separately. A phone initiating recall installs those layers only after its own fresh mixer readback matches. Other controllers adopt the change using their usual external-change behaviour.
 
+When a mix includes output EQ, the Studio recall preview shows its source Aux, mode and bypass state. Recalling to the original Aux includes the EQ when Studio can read the destination’s settings. For another Aux, select **Apply saved EQ** in the preview to include it. A levels-only recall leaves the output EQ as set on the mixer.
+
 Pairing, browsing, uploads, retrieval, service restart and reconnection never recall levels. A failed recall may have changed some sends; the saved profile is retained, unsent writes are discarded and the mixer must be read again. No uncertain recall is automatically repeated. XR18 writes are sequential, so another direct OSC controller can still interfere during recall.
 
 Version 1 supports XR18/XR18V2 mixes and Studio's supported unlinked mono Aux destinations. Cross-mixer recalls are refused. Other mixer models remain available in XR Personal Mix's normal local workflow. Existing Studio saved mixes and local mobile mixes keep their formats and behaviour.
@@ -34,18 +36,22 @@ All paths are under `/api/personal-mix/v1/`. Mutating requests require JSON and 
 
 | Endpoint | Behaviour |
 | --- | --- |
-| `GET capabilities` | Returns version, persistent `studio_id`, supported model and Aux destinations. No token required. |
+| `GET capabilities` | Returns version, persistent `studio_id`, supported model and Aux destinations. `output_eq: 1` advertises EQ snapshot support. No token required. |
 | `POST manage` | Engineer operations include `list`, `create`, `rename-profile`, `delete-profile`, `pair-code` and `revoke`. `pair-code` returns `code`, `expires_in`, `studio_id` and up to three HTTPS `origins` for the QR. Saved-mix actions also accept a `profile` ID. |
 | `POST pair` | `{code, device}` returns `{token, studio_id, profile}`. Pairing attempts are bounded. |
 | `POST member` | Requires `Authorization: Bearer …`; derives profile from the token. `get`, `save`, `rename`, `delete`, `preview`, `apply` are supported. |
 
 A profile contains `id`, `name`, `revision`, and `mixes: [{id, name, mix}]`. Mix mutations require the current profile `revision`. `save` supplies a stable mix `id`, `name`, and payload. Conflicts return HTTP 409; refresh before resubmitting an explicit edit.
 
-The v1 payload contains `version: 1`, `source: {name, model}`, `inputNames`, `levels`, `groups: [{id, name, members, icon}]`, `me`, `meGroups`, `inputIcons`, and `controls: {baseLevels, groupGains, groupRestoreGains, balance}`. Input lists contain 17 entries. Membership, Me and icon indices are **zero-based**: indices 0–15 are mono inputs and 16 is the stereo Aux 17/18 strip. Icons use lowercase identifiers. Studio's OSC adapter converts index 0 to channel 01 and index 16 to `/rtn/aux`. Masters, EQ, dynamics, routing and console mutes are outside this payload.
+The v1 payload contains `version: 1`, `source: {name, model}`, `inputNames`, `levels`, `groups: [{id, name, members, icon}]`, `me`, `meGroups`, `inputIcons`, and `controls: {baseLevels, groupGains, groupRestoreGains, balance}`. Input lists contain 17 entries. Membership, Me and icon indices are **zero-based**: indices 0–15 are mono inputs and 16 is the stereo Aux 17/18 strip. Icons use lowercase identifiers. Studio's OSC adapter converts index 0 to channel 01 and index 16 to `/rtn/aux`. Masters, dynamics, routing and console mutes are outside this payload.
+
+Clients with confirmed mixer readback can include `outputEq: {sourceBus, enabled, mode, bands, graphic}`. `sourceBus` is an integer 1–6, `enabled` is a boolean, and `mode` is `PEQ`, `GEQ` or `TEQ`. `bands` contains six `{type, f, g, q}` entries in mixer order, with each `type` one of `LCut`, `LShv`, `PEQ`, `VEQ`, `HShv` and `HCut`. `graphic` contains 31 gains in XR18 frequency order from 20 Hz to 20 kHz. All `f`, `g`, `q` and graphic gain values carry the original normalised OSC readbacks in `[0, 1]`, including the inactive EQ bank. Clients must check `output_eq: 1` before uploading an EQ-bearing mix. Studio preserves a stored snapshot if an older client updates the same mix from the same mixer without the field.
 
 Studio recomputes effective levels from the layers and rejects inconsistent, non-finite, out-of-range or unsupported data. Group Off and individual silence remain independent of More Me. Both centred and active More Me levels must fit the supported range. The shared TSV fixture checks the Kotlin/Python calculations and XR18 send quantisation.
 
 `preview` requires `id`, `revision`, `destination` (string `1`–`6`), and a stable per-client `owner`. It returns a short-lived `token`, input names, before/after levels, destination label and mixer identity. `apply` supplies the same fields and token. Previews are bound to profile, saved mix, destination, owner, console identity/epoch, room revision, names, routing/link guards and current levels. A preview can be applied only once.
+
+For an EQ-bearing mix, `preview` also returns `output_eq: {sourceBus, enabled, mode, available}`. An EQ-aware client sends `apply_eq: true` to restore it. Default to including EQ on a verified original Aux and ask before including it on any other Aux. Omit `apply_eq` or send `false` to apply only the levels. A true request requires the current EQ to match the preview and returns `eq_applied: true` only after the mixer confirms all saved parameters. A partial write prompts a fresh read instead of a retry.
 
 ## Verification
 
