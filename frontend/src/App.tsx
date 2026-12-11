@@ -1,10 +1,12 @@
 import {
+  Component,
   lazy,
   Suspense,
   useEffect,
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import {
   Link,
@@ -68,6 +70,30 @@ import type { Annotations, Loop, Mix, Peaks, Selection, Take } from "./types";
 const Songs = lazy(() =>
   import("./Songs").then((module) => ({ default: module.Songs })),
 );
+
+class SongsErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+
+    return (
+      <div className="empty">
+        <div role="alert">
+          <h2>Couldn’t open Songs</h2>
+          <p>Reload Studio to try again.</p>
+        </div>
+        <button type="button" className="primary" onClick={() => window.location.reload()}>
+          Reload Studio
+        </button>
+      </div>
+    );
+  }
+}
 const pages = [
   ["/record", "Record", Disc3],
   ["/soundcheck", "Soundcheck", AudioLines],
@@ -278,9 +304,11 @@ export function App() {
             <Route
               path="/songs/*"
               element={
-                <Suspense fallback={<p role="status">Opening Songs…</p>}>
-                  <Songs />
-                </Suspense>
+                <SongsErrorBoundary>
+                  <Suspense fallback={<p role="status">Opening Songs…</p>}>
+                    <Songs />
+                  </Suspense>
+                </SongsErrorBoundary>
               }
             />
             <Route path="/mix" element={<Navigate to="/room" replace />} />
