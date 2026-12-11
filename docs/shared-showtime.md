@@ -2,7 +2,11 @@
 
 [XRSM-41](https://kelvinkroll.atlassian.net/browse/XRSM-41)
 
-Open **Songs → Shared Showtime** or go to `/showtime` on the Pi's HTTPS address. In the Android dev app, **Showtime** sits beside **Mix**, **MORE ME** and **Mixes**. A paired device opens the stage directly. On an unpaired Android device, **Connect Showtime** opens the camera. Scan the QR from **Room Control → Member profiles → Paired phones → Pair a phone** to connect and open the stage automatically. **Enter manually** uses the address and six-digit code from the same dialog. **Settings → Open Showtime** remains available. The browser screen pairs using the six-digit code.
+Use **Showtime** and **Practice** in XR Personal Mix. On an unpaired Android device, **Connect Showtime** opens the camera. Scan the QR from **Room Control → Member profiles → Paired phones → Pair a phone** to pair, or use **Enter manually** with the address and six-digit code from the same dialog.
+
+## Pi deployment boundary
+
+Studio Pi releases contain the Songs workspace and its in-song Showtime. Shared Showtime, Phone Showtime and Practice downloads belong in the mobile app bundle. The Pi serves the paired API for live status, permitted playback commands and practice data. Older app shortcuts that open the Pi's former browser pages need a mobile-app update. [XRSM-63](https://kelvinkroll.atlassian.net/browse/XRSM-63)
 
 The Pi owns song playback. A viewer joins the active song at its current position or waits for a song to start. **Exit Showtime** closes the viewer and leaves the song playing. Reopening follows the current run. If updates become stale or the chart changes, the display holds its last confirmed position while it resynchronises.
 
@@ -18,7 +22,7 @@ permission before starting a song.
 
 ## Phone Showtime
 
-The Android phone embeds the paired stage at `/showtime?layout=phone`. It opens with search above a title-sorted song list that scrolls on its own. Select a row, then use **Live band** or **Reference** at the bottom. The signal and **Exit Showtime** stay on the right of the title in both views. Tablets and browsers use the existing picker unless they explicitly opt in. Practice download management keeps its own layout.
+The Android app bundles the paired stage. Phone Showtime opens with search above a title-sorted song list that scrolls on its own. Select a row, then use **Live band** or **Reference** at the bottom. Practice download management keeps its own layout.
 
 The paired `GET /api/showtime/v1/catalog` response retains its existing song fields and may include `audio_availability` on each song:
 
@@ -51,9 +55,7 @@ Long-press a row to add or remove a favourite. Favourites appear first, with the
 
 ## Offline practice
 
-While connected, open **Songs → Practice downloads** in your browser or
-**Settings → Manage practice downloads** in XR Personal Mix. Download the songs
-you want on that device. On Android tablets, open **Practice** to play downloads. Packs store the chart, timing, prepared cue audio and retained reference audio where available. The browser or Android WebView stores verified assets with their song revision and refreshes the download while Studio is reachable. The last complete copy remains usable if an update fails.
+While connected, use **Practice** in XR Personal Mix to download and play songs on that device. Packs store the chart, timing, prepared cue audio and retained reference audio where available. The mobile app stores verified assets with their song revision and refreshes the download while Studio is reachable. The last complete copy remains usable if an update fails.
 
 Live band practice generates clicks and plays prepared cues against the chart. Reference practice plays click and downloaded announcements against the saved, adjusted beat map while the recording or stems play. Unmapped parts play audio without a guessed click. Section names are announced during the preceding bar when the bar is mapped and the recording has room for the clip. A custom cue takes precedence. **Mix** has local **Click** and **Announcements** levels and a **Reference** level when playing the recording. A level of zero mutes that source.
 

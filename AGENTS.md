@@ -14,6 +14,8 @@ Prioritize accuracy over confident completion claims. State uncertainty plainly.
 
 ## Jira-based delivery process
 
+Shared Showtime, Phone Showtime and Practice downloads are XR Personal Mix screens. Keep their entry points, scripts and service workers out of Studio Pi releases. Studio Songs includes its own Showtime and serves the paired-device API that the mobile app uses.
+
 The owner requires Git check-ins and Notion updates as part of normal project delivery, not optional follow-up work.
 
 1. Read the relevant Jira issue and inspect the current Git state before implementation. Preserve other work. Scope commits to the issue and necessary dependencies unless the owner explicitly requests a broader snapshot.

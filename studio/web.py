@@ -454,10 +454,6 @@ def create_app(config, engine=None):
     async def index(request):
         return web.FileResponse(STATIC / "ui" / "index.html" if (STATIC / "ui" / "index.html").exists() else STATIC / "index.html")
     app.router.add_get("/", index)
-    app.router.add_get("/showtime", index)
-    async def practice_worker(request):
-        return web.FileResponse(STATIC / "ui" / "practice-worker.js", headers={"Cache-Control": "no-cache"})
-    app.router.add_get("/practice-worker.js", practice_worker)
     app.router.add_static("/static", STATIC)
     async def lifetime(app):
         lock = None

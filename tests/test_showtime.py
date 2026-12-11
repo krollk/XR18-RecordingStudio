@@ -12,6 +12,16 @@ from test_songs import song
 PATH = '/api/showtime/v1/'
 
 
+async def test_studio_serves_its_home_and_paired_api_without_mobile_pages(config, fake_engine):
+    async with TestClient(TestServer(create_app(config, fake_engine))) as client:
+        assert (await client.get('/')).status == 200
+        assert (await client.get(PATH + 'state')).status == 401
+        for path in ('/showtime', '/showtime?layout=phone', '/showtime?view=practice',
+                     '/practice-worker.js', '/static/ui/practice-worker.js',
+                     '/static/ui/embedded-showtime.html'):
+            assert (await client.get(path)).status == 404, path
+
+
 async def next_state(stream, predicate):
     async with asyncio.timeout(3):
         while line := await stream.content.readline():

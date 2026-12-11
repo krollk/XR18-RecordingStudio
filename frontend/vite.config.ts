@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 export default defineConfig({
   base: "/static/ui/",
-  build: { outDir: "../studio/static/ui", emptyOutDir: true, manifest: "showtime-build.json" },
+  build: { outDir: "../studio/static/ui", emptyOutDir: true, manifest: "studio-build.json" },
   server: {
     proxy: {
       "/api": "http://localhost:8080",

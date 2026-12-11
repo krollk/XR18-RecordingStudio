@@ -2,11 +2,36 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { once } from "node:events";
+import { build } from "../frontend/node_modules/vite/dist/node/index.js";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
-const bundle = new URL("../studio/static/ui/", import.meta.url);
+const frontend = fileURLToPath(new URL("../frontend/", import.meta.url));
+const bundle = await build({
+  configFile: false,
+  root: frontend,
+  publicDir: false,
+  base: "/static/ui/",
+  build: {
+    write: false,
+    manifest: "showtime-build.json",
+    rollupOptions: {
+      input: [resolve(frontend, "tests/shared-showtime.html"), resolve(frontend, "embedded-showtime.html")],
+    },
+  },
+});
+const files = new Map((Array.isArray(bundle) ? bundle : [bundle]).flatMap(result =>
+  result.output.map(file => [file.fileName, file.type === "chunk" ? file.code : file.source]),
+));
+files.set("practice-worker.js", await readFile(resolve(frontend, "mobile-public/practice-worker.js")));
+const manifest = JSON.parse(files.get("showtime-build.json"));
+const workletAsset = manifest["src/stem-pcm-worklet.js"]?.file;
+assert.match(workletAsset, /^assets\/stem-pcm-worklet-.*\.js$/);
+assert.ok(files.has(workletAsset));
+assert.ok(Object.values(manifest).some(entry =>
+  entry.assets?.includes(workletAsset) && files.get(entry.file)?.includes("/static/ui/" + workletAsset),
+), "The mobile bundle must resolve the same-origin worklet and list it for offline caching");
 const embeddedPath = "/xr-personal-mix-native/showtime/";
 const embeddedBundle = process.env.EMBEDDED_SHOWTIME_BUNDLE &&
   pathToFileURL(resolve(process.env.EMBEDDED_SHOWTIME_BUNDLE) + "/");
@@ -92,13 +117,16 @@ const server = createServer(async (request, response) => {
     return json(response, { state });
   }
   const embeddedFile = embeddedBundle && path.startsWith(embeddedPath) && /^[/\w.-]+$/.test(path);
-  const file = embeddedFile ? path.slice(embeddedPath.length) : path === "/showtime" ? "index.html" : path === "/practice-worker.js" ? "practice-worker.js"
+  const file = embeddedFile ? path.slice(embeddedPath.length) : path === "/showtime" ? "tests/shared-showtime.html"
+    : path === embeddedPath + "index.html" ? "embedded-showtime.html" : path === "/practice-worker.js" ? "practice-worker.js"
     : /^\/static\/ui\/[\w./-]+$/.test(path) ? path.slice("/static/ui/".length) : null;
-  const types = { html: "text/html", js: "application/javascript", css: "text/css", json: "application/json" };
+  const types = { html: "text/html", js: "application/javascript", css: "text/css", json: "application/json", woff2: "font/woff2" };
   if (file) {
     try {
-      const body = await readFile(new URL(file, embeddedFile ? embeddedBundle : bundle));
-      return response.writeHead(200, { "Content-Type": types[file.split(".").at(-1)] || "application/octet-stream" }).end(body);
+      const body = embeddedFile ? await readFile(new URL(file, embeddedBundle)) : files.get(file);
+      if (body !== undefined) {
+        return response.writeHead(200, { "Content-Type": types[file.split(".").at(-1)] || "application/octet-stream" }).end(body);
+      }
     } catch {}
   }
   response.writeHead(404).end();
@@ -357,7 +385,7 @@ try {
   await button("Download").first().waitFor();
   assert.equal(await page.locator(".showtime-phone").count(), 0);
   assert.equal(await band.count(), 0);
-  if (embeddedBundle) {
+  {
     await page.goto(origin + embeddedPath + "index.html?layout=phone");
     const embeddedPicker = page.getByRole("region", { name: "Song picker" });
     const embeddedRows = embeddedPicker.getByRole("radio");
