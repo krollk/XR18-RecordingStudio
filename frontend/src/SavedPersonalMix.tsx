@@ -37,6 +37,12 @@ export function SavedPersonalMixDetails({ mix }: { mix: PersonalMix }) {
           <dt>More Me</dt>
           <dd>{balanceText(mix.controls.balance)}</dd>
         </div>
+        {mix.outputEq && (
+          <div>
+            <dt>Saved output EQ</dt>
+            <dd>Aux {mix.outputEq.sourceBus} · {mix.outputEq.mode} · {mix.outputEq.enabled ? "On" : "Bypassed"}</dd>
+          </div>
+        )}
         <div>
           <dt>Me selection</dt>
           <dd>

@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from studio.edits import EditConflict
+from studio.output_eq import TYPES, output_eq_values
 from studio.personal_mix import PersonalMixes, validate_mix
 from studio.room import level_paths, master_path
 from studio.room_math import wire
@@ -35,10 +36,29 @@ async def member(manager):
     return profile, paired
 
 
-async def saved(manager):
+async def saved(manager, value=None):
     profile, paired = await member(manager)
-    profile = await manager.member(profile["id"], {"action": "save", "revision": profile["revision"], "id": "test-mix", "name": "Rehearsal", "mix": mix_value()})
+    profile = await manager.member(profile["id"], {"action": "save", "revision": profile["revision"], "id": "test-mix", "name": "Rehearsal", "mix": mix_value() if value is None else value})
     return profile, paired
+
+
+def eq_mix(source_bus=2):
+    frequencies = [0., .125, .25, .5, .75, 1.]
+    return {**mix_value(), "outputEq": {
+        "sourceBus": source_bus, "enabled": True, "mode": "TEQ",
+        "bands": [{"type": kind, "f": frequency, "g": .625, "q": .5}
+                  for kind, frequency in zip(TYPES, frequencies)],
+        "graphic": [.5, .5, .625, *([.5] * 27), .3125],
+    }}
+
+
+def install_eq(peer, *buses):
+    current = {**eq_mix()["outputEq"], "enabled": False, "mode": "PEQ",
+               "bands": [{"type": "PEQ", "f": .5, "g": .5, "q": .5}] * 6, "graphic": [.5] * 31}
+    for bus in buses:
+        values = output_eq_values(bus, current)
+        peer.writable_eq.update(values)
+        peer.values.update({path: [val] for path, val in values.items()})
 
 
 def test_versioned_fixture_and_layers():
@@ -83,6 +103,24 @@ def test_invalid_mix_rejected(change):
     with pytest.raises(StudioError): validate_mix(value)
 
 
+@pytest.mark.parametrize("change", [
+    lambda eq: eq.update(sourceBus=0),
+    lambda eq: eq.update(enabled=1),
+    lambda eq: eq.update(mode="Unknown"),
+    lambda eq: eq["bands"].pop(),
+    lambda eq: eq["bands"][0].update(type="Unknown"),
+    lambda eq: eq["bands"][0].update(f=float("nan")),
+    lambda eq: eq["bands"][0].update(q=10**500),
+    lambda eq: eq["graphic"].__setitem__(0, 1.1),
+    lambda eq: eq["graphic"].pop(),
+])
+def test_invalid_output_eq_is_rejected(change):
+    value = eq_mix()
+    change(value["outputEq"])
+    with pytest.raises(StudioError):
+        validate_mix(value)
+
+
 async def test_pair_single_use_expiry_rate_limit_restart_and_revocation(room):
     r, peer = room; manager = r.studio.personal_mixes
     profile, paired = await member(manager)
@@ -123,6 +161,106 @@ async def test_round_trip_revision_and_backup_excludes_credentials(room):
 
 def recall_args(profile, action="preview", **extra):
     return {"action": action, "profile": profile["id"], "revision": profile["revision"], "id": "test-mix", "destination": "2", "owner": "personal-phone-one", **extra}
+
+
+async def test_output_eq_save_survives_restart_and_legacy_upload(room):
+    r, peer = room
+    value = eq_mix()
+    profile, paired = await saved(r.studio.personal_mixes, value)
+    manager = PersonalMixes(r.studio)
+    assert manager.capabilities()["output_eq"] == 1
+    key = manager.authenticate(paired["token"])
+    retrieved = await manager.member(key, {})
+    assert retrieved["mixes"][0]["mix"] == value
+    uploaded = await manager.member(key, {"action": "save", "revision": profile["revision"],
+                                          "id": "test-mix", "name": "New name", "mix": mix_value()})
+    assert uploaded["mixes"][0]["mix"]["outputEq"] == value["outputEq"]
+    assert uploaded["mixes"][0]["name"] == "New name"
+    assert not peer.writes
+
+
+@pytest.mark.parametrize(("source_bus", "apply_eq", "mode", "mode_index", "enabled"), [
+    (2, True, "PEQ", 0, True), (1, False, "TEQ", 2, True),
+    (1, True, "GEQ", 1, False), (2, None, "TEQ", 2, True), (2, True, "TEQ", 2, True),
+])
+async def test_recall_output_eq_only_when_requested_and_only_to_destination(room, source_bus, apply_eq, mode, mode_index, enabled):
+    r, peer = room
+    manager = r.studio.personal_mixes
+    install_eq(peer, 1, 2)
+    value = eq_mix(source_bus)
+    value["outputEq"].update(mode=mode, enabled=enabled)
+    profile, _ = await saved(manager, value)
+    before = copy.deepcopy(peer.values)
+    preview = await manager.manage(recall_args(profile))
+    assert preview["output_eq"] == {"sourceBus": source_bus, "enabled": enabled, "mode": mode, "available": True}
+    assert not peer.writes
+    option = {} if apply_eq is None else {"apply_eq": apply_eq}
+    result = await manager.manage(recall_args(profile, "apply", token=preview["token"], **option))
+    assert result.get("eq_applied", False) is bool(apply_eq)
+    assert ("eq_applied" in result) is (apply_eq is not None)
+    selected_eq = output_eq_values(2, value["outputEq"])
+    selected_levels = level_paths("2")
+    assert all(path in selected_levels or (apply_eq and path in selected_eq) for path, _ in peer.writes)
+    for path, original in before.items():
+        if path in selected_eq and apply_eq:
+            assert peer.values[path] == pytest.approx([selected_eq[path]])
+        elif path not in selected_levels:
+            assert peer.values[path] == original
+    assert peer.values["/bus/2/eq/6/type"] == ([5] if apply_eq else [2])
+    assert peer.values["/bus/2/geq/31.5"] == ([.625] if apply_eq else [.5])
+    assert peer.values["/bus/2/eq/mode"] == ([mode_index] if apply_eq else [0])
+    assert peer.values["/bus/2/eq/on"] == [int(bool(apply_eq) and enabled)]
+
+
+async def test_levels_recall_remains_available_if_output_eq_cannot_be_read(room):
+    r, peer = room
+    manager = r.studio.personal_mixes
+    install_eq(peer, 2)
+    profile, _ = await saved(manager, eq_mix())
+    peer.missing = "/bus/2/eq/on"
+    preview = await manager.manage(recall_args(profile))
+    assert not preview["output_eq"]["available"]
+    assert not peer.writes
+    result = await manager.manage(recall_args(profile, "apply", token=preview["token"], apply_eq=False))
+    assert result["applied"] and not result["eq_applied"]
+    assert all(path in level_paths("2") for path, _ in peer.writes)
+
+
+async def test_eq_recall_detects_external_edits_and_rejected_writes(room):
+    r, peer = room
+    manager = r.studio.personal_mixes
+    install_eq(peer, 2)
+    profile, _ = await saved(manager, eq_mix())
+    preview = await manager.manage(recall_args(profile))
+    path = "/bus/2/eq/6/g"
+    peer.values[path] = [.25]
+    with pytest.raises(EditConflict):
+        await manager.manage(recall_args(profile, "apply", token=preview["token"], apply_eq=True))
+    assert not peer.writes
+
+    preview = await manager.manage(recall_args(profile))
+    peer.reject = path
+    with pytest.raises(StudioError, match="matched 56 of 57 saved parameters"):
+        await manager.manage(recall_args(profile, "apply", token=preview["token"], apply_eq=True))
+    assert peer.values[path] == [.25]
+    assert not r.client.pending
+    writes = list(peer.writes)
+    peer.reject = None
+    await r.command({"destination": "2", "refresh": True})
+    assert peer.writes == writes
+
+
+async def test_eq_recall_verifies_mixer_identity_before_writing(room):
+    r, peer = room
+    manager = r.studio.personal_mixes
+    install_eq(peer, 2)
+    r.last_identity = time.monotonic()
+    profile, _ = await saved(manager, eq_mix())
+    preview = await manager.manage(recall_args(profile))
+    peer.values["/xinfo"][1] = "Different XR18 at the same address"
+    with pytest.raises(StudioError, match="connected mixer changed"):
+        await manager.manage(recall_args(profile, "apply", token=preview["token"], apply_eq=True))
+    assert not peer.writes
 
 
 async def test_recall_only_selected_sends_preserves_master_and_full_setup(room):
