@@ -4,6 +4,7 @@ import contextlib
 import copy
 import hashlib
 import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 from .edits import Document, EditConflict
 from .gestures import Leases
@@ -23,18 +24,25 @@ def destination(value):
 
 
 class Room:
+    HISTORY_TIMEOUT = 2.0
+
     def __init__(self, studio, factory=RoomTransport):
         self.studio=studio; self.factory=factory
         self.directory=studio.config.routing_backup.parent/"room-control"
         self.client=None; self.task=None; self.lock=asyncio.Lock(); self.leases=Leases()
         self.rooms={}; self.error=None; self.epoch=0
         self.last_poll=0; self.verified_device=None
+        self._history_pool = self._history_job = None
 
     async def close(self):
         if self.task:
             self.task.cancel()
             with contextlib.suppress(asyncio.CancelledError): await self.task
+        self.suspend()
         if self.client: self.client.close()
+        if self._history_pool is not None:
+            self._history_pool.shutdown(wait=False, cancel_futures=True)
+            self._history_pool = None
 
     def suspend(self):
         self.epoch+=1; self.leases.clear()
@@ -73,7 +81,7 @@ class Room:
         if old and old.get("dirty") and old.get("ready"):
             if self.leases.active(dest): return old
             await self.verify(dest,old)
-            self.save(old,"Complete interrupted room gesture")
+            await self.save_async(old,"Complete interrupted room gesture")
         c=self.client
         levels=level_paths(dest)
         links=[f"/config/chlink/{i}-{i+1}" for i in range(1,16,2)]
@@ -100,7 +108,8 @@ class Room:
             value=old["value"]; doc=old["doc"]; history=old["history"]
         else:
             initial={"bases":[from_wire(v) for v in actual],"groups":[],"gains":{},"icons":{},"presets":[]}
-            doc=self.document(dest,initial); history=doc.read()
+            doc=self.document(dest,initial)
+            history=await self._history(doc,doc.read)
             value=history["value"]
             if not value:
                 value={"bases":[from_wire(v) for v in actual],"groups":[],"gains":{},"icons":{},"presets":[]}
@@ -123,8 +132,9 @@ class Room:
                 if linked_changed or not same(actual,wanted):
                     # Reading external state never writes audio back to the console.
                     value={**value,"bases":[from_wire(v) for v in actual],"gains":{},"restore_gains":{}}
-                    self.directory.mkdir(parents=True,exist_ok=True)
-                    history=doc.change(history["revision"],value,label="Read current console levels")
+                    updated = {"doc": doc, "history": history, "value": value}
+                    await self.save_async(updated,"Read current console levels")
+                    history = updated["history"]
                 if any(abs(value["bases"][a-1]-value["bases"][b-1])>.1 for a,b in pairs):
                     problem="Linked input faders differ. Match the linked pair in X AIR, then read console again."
         self.rooms[dest]={"value":value,"history":history,"doc":doc,"actual":actual,"master":from_wire(number(raw[master_path(dest)][0],0,1)),
@@ -228,13 +238,54 @@ class Room:
         r.pop("sent",None)
         r["actual"]=actual
 
-    def save(self,r,label):
-        self.directory.mkdir(parents=True,exist_ok=True)
-        r["history"]=r["doc"].change(r["history"]["revision"],r["value"],label=label)
-        r["dirty"]=False
+    async def _history(self, doc, operation, *args):
+        """One outstanding disk job, including after timeout or cancellation."""
+        if self._history_job is not None:
+            raise StudioError("Room history storage is busy. Read the mix again shortly.", 503)
+        if self._history_pool is None:
+            self._history_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="room-history")
+        epoch = self.epoch
+        job = asyncio.get_running_loop().run_in_executor(self._history_pool, operation, *args)
+        self._history_job = job
+        job.add_done_callback(self._history_done)
+        try:
+            # wait() leaves an in-flight filesystem operation running. Its slot
+            # stays occupied until the worker actually exits, even on cancellation.
+            done, _ = await asyncio.wait({job}, timeout=self.HISTORY_TIMEOUT)
+            if not done:
+                raise StudioError("Room history timed out. Changes may have reached disk. Read the mix again.", 503)
+            result = job.result()
+            if epoch != self.epoch:
+                raise StudioError("Console connection changed. Read the mix again.")
+            return result
+        except BaseException:
+            for dest, current in self.rooms.items():
+                if current["doc"].path == doc.path:
+                    self.invalidate_edit(dest, current)
+            raise
+
+    def _history_done(self, job):
+        self._history_job = None
+        if not job.cancelled():
+            job.exception()  # Observe failures even if the original request is gone.
+
+    def save(self, r, label, action="save"):
+        self.directory.mkdir(parents=True, exist_ok=True)
+        r["history"] = r["doc"].change(r["history"]["revision"], r["value"], label=label, action=action)
+        r["dirty"] = False
+
+    async def save_async(self, r, label, *, value=None, action="save"):
+        # Never let a worker publish a late revision directly into the live room.
+        pending = {"doc": r["doc"], "history": r["history"], "value": r["value"] if value is None else value}
+        await self._history(r["doc"], self.save, pending, label, action)
+        r["history"] = pending["history"]
+        r["value"] = pending["history"]["value"]
+        r["dirty"] = False
 
     async def command(self,payload):
         dest=destination(payload.get("destination","main")); action=payload.get("action","get")
+        if self._history_job is not None:
+            raise StudioError("Room history storage is busy. Read the mix again shortly.", 503)
         # The USB transaction holds the room lock through restoration. Reply to
         # browser reads immediately instead of queueing stale controls behind it.
         if self.studio.usb_audio.active or self.studio.state == "maintenance" or (self.studio.click_return.active and not self.studio.song_running and self.studio.state not in ('playing','paused')):
@@ -253,7 +304,7 @@ class Room:
             r=self.rooms[dest]; r["touch"]=time.monotonic()
             if action=="get": return self.view(dest)
             if r["dirty"] and not self.leases.active(dest):
-                await self.verify(dest,r); self.save(r,"Complete interrupted room gesture")
+                await self.verify(dest,r); await self.save_async(r,"Complete interrupted room gesture")
             # Capture fresh console levels, including external X AIR adjustments.
             # A changed revision asks the browser to review and retry the save.
             if action in ("save-preset", "update-preset") and not self.leases.active(dest):
@@ -280,7 +331,7 @@ class Room:
                         self.invalidate_edit(dest,r)
                         raise
                     r["master"]=actual
-                    if r["dirty"]: self.save(r,"Adjust room level")
+                    if r["dirty"]: await self.save_async(r,"Adjust room level")
                     self.leases.release(dest)
             elif action=="groups":
                 groups=validate_groups(payload.get("groups"),r["pairs"])
@@ -290,22 +341,21 @@ class Room:
                     # layer exactly, and never resend faders for a layout edit.
                     if groups!=r["value"]["groups"]:
                         r["value"]={**r["value"],"groups":groups}
-                        self.save(r,"Reorder input groups")
+                        await self.save_async(r,"Reorder input groups")
                 else:
                     r["value"]=regroup(r["value"],groups,r["pairs"])
                     r["dirty"]=True; self.targets(dest,r)
-                    await self.verify(dest,r); self.save(r,"Edit input groups")
+                    await self.verify(dest,r); await self.save_async(r,"Edit input groups")
                 self.leases.release(dest)
             elif action=="icons":
                 value={**r["value"],"icons":payload.get("icons")}
                 r["value"]=validate_controls(value,r["pairs"])
-                self.save(r,"Change input pictures"); self.leases.release(dest)
+                await self.save_async(r,"Change input pictures"); self.leases.release(dest)
             elif action in LIBRARY_ACTIONS:
                 try:
                     value=change_library(r["value"],r["names"],payload)
-                    self.directory.mkdir(parents=True,exist_ok=True)
-                    history=r["doc"].change(r["history"]["revision"],value,label=action.replace("-"," ").replace("preset","scene").capitalize())
-                    r["value"]=value; r["history"]=history
+                    label=action.replace("-"," ").replace("preset","scene").capitalize()
+                    await self.save_async(r,label,value=value)
                 finally:
                     self.leases.release(dest)
             elif action in ("preview","preview-main","preview-undo","preview-redo"):
@@ -315,7 +365,8 @@ class Room:
                     controls={**r["value"],"bases":[from_wire(values[p][0]) for p in level_paths("main")],"gains":{},"restore_gains":{}}
                     name="Main input faders"; names=r["names"]
                 elif action in ("preview-undo","preview-redo"):
-                    state=r["doc"].state(); cursor=state["cursor"]+(-1 if action=="preview-undo" else 1)
+                    state=await self._history(r["doc"],r["doc"].state)
+                    cursor=state["cursor"]+(-1 if action=="preview-undo" else 1)
                     if not 0<=cursor<len(state["entries"]): raise StudioError("No further history")
                     controls=state["entries"][cursor]["value"]; name=action.removeprefix("preview-").title(); names=r["names"]
                 else:
@@ -338,9 +389,8 @@ class Room:
                     r["value"]=before; r["ready"]=False
                     raise
                 if p["action"] in ("preview-undo","preview-redo"):
-                    r["history"]=r["doc"].change(r["history"]["revision"],action=p["action"].removeprefix("preview-"))
-                    r["value"]=r["history"]["value"]
-                else: self.save(r,"Apply saved room mix")
+                    await self.save_async(r,"Edit",action=p["action"].removeprefix("preview-"))
+                else: await self.save_async(r,"Apply saved room mix")
                 r.pop("preview",None); self.leases.release(dest)
             else: raise StudioError("Unknown Room Control action",400)
             return self.view(dest)
@@ -359,6 +409,7 @@ class Room:
                 if now-client.last_identity>5:
                     await client.verify_identity()
                 if client is not self.client: continue
+                if self.lock.locked() or self._history_job is not None: continue
                 if now-self.last_poll<1 or now-self.client.last_write<.6: continue
                 self.last_poll=now
                 async with self.lock:
@@ -368,7 +419,7 @@ class Room:
                         if not r["ready"] or (now-r["read_at"]>10 and not r["dirty"] and r["candidate"] is None):
                             await self.snapshot_room(dest); continue
                         if r["dirty"]:
-                            await self.verify(dest,r); self.save(r,"Complete interrupted room gesture")
+                            await self.verify(dest,r); await self.save_async(r,"Complete interrupted room gesture")
                         paths=level_paths(dest)+[master_path(dest)]
                         raw=await self.client.read(paths+list(r["guards"]))
                         if any(raw[p]!=v for p,v in r["guards"].items()):
@@ -381,7 +432,7 @@ class Room:
                             if r["candidate"] is not None and same(r["candidate"],actual):
                                 r["value"]={**r["value"],"bases":[from_wire(v) for v in actual],"gains":{},"restore_gains":{}}
                                 r["actual"]=actual; r.pop("targets",None)
-                                self.save(r,"Read external console adjustment"); r["candidate"]=None
+                                await self.save_async(r,"Read external console adjustment"); r["candidate"]=None
                             else: r["candidate"]=actual
                         else: r["actual"]=actual; r["candidate"]=None
             except (OSError,StudioError,ValueError,KeyError,IndexError) as error:

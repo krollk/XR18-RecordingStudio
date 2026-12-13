@@ -108,6 +108,10 @@ class Studio:
         self.health_task = None
         self.storage_health_task = None
         self.display_storage = ("Checking recording drive", None)
+        self.drive_timeout = 2.0
+        self._read_slot = asyncio.Lock()
+        self._pending_read = None
+        self._write_slot = asyncio.Lock()
         self.live_inputs = []
         self.transition_ms = 0
         self.appliance = Appliance(config.appliance_socket)
@@ -230,7 +234,7 @@ class Studio:
         except (StudioError, OSError, ValueError) as error:
             self.error = str(error)
         try:
-            interrupted = await asyncio.to_thread(self.storage.recover)
+            interrupted = await self._drive_write(self.storage.recover)
             if interrupted:
                 self._interrupted(self.error or "The controller restarted before the take was saved.")
             if self.library.trash.exists():
@@ -307,7 +311,8 @@ class Studio:
                 await self.monitor_task
         async with self.lock:
             with contextlib.suppress(StudioError, OSError):
-                self._flush_mix_drafts(force=True)
+                if self.mix_drafts:
+                    await self._drive_write(self._flush_mix_drafts, force=True)
             # Service shutdown is not an operator-confirmed Stop. Join the
             # writer but leave its attempt for startup recovery to report.
             # Publishing here could replace a saved take with a partial one.
@@ -325,8 +330,49 @@ class Studio:
         except (OSError, StudioError) as error:
             return str(error), None
 
+    async def _drive_read(self, func, *args, **kwargs):
+        # One in-flight read per Studio, including a stuck OS call. A timeout
+        # never authorises a second submission behind a still-running probe.
+        try:
+            async with asyncio.timeout(self.drive_timeout):
+                async with self._read_slot:
+                    if self._pending_read and not self._pending_read.done():
+                        await asyncio.wait([self._pending_read])
+                    task = asyncio.create_task(asyncio.to_thread(func, *args, **kwargs))
+                    self._pending_read = task
+                    task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+                    return await asyncio.shield(task)
+        except TimeoutError as error:
+            raise StudioError("Recording drive check timed out. Check the drive before retrying.", 503) from error
+
+    async def _drive_write(self, func, *args, **kwargs):
+        # Never detach a publication or attempt write on client cancellation.
+        # Keep the transport lock until its real outcome is known.
+        async with self._write_slot:
+            task = asyncio.create_task(asyncio.to_thread(func, *args, **kwargs))
+            try:
+                return await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await task
+                raise
+
+    async def _check_drive(self, required):
+        try:
+            free = await self._drive_read(self.storage.check, required)
+        except (OSError, StudioError) as error:
+            self.display_storage = (str(error), None)
+            raise
+        self.display_storage = (None, free)
+        return free
+
     async def _refresh_display_storage(self):
-        self.display_storage = await asyncio.to_thread(self._read_display_storage)
+        if (self._read_slot.locked() or self._write_slot.locked()
+                or self._pending_read and not self._pending_read.done()):
+            return
+        try:
+            self.display_storage = await self._drive_read(self._read_display_storage)
+        except StudioError as error:
+            self.display_storage = (str(error), None)
 
     async def _poll_storage_health(self):
         while True:
@@ -579,7 +625,7 @@ class Studio:
             self.state = previous_state
             if dispatch:
                 self._dispatch_render()
-        return self.snapshot() if dispatch else target
+        return self.snapshot(display=True) if dispatch else target
 
     async def _return_live(self, *, expected=None):
         if self.state not in ("idle", "playing", "paused"):
@@ -699,7 +745,7 @@ class Studio:
                     for dest, room in self.room.rooms.items():
                         if room.get("dirty") and room.get("ready"):
                             await self.room.verify(dest,room)
-                            self.room.save(room,"Complete room gesture before USB playback")
+                            await self.room.save_async(room,"Complete room gesture before USB playback")
                 self.room.suspend()
                 return await self._console_call(operation, self.console.expected)
         worker = asyncio.create_task(work())
@@ -767,7 +813,7 @@ class Studio:
                 for dest, room in self.room.rooms.items():
                     if room.get("dirty") and room.get("ready"):
                         await self.room.verify(dest, room)
-                        self.room.save(room, "Complete room gesture before USB check")
+                        await self.room.save_async(room, "Complete room gesture before USB check")
                 self.room.suspend()
                 self.usb_audio.result = {"state": "running", "message": "Preparing USB loopback…"}
                 device = await asyncio.to_thread(self.usb_audio.prepare, self.console.ip, self.console.expected)
@@ -802,11 +848,11 @@ class Studio:
         channels = [c for c in channels if c['input'] < 17] + [
             {'input': 17, 'name': 'Click + cues L'}, {'input': 18, 'name': 'Click + cues R'}]
         session = component(payload.get('session'))
-        self.storage.check(self._space(channels))
+        await self._check_drive(self._space(channels))
         if not self.recovered:
-            await asyncio.to_thread(self.storage.recover)
+            await self._drive_write(self.storage.recover)
             self.recovered = True
-        return {'mode': 'new', 'session': session, 'take': self.storage.next_take(session),
+        return {'mode': 'new', 'session': session, 'take': await self._drive_read(self.storage.next_take, session),
                 'channels': channels, 'sample_rate': self.config.sample_rate, 'song_run_id': run_id,
                 'song': {'id': song['id'], 'title': song['title'], 'recorded_click_channels': [17, 18],
                          'start_mode': 'from_beginning', 'count_in_bars': count_in}}
@@ -823,7 +869,7 @@ class Studio:
         if self.room_exports.active:
             if command in ("stop","return-live"):
                 await self.room_exports.cancel()
-                if command == "stop": return self.snapshot()
+                if command == "stop": return self.snapshot(display=True)
             elif command not in ("room","input-settings"):
                 raise StudioError("Finish or cancel the Main LR export first.")
         if command == "songs":
@@ -868,7 +914,7 @@ class Studio:
                         await self.appliance.call("clock", unix_ms=payload["unix_ms"], requested_ns=requested_ns)
                     finally:
                         self.state = "idle"
-                    return self.snapshot()
+                    return self.snapshot(display=True)
             operation = asyncio.create_task(update_clock())
             try:
                 return await asyncio.shield(operation)
@@ -934,9 +980,9 @@ class Studio:
                         self.usb_audio.result = {"state": "failed", "message": "Previous USB check settings restored. Run Check USB audio again."}
                         if not self._live_candidate() and not self.stereo_return.active:
                             self.error = None
-                            return self.snapshot()
+                            return self.snapshot(display=True)
                     await self._return_live()
-                    return self.snapshot()
+                    return self.snapshot(display=True)
             worker = asyncio.create_task(restore())
             try:
                 return await asyncio.shield(worker)
@@ -957,11 +1003,11 @@ class Studio:
                     raise StudioError("Stop the audio engine before checking USB audio")
                 if engine.get("simulated"):
                     self.usb_audio.result = {"state": "simulated", "message": "Demo mode: no physical USB audio was tested."}
-                    return self.snapshot()
+                    return self.snapshot(display=True)
                 self.state = "maintenance"
                 self.usb_audio.result = {"state": "running", "message": "Preparing USB loopback…"}
                 self.usb_check_task = asyncio.create_task(self._run_usb_check())
-            return self.snapshot()
+            return self.snapshot(display=True)
         if command == "console":
             async with self.mixer_lock, self.lock:
                 self._require_idle()
@@ -977,34 +1023,34 @@ class Studio:
                         self.mixer_task = asyncio.create_task(self._poll_names())
                 except (OSError, ValueError) as error:
                     raise StudioError(str(error)) from error
-                return self.snapshot()
+                return self.snapshot(display=True)
         if command == "sharing":
             async with self.lock:
                 if self.state == "maintenance":
                     raise StudioError("Wait for maintenance to finish")
                 await self.sharing.set_enabled(payload.get("enabled"))
-            return self.snapshot()
+            return self.snapshot(display=True)
         if command == "routing":
             return await self.set_routing(payload.get("mode"))
         if command == "refresh-routing":
             await self.refresh_routing()
-            return self.snapshot()
+            return self.snapshot(display=True)
         if command == "refresh-names":
             await self.refresh_names()
-            return self.snapshot()
+            return self.snapshot(display=True)
         if command in ("prepare-arm", "arm", "play"):
             # One transaction includes validation, mixer verification and engine
             # startup. Another browser cannot change routing between these steps.
             async with self.mixer_lock, self.lock:
                 self._require_routing_resolved()
                 result = await self._command(command, payload)
-                return result if result is not None else self.snapshot()
+                return result if result is not None else self.snapshot(display=True)
         async def serial():
             async with self.lock:
                 if self.state == "maintenance":
                     raise StudioError("Wait for maintenance to finish")
                 result = await self._command(command, payload)
-                return result if result is not None else self.snapshot()
+                return result if result is not None else self.snapshot(display=True)
         worker = asyncio.create_task(serial())
         try:
             return await asyncio.shield(worker)
@@ -1215,16 +1261,16 @@ class Studio:
                     {'input': 17, 'name': 'Click + cues L'}, {'input': 18, 'name': 'Click + cues R'}]
             from .storage import component
             session = component(payload.get("session"))
-            self.storage.check(self._space(channels))
+            await self._check_drive(self._space(channels))
             if command == "arm" and not self.recovered:
-                await asyncio.to_thread(self.storage.recover)
+                await self._drive_write(self.storage.recover)
                 self.recovered = True
             generation = None
             if mode == "overwrite":
                 take = payload.get("take")
-                generation = self.storage.manifest(session, take)["generation"]
+                generation = (await self._drive_read(self.storage.manifest, session, take))["generation"]
             else:
-                take = self.storage.next_take(session)
+                take = await self._drive_read(self.storage.next_take, session)
             if with_click:
                 await self._return_operation(self.click_recording, self.click_recording.prepare)
             else:
@@ -1251,7 +1297,7 @@ class Studio:
                 if payload.get('run_id') != self.armed['song_run_id']: raise StudioError('This armed click run has ended.')
                 await self._return_operation(self.click_recording, self.click_recording.restore)
                 self.armed = None
-                return self.snapshot()
+                return self.snapshot(display=True)
             if self.state != "armed":
                 raise StudioError("Recorder is not armed")
             await self.engine.call("stop")
@@ -1261,31 +1307,31 @@ class Studio:
             if self.state == 'songs' and self.armed and self.armed.get('song_run_id'):
                 if payload.get('run_id') != self.armed['song_run_id'] or self.armed['song_run_id'] != self.songs.session['run_id']:
                     raise StudioError('This armed click run has ended.')
-                self.storage.check(self._space(self.armed['channels']))
+                await self._check_drive(self._space(self.armed['channels']))
                 await self._return_operation(self.click_recording, self.click_recording.prepare)
                 attempt = None
                 try:
-                    attempt = self.storage.begin(copy.deepcopy(self.armed))
-                    directory = self.storage.generation(attempt['session'], attempt['take'], attempt)
+                    attempt = await self._drive_write(self.storage.begin, copy.deepcopy(self.armed))
+                    directory = await self._drive_read(self.storage.generation, attempt['session'], attempt['take'], attempt)
                     result = await self._start_capture(attempt, 'song-record', run_id=self.armed['song_run_id'], rate=self.config.sample_rate,
                         directory=str(directory), channels=attempt['channels'], reserve_bytes=self.config.reserve_bytes)
                     attempt['song']['start_position'] = result.get('song_position')
-                    atomic_json(directory/'attempt.json', attempt)
+                    await self._drive_write(atomic_json, directory/'attempt.json', attempt)
                 except Exception as error:
                     await self._abort_transport(error, attempt)
                     raise
                 self.active, self.armed, self.state = attempt, None, 'recording'
-                return self.snapshot()
+                return self.snapshot(display=True)
             if self.state != "armed":
                 raise StudioError("Arm the recorder before Start")
-            self.storage.check(self._space(self.armed["channels"]))
+            await self._check_drive(self._space(self.armed["channels"]))
             armed = copy.deepcopy(self.armed)
             await self._verified_stop()
             attempt = None
             try:
                 await self.engine.call("probe", rate=self.config.sample_rate, direction="capture")
-                attempt = self.storage.begin(armed)
-                directory = self.storage.generation(attempt["session"], attempt["take"], attempt)
+                attempt = await self._drive_write(self.storage.begin, armed)
+                directory = await self._drive_read(self.storage.generation, attempt["session"], attempt["take"], attempt)
                 await self._start_capture(attempt, "record", rate=self.config.sample_rate,
                                        directory=str(directory), channels=attempt["channels"],
                                        reserve_bytes=self.config.reserve_bytes)
@@ -1405,12 +1451,12 @@ class Studio:
             if self.state not in ("idle", "playing", "paused"):
                 raise StudioError("Finish recording before editing the stereo mix")
             session, take = payload.get("session"), payload.get("take")
-            manifest = self.storage.manifest(session, take)
-            directory = self.storage.generation(session, take, manifest)
+            manifest = await self._drive_read(self.storage.manifest, session, take)
+            directory = await self._drive_read(self.storage.generation, session, take, manifest)
             if payload.get("generation") != manifest["generation"]:
                 raise StudioError("This take was replaced. Reload before editing its mix.",409)
             doc=Document(directory / "mix.json",default_mix(manifest),self.storage.safe)
-            view=doc.read()
+            view=await self._drive_read(doc.read)
             self.mix_leases.claim(str(directory),payload,view["revision"])
             action=payload.get("action","save")
             if command=="mix-update":
@@ -1423,7 +1469,7 @@ class Studio:
                     "revision":view["revision"],"mix":mix,"due":time.monotonic()+1}
                 return {"mix":mix,**{k:v for k,v in view.items() if k!="value"}}
             mix=valid_mix(payload.get("mix",{}),manifest) if action=="save" else None
-            view=doc.change(payload.get("revision"),mix,action=action,label="Adjust stereo mix")
+            view=await self._drive_write(doc.change,payload.get("revision"),mix,action=action,label="Adjust stereo mix")
             self.mix_drafts.pop(str(directory),None)
             mix=normalize_mix(view.pop("value"))
             if self.playback_mode=="audition" and self.state in ("playing","paused") and self.loaded=={"session":session,"take":take} and self.playback_generation==manifest["generation"]:
@@ -1473,7 +1519,7 @@ class Studio:
         # Never promote an interrupted capture, even if the WAVs look complete.
         self._interrupted(error)
         try:
-            self.storage.fail(self.active, error)
+            await self._drive_write(self.storage.fail, self.active, error)
         except (StudioError, OSError) as failure:
             self.recovered = False
             self.error += f" Could not mark the attempt incomplete. {failure}"
@@ -1524,7 +1570,7 @@ class Studio:
                 await self._finish_interruption(error)
                 raise
             try:
-                await asyncio.to_thread(self.storage.commit, attempt, result["frames"])
+                await self._drive_write(self.storage.commit, attempt, result["frames"])
                 self.loaded = {"session": attempt["session"], "take": attempt["take"]}
             except Exception as error:
                 self.error = str(error)
@@ -1533,7 +1579,7 @@ class Studio:
                     self.loaded = None
                 self.library_change = {"at": utcnow(), "before": target, "after": target}
                 with contextlib.suppress(OSError, StudioError):
-                    self.storage.fail(attempt, error)
+                    await self._drive_write(self.storage.fail, attempt, error)
                 raise
             finally:
                 self.active, self.state = None, "idle"
@@ -1667,7 +1713,9 @@ class Studio:
             if self.state in ("maintenance", "backing-up", "exporting"):
                 continue
             async with self.lock:
-                try: self._flush_mix_drafts()
+                try:
+                    if self.mix_drafts and self.state in ("idle", "playing", "paused"):
+                        await self._drive_write(self._flush_mix_drafts)
                 except (StudioError,OSError) as error: self.error=str(error)
                 try:
                     requested_ms = time.monotonic()*1000
@@ -1689,7 +1737,7 @@ class Studio:
                         continue
                     if self.state == "recording":
                         self._check_capture(status)
-                        self.storage.check(self.config.reserve_bytes)
+                        await self._check_drive(self.config.reserve_bytes)
                         if (not status.get('error') and status.get('mode') == 'idle' and status.get('song_auto_finished')
                             and self.active and self.active.get('song_run_id')
                             and self.active['song_run_id'] == status.get('song_run_id')):

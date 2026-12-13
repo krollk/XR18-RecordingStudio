@@ -333,7 +333,7 @@ class PersonalMixes:
                         actual_eq = await read_output_eq(client, wanted_eq, stamp["guards"])
                         if different_eq_values(actual_eq, wanted_eq) or room.epoch != stamp["epoch"]:
                             raise StudioError("XR18 did not confirm all saved output EQ settings", 409)
-                    room.save(r, f"Recall {current['name']}: {mix['name']}")
+                    await room.save_async(r, f"Recall {current['name']}: {mix['name']}")
                 except BaseException as error:
                     r["value"] = previous
                     room.invalidate_edit(dest, r)

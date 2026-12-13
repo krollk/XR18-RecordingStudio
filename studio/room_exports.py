@@ -133,7 +133,7 @@ class RoomExports:
             for dest,r in s.room.rooms.items():
                 if s.room.leases.active(dest): raise StudioError('Finish the current room adjustment before exporting.')
                 if r.get('dirty'):
-                    await s.room.verify(dest,r);s.room.save(r,'Complete room adjustment before export')
+                    await s.room.verify(dest,r);await s.room.save_async(r,'Complete room adjustment before export')
             try: requested_live = live_inputs(payload.get('live_inputs',[]))
             except ValueError as error: raise StudioError(str(error),400) from error
             existing = bool(s.loaded==selected and s.playback_generation==manifest['generation'] and s.playback_mode=='multitrack' and s._live_candidate())

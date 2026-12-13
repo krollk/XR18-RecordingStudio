@@ -593,7 +593,7 @@ class Songs:
                     self.prepared.pop(token, None)
                 if request_id is not None:
                     self.remember_reference_start(request_id)
-                return self.studio.snapshot()
+                return self.studio.snapshot(display=True)
         if action == "save-recover":
             async with self.studio.lock:
                 from .reference_recovery import before_save, restore_lanes
@@ -676,8 +676,8 @@ class Songs:
                     recording = {}
                     if destination:
                         await self.studio._return_operation(self.studio.click_recording, self.studio.click_recording.prepare)
-                        attempt = self.studio.storage.begin(destination)
-                        directory = self.studio.storage.generation(attempt['session'], attempt['take'], attempt)
+                        attempt = await self.studio._drive_write(self.studio.storage.begin, destination)
+                        directory = await self.studio._drive_read(self.studio.storage.generation, attempt['session'], attempt['take'], attempt)
                         recording = {'recording': {'directory': str(directory), 'channels': attempt['channels'],
                                                    'reserve_bytes': self.studio.config.reserve_bytes}}
                     if check_access:
@@ -692,7 +692,7 @@ class Songs:
                         raise StudioError(result["error"])
                     if attempt:
                         attempt['song']['start_position'] = result.get('song_position')
-                        atomic_json(directory/'attempt.json', attempt)
+                        await self.studio._drive_write(atomic_json, directory/'attempt.json', attempt)
                 except Exception as error:
                     await self.studio._abort_transport(error, attempt)
                     raise
