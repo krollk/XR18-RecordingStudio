@@ -33,3 +33,7 @@ Both the repository frontend and the appliance layout built and type-checked. Al
 The full isolated Linux suite passed 1,609 tests. One test was skipped for missing librosa and passed separately with the audio verification environment. The staging archive contains the two backend changes and the frontend built on the Pi's existing layout base (`9c07128`, applying the frontend changes since `70fb018`). It includes release verification inputs. The appliance package retains the existing ARM engine, host helpers, research worker and earlier hashed assets. Source and asset bytes were checked against the test fixtures.
 
 The operator reserved a full backup, isolated restore and sustained recording exercise for rehearsal. Cold boot with the disk present or absent, a later reconnect, a real NAS and power-loss behaviour have not been tested. A writable, empty disk does not protect any recordings yet.
+
+## Deployment checkpoint on 13 December 2026
+
+Tested and pushed. Deployment held before transfer. Virtual soundcheck was in use. After playback stopped, Studio still reported playback routing with Return Live available and Recovery still required a return. The current XRSM-111 to 122 and previous XRSM-106 to 110 manifests verified. The 2 TB disk remains enabled and available in the existing release. No candidate was staged on the Pi and no mixer change or restart was made. After the operator uses Return Live, repeat the idle, routing and rollback checks before activation and verify the installed picker.
