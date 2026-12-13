@@ -235,7 +235,7 @@ class Showtime:
         from aiohttp import web
 
         manager = self.studio.personal_mixes
-        pairing = manager.pairing(token, check_profile=True)
+        pairing = await manager.checked_pairing(token)
         response = web.StreamResponse(headers={'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store'})
         await response.prepare(request)
         try:
@@ -514,7 +514,7 @@ class Showtime:
         if not isinstance(command_id, str) or not 1 <= len(command_id) <= 64:
             raise StudioError('Choose a valid Showtime request identifier.', 400)
         async with self.command_lock:
-            pairing = manager.pairing(token, check_profile=True)
+            pairing = await manager.checked_pairing(token)
             if pairing.get('showtime_control') is not True:
                 raise StudioError('This device can follow Showtime.', 403)
             key = pairing['id'], command_id

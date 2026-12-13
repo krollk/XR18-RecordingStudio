@@ -1113,6 +1113,8 @@ class Studio:
             if action == "restore" and payload.get("confirmed") is not True:
                 raise StudioError("Confirm restoring a new copy", 400)
             await asyncio.to_thread(self.backups.destination)
+            if self.personal_mixes.writing:
+                raise StudioError("Wait for member profile changes before backup")
             self.backups.cancel.clear()
             self.backups.job = {"state":"running", "action":action, "message":"Preparing backup operation"}
             self.state = "backing-up"

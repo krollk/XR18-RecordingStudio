@@ -28,7 +28,7 @@ type Profile = {
   mixes: SavedPersonalMix[];
 };
 type Pairing = { id: string; profile: string; device: string; at: string; showtime_control?: boolean };
-type Listing = { profiles: Profile[]; pairings: Pairing[] };
+type Listing = { profiles: Profile[]; pairings: Pairing[]; unavailable?: string[] };
 type PairCode = { code: string; expires_in: number; studio_id?: string; origins?: string[] };
 const phoneCount = (count: number) =>
   `${count} ${count === 1 ? "phone" : "phones"}`;
@@ -75,6 +75,7 @@ export function MemberProfiles() {
   }, []);
   const [step, setStep] = useState<"sessions" | "takes" | "detail">("sessions");
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [unavailable, setUnavailable] = useState<string[]>([]);
   const [pairings, setPairings] = useState<Pairing[]>([]);
   const [selected, setSelected] = useState("");
   const [selectedMix, setSelectedMix] = useState("");
@@ -126,6 +127,7 @@ export function MemberProfiles() {
     });
     setProfiles(result.profiles);
     setPairings(result.pairings);
+    setUnavailable(result.unavailable ?? []);
     setSelected((previous) =>
       result.profiles.some((p) => p.id === previous)
         ? previous
@@ -250,6 +252,15 @@ export function MemberProfiles() {
           </button>
         </div>
       </div>
+      {unavailable.length > 0 && (
+        <div className="error-text" role="alert">
+          Studio could not read these member profiles. Keep the originals and
+          check the backup before replacing them.
+          {unavailable.map((id) => (
+            <div key={id}><code style={{ overflowWrap: "anywhere" }}>{id}</code></div>
+          ))}
+        </div>
+      )}
       <div
         className={`library-layout member-library mobile-step-${step}`}
         aria-busy={busy || loading}
@@ -301,7 +312,9 @@ export function MemberProfiles() {
                 ? "Loading members…"
                 : profiles.length
                   ? "No matching members."
-                  : "Create a member to start their mix library."}
+                  : unavailable.length
+                    ? "No readable profiles. Refresh after recovery."
+                    : "Create a member to start their mix library."}
             </p>
           )}
         </section>

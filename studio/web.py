@@ -159,7 +159,7 @@ async def personal_mix(request):
     elif action == "member":
         auth = request.headers.get("Authorization", "")
         token = auth[7:] if auth.startswith("Bearer ") else ""
-        key = manager.authenticate(token)
+        key = manager.pairing(token)["profile"]
         result = await manager.member(key, payload, credential=token)
     else:
         raise StudioError("Unknown personal mix endpoint", 404)
@@ -177,7 +177,7 @@ async def showtime_request(request):
         return web.json_response({mode: showtime.settings(mode) for mode in ('band', 'reference')})
     auth = request.headers.get('Authorization', '')
     token = auth[7:] if auth.startswith('Bearer ') else ''
-    pairing = showtime.studio.personal_mixes.pairing(token, check_profile=True)
+    pairing = await showtime.studio.personal_mixes.checked_pairing(token)
     if action == 'events':
         return await showtime.events(request, token)
     if action == 'state':
