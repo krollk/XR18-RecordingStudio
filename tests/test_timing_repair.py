@@ -135,7 +135,7 @@ def test_pickup_repeated_in_previous_section_is_flagged_only_at_the_same_onset()
 def manager(tmp_path):
     s,m,d=example()
     document=Document(tmp_path/'songs.json',{'version':1,'songs':[s]})
-    studio=SimpleNamespace(lock=asyncio.Lock(),_require_idle=lambda:None,
+    studio=SimpleNamespace(lock=asyncio.Lock(),_require_idle=lambda:None,capture_protected=False,
         config=SimpleNamespace(routing_backup=tmp_path/'state'/'routing.json'),
         storage=SimpleNamespace(check=lambda required=0:None, safe=lambda path:path, root=tmp_path,
                                 config=SimpleNamespace(reserve_bytes=0)))

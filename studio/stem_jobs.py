@@ -17,6 +17,7 @@ from uuid import uuid4
 import aiohttp
 
 from . import reference_stems as audio
+from .songs import song_file_io
 from .storage import StudioError, atomic_json, utcnow, sync_dir
 
 PENDING = {'queued', 'preparing', 'submitting', 'running', 'downloading', 'converting'}
@@ -72,6 +73,7 @@ class StemJobs:
         self.root = self.store.state / 'reference-stem-jobs'
         self.tasks = {}
         self.lock = asyncio.Lock()
+        self._transfer_slot = asyncio.Lock()
         self.stopping = threading.Event()
 
     def path(self, song_id):
@@ -112,13 +114,16 @@ class StemJobs:
 
     async def start(self, song_id, retry=False, *, resume_id=None, output_format=None):
         async with self.lock:
+            self.songs.require_processing()
             if output_format is not None:
                 audio.separation_settings(output_format)
-            song = self.songs.saved_song(song_id)
+            song = await asyncio.to_thread(self.songs.saved_song, song_id)
+            self.songs.require_processing()
             folder, source = self.store.asset(song)
             reference = folder / 'reference.webm'
             if not reference.is_file() or await asyncio.to_thread(audio.digest, reference) != source['audio_sha256']:
                 raise StudioError('Retain the exact reference recording before splitting.', 422)
+            self.songs.require_processing()
             current = self.status(song_id)
             if resume_id is not None and (not current or current['id'] != resume_id
                     or current['audio_sha256'] != source['audio_sha256']):
@@ -132,6 +137,7 @@ class StemJobs:
                         retained = await asyncio.to_thread(audio.load, self.store, probe, verify=True)
                     except StudioError:
                         retained = None
+                    self.songs.require_processing()
                     if retained:
                         return await self.publish(current, retained[1])
                     if not retry:
@@ -210,45 +216,68 @@ class StemJobs:
     def checkpoint(self, job):
         while True:
             self.check_cancelled(job)
-            if self.studio.state == 'idle':
+            if self.studio.state == 'idle' and not self.studio.capture_protected:
                 return
             time.sleep(.2)
 
     async def idle(self, job):
-        while self.studio.state != 'idle':
+        while self.studio.state != 'idle' or self.studio.capture_protected:
             self.check_cancelled(job)
             await asyncio.sleep(.25)
         self.check_cancelled(job)
 
+    async def _transfer(self, job, operation, *args):
+        # A slow transfer must never occupy the recorder's writer slot.
+        while True:
+            if self.studio.capture_protected:
+                await self.idle(job)
+            async with self._transfer_slot:
+                if not self.studio.capture_protected:
+                    return await song_file_io(operation, *args)
+
     async def publish(self, job, manifest):
-        async with self.studio.lock:
-            async with self.songs.io_lock:
-                self.check_cancelled(job)
-                # Only attach a generation to a song still using this recording.
-                # Do not call timing invalidation, map/alignment saves or a full
-                # library save with the old song captured at job start.
-                current = self.songs.document.read()
-                song = next((s for s in current['value']['songs'] if s['id'] == job['song_id']), None)
-                if song is None or self.store.asset(song)[1]['audio_sha256'] != job['audio_sha256']:
-                    return self.save(job, status='stale', message='The saved song now uses another reference. The completed stems were retained without changing it.')
-                binding = {k: job[k] for k in ('audio_sha256', 'generation')}
-                if song.get('_reference_stems') != binding:
-                    song['_reference_stems'] = binding
-                    index = self.songs.versions.begin(current)
-                    self.songs.versions.stage(index, song, 'stems', at=utcnow(), reason='Add reference stems')
-                    self.songs.versions.commit(current, index=index, label='Add reference stems')
-                return self.save(job, status='ready', message='Five aligned stem groups are ready.',
-                                 frames=manifest['frames'], sample_rate=manifest['sample_rate'])
+        # Wait outside the song lock. Neither phase needs the transport lock.
+        while True:
+            await self.idle(job)
+            async with self._transfer_slot, self.songs.io_lock:
+                if self.studio.capture_protected or self.studio.state != 'idle':
+                    continue
+                result = await song_file_io(self._publish, job, manifest)
+            if result is not None:
+                return result
+
+    def _publish(self, job, manifest):
+        if self.studio.capture_protected or self.studio.state != 'idle':
+            return None
+        self.check_cancelled(job)
+        # Attach only to the current song, preserving concurrent timing edits.
+        current = self.songs.document.read()
+        song = next((s for s in current['value']['songs'] if s['id'] == job['song_id']), None)
+        if song is None or self.store.asset(song)[1]['audio_sha256'] != job['audio_sha256']:
+            return self.save(job, status='stale', message='The saved song now uses another reference. The completed stems were retained without changing it.')
+        binding = {k: job[k] for k in ('audio_sha256', 'generation')}
+        if song.get('_reference_stems') != binding:
+            song['_reference_stems'] = binding
+            index = self.songs.versions.begin(current)
+            self.songs.versions.stage(index, song, 'stems', at=utcnow(), reason='Add reference stems')
+            self.check_cancelled(job)
+            if self.studio.capture_protected or self.studio.state != 'idle':
+                return None
+            self.songs.versions.commit(current, index=index, label='Add reference stems')
+        return self.save(job, status='ready', message='Five aligned stem groups are ready.',
+                         frames=manifest['frames'], sample_rate=manifest['sample_rate'])
 
     async def finish(self, job, stage, destination):
         self.save(job, status='converting', message='Reading the retained stem files.', progress=None)
         await self.idle(job)
-        song = self.songs.saved_song(job['song_id'])
+        song = await asyncio.to_thread(self.songs.saved_song, job['song_id'])
+        await self.idle(job)
         _, source = self.store.asset(song)
         if source['audio_sha256'] != job['audio_sha256']:
             raise StudioError('The saved reference changed before stem conversion.', 409)
-        self.store.storage.check(self.store.storage.config.reserve_bytes
-                                 + conversion_reserve(source['decoded_duration_seconds']))
+        await asyncio.to_thread(self.store.storage.check, self.store.storage.config.reserve_bytes
+                                + conversion_reserve(source['decoded_duration_seconds']))
+        await self.idle(job)
         loop = asyncio.get_running_loop()
 
         def update(message, progress):
@@ -268,16 +297,18 @@ class StemJobs:
         if destination.exists():
             # Identical, verified content may be reused, but a damaged historic
             # generation is never overwritten under its old version identity.
-            probe = self.songs.saved_song(job['song_id'])
+            probe = await asyncio.to_thread(self.songs.saved_song, job['song_id'])
+            await self.idle(job)
             probe['_reference_stems'] = {k: job[k] for k in ('audio_sha256', 'generation')}
             existing = await asyncio.to_thread(audio.load, self.store, probe, verify=True)
             await self.publish(job, existing[1])
             return
-        output.rename(destination)
-        sync_dir(destination.parent)
+        await self._transfer(job, output.rename, destination)
+        await self._transfer(job, sync_dir, destination.parent)
         await self.publish(job, manifest)
 
     async def download_outputs(self, job, stage, duration, outputs):
+        await self.idle(job)
         names = audio.CLOUD_SOURCES
         suffix = '.' + job.get('output_format', 'wav')
         remaining = [name for name in names if not (stage / (name + suffix)).is_file()]
@@ -290,7 +321,7 @@ class StemJobs:
         try:
             async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as download:
                 for name in remaining:
-                    self.check_cancelled(job)
+                    await self.idle(job)
                     path = stage / (name + suffix)
                     partial = path.with_suffix('.partial')
                     progress = {'completed': completed, 'total': len(names), 'unit': 'files',
@@ -303,12 +334,13 @@ class StemJobs:
                             raise StudioError('Cloud stems are unavailable or expired. No replacement was published.', 502)
                         size = 0
                         next_update = time.monotonic() + 1
+                        await self.idle(job)
                         with partial.open('wb') as stream:
                             async for block in response.content.iter_chunked(65536):
                                 size += len(block)
                                 if size > size_limit:
                                     raise StudioError('Cloud stem exceeds its expected size.', 502)
-                                stream.write(block)
+                                await self._transfer(job, stream.write, block)
                                 now = time.monotonic()
                                 if now >= next_update:
                                     self.check_cancelled(job)
@@ -317,9 +349,11 @@ class StemJobs:
                             self.check_cancelled(job)
                             if not size:
                                 raise DownloadInterrupted('Cloud audio delivery returned an empty file. Resume to try again.', 502)
-                            stream.flush()
-                            os.fsync(stream.fileno())
-                    partial.replace(path)
+                            await self.idle(job)
+                            await self._transfer(job, stream.flush)
+                            await self._transfer(job, os.fsync, stream.fileno())
+                    await self.idle(job)
+                    await self._transfer(job, partial.replace, path)
                     completed += 1
                     self.save(job, progress={'completed': completed, 'total': len(names), 'unit': 'files'})
         except TimeoutError as error:
@@ -331,9 +365,10 @@ class StemJobs:
         stage = None
         output_format = job.get('output_format', 'wav')
         try:
-            self.check_cancelled(job)
+            await self.idle(job)
             settings = audio.separation_settings(output_format)
-            song = self.songs.saved_song(job['song_id'])
+            song = await asyncio.to_thread(self.songs.saved_song, job['song_id'])
+            await self.idle(job)
             folder, source = self.store.asset(song)
             if source['audio_sha256'] != job['audio_sha256']:
                 raise StudioError('The saved reference changed before separation.', 409)
@@ -345,6 +380,7 @@ class StemJobs:
                 existing = await asyncio.to_thread(audio.load, self.store, probe, verify=True)
             except StudioError:
                 existing = None
+            await self.idle(job)
             if existing:
                 await self.publish(job, existing[1])
                 return
@@ -373,6 +409,7 @@ class StemJobs:
                         form.add_field('content', stream, filename='reference.' + upload_format,
                                        content_type='audio/' + upload_format)
                         uploaded = await self.request(session, 'POST', '/files', data=form)
+                    await self.idle(job)
                     self.save(job, status='submitting', message='Submitting one cloud separation request.')
                     # Persist submitting BEFORE the POST. A lost reply must not
                     # cause a second paid prediction on restart or network retry.

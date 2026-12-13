@@ -14,6 +14,7 @@ from .edits import EditConflict, digest
 from .song_lookup import MODEL, MODEL_LABEL, cited_answer, openai_request
 from .storage import StudioError, utcnow
 from .timing_review import overlay
+from .songs import wait_for_capture
 from .timing_timeline import at_position, mapped_chord_span, section_grid
 
 OPERATIONS = ('remap_lyrics', 'align_lyrics', 'research_chords', 'rename_section', 'research_key')
@@ -188,6 +189,8 @@ class SongRepair:
     def purge(self):
         now = time.monotonic()
         for job_id, job in list(self.jobs.items()):
+            if job['status'] == 'running' and self.songs.studio.capture_protected:
+                continue
             if job['expires'] <= now:
                 if job['status'] == 'running' and self.task and self.task[0] == job_id:
                     self.task[1].cancel()
@@ -260,7 +263,8 @@ class SongRepair:
         scope = job['section_id']
         changes, warnings = job['changes'], job['warnings']
         try:
-            async with asyncio.timeout(600):
+            async with asyncio.timeout(600) as budget:
+                await wait_for_capture(self.songs.studio, budget)
                 findings, operations, sources = await research_plan(key, original, scope, prompt)
                 job.update(findings=findings, sources=sources)
                 targets = {kind: set() for kind in OPERATIONS[:3]}
@@ -283,7 +287,7 @@ class SongRepair:
                             KEY.fullmatch(value) and value != song.get('key')):
                         note_change(changes, 'Song key', song.get('key'), value, 'Published source research.')
                         song['key'] = value
-                await self.research_timing(job, original, song, sections, targets)
+                await self.research_timing(job, original, song, sections, targets, budget=budget)
                 self.invalidate_review(original, song)
                 from .songs import check_record
                 check_record(copy.deepcopy(song))
@@ -296,6 +300,8 @@ class SongRepair:
         except Exception as error:
             job.update(status='failed', changes=[], message=str(error) if isinstance(error, StudioError)
                        else 'The repair could not be prepared. Try a narrower request.')
+        finally:
+            job['expires'] = time.monotonic() + PROPOSAL_SECONDS
 
     @staticmethod
     def invalidate_review(original, song):
@@ -311,11 +317,12 @@ class SongRepair:
         if changed and song.get('audio_quality'):
             song['audio_quality']['all_timings_verified'] = False
 
-    async def research_timing(self, job, original, song, sections, targets):
+    async def research_timing(self, job, original, song, sections, targets, *, budget=None):
         if not any(targets.values()):
             return
         warnings = job['warnings']
         try:
+            await wait_for_capture(self.songs.studio, budget)
             mapping = await asyncio.to_thread(self.songs.timing_repair.context, original)
             offsets, points = timing_repair.grid(song, mapping)
         except StudioError as error:
@@ -340,6 +347,7 @@ class SongRepair:
             return
         store = self.songs.reference.store
         try:
+            await wait_for_capture(self.songs.studio, budget)
             reference = await asyncio.to_thread(store.retain, original)
             duration = store.asset(original)[1]['decoded_duration_seconds']
         except StudioError as error:
@@ -361,6 +369,7 @@ class SongRepair:
                 try:
                     if sid in targets['align_lyrics'] and section.get('lyrics'):
                         _, _, segments = section_grid(timeline, sid)
+                        await wait_for_capture(self.songs.studio, budget)
                         await self.align_section(job, song, sid, mapping, offsets, points, segments, duration,
                                                  reference / 'reference.webm', folder / 'lyrics')
                 except StudioError as error:
@@ -368,6 +377,7 @@ class SongRepair:
                 if sid in targets['research_chords']:
                     try:
                         _, pulses, segments = section_grid(timeline, sid)
+                        await wait_for_capture(self.songs.studio, budget)
                         chart = await timing_repair.research_chords(reference / 'reference.webm', song, mapping, sid, folder)
                         self.update_chords(job, section, chart, pulses, segments)
                     except StudioError as error:

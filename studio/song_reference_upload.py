@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .song_reference import command
+from .songs import song_file_io
 from .storage import StudioError, atomic_json
 
 
@@ -37,7 +38,8 @@ def demuxer(header):
 
 
 class ReferenceUploads:
-    def __init__(self, root):
+    def __init__(self, root, *, songs=None):
+        self.songs = songs
         self.root = Path(root)
         self.lock = asyncio.Lock()
 
@@ -74,11 +76,15 @@ class ReferenceUploads:
                     async with asyncio.timeout(180):
                         with source.open('xb') as stream:
                             async for chunk in request.content.iter_chunked(65536):
+                                if self.songs is not None:
+                                    self.songs.require_processing()
                                 size += len(chunk)
                                 if size > MAX_UPLOAD_BYTES:
                                     raise StudioError('Audio files can be up to 128 MiB.', 413)
-                                stream.write(chunk)
+                                await song_file_io(stream.write, chunk)
                                 digest.update(chunk)
+                    if self.songs is not None:
+                        self.songs.require_processing()
                     with source.open('rb') as stream:
                         codec = demuxer(stream.read(12))
                     # Demux only the identified audio container and deny network protocols.
@@ -92,7 +98,7 @@ class ReferenceUploads:
                 except TimeoutError:
                     raise StudioError('Audio upload or conversion timed out.', 408) from None
                 except StudioError as error:
-                    if error.status in (413, 415):
+                    if error.status in (409, 413, 415):
                         raise
                     raise StudioError('Could not decode the selected audio file.', 422) from None
                 except (OSError, KeyError, ValueError):
@@ -101,6 +107,7 @@ class ReferenceUploads:
                     raise StudioError('Choose audio no longer than 15 minutes.', 422)
                 if not 0 < audio.stat().st_size <= 25 * 1024 * 1024:
                     raise StudioError('Normalized audio is too large for analysis.', 422)
+                fingerprint = await song_file_io(lambda: hashlib.sha256(audio.read_bytes()).hexdigest())
                 identifier = uuid4().hex
                 target = self.root/identifier
                 target.mkdir(mode=0o700)
@@ -108,7 +115,7 @@ class ReferenceUploads:
                     audio.replace(target/audio.name)
                     manifest = {'upload_id':identifier,'selection':'user_file','url':None,
                         'original_audio_sha256':digest.hexdigest(),
-                        'audio_sha256':hashlib.sha256((target/audio.name).read_bytes()).hexdigest(),
+                        'audio_sha256':fingerprint,
                         'decoded_duration_seconds':duration,'analysis_offset_seconds':0}
                     atomic_json(target/'reference-manifest.json', manifest)
                 except BaseException:

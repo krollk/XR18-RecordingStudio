@@ -32,6 +32,31 @@ CATALOG_TIMING_FIELDS = {
 }
 
 
+async def song_file_io(operation, *args):
+    """Finish a worker's file access before cancellation can close or remove it."""
+    task = asyncio.create_task(asyncio.to_thread(operation, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise
+
+
+async def wait_for_capture(studio, budget=None):
+    """Pause background work without holding transport locks or spending its timeout."""
+    if not studio.capture_protected:
+        return
+    if budget is not None:
+        remaining = budget.when() - asyncio.get_running_loop().time()
+        budget.reschedule(None)
+    try:
+        while studio.capture_protected:
+            await asyncio.sleep(.25)
+    finally:
+        if budget is not None:
+            budget.reschedule(asyncio.get_running_loop().time() + remaining)
+
+
 def _catalog_fields(row, fields):
     return {key: row[key] for key in fields if key in row}
 
@@ -352,6 +377,10 @@ class Songs:
         with self._read_lock:
             return copy.deepcopy(self._read_current())
 
+    def require_processing(self):
+        if self.studio.capture_protected:
+            raise StudioError("Stop recording or disarm before processing songs. Keep your draft and try again.", 409)
+
     def check_library_drive(self):
         try:
             self.studio.storage.check()
@@ -571,7 +600,10 @@ class Songs:
         if isinstance(action, str) and action.startswith('reference-'):
             return await self.reference.command(payload, showtime_guard=showtime_guard, showtime_prepared=showtime_prepared)
         if action in ('version-list', 'version-preview', 'version-major', 'version-restore', 'version-lyric-duplicate'):
+            # Even listing may import a legacy journal and publish archive heads.
+            self.require_processing()
             async with self.studio.lock:
+                self.require_processing()
                 if self.studio.state in ('backing-up', 'maintenance'):
                     raise StudioError('Wait for maintenance to finish.')
                 if action in ('version-restore', 'version-lyric-duplicate') or (action == 'version-major' and payload.get('full_audio_review') is True):
@@ -606,27 +638,30 @@ class Songs:
                     self.remember_reference_start(request_id)
                 return self.studio.snapshot(display=True)
         if action == "save-recover":
-            async with self.studio.lock:
-                from .reference_recovery import before_save, restore_lanes
-                from .timing_health import invalidate
-                async with self.io_lock:
-                    def recover_save():
-                        library = self.read()
-                        expected = check_record(copy.deepcopy(payload.get("song")))
-                        if payload.get("original") is not None:
-                            original = check_record(copy.deepcopy(payload["original"]))
-                            planned = before_save(self, self.document.read(), original, expected)
-                            invalidate(original, expected, planned[2] if planned else ())
-                            if planned:
-                                restore_lanes(expected, planned[4], planned[2])
-                        saved = next((song for song in library["songs"] if song["id"] == expected["id"]), None)
-                        if saved:
-                            expected["_reference_workspace"] = saved.get("_reference_workspace")
-                            expected["_reference_stems"] = saved.get("_reference_stems")
-                            saved = {**saved, "_reference_workspace": saved.get("_reference_workspace"),
-                                     "_reference_stems": saved.get("_reference_stems")}
-                        return {"library": library, "saved": saved == expected}
-                    return await asyncio.to_thread(recover_save)
+            from .reference_recovery import before_save, restore_lanes
+            from .timing_health import invalidate
+            async with self.io_lock:
+                def recover_save():
+                    # Compare one stable revision without holding Stop behind a drive read.
+                    identity = self.document.identity()
+                    library = self.read()
+                    expected = check_record(copy.deepcopy(payload.get("song")))
+                    if payload.get("original") is not None:
+                        original = check_record(copy.deepcopy(payload["original"]))
+                        planned = before_save(self, self.document.read(), original, expected)
+                        invalidate(original, expected, planned[2] if planned else ())
+                        if planned:
+                            restore_lanes(expected, planned[4], planned[2])
+                    saved = next((song for song in library["songs"] if song["id"] == expected["id"]), None)
+                    if saved:
+                        expected["_reference_workspace"] = saved.get("_reference_workspace")
+                        expected["_reference_stems"] = saved.get("_reference_stems")
+                        saved = {**saved, "_reference_workspace": saved.get("_reference_workspace"),
+                                 "_reference_stems": saved.get("_reference_stems")}
+                    if self.document.identity() != identity:
+                        raise UnconfirmedSongSave()
+                    return {"library": library, "saved": saved == expected}
+                return await asyncio.to_thread(recover_save)
         if action == "map": return {"song": to_song(payload.get("source_map"))}
         if action == "import":
             document = payload.get("document")
@@ -641,7 +676,9 @@ class Songs:
             if len({s["id"] for s in songs}) != len(songs): raise StudioError("Imported song IDs must be unique.", 400)
             return {"songs": songs, "issues": {s["id"]: issues(s) for s in songs}}
         if action in ("save", "undo", "redo"):
+            self.require_processing()
             async with self.studio.lock:
+                self.require_processing()
                 if self.studio.state in ("backing-up", "maintenance"): raise StudioError("Wait for maintenance to finish.")
                 if action == 'save' and self.studio.state == 'idle':
                     for song in payload.get('songs', []):
@@ -841,6 +878,7 @@ class Songs:
             timeline["count_in"] = bars = 1
         warnings = []
         if (options.get("voice", True) or payload.get('prepare_muted_voice') is True) and arrangement and not capturing:
+            self.require_processing()
             phrases = [s["label"] for s in timeline["sections"]] + [c["text"] for c in timeline["cues"]]
             clips, warnings = await asyncio.to_thread(self.speech.prepare, phrases, self.studio.config.sample_rate)
             timeline["clips"] = {text: c["path"] for text, c in clips.items()}

@@ -43,6 +43,12 @@ try {
   damaged = false;
   await page.getByRole("button",{name:"Refresh", exact:true}).click();
   await page.getByText(key, {exact:true}).waitFor({state:"detached"});
+  sockets.at(-1).send(JSON.stringify({...frame,state:"armed",capture_protected:true,
+    armed:{session:"Test",take:"001",channels:[{input:1,name:"Signal"}]}}));
+  await page.goto(origin+"#/record");
+  await page.getByText(/Studio downloads share 1 MiB/).waitFor();
+  sockets.at(-1).send(JSON.stringify(frame));
+  await page.getByText(/Studio downloads share 1 MiB/).waitFor({state:"detached"});
   assert.deepEqual(actions, []);
   assert.deepEqual(errors, []);
   console.log("Member warning, healthy listing and refresh passed");

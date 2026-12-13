@@ -400,7 +400,12 @@ class Showtime:
         assets = {}
         storage = {}
 
+        def idle():
+            if self.studio.state != 'idle':
+                raise StudioError('Practice downloads will update when Studio is idle.', 409)
+
         def include(path, content_type):
+            idle()
             path = Path(path)
             if not path.is_file() or path.is_symlink():
                 raise StudioError('A practice asset is unavailable.', 503)
@@ -412,7 +417,9 @@ class Showtime:
         arrangement = song.get('arrangement') or {'sections': [], 'cues': []}
         phrases = list(dict.fromkeys([s.get('spoken_label') or s['name'] for s in arrangement['sections']]
                                      + [c['text'] for c in arrangement['cues']]))
+        idle()
         clips, warnings = songs.speech.prepare(phrases, self.studio.config.sample_rate) if phrases else ({}, [])
+        idle()
         voice = {name: include(clip['path'], 'audio/wav') for name, clip in clips.items()}
         reference = None
         store = songs.reference.store
@@ -427,13 +434,10 @@ class Showtime:
                 alignment, _ = load(store, song, info)
                 mapping = adjusted(info, alignment, song['bpm'])
                 reference.update(anchors=mapping['anchors'], review=mapping['review'])
+            idle()
             stems = load_stems(store, song, verify=True)
             if stems:
                 root, stem_manifest = stems
-                def idle():
-                    if self.studio.state != 'idle':
-                        raise StudioError('Practice downloads will update when Studio is idle.', 409)
-
                 def include_chunks(pcm_root, chunks):
                     timing_keys = ('start_frame', 'frames', 'trim_start', 'encoded_frames')
                     return [{'asset': include(pcm_root / chunk['name'], 'application/octet-stream'),
@@ -450,6 +454,7 @@ class Showtime:
                     'chunks': assets_for_chunks}
                 if audio_format == OPUS_FORMAT:
                     reference['pcm']['encoding'] = OPUS_FORMAT
+        idle()
         manifest = {'version': 1, 'song': chart(song), 'voice': voice, 'reference': reference,
                     'assets': assets, 'warnings': warnings}
         if reference and reference.get('pcm'):

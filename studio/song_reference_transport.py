@@ -216,7 +216,7 @@ class ReferenceTransport:
         from .songs import check_record
         action=payload['action'].removeprefix('reference-')
         if action == 'stems-status':
-            song = self.songs.saved_song(payload.get('song_id'))
+            song = await asyncio.to_thread(self.songs.saved_song, payload.get('song_id'))
             from .reference_stems import load
             try:
                 loaded = await asyncio.to_thread(load, self.store, song)
@@ -305,6 +305,7 @@ class ReferenceTransport:
             if action in ('marker-snapshot', 'marker-preview', 'marker-save', 'marker-calibrate',
                           'marker-prepare-grid', 'marker-audition'):
                 from .section_markers import calculate, spans
+                self.songs.require_processing()
                 if action != 'marker-snapshot':
                     self.studio._require_idle()
                 if action in ('marker-save', 'marker-prepare-grid', 'marker-calibrate', 'marker-audition') and (
@@ -392,6 +393,7 @@ class ReferenceTransport:
                 )
                 return await asyncio.to_thread(self._saved_status, {'song_id': song['id']})
             if action=='verify-section':
+                self.songs.require_processing()
                 song=check_record(copy.deepcopy(payload.get('song')))
                 mapping=self.store.status(song)
                 if mapping.get('timing')!='unverified':

@@ -751,6 +751,12 @@ function Record() {
           </p>
           <p>{estimate?.minutes == null ? "Recording time unavailable"
             : "About " + estimate.minutes + " min left after reserve"}</p>
+          {connected && s?.capture_protected && (
+            <p className="hint">
+              Studio downloads share 1 MiB/s. Save song edits after Stop or Disarm.
+              Wait until then to copy files over Windows sharing.
+            </p>
+          )}
           {estimate?.live && <p>
             Peak queue {estimate.peak != null && estimate.capacity ? estimate.peak + "/" + estimate.capacity : "unknown"} blocks
             {" / "}Longest disk sync {estimate.sync == null ? "unknown" : Math.ceil(estimate.sync) + " ms"}

@@ -13,6 +13,7 @@ from .storage import StudioError, atomic_json, utcnow
 from .song_map import MAX_SONG_LABEL_LENGTH, research_input
 from .song_research_quality import RESEARCH_TIMEOUT_SECONDS
 from .song_reference_upload import ReferenceUploads
+from .songs import wait_for_capture
 
 RUNNER = Path('/opt/xr18-studio/cloud-analysis/runner.py')
 RELEASE_RUNNER = Path(__file__).resolve().parent / 'cloud-analysis' / 'runner.py'
@@ -54,7 +55,7 @@ class CloudAudioJobs:
     def __init__(self, state, songs=None):
         self.songs = songs
         self.root = Path(state) / 'song-cloud-jobs'
-        self.uploads = ReferenceUploads(Path(state) / 'song-reference-uploads')
+        self.uploads = ReferenceUploads(Path(state) / 'song-reference-uploads', songs=songs)
         self.tasks = {}
         self.start_lock = asyncio.Lock()
 
@@ -144,6 +145,8 @@ class CloudAudioJobs:
 
     async def start(self, key, payload):
         async with self.start_lock:
+            if self.songs is not None:
+                self.songs.require_processing()
             return await self._start(key, payload)
 
     async def _start(self, key, payload):
@@ -184,6 +187,8 @@ class CloudAudioJobs:
                 raise StudioError('This song’s research has changed. Reopen Research song to use its latest log.', 409)
         elif payload.get('previous_job_id') and not existing:
             raise StudioError('Choose the song that owns the previous research log.', 400)
+        if self.songs is not None:
+            self.songs.require_processing()
         worker = runner_path(mode)
         if not worker.is_file(): raise StudioError('Cloud analysis worker is not installed.', 503)
         stat = worker.stat()
@@ -229,6 +234,8 @@ class CloudAudioJobs:
         folder = self.folder(identifier)
         proc = None
         try:
+            if self.songs is not None:
+                await wait_for_capture(self.songs.studio)
             mode = json.loads((folder/'job.json').read_text())['mode']
             proc = await asyncio.create_subprocess_exec(sys.executable, '-B', str(runner_path(mode)), str(folder),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)

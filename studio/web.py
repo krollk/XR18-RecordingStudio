@@ -22,6 +22,7 @@ from cryptography import x509
 from .config import Config
 from .engine import Engine
 from .service import Studio
+from .transfers import AudioResponse, Transfers
 from .storage import StudioError, track_filename
 from .edits import EditConflict
 from .ai_settings import register_ai
@@ -30,6 +31,7 @@ from .showtime import Showtime, now_ms
 STATIC = Path(__file__).parent / "static"
 LOG = logging.getLogger(__name__)
 STUDIO = web.AppKey("studio", Studio)
+TRANSFERS = web.AppKey("transfers", Transfers)
 SOCKETS = web.AppKey("sockets", set)
 READ_LIMIT = web.AppKey("read_limit", asyncio.Semaphore)
 PAIRING_ORIGINS = web.AppKey("pairing_origins", tuple)
@@ -78,28 +80,43 @@ async def timing_review_audio(request):
     repair = request.app[STUDIO].songs.timing_repair
     identifier = request.match_info['identifier']
     clip = request.match_info['clip']
-    repair.read(identifier)
-    if len(clip) != 64 or any(c not in '0123456789abcdef' for c in clip):
-        raise StudioError('Invalid recording excerpt.', 404)
-    path = repair.path(identifier) / ('review-' + clip + '.wav')
-    if not path.is_file() or path.is_symlink():
-        raise StudioError('Listen to this change to prepare its excerpt.', 404)
-    return web.FileResponse(path, headers={'Content-Type':'audio/wav'})
+
+    def resolve():
+        repair.read(identifier)
+        if len(clip) != 64 or any(c not in '0123456789abcdef' for c in clip):
+            raise StudioError('Invalid recording excerpt.', 404)
+        path = repair.path(identifier) / ('review-' + clip + '.wav')
+        if not path.is_file() or path.is_symlink():
+            raise StudioError('Listen to this change to prepare its excerpt.', 404)
+        return path
+
+    async with request.app[READ_LIMIT]:
+        path = await asyncio.to_thread(resolve)
+    return AudioResponse(request.app[TRANSFERS], path, headers={'Content-Type': 'audio/wav'})
 
 
 async def reference_gap_audio(request):
     from .timing_repair import excerpt
-    songs = request.app[STUDIO].songs
+    studio = request.app[STUDIO]
+    songs = studio.songs
+
+    def require_encoder():
+        if studio.capture_protected:
+            raise StudioError('Wait until recording finishes before generating an excerpt.', 409)
+
+    require_encoder()
     async with request.app[READ_LIMIT]:
+        require_encoder()
         song = await asyncio.to_thread(songs.saved_song, request.match_info['song_id'])
         store = songs.reference.store
-        folder, manifest = store.asset(song)
+        folder, manifest = await asyncio.to_thread(store.asset, song)
         if manifest['audio_sha256'] != request.match_info['sha']:
             raise StudioError('The reference recording changed. Preview the gap again.', 409)
         start, end = float(request.query['start']), float(request.query['end'])
         end = min(end, manifest['decoded_duration_seconds'])
         if not (0 <= start < end and end - start <= 30):
             raise StudioError('Choose up to 30 seconds inside the recording.', 422)
+        require_encoder()
         with tempfile.TemporaryDirectory() as directory:
             clip = Path(directory) / 'boundary.wav'
             await excerpt(store.storage.safe(folder / 'reference.webm'), clip, start, end)
@@ -199,7 +216,7 @@ async def showtime_request(request):
         sha = request.match_info['sha']
         if sha not in paths:
             raise StudioError('This practice asset has changed. Refresh the song pack.', 409)
-        return web.FileResponse(paths[sha], headers={'Content-Type': manifest['assets'][sha]['type']})
+        return AudioResponse(request.app[TRANSFERS], paths[sha], headers={'Content-Type': manifest['assets'][sha]['type']})
     if action == 'command':
         payload = await request.json()
         if not isinstance(payload, dict):
@@ -330,12 +347,11 @@ async def websocket(request):
 
 
 async def download(request):
-    studio = request.app[STUDIO]
+    studio, transfers = request.app[STUDIO], request.app[TRANSFERS]
     session, take = request.match_info["session"], request.match_info["take"]
     filename = request.match_info["filename"]
-    async with studio.lock:
-        if studio.state == "backing-up":
-            raise StudioError("Wait for the backup operation before downloading")
+
+    def resolve():
         manifest = studio.storage.manifest(session, take)
         directory = studio.storage.generation(session, take, manifest)
         if filename in ("mix.wav", "preview.mp3"):
@@ -344,51 +360,51 @@ async def download(request):
             path = studio.storage.safe(directory / filename)
         else:
             raise StudioError("Unknown audio file", 404)
-        # Pin the generation until aiohttp completes its range-aware sendfile.
-        studio.storage.pin(directory)
-    class PinnedResponse(web.FileResponse):
-        async def prepare(self, req):
-            try:
-                return await super().prepare(req)
-            finally:
-                studio.storage.unpin(directory)
-    response = PinnedResponse(path)
+        return directory, path
+
+    directory, path = await transfers.pin(resolve)
+    response = AudioResponse(transfers, path, directory=directory)
     if request.query.get("download") == "1":
         response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
 
 
 async def room_export_download(request):
-    studio = request.app[STUDIO]
-    fields = request.match_info
-    async with studio.lock:
-        if studio.state == 'backing-up': raise StudioError('Wait for the backup operation before downloading')
-        path,metadata = studio.room_exports.download(fields['session'],fields['take'],fields['generation'],fields['identifier'],fields['filename'])
-        directory = path.parent.parent.parent
-        studio.storage.pin(directory)
-    class ExportResponse(web.FileResponse):
-        async def prepare(self,req):
-            try: return await super().prepare(req)
-            finally: studio.storage.unpin(directory)
-    response = ExportResponse(path)
-    if request.query.get('download') == '1':
-        extension = path.suffix
-        name = f"{metadata['session']} - {metadata['take']} - {metadata['section']['name']} - Main LR{extension}"
-        response.headers['Content-Disposition'] = "attachment; filename*=UTF-8''"+quote(name,safe='')
-    return response
+    studio, transfers = request.app[STUDIO], request.app[TRANSFERS]
+    fields = tuple(request.match_info[key] for key in ('session', 'take', 'generation', 'identifier', 'filename'))
+    attachment = request.query.get('download') == '1'
+
+    def resolve():
+        path, metadata = studio.room_exports.download(*fields)
+        headers = {}
+        if attachment:
+            name = f"{metadata['session']} - {metadata['take']} - {metadata['section']['name']} - Main LR{path.suffix}"
+            headers['Content-Disposition'] = "attachment; filename*=UTF-8''" + quote(name, safe='')
+        return path.parent.parent.parent, path, headers
+
+    directory, path, headers = await transfers.pin(resolve)
+    return AudioResponse(transfers, path, directory=directory, headers=headers)
 
 
 async def archive(request):
-    studio = request.app[STUDIO]
+    studio, transfers = request.app[STUDIO], request.app[TRANSFERS]
     session, take = request.match_info["session"], request.match_info["take"]
-    async with studio.lock:
-        if studio.state == "backing-up":
-            raise StudioError("Wait for the backup operation before downloading")
+
+    def resolve():
         manifest = studio.storage.manifest(session, take)
         directory = studio.storage.generation(session, take, manifest)
-        studio.storage.pin(directory)
-        mix = studio.mix(session, take)
-    chunks = queue.Queue(maxsize=8)
+        return directory, manifest, studio.mix(session, take)
+
+    async with transfers.archives:
+        directory, manifest, mix = await transfers.pin(resolve)
+        try:
+            return await stream_archive(request, directory, take, manifest, mix)
+        finally:
+            studio.storage.unpin(directory, defer_cleanup=True)
+
+
+async def stream_archive(request, directory, take, manifest, mix):
+    chunks = queue.Queue(maxsize=1)
     cancelled = threading.Event()
     errors = []
     def put(value):
@@ -425,12 +441,16 @@ async def archive(request):
     response = web.StreamResponse(headers={"Content-Type": "application/x-tar", "Content-Disposition": f'attachment; filename="{take}.tar"'})
     try:
         await response.prepare(request)
+        if request.method == "HEAD":
+            return response
         worker.start()
         while True:
             data = await asyncio.to_thread(chunks.get)
             if data is None:
                 break
-            await response.write(data)
+            await request.app[TRANSFERS].pace(len(data))
+            async with asyncio.timeout(30):
+                await response.write(data)
         if errors:
             raise errors[0]
         await response.write_eof()
@@ -438,8 +458,10 @@ async def archive(request):
     finally:
         cancelled.set()
         if worker.ident:
+            # Cancelling to_thread(chunks.get) does not stop the blocked reader.
+            with contextlib.suppress(queue.Full):
+                chunks.put_nowait(None)
             await asyncio.to_thread(worker.join)
-        studio.storage.unpin(directory)
 
 
 def create_app(config, engine=None):
@@ -448,6 +470,7 @@ def create_app(config, engine=None):
     showtime = Showtime(studio)
     app[SHOWTIME] = showtime
     app[STUDIO] = studio
+    app[TRANSFERS] = Transfers(studio)
     app[PAIRING_ORIGINS] = certificate_pairing_origins(config)
     app[SOCKETS] = set()
     app[READ_LIMIT] = asyncio.Semaphore(2)

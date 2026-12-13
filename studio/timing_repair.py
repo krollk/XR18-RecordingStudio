@@ -14,6 +14,7 @@ from .lyric_words import set_word_timings
 from .timing_cache import matching_timing_jobs
 from .song_forced_quality import assess, read_limited, tokens
 from .song_cue import pair_decision
+from .songs import wait_for_capture
 
 
 def grid(song, mapping):
@@ -267,10 +268,12 @@ class TimingRepair:
         path = self.path(job['id'])
         try:
             song=job['song'];store=self.songs.reference.store
+            await wait_for_capture(self.songs.studio)
             folder=await asyncio.to_thread(store.retain,song)
             duration=store.asset(song)[1]['decoded_duration_seconds']
             results=[]
             for sid in job.get('section_ids',[job.get('section_id')]):
+                await wait_for_capture(self.songs.studio)
                 section=next(s for s in song['arrangement']['sections'] if s['id']==sid)
                 job['message']='Researching '+section['name']+' against the synced recording.'
                 atomic_json(path/'job.json',job)
@@ -291,6 +294,7 @@ class TimingRepair:
                         result['lyric_error']=str(error) if isinstance(error,StudioError) else 'Lyric analysis failed; existing evidence preserved.'
                 job['message']='Analysing chord changes in '+section['name']+'.'
                 atomic_json(path/'job.json',job)
+                await wait_for_capture(self.songs.studio)
                 try:result['chords']=await research_chords(folder/'reference.webm',song,job['mapping'],sid,work)
                 except Exception as error:result['chord_error']=str(error) if isinstance(error,StudioError) else 'Chord analysis failed; existing chords preserved.'
                 results.append(result)

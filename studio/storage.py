@@ -116,11 +116,11 @@ class Storage:
     def pin(self, directory):
         self.pins[directory] = self.pins.get(directory, 0) + 1
 
-    def unpin(self, directory):
+    def unpin(self, directory, *, defer_cleanup=False):
         self.pins[directory] -= 1
         if self.pins[directory] == 0:
             del self.pins[directory]
-            if directory in self.pending_cleanup:
+            if not defer_cleanup and directory in self.pending_cleanup:
                 self.pending_cleanup.remove(directory)
                 self.cleanup(directory)
 

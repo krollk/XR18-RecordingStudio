@@ -91,6 +91,7 @@ export type Take = Selection & {
   attempts?: { status?: string; generation: string; error?: string; created_at?: string }[];
 };
 export type Status = {
+  capture_protected?: boolean;
   songs?: {
     reference?: boolean;
     run_id: string;

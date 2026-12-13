@@ -111,6 +111,7 @@ class Studio:
         self.drive_timeout = 2.0
         self._read_slot = asyncio.Lock()
         self._pending_read = None
+        self._catalog_slot = asyncio.Lock()
         self._write_slot = asyncio.Lock()
         self.live_inputs = []
         self.transition_ms = 0
@@ -182,6 +183,7 @@ class Studio:
         self.routing_backup = None
         self.sharing = Sharing(config.sharing_socket)
         self.sharing_task = None
+        self._sharing_change = asyncio.Lock()
         try:
             if config.routing_backup.exists():
                 backup = read_json(config.routing_backup)
@@ -210,6 +212,13 @@ class Studio:
         self.room_exports = RoomExports(self)
         from .songs import Songs
         self.songs = Songs(self)
+
+    @property
+    def capture_protected(self):
+        # An armed click run stays in the Songs state. Keep protection until
+        # the engine has joined the writer and the attempt has been resolved.
+        return (self.armed is not None or self.active is not None or
+                self.state in ("armed", "starting", "recording", "finalising", "reconciling"))
 
     async def _verified_stop(self):
         # Only Stop joins both native workers. A poll can report idle while the
@@ -399,6 +408,7 @@ class Studio:
         storage_error, free = self.display_storage if display else self._read_display_storage()
         return {"state": self.state, "armed": self.armed, "active": self.active,
                 "capture_interrupted": self.capture_interrupted,
+                "capture_protected": self.capture_protected,
                 "recovery_pending": bool(self.interruptions or self.unreadable_interruptions),
                 "playback_mode": self.playback_mode, "playback_generation": self.playback_generation,
                 "songs": self.songs.brief(),
@@ -952,6 +962,8 @@ class Studio:
         if command == "appliance":
             async with self.lock:
                 self._require_idle()
+                if self._sharing_change.locked() or self.personal_mixes.writing:
+                    raise StudioError("Wait for sharing or member profile changes before maintenance")
                 if self.render_request or self.storage.pins:
                     raise StudioError("Wait for rendering and downloads before maintenance")
                 action = payload.get("action")
@@ -1053,11 +1065,21 @@ class Studio:
                     raise StudioError(str(error)) from error
                 return self.snapshot(display=True)
         if command == "sharing":
-            async with self.lock:
-                if self.state == "maintenance":
-                    raise StudioError("Wait for maintenance to finish")
-                await self.sharing.set_enabled(payload.get("enabled"))
-            return self.snapshot(display=True)
+            async def change_sharing():
+                async with self._sharing_change:
+                    async with self.lock:
+                        if self.state in ("maintenance", "backing-up", "reconciling"):
+                            raise StudioError("Wait for the current operation before changing sharing")
+                    # Samba may be waiting for the LAN. Never hold up Stop.
+                    await self.sharing.set_enabled(payload.get("enabled"))
+                return self.snapshot(display=True)
+
+            operation = asyncio.create_task(change_sharing())
+            try:
+                return await asyncio.shield(operation)
+            except asyncio.CancelledError:
+                await operation
+                raise
         if command == "routing":
             return await self.set_routing(payload.get("mode"))
         if command == "refresh-routing":
@@ -1077,8 +1099,35 @@ class Studio:
             async with self.lock:
                 if self.state == "maintenance":
                     raise StudioError("Wait for maintenance to finish")
-                result = await self._command(command, payload)
-                return result if result is not None else self.snapshot(display=True)
+                if not self.capture_protected or command not in ("library", "trash", "waveform", "render"):
+                    result = await self._command(command, payload)
+                    return result if result is not None else self.snapshot(display=True)
+                # Capture already excludes library edits. Read without blocking
+                # Stop, and discard the result if the take changed underneath it.
+                state, active, armed = self.state, self.active, self.armed
+                if command in ("waveform", "render") and state not in ("armed", "recording"):
+                    raise StudioError("Wait for recording to finish before checking previews")
+            # One background lookup. Never occupy the free-space probe slot.
+            async with self._catalog_slot:
+                if self.state != state or self.active is not active or self.armed is not armed:
+                    raise StudioError("Recording changed. Refresh the library and try again.")
+                if command == "library":
+                    result = await asyncio.to_thread(self.library.catalog)
+                elif command == "trash":
+                    result = await asyncio.to_thread(self.library.trash_list)
+                elif command == "waveform":
+                    *_, result = await asyncio.to_thread(self._waveform_cache, payload)
+                else:
+                    result = await asyncio.to_thread(self.storage.manifest, payload.get("session"), payload.get("take"))
+            async with self.lock:
+                if self.state != state or self.active is not active or self.armed is not armed:
+                    raise StudioError("Recording changed. Refresh the library and try again.")
+                if command == "render":
+                    self._queue_render(payload, result)
+                    return self.snapshot(display=True)
+                if command == "waveform" and result is None:
+                    raise StudioError("Stop or disarm before generating a waveform")
+                return result
         worker = asyncio.create_task(serial())
         try:
             return await asyncio.shield(worker)
@@ -1276,11 +1325,9 @@ class Studio:
             document.change(revision, value, label="Sections & take notes")
             return annotation_view(document)
         elif command == "waveform":
-            manifest = self.storage.manifest(payload.get("session"), payload.get("take"))
-            directory = self.storage.generation(manifest["session"], manifest["take"], manifest)
-            cache = self.storage.safe(directory / "waveform.json")
-            if cache.exists():
-                return read_json(cache)
+            manifest, directory, cache, value = await self._drive_read(self._waveform_cache, payload)
+            if value is not None:
+                return value
             self._require_idle()
             process = None
             self.state = "analysing"
@@ -1545,17 +1592,26 @@ class Studio:
             self.mix_leases.release(str(directory))
             return {"mix":mix,"mix_history":view,"preview_ready":self._preview_ready(directory,mix)}
         elif command == "render":
-            if self.render_request or (self.render_task and not self.render_task.done()):
-                raise StudioError("A preview is already queued or rendering")
-            if self.state not in ("idle", "recording", "armed"):
+            if self.state != "idle":
                 raise StudioError("Stop playback before generating a preview")
-            session, take = payload.get("session"), payload.get("take")
-            manifest = self.storage.manifest(session, take)
-            self.render_request = {"session": session, "take": take, "generation": manifest["generation"]}
-            self.render_status = {"state": "queued", **self.render_request}
-            self._dispatch_render()
+            manifest = await self._drive_read(self.storage.manifest, payload.get("session"), payload.get("take"))
+            self._queue_render(payload, manifest)
         else:
             raise StudioError("Unknown command", 404)
+
+    def _waveform_cache(self, payload):
+        manifest = self.storage.manifest(payload.get("session"), payload.get("take"))
+        directory = self.storage.generation(manifest["session"], manifest["take"], manifest)
+        cache = self.storage.safe(directory / "waveform.json")
+        return manifest, directory, cache, read_json(cache) if cache.exists() else None
+
+    def _queue_render(self, payload, manifest):
+        if self.render_request or (self.render_task and not self.render_task.done()):
+            raise StudioError("A preview is already queued or rendering")
+        self.render_request = {"session": payload["session"], "take": payload["take"],
+                               "generation": manifest["generation"]}
+        self.render_status = {"state": "queued", **self.render_request}
+        self._dispatch_render()
 
     def _check_capture(self, result):
         if result.get("error"):
@@ -1840,6 +1896,15 @@ class Studio:
                     if status.get("mode") == "recording" and self.state != "recording":
                         self._reconcile("The engine is recording without a matching controller attempt.")
                         continue
+                    # A browser may finish reading an overwritten take during
+                    # the next recording. Revalidate and retire one old copy at
+                    # a time, only after confirming idle, off the event loop.
+                    if (self.state == "idle" and status.get("mode") == "idle"
+                            and not self.capture_protected and self.storage.pending_cleanup):
+                        old = next((p for p in self.storage.pending_cleanup if p not in self.storage.pins), None)
+                        if old is not None:
+                            self.storage.pending_cleanup.remove(old)
+                            await self._drive_write(self.storage.cleanup, old)
                     if self.state == "recording":
                         self._check_capture(status)
                         await self._check_drive(self.config.reserve_bytes)

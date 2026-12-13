@@ -48,6 +48,7 @@ def require_key_admin(request):
 
 class AISettings:
     def __init__(self, config, songs=None):
+        self.songs = songs
         self.store = CredentialStore(config.routing_backup.parent, config.drive)
         self.providers = ProviderStore(config.routing_backup.parent, config.drive)
         self.provider_checks = {}
@@ -149,6 +150,10 @@ class AISettings:
         origin = request.headers.get("Origin")
         if origin and origin != request.scheme + "://" + request.host:
             raise StudioError("The integration request must come from this studio origin.", 403)
+        processing = action in ('research-upload', 'research-start', 'cloud-start', 'agent-start', 'agent-resume',
+                                'repair-start', 'repair-apply', 'stems-start', 'stems-retry', 'lookup')
+        if processing and self.songs is not None:
+            self.songs.require_processing()
         if action == 'research-upload':
             return web.json_response(await self.cloud_jobs.uploads.receive(request))
         # Limit both fixed-length and chunked bodies before decoding secrets.
@@ -160,6 +165,8 @@ class AISettings:
         try: payload = json.loads(raw)
         except (ValueError, UnicodeError): raise StudioError("Send a valid JSON object.", 400) from None
         if not isinstance(payload, dict): raise StudioError("Send a JSON object.", 400)
+        if processing and self.songs is not None:
+            self.songs.require_processing()  # Capture may have started while receiving the body.
         if action=='connections':
             status = self.status(request)
             key = self.lookup_key() if status['ready'] else None
@@ -263,6 +270,8 @@ class AISettings:
         if action == 'research-ready': return web.json_response(await self.research_ready(key))
         if action == 'research-start':
             ready = await self.research_ready(key, force=True)
+            if self.songs is not None:
+                self.songs.require_processing()
             if not ready['available'] and not (payload.get('audio_reference_url') or payload.get('upload_id')):
                 raise StudioError(ready['message'], 503)
             self.check_current_key(key)
