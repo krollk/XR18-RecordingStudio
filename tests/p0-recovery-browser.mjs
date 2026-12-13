@@ -31,6 +31,11 @@ try {
     {...candidate,role:"new",generation:"gen-new",verified:false,error:"Track missing"},
   ]};
   let resolved=false, stops=0;
+  let changes=[{path:"/routing/usb/01/src",before:8,after:0},{path:"/ch/09/preamp/rtnsw",before:1,after:0}];
+  const approvals=[], previews=[];
+  await page.addInitScript(() => localStorage.setItem("xr18-studio-preferences-v1", JSON.stringify({
+    version:1, selection:{session:"Band",take:""}, inputs:[1], names:{}, playbackMode:"multitrack",
+  })));
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname.slice(5);
     let json={};
@@ -39,6 +44,14 @@ try {
       : take]};
     else if (path==="sessions") json={sessions:["Band"]};
     else if (path==="sessions/Band/takes") json={takes:[take]};
+    else if (path==="prepare-arm") {
+      previews.push(route.request().postDataJSON());
+      json={token:changes.length ? "preview-"+previews.length : null,device:"Test desk",changes};
+    }
+    else if (path==="arm") {
+      approvals.push(route.request().postDataJSON());
+      json=status;
+    }
     else if (path==="stop") {
       stops++;
       json={...status,capture_interrupted:true,error:"Recording interrupted. Inspect recovery."};
@@ -72,6 +85,25 @@ try {
   assert.equal(stops,1);
   await page.getByRole("link",{name:"Inspect recording recovery"}).click();
   await page.getByRole("heading",{name:"Trash & recording recovery"}).waitFor();
+  socket.send(JSON.stringify({...status,soundcheck:{active:true,return_available:true,recovery_required:true,error:"Lost mixer"}}));
+  await page.getByText("Live routing unverified",{exact:true}).waitFor();
+  await page.goto(origin + "#/record");
+  await page.getByText("Live routing unverified",{exact:true}).waitFor();
+  socket.send(JSON.stringify({...status,soundcheck:{active:true,return_available:true}}));
+  await page.getByText("USB soundcheck is active",{exact:true}).waitFor();
+  socket.send(JSON.stringify(status));
+  await button("Arm new").click();
+  await page.getByText("Test desk",{exact:true}).waitFor();
+  await page.getByText(/USB send 1 source/).waitFor();
+  await page.getByText(/Channel 9 input selector/).waitFor();
+  await button("Cancel").click();
+  assert.deepEqual(approvals,[]);
+  await button("Arm new").click();
+  await Promise.all([page.waitForResponse(r=>r.url().endsWith("/api/arm")),button("Apply routing and arm").click()]);
+  assert.deepEqual(approvals,[{...previews[1],routing_token:"preview-2",confirmed:true}]);
+  changes=[];
+  await Promise.all([page.waitForResponse(r=>r.url().endsWith("/api/arm")),button("Arm new").click()]);
+  assert.deepEqual(approvals[1],previews[2]);
   assert.deepEqual(errors,[]);
   console.log("Phone recovery checks passed");
 } finally {

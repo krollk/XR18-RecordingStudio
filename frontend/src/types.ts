@@ -186,6 +186,7 @@ export type Status = {
   };
   soundcheck: {
     active: boolean;
+    recovery_required?: boolean;
     return_available: boolean;
     error?: string;
     loop: Loop;

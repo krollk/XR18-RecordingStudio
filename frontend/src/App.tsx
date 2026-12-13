@@ -188,6 +188,7 @@ export function App() {
     s?.state === "reconciling" ||
     !!s?.capture_interrupted ||
     !!s?.error ||
+    !!s?.soundcheck.recovery_required ||
     !!s?.soundcheck.error ||
     !!s?.storage_error ||
     (s?.console.status || s?.console.state) !== "online";
@@ -207,7 +208,7 @@ export function App() {
       previousScreen.current = screenPath;
     }
   }, [screenPath, currentScreen]);
-  const active = s?.soundcheck.active || s?.stereo_return_active;
+  const active = s?.soundcheck.active || s?.stereo_return_active || s?.soundcheck.recovery_required;
   return (
     <div className="app">
       <a
@@ -256,7 +257,7 @@ export function App() {
           <div className={"mode " + (active ? "virtual" : "")}>
             <Radio size={16} />
             {active
-              ? s?.routing.mode === "unknown"
+              ? s?.soundcheck.recovery_required || s?.routing.mode === "unknown"
                 ? "SOUNDCHECK · ROUTING UNVERIFIED"
                 : s?.stereo_return_active
                   ? s?.playback_mode === "stereo"
@@ -313,6 +314,18 @@ export function App() {
               <strong>Recording interrupted</strong>
               <p>Check the available audio before starting a new take.</p>
               <NavLink to="/library?section=recovery">Inspect recording recovery</NavLink>
+            </section>
+          )}
+          {(s?.soundcheck.recovery_required || s?.soundcheck.active) && (
+            <section className="appliance-warning" role={s.soundcheck.recovery_required ? "alert" : "status"}>
+              <strong>{s.soundcheck.recovery_required ? "Live routing unverified" : "USB soundcheck is active"}</strong>
+              {s.soundcheck.error && <p>{s.soundcheck.error}</p>}
+              <p>Stop leaves soundcheck routing in place. Check the intended XR18 in X AIR.
+                Verify channel and Aux sources against the live patch before performing.</p>
+              {s.soundcheck.return_available ? (
+                <button disabled={!connected || !!busy || !["idle", "playing", "paused"].includes(s.state)}
+                  onClick={() => run("return-live")}>Return Live and verify inputs</button>
+              ) : <p>Automatic return unavailable. Restore the saved live patch directly on the mixer.</p>}
             </section>
           )}
           <BackupNotice />
@@ -578,6 +591,28 @@ function Transport() {
     </footer>
   );
 }
+type RoutingChange = { path: string; before: number; after: number };
+type RoutingPreview = { token: string | null; device: string | null; changes: RoutingChange[] };
+
+function describeRouting({ path, before, after }: RoutingChange) {
+  const parts = path.split("/");
+  const field = parts.at(-1);
+  const selector = field === "rtnsw";
+  const target = parts[1] === "routing"
+    ? "USB send " + Number(parts[3])
+    : parts[1] === "ch" ? "Channel " + Number(parts[2]) : "Aux 17/18";
+  const label = selector ? "input selector" : field === "insrc" ? "live source"
+    : field === "rtnsrc" ? "USB return source" : field === "pos" ? "tap point" : "source";
+  const value = (n: number) => {
+    if (selector) return n ? "USB" : "live";
+    if (field === "pos") return n === 0 ? "analog" : "position " + n;
+    if (parts[1] === "rtn") return "USB " + (n * 2 + 1) + "/" + (n * 2 + 2);
+    if (field === "rtnsrc") return "USB " + (n + 1);
+    return n < 18 ? "input " + (n + 1) : "source code " + n;
+  };
+  return target + " " + label + " · " + value(before) + " → " + value(after);
+}
+
 function Record() {
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [nameEditor, setNameEditor] = useState<{
@@ -609,17 +644,51 @@ function Record() {
     input,
     name: inputName(input),
   }));
-  const arm = (mode: string) =>
-    run("arm", {
-      ...prefs.selection,
-      mode,
-      channels,
-      record_click: clickMode,
+  const [approval, setApproval] = useState<{
+    preview: RoutingPreview;
+    request: Record<string, unknown>;
+  } | null>(null);
+  useEffect(() => {
+    if (!connected || s?.state !== "idle") setApproval(null);
+  }, [connected, s?.state]);
+  async function arm(mode: string) {
+    const request = {
+      ...prefs.selection, mode, channels, record_click: clickMode,
       run_id: clickMode ? s?.songs?.run_id : undefined,
-    });
+    };
+    if (clickMode) return run("arm", request);
+    const preview = await run<RoutingPreview>("prepare-arm", request);
+    if (!preview) return;
+    if (preview.token || preview.changes.length) {
+      setApproval({ preview, request });
+      return;
+    }
+    return run("arm", request);
+  }
   const destination = s?.armed || s?.active;
   return (
     <div className="record-screen">
+      {approval && (
+        <Modal title="Change custom mixer routing?" onClose={() => setApproval(null)}>
+          <p>Arming changes the following sources on <strong>{approval.preview.device}</strong>.
+            Check that this is your XR18 and that the changes are safe for the live mix.</p>
+          <ul>
+            {approval.preview.changes.map((change) => (
+              <li key={change.path}>
+                {describeRouting(change)}
+                <small> ({change.path} · {change.before} → {change.after})</small>
+              </li>
+            ))}
+          </ul>
+          <div className="actions">
+            <button onClick={() => setApproval(null)}>Cancel</button>
+            <button disabled={frozen || !approval.preview.token} onClick={() => {
+              setApproval(null);
+              run("arm", { ...approval.request, routing_token: approval.preview.token, confirmed: true });
+            }}>Apply routing and arm</button>
+          </div>
+        </Modal>
+      )}
       <Title eyebrow="CAPTURE THE PERFORMANCE" title="Recording">
         <NavLink className="button" to="/library">
           <FolderOpen size={17} />
@@ -1712,9 +1781,11 @@ function Setup({ onOpenPower }: { onOpenPower: () => void }) {
             <dd>{s?.state}</dd>
             <dt>Live routing recovery</dt>
             <dd>
-              {s?.soundcheck.return_available
-                ? "Saved · Return Live available"
-                : "No active soundcheck"}
+              {s?.soundcheck.recovery_required
+                ? "Live routing unverified. Check the intended XR18 in X AIR."
+                : s?.soundcheck.return_available
+                  ? "Saved · Return Live available"
+                  : "No active soundcheck"}
             </dd>
           </dl>
           <p className="hint">
