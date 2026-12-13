@@ -12,7 +12,8 @@ def package(path):
 
 def test_maintenance_package_is_reproducible_allowlisted_and_verifiable(tmp_path):
     names = {"xr18-appliance.py", "xr18-recovery-api.py", "recovery/index.html",
-             "recovery/recovery.js", "recovery/recovery.css"}
+             "xr18_history.py", "xr18_build.py", "xr18_support.py", "xr18-recovery.service",
+             "xr18-recovery.conf", "recovery/recovery.js", "recovery/recovery.css"}
     outputs = [tmp_path / "first.tar", tmp_path / "second.tar"]
     for path in outputs:
         result = package(path)

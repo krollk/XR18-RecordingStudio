@@ -20,7 +20,12 @@ STATIC = Path("/usr/local/share/xr18-gateway/recovery")
 NGINX = Path("/etc/xr18-studio/recovery-nginx.conf")
 APPLIANCE = EXEC / "xr18-appliance.py"
 BACKUP = Path("/var/lib/xr18-recovery-install/appliance.py")
+HISTORY_CONFIG = Path("/etc/tmpfiles.d/xr18-recovery.conf")
 FILES = {
+    HISTORY_CONFIG: "xr18-recovery.conf",
+    EXEC / "xr18_support.py": "xr18_support.py",
+    EXEC / "xr18_history.py": "xr18_history.py",
+    EXEC / "xr18_build.py": "xr18_build.py",
     EXEC / "xr18-recovery-api.py": "recovery-api.py",
     EXEC / "xr18-studio-upstream.py": "studio-upstream.py",
     UNITS / "xr18-web.service.d/gateway-upstream.conf": "gateway-upstream.conf",
@@ -104,6 +109,12 @@ def install(args):
     try:
         for path, name in FILES.items():
             put(path, (SOURCE / name).read_bytes())
+        # Optional history is retried by tmpfiles on future boots. Recovery
+        # must still work even if its private state directory cannot be created.
+        try:
+            run("systemd-tmpfiles", "--create", str(HISTORY_CONFIG))
+        except (OSError, subprocess.SubprocessError):
+            print("Recovery history storage is unavailable. Check Diagnostics after installation.")
         config = (SOURCE / "gateway.conf").read_text()
         put(NGINX, config.replace("@PORT@", str(args.tls_port)).replace("@CERT@", args.cert).replace("@KEY@", args.key).encode())
         put(APPLIANCE, SOURCE.parent.joinpath("appliance-control.py").read_bytes())

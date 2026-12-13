@@ -7,6 +7,11 @@ import tarfile
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 FILES = {
+    "xr18-recovery.conf": "recovery/xr18-recovery.conf",
+    "xr18_support.py": "recovery/xr18_support.py",
+    "xr18_history.py": "recovery/xr18_history.py",
+    "xr18_build.py": "recovery/xr18_build.py",
+    "xr18-recovery.service": "recovery/xr18-recovery.service",
     "xr18-appliance.py": "appliance-control.py",
     "xr18-recovery-api.py": "recovery/recovery-api.py",
     "recovery/index.html": "recovery/index.html",

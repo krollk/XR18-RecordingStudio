@@ -25,6 +25,9 @@ LOCK = threading.Lock()
 JOB = {"state": "idle", "message": ""}
 RECOVERY_AFTER = {}
 RECOVERY_UNITS = {"web": "xr18-web.service", "engine": "xr18-engine.service", "sharing": "smbd.service"}
+SUPPORT_UNITS = {**RECOVERY_UNITS, "gateway": "xr18-gateway.service"}
+UNIT_STATES = {"active", "reloading", "inactive", "failed", "activating", "deactivating", "maintenance", "refreshing"}
+ACTIVATIONS = {"pending", "accepted", "rolled_back", "rollback_failed"}
 OFFLINE = {"inactive", "failed"}
 POWER_COMMANDS = {"shutdown": "poweroff", "restart": "reboot"}
 UNMOUNTED = {"unmounted", "needs-repair", "drive-error"}
@@ -103,8 +106,12 @@ def set_clock(unix_ms, received_ns):
     persist(STATE / "clock.json", {"boot_id": boot_id(), "source": "device"})
 
 
+def valid_release_id(name):
+    return isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) is not None
+
+
 def release_path(name):
-    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
+    if not valid_release_id(name):
         raise ValueError("Invalid release identifier")
     path = RELEASES / name
     if path.is_symlink() or not path.is_dir() or path.stat().st_uid != 0 or path.stat().st_mode & 0o022:
@@ -115,17 +122,35 @@ def release_path(name):
 def verify_release(name):
     path = release_path(name)
     for item in [path, *path.rglob("*")]:
-        if item.is_symlink() or item.stat().st_uid != 0 or item.stat().st_mode & 0o022:
+        info = item.lstat()
+        if (not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))
+                or info.st_uid != 0 or info.st_mode & 0o022):
             raise ValueError("Release files must be root-owned and not writable by other users")
+        # Root can hash an unusable fallback. Enforce the service access bits
+        # from staging, including traversal, before stopping either service.
+        if item != path / "release.json":
+            required = 0o055 if stat.S_ISDIR(info.st_mode) or item == path / "xr18-engine" else 0o044
+            if info.st_mode & required != required:
+                raise ValueError("The release is inaccessible to the Studio services")
     manifest = json.loads((path / "release.json").read_text())
-    files = manifest.get("files", {})
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
+        raise ValueError("Invalid release manifest")
+    files = manifest["files"]
     actual = {str(p.relative_to(path)) for p in path.rglob("*") if p.is_file() and p != path / "release.json"}
     if set(files) != actual or not {"xr18-engine", "studio/web.py", "studio/static/ui/index.html"} <= actual:
         raise ValueError("Release manifest is incomplete")
-    for name, digest in files.items():
-        file = path / name
+    for relative, digest in files.items():
+        file = path / relative
         if not file.resolve().is_relative_to(path.resolve()) or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
             raise ValueError("Release checksum verification failed")
+    # Older appliance releases have only release.json. For a recorded build,
+    # require the supported retained-state contract and its directory identity.
+    if "build.json" in files:
+        build = json.loads((path / "build.json").read_text())
+        if (not isinstance(build, dict) or type(build.get("schema")) is not int or build["schema"] != 1
+                or type(build.get("state_format")) is not int or build["state_format"] != 1
+                or build.get("release_id") != hashlib.sha256(name.encode()).hexdigest()):
+            raise ValueError("The release identity or retained-state format is incompatible")
     return path
 
 
@@ -359,6 +384,63 @@ def inspect_mount(drive, device, filesystem):
     return "ready", "The expected recording volume is mounted read-write."
 
 
+def record_activation(state):
+    # Best effort only. The recovery journal, never this diagnostic receipt,
+    # controls rollback. Don't store a release name, error text or wall time.
+    if state not in ACTIVATIONS:
+        return
+    try:
+        event = {"state": state, "boot": boot_id(), "monotonic_ms": int(time.monotonic() * 1000)}
+        persist(STATE / "activation.json", event)
+    except (OSError, ValueError, OverflowError):
+        pass
+
+
+def activation_status():
+    result = {"state": "unknown", "monotonic_ms": 0, "same_boot": False}
+    try:
+        pending = (STATE / "pending.json").exists()
+        if pending:
+            result["state"] = "pending"
+        receipt = STATE / "activation.json"
+        if not receipt.exists():
+            return result if pending else {**result, "state": "none"}
+        if not receipt.is_file() or receipt.is_symlink() or receipt.stat().st_size > 1024:
+            return result
+        data = json.loads(receipt.read_text())
+        if not isinstance(data, dict) or set(data) != {"state", "boot", "monotonic_ms"}:
+            return result
+        state, stamp = data["state"], data["monotonic_ms"]
+        if (not isinstance(state, str) or state not in ACTIVATIONS
+                or not isinstance(data["boot"], str) or not data["boot"]
+                or type(stamp) is not int or not 0 <= stamp < 2**53
+                or pending != (state in ("pending", "rollback_failed"))):
+            return result
+        return {"state": state, "monotonic_ms": stamp, "same_boot": data["boot"] == boot_id()}
+    except (OSError, ValueError, RecursionError):
+        return result
+
+
+def support_status():
+    # An independent monitor polls this during capture. No mount checks, drive
+    # probes or service changes, and no raw systemctl output on the socket.
+    services = dict.fromkeys(SUPPORT_UNITS, "unknown")
+    names = {unit: key for key, unit in SUPPORT_UNITS.items()}
+    try:
+        raw = subprocess.run(["systemctl", "show", "--property=Id", "--property=ActiveState", *names],
+                             check=True, text=True, capture_output=True, timeout=2).stdout
+        for block in raw.split("\n\n"):
+            props = dict(row.split("=", 1) for row in block.splitlines() if "=" in row)
+            key = names.get(props.get("Id"))
+            if key and props.get("ActiveState") in UNIT_STATES:
+                services[key] = props["ActiveState"]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    network = network_status()
+    return {"ok": True, "services": services, "links": network["links"], "network": network["network"],
+            "activation": activation_status()}
+
+
 def recovery_status():
     services = {key: unit_properties(unit, "ActiveState").get("ActiveState", "unknown")
                 for key, unit in RECOVERY_UNITS.items()}
@@ -375,7 +457,7 @@ def recovery_status():
                  and not LOCK.locked())
     return {"ok": True, **network_status(), "services": services, "drive": {"state": state, "message": message},
             "can_retry": available, "can_check": available and Path(DRIVE_CHECKERS[filesystem][0]).is_file(),
-            "job": dict(JOB)}
+            "job": dict(JOB), "activation": activation_status()}
 
 
 def studio_config():
@@ -573,10 +655,42 @@ def clear_pending():
         os.close(fd)
 
 
+def validate_ledger(record):
+    if (not isinstance(record, dict) or not valid_release_id(record.get("current"))
+            or (record.get("previous") != "" and not valid_release_id(record.get("previous")))):
+        raise ValueError("Invalid release ledger")
+
+
+class RollbackDeferred(ValueError):
+    """Preserve a possible writer and let the operator retry from Setup."""
+
+
 def recover_pending():
+    try:
+        _restore_pending()
+    except RollbackDeferred:
+        record_activation("pending")
+        raise
+    except Exception:
+        record_activation("rollback_failed")
+        raise
+    record_activation("rolled_back")
+
+
+def _restore_pending():
     """The helper may itself have restarted while the candidate was in use."""
-    original = json.loads((STATE / "pending.json").read_text())["old"]
-    verify_release(original["current"])
+    journal = json.loads((STATE / "pending.json").read_text())
+    if not isinstance(journal, dict) or "old" not in journal or not valid_release_id(journal.get("target")):
+        raise ValueError("Invalid pending release record")
+    original, target = journal["old"], journal["target"]
+    validate_ledger(original)
+    fallback = verify_release(original["current"])
+    current = BASE / "current"
+    # Either durable write might already be visible. An unrelated selection
+    # or ledger is never authority to stop the recorder or replace its link.
+    if (not current.is_symlink() or current.resolve() not in (fallback, fallback.parent / target)
+            or releases_state() not in (original, {"current": target, "previous": original["current"]})):
+        raise ValueError("The pending rollback no longer matches the installed release")
     config = studio_config()
     try:
         # A failed web start can leave no controller to query. Never kill
@@ -589,7 +703,7 @@ def recover_pending():
             raise ValueError("Studio transport may still be active")
         require_engine_idle(config, allow_stopped=True)
     except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError) as error:
-        raise ValueError("Rollback deferred. Confirm Stop and Return Live, then use Restore previous release in Setup.") from error
+        raise RollbackDeferred("Rollback deferred. Confirm Stop and Return Live, then use Restore previous release in Setup.") from error
     run("systemctl", "stop", "xr18-web", "xr18-engine")
     select_release(original["current"])
     # A directory sync can fail after the new releases.json is already visible.
@@ -599,10 +713,11 @@ def recover_pending():
     clear_pending()
 
 
-def switch_release(name, *, expected="idle"):
+def switch_release(name, *, expected="idle", rollback=False):
     if (STATE / "pending.json").exists():
         raise ValueError("Resolve the pending rollback before installing another release")
     old = releases_state()
+    validate_ledger(old)
     verify_release(name)
     if (BASE / "current").resolve() != verify_release(old["current"]):
         raise ValueError("The active release does not match the rollback record")
@@ -610,6 +725,7 @@ def switch_release(name, *, expected="idle"):
     require_release_ready(config, expected)
     # Durable recovery intent precedes any service or symlink change.
     persist(STATE / "pending.json", {"old": old, "target": name})
+    record_activation("pending")
     try:
         run("systemctl", "stop", "xr18-web", "xr18-engine")
         select_release(name)
@@ -622,6 +738,7 @@ def switch_release(name, *, expected="idle"):
             raise ValueError(f"{error}. Previous release restored and checked.") from error
         raise
     clear_pending()
+    record_activation("rolled_back" if rollback else "accepted")
 
 
 def eject_drive(config):
@@ -663,7 +780,7 @@ def perform(op, name="", config=None):
             if op == "rollback" and (STATE / "pending.json").exists():
                 recover_pending()
             else:
-                switch_release(name, expected="maintenance")
+                switch_release(name, expected="maintenance", rollback=op == "rollback")
             message = f"Release {name} installed"
         JOB = {"state": "complete", "message": message}
     except Exception as error:
@@ -679,6 +796,8 @@ def handle(request):
     if not isinstance(request, dict):
         raise ValueError("Invalid appliance request")
     op = request.get("op")
+    if request == {"op": "support_status"}:
+        return support_status()
     if request == {"op": "recovery_status"}:
         return recovery_status()
     if isinstance(op, str) and op in DRIVE_ACTIONS and request == {"op": op}:

@@ -12,6 +12,9 @@ RestartSec=2
 NoNewPrivileges=yes
 ProtectHome=yes
 ProtectSystem=strict
+# Missing optional history must never prevent the diagnostic API starting.
+ReadWritePaths=-/var/lib/xr18-recovery
+UMask=0077
 PrivateTmp=yes
 RestrictAddressFamilies=AF_UNIX AF_INET
 

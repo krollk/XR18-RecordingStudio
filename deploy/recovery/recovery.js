@@ -36,6 +36,46 @@ function networkStatus(data = {}) {
     (desk.retry_seconds ? ' · retry in ' + desk.retry_seconds + ' s' : '') : 'Unknown';
 }
 let nextCheck;
+let lastRequest = 0;
+async function supportSummary() {
+  // This endpoint is independent of live controller and drive checks.
+  const requestId = ++lastRequest;
+  const panel = document.getElementById("support");
+  const lines = [];
+  function line(message, warn = false) {
+    const p = document.createElement("p");
+    p.textContent = message;
+    if (warn) p.className = "warning";
+    lines.push(p);
+  }
+  try {
+    const data = await request("support");
+    if (!Number.isInteger(data.boots) || !Number.isInteger(data.incidents)) throw new Error();
+    line(data.boots + (data.boots === 1 ? " boot" : " boots") + " / " + data.incidents +
+      (data.incidents === 1 ? " change" : " changes") + " retained.");
+    if (data.stale) line("Last sample is stale. Check the live controls before acting.", true);
+    else line("Last sample " + Math.floor(data.observed_ms / 1000) + " s after startup.");
+    if (data.storage === "unavailable") line("History cannot be saved. The current sample is in memory only.", true);
+    if (data.storage === "invalid") line("Earlier history was unreadable. New history has started.", true);
+    if (data.storage === "pending") line("Recent changes are waiting to be saved.");
+    if (data.last_change) {
+      const change = data.last_change;
+      line("Last change this boot at " + Math.floor((change.last_ms ?? change.at_ms) / 1000) +
+        " s. " + change.component + " / " + change.state + ".");
+    }
+    if (data.build === "mixed") line("Build differs from its record. Check the component fingerprints before updating.", true);
+    else if (data.build === "matched") line("Files matched the build record at the last check.");
+    else if (data.build === "deferred") line("Build check deferred until idle.");
+    else line("Build identity is incomplete. Check the report before updating.", true);
+    if (data.activation === "rolled_back") line("Previous release restored at the last recorded rollback. Check the active build before updating.");
+    if (data.activation === "pending" || data.activation === "rollback_failed")
+      line("Rollback unverified. Keep the Pi powered and check Studio before another update.", true);
+  } catch {
+    lines.length = 0;
+    line("Diagnostic summary unavailable. Check again after Recovery starts.", true);
+  }
+  if (requestId === lastRequest) panel.replaceChildren(...lines);
+}
 
 function showJob(job) {
   feedback.textContent = job.message || '';
@@ -51,6 +91,7 @@ async function request(path, options) {
 
 async function check() {
   clearTimeout(nextCheck);
+  void supportSummary();
   refresh.disabled = true;
   diskCheck.disabled = true;
   retry.disabled = true;

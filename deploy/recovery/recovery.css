@@ -26,3 +26,18 @@ dl div:last-child { border-bottom: 0; padding-bottom: 0; }
 dd { margin: 0; text-align: right; color: #bec4cf; }
 dd[data-state="active"] { color: #a1e5c7; }
 dd[data-state="failed"], dd[data-state="unresponsive"] { color: #ffd49e; }
+
+#diagnostics { scroll-margin-top: 1rem; }
+#support p { overflow-wrap: anywhere; }
+#support .warning { color: #ffd49e; }
+.download {
+  display: inline-block;
+  margin: .5rem 0;
+  padding: .65rem .9rem;
+  border-radius: .4rem;
+  color: #231706;
+  background: #ffcc80;
+  font-weight: 650;
+  text-align: center;
+  text-decoration: none;
+}

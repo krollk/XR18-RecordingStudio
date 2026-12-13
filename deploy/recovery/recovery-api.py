@@ -5,6 +5,7 @@ import json
 import socket
 
 
+monitor = None
 APPLIANCE = "/run/xr18-appliance.sock"
 STUDIO = "/run/xr18-gateway-web/studio.sock"
 DRIVE_POSTS = {"/recovery/api/retry-drive": "retry_drive", "/recovery/api/check-drive": "check_drive"}
@@ -99,10 +100,12 @@ class RecoveryHandler(BaseHTTPRequestHandler):
         self.request.settimeout(5)
         super().setup()
 
-    def respond(self, status, value):
+    def respond(self, status, value, *, download=False):
         data = json.dumps(value).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        if download:
+            self.send_header("Content-Disposition", 'attachment; filename="studio-diagnostics.json"')
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -134,6 +137,15 @@ class RecoveryHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/recovery/api/status":
             self.call("recovery_status")
+        elif self.path in ("/recovery/api/support", "/recovery/api/diagnostics"):
+            download = self.path == "/recovery/api/diagnostics"
+            value = None
+            if monitor is not None:
+                value = monitor.report() if download else monitor.summary()
+            if value is None:
+                self.respond(503, {"error":"Diagnostic history unavailable."})
+            else:
+                self.respond(200, value, download=download)
         else:
             self.respond(404, {"error": "Unknown recovery endpoint."})
 
@@ -155,4 +167,10 @@ class RecoveryHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     with ThreadingHTTPServer(("127.0.0.1", 8766), RecoveryHandler) as server:
+        try:
+            from xr18_support import start
+            monitor = start(studio_status, appliance_call)
+        except Exception:
+            # A partial host update must leave the independent controls usable.
+            monitor = None
         server.serve_forever()

@@ -437,6 +437,7 @@ export function App() {
             </dd>
           </dl>
           <HealthPanel />
+          <p><a href="/recovery/#diagnostics" target="_blank" rel="noopener noreferrer">Boot history and diagnostics</a></p>
           <NavLink
             className="button"
             to="/setup"
@@ -1867,6 +1868,7 @@ function Setup({ onOpenPower }: { onOpenPower: () => void }) {
         <section hidden={view !== "connection"}>
           <span className="eyebrow">AUDIO HEALTH</span>
           <h2>Session diagnostics</h2>
+          <p><a href="/recovery/#diagnostics" target="_blank" rel="noopener noreferrer">Boot history and diagnostics</a></p>
           <dl>
             <dt>Sample rate</dt>
             <dd>{s?.sample_rate} Hz</dd>

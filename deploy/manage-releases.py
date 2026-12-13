@@ -64,6 +64,20 @@ def stage_research_worker(source, studio):
         shutil.copy2(source / 'scripts' / script, audio_tools / script)
 
 
+def stage_build_record(dest, source, files):
+    helper = Path(__file__).resolve().parent / "recovery/xr18_build.py"
+    if not helper.is_file():  # Older one-use bundles may ship only the release manager.
+        helper = Path("/usr/local/libexec/xr18_build.py")
+    spec = importlib.util.spec_from_file_location("xr18_build", helper)
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    path = dest / "build.json"
+    control.persist(path, build.build_record(dest.name, files, source))
+    os.chown(path, 0, 0)
+    path.chmod(0o644)  # Independent Recovery runs unprivileged, even with an installer umask of 077.
+    files[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def stage(source, name, label, package=None, *, research_worker=False, engine=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
         raise ValueError("Invalid release identifier")
@@ -75,7 +89,9 @@ def stage(source, name, label, package=None, *, research_worker=False, engine=No
     for item in [package, *package.rglob("*")]:
         if item.is_symlink():
             raise ValueError("Release source must not contain symlinks")
-    control.RELEASES.mkdir(exist_ok=True, mode=0o755)
+    if not control.RELEASES.exists():
+        control.RELEASES.mkdir(mode=0o755)
+        control.RELEASES.chmod(0o755)
     dest = control.RELEASES / name
     dest.mkdir(mode=0o755)  # Never overwrite an existing release.
     try:
@@ -88,7 +104,12 @@ def stage(source, name, label, package=None, *, research_worker=False, engine=No
         for path in [dest, *dest.rglob("*")]:
             os.chown(path, 0, 0)
             path.chmod(0o755 if path.is_dir() or path.name == "xr18-engine" else 0o644)
-        files = {str(p.relative_to(dest)): hashlib.sha256(p.read_bytes()).hexdigest() for p in dest.rglob("*") if p.is_file()}
+        files = {}
+        for path in dest.rglob("*"):
+            if path.is_file():
+                with path.open("rb") as stream:
+                    files[path.relative_to(dest).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
+        stage_build_record(dest, source, files)
         control.persist(dest / "release.json", {"label": label, "files": files})
         control.verify_release(name)
     except BaseException:
