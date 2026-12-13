@@ -208,7 +208,7 @@ class Storage:
 
     def require_resolved(self, folder):
         if self._pending(folder):
-            raise StudioError("Resolve the uncertain recording in Library before using this take")
+            raise StudioError("Resolve the uncertain recording in Library > Trash & recovery before using this take")
 
     def _require_resolved_tree(self, source, take):
         if take is not None:
@@ -440,7 +440,10 @@ class Storage:
             track_filename(channel)
 
     def _read_intent(self, folder):
-        intent = read_json(self._intent_path(folder))
+        try:
+            intent = read_json(self._intent_path(folder))
+        except ValueError as error:
+            raise StudioError("Damaged recording journal. Keep all files for manual recovery") from error
         if not isinstance(intent, dict) or set(intent) not in ({"previous", "new"}, {"new"}):
             raise StudioError("Damaged recording journal. Keep all files for manual recovery")
         for candidate in intent.values():
@@ -485,20 +488,19 @@ class Storage:
                 atomic_json(marker, intent)
             if self._read_intent(folder) != intent:
                 raise StudioError("The recording journal changed")
+            # Legacy releases remove any unselected "complete" attempt at
+            # startup. Protect the alternate before changing the selector, also
+            # when an operator reverses the choice during recovery.
+            for alternate in intent.values():
+                if alternate != selected:
+                    directory = self.safe(folder / alternate["generation"])
+                    if directory.is_dir():
+                        atomic_json(self.safe(directory / "attempt.json"), {**alternate, "status": "retained"})
             atomic_json(selector, selected)
             if read_json(self.safe(selector)) != selected:
                 raise StudioError("The saved recording manifest changed")
             self._verify_audio(folder, selected)
-            for candidate in intent.values():
-                if candidate == selected:
-                    receipt = candidate
-                elif resolving:
-                    receipt = {**candidate, "status": "retained"}
-                else:
-                    continue
-                directory = self.safe(folder / candidate["generation"])
-                if directory == folder / selected["generation"] or directory.is_dir():
-                    atomic_json(self.safe(directory / "attempt.json"), receipt)
+            atomic_json(self.safe(folder / selected["generation"] / "attempt.json"), selected)
             marker.unlink()
             try:
                 sync_dir(folder)
@@ -508,7 +510,7 @@ class Storage:
                 raise
         except (OSError, ValueError, StudioError) as error:
             if self._pending(folder):
-                raise StudioError(f"Recording commit uncertain. Review in Library before use. {error}", 503) from error
+                raise StudioError(f"Recording commit uncertain. Review in Library > Trash & recovery before use. {error}", 503) from error
             raise
         return selected
 

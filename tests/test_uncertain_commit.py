@@ -2,7 +2,6 @@
 import errno
 import os
 from contextlib import contextmanager
-from pathlib import Path
 
 import pytest
 
@@ -230,3 +229,88 @@ async def test_commit_reopens_selector_and_audio_before_cleanup(overwrite, monke
         (item,) = store.takes("Band")
         assert item["status"] == "uncertain"
         assert {c["generation"] for c in item["candidates"]} == {previous, new}
+
+
+@pytest.mark.parametrize("boundary", ["before", "sync"])
+async def test_older_recovery_cannot_discard_previous_as_superseded(overwrite, monkeypatch, boundary):
+    # Older releases have no journal. They delete an unselected generation
+    # only when its attempt.json says "complete".
+    studio, previous, new = overwrite
+    folder = studio.storage.take_path(**TAKE)
+    with interrupt(monkeypatch, folder, boundary):
+        await studio.command("stop", {})
+    assert read_json(folder / previous / "attempt.json")["status"] == "retained"
+    assert read_json(folder / new / "attempt.json")["status"] != "complete"
+
+
+async def test_damaged_journal_blocks_cleanup_and_use(pending, config):
+    studio, folder, previous, new = pending
+    before = audio(folder)
+    (folder / ".commit.json").write_bytes(b"{")
+    studio.storage.pin(folder / previous)
+    studio.storage.cleanup(folder / previous)
+    studio.storage.unpin(folder / previous)
+    for _ in range(2):
+        store = restart(config)
+        (item,) = store.takes("Band")
+        assert item["status"] == "uncertain" and item["error"] and not item["candidates"]
+        with pytest.raises(StudioError):
+            store.manifest(**TAKE)
+        with pytest.raises(StudioError):
+            store.resolve_commit(**TAKE, generation=previous, transaction=new)
+        assert audio(folder) == before
+
+
+async def test_failure_before_durable_intent_leaves_prior_selection_intact(overwrite, config, monkeypatch):
+    studio, previous, new = overwrite
+    folder = studio.storage.take_path(**TAKE)
+    before = audio(folder)
+    replace = os.replace
+
+    def fail_journal(source, target):
+        if target == folder / ".commit.json":
+            raise OSError(errno.ENOSPC, "No room for journal")
+        replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_journal)
+        with pytest.raises((OSError, StudioError)):
+            await studio.command("stop", {})
+    for _ in range(2):
+        store = restart(config)
+        assert store.manifest(**TAKE)["generation"] == previous
+        (attempt,) = store.takes("Band")[0]["attempts"]
+        assert attempt["generation"] == new and attempt["status"] == "incomplete"
+        assert before.items() <= audio(folder).items()
+
+
+async def test_failed_journal_removal_sync_reopens_decision(overwrite, monkeypatch, config):
+    studio, previous, new = overwrite
+    folder = studio.storage.take_path(**TAKE)
+    sync = storage.sync_dir
+
+    def fail_after_unlink(path):
+        if path == folder and not (path / ".commit.json").exists():
+            raise OSError(errno.EIO, "Failed journal removal sync")
+        sync(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "sync_dir", fail_after_unlink)
+        with pytest.raises(StudioError, match="Library > Trash & recovery") as error:
+            await studio.command("stop", {})
+        assert error.value.status == 503
+    for _ in range(2):
+        check_pending(restart(config).takes("Band")[0], previous, new)
+
+
+async def test_symlinked_track_cannot_be_selected(pending, tmp_path):
+    studio, folder, previous, new = pending
+    track = folder / new / "input18-keys.wav"
+    outside = tmp_path / "outside.wav"
+    track.rename(outside)
+    track.symlink_to(outside)
+    (item,) = studio.storage.takes("Band")
+    assert [c["generation"] for c in item["candidates"] if c["verified"]] == [previous]
+    with pytest.raises(StudioError):
+        await studio.command("resolve-commit", {**TAKE, "generation": new, "transaction": new, "confirmed": True})
+    assert outside.exists() and track.is_symlink()
