@@ -34,6 +34,17 @@ The full isolated Linux suite passed 1,609 tests. One test was skipped for missi
 
 The operator reserved a full backup, isolated restore and sustained recording exercise for rehearsal. Cold boot with the disk present or absent, a later reconnect, a real NAS and power-loss behaviour have not been tested. A writable, empty disk does not protect any recordings yet.
 
-## Deployment checkpoint on 13 December 2026
+## Installed release on 13 December 2026
+
+After the operator returned the desk to live inputs, Studio accepted `studio-20261213-xrsm123-backup-picker`. This resolves the earlier deployment hold below. The picker comes from [ec07c87](https://github.com/krollk/XR18-RecordingStudio/commit/ec07c8744d1a2eb11e2b485941d4d7690233307c). The existing ARM engine and host services were retained. Activation restarted Studio and the engine. No mixer settings were changed by the deployment.
+
+- Before activation, Studio and the engine were idle with no armed take, pending routing recovery, active jobs or Windows share clients. The recording and backup volumes matched their saved identities. Two XR18 reads agreed on all 86 recording profile values, including all 17 live selectors. Both existing release manifests verified.
+- After activation, the new release verified against its 132-file manifest. The release manifest SHA-256 is `0d4d3cc344a3493ea411a806ba01795eb9a62f875db633938b7fcc4751f0c3c5`. All seven build components matched. Both running processes resolved to the new release. The seven checked services were active with zero automatic restarts. Studio and Recovery reported idle capture and live routing. Repeated XR18 reads still matched. Windows guest access remained read-only.
+- The Studio and Recovery assets served over HTTPS matched the tested files. Chromium sessions at 390 and 1280 pixels wide opened the installed picker, refreshed, cancelled and browsed the empty history. Both showed the saved 2 TB exFAT destination, the disabled recording drive and no previous-drive success. The browser checks allowed only reads, including the three backup inspection requests. Neither sent WebSocket commands or saved settings.
+- The service account repeated the temporary 64 KiB write, sync and readback check after restart. The exFAT disk remained enabled and available with zero saved backups. Full backup and restore qualification remains part of XRSM-113.
+
+For software rollback, the previous release `studio-20261213-xrsm111-122-reliability` was selectable and its 129-file manifest verified. Use the appliance rollback control only while idle with the mixer safely live. After rollback, check the active release, drive access and live inputs. No rollback was triggered.
+
+## Earlier deployment hold on 13 December 2026
 
 Tested and pushed. Deployment held before transfer. Virtual soundcheck was in use. After playback stopped, Studio still reported playback routing with Return Live available and Recovery still required a return. The current XRSM-111 to 122 and previous XRSM-106 to 110 manifests verified. The 2 TB disk remains enabled and available in the existing release. No candidate was staged on the Pi and no mixer change or restart was made. After the operator uses Return Live, repeat the idle, routing and rollback checks before activation and verify the installed picker.
