@@ -198,7 +198,10 @@ class Studio:
             raise
         self.engine_status, self.engine_online = result, True
         if result.get("mode") != "idle":
-            raise StudioError("The engine did not confirm that capture stopped")
+            error = StudioError("The engine did not confirm that capture stopped")
+            if self.state != "reconciling":
+                self._reconcile(error)
+            raise error
         return result
 
     def _reconcile(self, error):

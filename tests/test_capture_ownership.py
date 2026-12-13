@@ -225,6 +225,20 @@ async def test_monitor_preserves_writer_when_ownership_is_lost(config, fake_engi
         await studio.close()
 
 
+async def test_stop_rejects_unowned_writer_immediately_even_before_first_poll(config, fake_engine):
+    previous = Studio(config, fake_engine)
+    await previous.command("arm", PAYLOAD)
+    attempt = (await previous.command("start", {}))["active"]
+    link = EngineLink(fake_engine)
+    link.stuck = True
+    studio = Studio(config, link)
+    with pytest.raises(StudioError):
+        await studio.command("stop", {})
+    assert studio.snapshot()["engine"]["mode"] == "recording"
+    assert_guarded(studio, attempt)
+    await retry_stop(studio, link, attempt)
+
+
 async def test_monitor_detects_unowned_capture_while_controller_is_idle(config, fake_engine):
     link = EngineLink(fake_engine)
     studio = Studio(config, link)
