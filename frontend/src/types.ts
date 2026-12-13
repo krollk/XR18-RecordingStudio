@@ -169,6 +169,9 @@ export type Status = {
     seconds: number;
     meters: number[];
     xruns: number;
+    capture_queue_capacity_blocks?: number;
+    capture_queue_high_water_blocks?: number;
+    capture_sync_max_ms?: number;
     mode: string;
     mix_meters?: number[];
     gain_reduction_db?: number;
@@ -258,6 +261,12 @@ export type Peaks = {
   generation: string;
   channels: { input: number; peaks: number[] }[];
 };
+export type BackupEvidence = {
+  verified_at?: string;
+  restored_at?: string;
+  scope?: "full" | "state-only";
+  coverage?: { takes: number; songs: number; profiles: number; room_documents: number };
+};
 export type BackupStatus = {
   enabled: boolean;
   path: string;
@@ -271,7 +280,7 @@ export type BackupStatus = {
     message?: string;
     copied_bytes?: number;
     total_bytes?: number;
-    result?: { session?: string; take?: string; verified_at?: string };
+    result?: BackupEvidence & { session?: string; take?: string; snapshot?: string };
     at?: string;
   };
 };

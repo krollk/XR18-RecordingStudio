@@ -3,8 +3,20 @@ import { useApp } from "./store";
 import { api } from "./api";
 import { Modal } from "./Modal";
 import { useToastNotice } from "./Feedback";
-import type { Take } from "./types";
-type Snapshot = {
+import type { BackupEvidence, Take } from "./types";
+
+function Evidence({ result }: { result: BackupEvidence }) {
+  const c = result.coverage;
+  return <>
+    {result.scope === "state-only" && <strong>Settings rescue only. No recordings or Songs.</strong>}
+    {c && <p>{c.takes} takes / {c.songs} songs / {c.profiles} member profiles / {c.room_documents} Room documents</p>}
+    {result.verified_at && <p>Files verified {new Date(result.verified_at).toLocaleString()}</p>}
+    <p>{result.restored_at ? "Isolated restore passed " + new Date(result.restored_at).toLocaleString()
+      : "Isolated restore untested"}</p>
+  </>;
+}
+
+type Snapshot = BackupEvidence & {
   id: string;
   created_at: string;
   verified_at: string;
@@ -48,7 +60,9 @@ export function BackupsPanel() {
       <p>
         Copy completed takes to a separate mounted drive or NAS. Each file is
         read back and checked before the snapshot is marked verified. Audio,
-        sections, notes, playlists and show checklists are included.
+        Songs, member profiles and Room documents are included. Devices must pair
+        again after recovery. Test restore needs room for a temporary copy on
+        the backup drive. It leaves the live library untouched.
       </p>
       <form
         onSubmit={async (e) => {
@@ -116,6 +130,12 @@ export function BackupsPanel() {
         >
           Back up now
         </button>
+        <button
+          disabled={disabled || !b?.enabled || !b.available}
+          onClick={() => run("backup", { action: "create-state" })}
+        >
+          Rescue settings only
+        </button>
         <button disabled={disabled || !b?.available} onClick={list}>
           Browse saved backups
         </button>
@@ -137,6 +157,7 @@ export function BackupsPanel() {
               </button>
             </>
           )}
+          {b.job.result?.snapshot && <Evidence result={b.job.result} />}
           {b?.job.result?.take && (
             <p>
               Restored to {b.job.result.session} / {b.job.result.take}
@@ -149,14 +170,13 @@ export function BackupsPanel() {
           <summary>
             {new Date(x.created_at).toLocaleString()} · {x.takes.length} takes
           </summary>
-          <p className="hint">
-            Last verified {new Date(x.verified_at).toLocaleString()}
-          </p>
+          <Evidence result={b?.job.state === "complete" && b.job.result?.snapshot === x.id
+            ? b.job.result : x} />
           <button
             disabled={disabled || !b?.enabled}
             onClick={() => run("backup", { action: "verify", snapshot: x.id })}
           >
-            Verify again
+            Test restore
           </button>
           {x.takes.map((t) => (
             <div className="backup-take" key={t.session + "/" + t.take}>

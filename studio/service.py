@@ -1091,7 +1091,7 @@ class Studio:
             if self.render_request or self.storage.pins:
                 raise StudioError("Wait for rendering and downloads before a backup operation")
             action = payload.get("action")
-            if action not in ("create", "verify", "restore"):
+            if action not in ("create", "create-state", "verify", "restore"):
                 raise StudioError("Unknown backup action", 400)
             if action == "restore" and payload.get("confirmed") is not True:
                 raise StudioError("Confirm restoring a new copy", 400)

@@ -1,4 +1,5 @@
 """Opt-in, independently verified snapshots on a separately mounted filesystem."""
+from dataclasses import replace
 import contextlib
 import hashlib
 import json
@@ -7,10 +8,12 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 import threading
 from uuid import uuid4
 
-from .storage import StudioError, atomic_json, component, read_json, sync_dir, track_filename, utcnow
+from .edits import Document, digest
+from .storage import Storage, StudioError, atomic_json, component, read_json, sync_dir, track_filename, utcnow
 from .reference_stems import PCM_RECIPE, read_manifest, reproducible_pcm
 
 
@@ -97,10 +100,16 @@ class Backups:
         if Path(info["target"]) != path or "rw" not in info["options"].split(","):
             raise StudioError("Backup destination is missing, unmounted or read-only")
         # Reject both partitions of the same physical disk, including the Pi SD.
-        devices = [self.inspect(self.storage.drive), self.inspect(Path("/"))]
         network = info["fstype"] in ("cifs", "nfs", "nfs4", "smb3")
-        if not network and (not info.get("uuid") or any(disk_id(info) == disk_id(d) for d in devices)):
-            raise StudioError("Use a separate backup drive or NAS, not the recording drive or Pi system card")
+        if not network:
+            devices = [self.inspect(Path("/"))]
+            if self.storage.drive.exists():
+                devices.append(self.inspect(self.storage.drive))
+            # A displaced recording stick can be mounted under another name.
+            recording = self.storage.config.drive_uuid
+            if (not info.get("uuid") or info["uuid"] == recording
+                    or any(disk_id(info) == disk_id(d) for d in devices)):
+                raise StudioError("Use a separate backup drive or NAS, not the recording drive or Pi system card")
         identity = {"source": info["source"] if network else info["uuid"], "fstype": info["fstype"]}
         if binding and self.settings.get("identity") != identity:
             raise StudioError("The mounted storage is not the configured backup destination. Save the destination again to use it")
@@ -182,8 +191,26 @@ class Backups:
             raise StudioError("Backup verification failed: copied data does not match the source")
         return {"sha256": digest.hexdigest(), "bytes": before.st_size}, (before.st_ino, before.st_size, before.st_mtime_ns)
 
-    def inventory(self):
-        files, takes = {}, []
+    def state_files(self):
+        # Allow only document folders. Pairing secrets and operational state
+        # are siblings of these directories, never inputs to a rescue.
+        files = {}
+        for directory in ("personal-mixes", "room-control"):
+            root = safe(self.state_dir, directory)
+            if not root.exists():
+                continue
+            for path in sorted(root.iterdir()):
+                if path.suffix != ".json":
+                    continue
+                if path.is_symlink() or not path.is_file():
+                    raise StudioError("Invalid Room or profile document in the backup source")
+                files[f".{directory}/{path.name}"] = path
+        return files
+
+    def inventory(self, *, state_only=False):
+        files, takes = self.state_files(), []
+        if state_only:
+            return files, takes
         self.storage.check()
         for session in self.storage.sessions():
             for item in self.storage.takes(session):
@@ -199,14 +226,6 @@ class Backups:
                 takes.append(manifest)
                 for path in paths:
                     files[path.relative_to(self.storage.root).as_posix()] = self.storage.safe(path)
-        room=self.state_dir/"room-control"
-        if room.is_dir() and not room.is_symlink():
-            for path in sorted(room.glob("*.json")):
-                if path.is_file() and not path.is_symlink(): files[".room-control/"+path.name]=path
-        profiles = self.state_dir / "personal-mixes"
-        if profiles.is_dir() and not profiles.is_symlink():
-            for path in sorted(profiles.glob("*.json")):
-                if path.is_file() and not path.is_symlink(): files[".personal-mixes/" + path.name] = path
         for name in (".playlists.json", "..playlists.history.json", ".shows.json", "..shows.history.json", ".songs.json", "..songs.history.json"):
             path = self.storage.safe(self.storage.root / name)
             if path.exists():
@@ -246,10 +265,10 @@ class Backups:
                     files[path.relative_to(self.storage.root).as_posix()] = self.storage.safe(path)
         return files, takes
 
-    def create(self):
-        files, takes = self.inventory()
+    def create(self, *, state_only=False):
+        files, takes = self.inventory(state_only=state_only)
         if not files:
-            raise StudioError("There are no saved recordings or songs to back up")
+            raise StudioError("No saved documents or recordings in the selected backup scope")
         with self.mounted() as mount:
             root = safe(mount, self.DIRECTORY)
             root.mkdir(exist_ok=True)
@@ -260,12 +279,14 @@ class Backups:
             partial = safe(root, ".partial-" + key)
             partial.mkdir()
             self.job.update(total_bytes=total, copied_bytes=0, message="Copying and reading back every file")
-            manifest = {"id": key, "created_at": utcnow(), "takes": takes, "files": {}}
+            scope = "state-only" if state_only else "full"
+            manifest = {"id": key, "created_at": utcnow(), "takes": takes, "files": {}, "scope": scope}
             fingerprints = {}
             for name, source in files.items():
                 info, fingerprints[name] = self.copy_file(source, safe(partial / "files", name))
                 manifest["files"][name] = info
-            current_files, current_takes = self.inventory()
+            manifest["coverage"] = self._coverage({name: partial / "files" / name for name in files}, takes)
+            current_files, current_takes = self.inventory(state_only=state_only)
             if set(current_files) != set(files) or current_takes != takes:
                 raise StudioError("The library changed during backup. Retry when file transfers have finished")
             for name, source in files.items():
@@ -279,17 +300,20 @@ class Backups:
                 sync_dir(Path(folder))
             os.rename(partial, root / key)
             sync_dir(root)
-            return {"snapshot": key, "verified_at": manifest["verified_at"], "takes": len(takes), "bytes": total}
+            return {"snapshot": key, "verified_at": manifest["verified_at"], "takes": len(takes),
+                    "bytes": total, "scope": scope, "coverage": manifest["coverage"]}
 
     def snapshot(self, mount, key):
         if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{32}", key):
             raise StudioError("Invalid backup snapshot", 400)
         root = safe(mount, self.DIRECTORY + "/" + key)
         value = read_json(safe(root, "snapshot.json"))
-        if value.get("id") != key or not value.get("verified_at"):
+        if (value.get("id") != key or not value.get("verified_at") or not value.get("files")
+                or value.get("scope", "full") not in ("full", "state-only")):
             raise StudioError("Snapshot is incomplete")
+        directory = safe(root, "files")
         for name, info in value["files"].items():
-            safe(root / "files", name)
+            safe(directory, name)
             if not re.fullmatch(r"[a-f0-9]{64}", info["sha256"]) or type(info["bytes"]) is not int or info["bytes"]<0:
                 raise StudioError("Invalid backup manifest")
         return root, value
@@ -303,21 +327,155 @@ class Backups:
             for directory in root.iterdir():
                 if re.fullmatch(r"[0-9a-f]{32}", directory.name):
                     _, value = self.snapshot(mount, directory.name)
-                    snapshots.append({k: value[k] for k in ("id", "created_at", "verified_at", "takes")})
+                    fields = ("id", "created_at", "verified_at", "takes", "scope", "coverage", "restored_at")
+                    snapshots.append({k: value[k] for k in fields if k in value})
             return sorted(snapshots, key=lambda s:s["created_at"], reverse=True)
+
+    def _coverage(self, files, takes, *, restored=None):
+        """Count active documents from copied data, including journal edits."""
+        from .personal_mix import text, validate_mix
+        from .room_math import validate_controls
+        from .songs import check_record
+
+        counts = {"takes": len(takes), "songs": 0, "profiles": 0, "room_documents": 0}
+        for name, path in files.items():
+            if not name.startswith((".room-control/", ".personal-mixes/")):
+                continue
+            self.cancelled()
+            if path.name.startswith("."):
+                mirror = path.with_name(path.name[1:].removesuffix(".history.json") + ".json")
+                if not path.name.endswith(".history.json") or not mirror.is_file():
+                    raise StudioError("A saved profile or Room document is missing")
+                continue
+            value = Document(path, {}).read()["value"]
+            if name.startswith(".room-control/"):
+                if not isinstance(value, dict):
+                    raise StudioError("Invalid saved Room document")
+                # Older Room snapshots can contain just group layouts.
+                if restored and re.fullmatch("[0-9a-f]{24}-(main|[1-6])", path.stem):
+                    validate_controls(value)
+                counts["room_documents"] += 1
+            elif not value.get("deleted"):
+                if not re.fullmatch("[a-f0-9]{32}", path.stem) or not isinstance(value["mixes"], list):
+                    raise StudioError("Invalid saved profile")
+                if restored:
+                    text(value.get("name"))
+                    for entry in value["mixes"]:
+                        text(entry.get("name"), 40)
+                        if not re.fullmatch("[a-zA-Z0-9_-]{1,64}", entry["id"]):
+                            raise StudioError("Invalid saved personal mix")
+                        validate_mix(entry["mix"])
+                counts["profiles"] += 1
+
+        if ".songs.json" in files:
+            doc = Document(files[".songs.json"], {})
+            songs = doc.read()["value"]["songs"]
+            counts["songs"] = len(songs)
+            if restored:
+                for song in songs:
+                    self.cancelled()
+                    check_record(song)
+                    self._check_reference(files, restored, song)
+                self._check_versions(files, doc.version_index())
+        elif "..songs.history.json" in files:
+            raise StudioError("The song library mirror is missing")
+
+        if restored:
+            selectors = set()
+            for take in takes:
+                self.cancelled()
+                session, name = take["session"], take["take"]
+                selector = f"{session}/{name}/take.json"
+                if selector in selectors or restored.manifest(session, name) != take:
+                    raise StudioError("Backup and restored take metadata disagree")
+                selectors.add(selector)
+                folder = restored.take_path(session, name)
+                restored._validate_manifest(folder, take)
+                restored._verify_audio(folder, take)
+            if selectors != {name for name in files if name.endswith("/take.json")}:
+                raise StudioError("A restored take was missing from the backup index")
+        return counts
+
+    @staticmethod
+    def _check_reference(files, restored, song):
+        from .reference_stems import load as load_stems
+        from .song_reference_store import ReferenceStore
+
+        source = (song.get("audio_quality") or {}).get("source_manifest") or {}
+        if not source.get("audio_sha256") and not song.get("_reference_stems"):
+            return
+        store = ReferenceStore(restored, restored.drive / "state")
+        folder, _ = store.asset(song)
+        if f".song-references/{folder.name}/reference.webm" not in files:
+            raise StudioError("A saved song needs an unavailable reference recording")
+        mapping = store.map_path(song)
+        if mapping.exists():
+            store.validate_map(song, read_json(mapping))
+        if song.get("_reference_stems"):
+            load_stems(store, song)
+
+    def _check_versions(self, files, index):
+        # The song journal points to per-song chains and content-addressed
+        # timing files. Reading the current song list alone misses broken undo.
+        for song_id, key in index.get("heads", {}).items():
+            seen = set()
+            while key:
+                self.cancelled()
+                name = f".song-versions/entries/{digest(song_id)}/{key}.json"
+                if key in seen or name not in files:
+                    raise StudioError("A song checkpoint is missing or circular")
+                seen.add(key)
+                entry = read_json(files[name])
+                if entry["id"] != key or entry["song"]["id"] != song_id:
+                    raise StudioError("A song checkpoint has the wrong identity")
+                for blob in (entry.get("reference") or {}).values():
+                    sidecar = files.get(f".song-versions/references/{blob}.json")
+                    if not sidecar or digest(read_json(sidecar)) != blob:
+                        raise StudioError("A song checkpoint has missing or damaged timing data")
+                key = entry["previous"]
 
     def verify(self, key):
         with self.mounted() as mount:
             root, value = self.snapshot(mount, key)
-            self.job.update(message="Reading back the saved snapshot", total_bytes=sum(i["bytes"] for i in value["files"].values()), copied_bytes=0)
-            for name, info in value["files"].items():
-                source = safe(root / "files", name)
-                if source.stat().st_size != info["bytes"] or self.hash_file(source) != info["sha256"]:
-                    raise StudioError(f"Backup verification failed for {name}")
-                self.job["copied_bytes"] += info["bytes"]
-            value["verified_at"] = utcnow()
-            atomic_json(root / "snapshot.json", value)
-            return {"snapshot": key, "verified_at": value["verified_at"]}
+            scope = value.get("scope", "full")
+            total = sum(i["bytes"] for i in value["files"].values())
+            if shutil.disk_usage(mount).free < total + max(self.storage.config.reserve_bytes, 64*1024*1024):
+                raise StudioError("Not enough space on the backup drive for a temporary restore and reserve")
+            self.job.update(message="Testing restore on the backup drive", total_bytes=total, copied_bytes=0)
+            # Never write into the live library, load pairings or start Studio.
+            with TemporaryDirectory(prefix=".restore-", dir=root.parent) as scratch:
+                sandbox = Path(scratch)
+                restored = Storage(replace(self.storage.config, drive=sandbox, require_mount=False))
+                copies = {}
+                for name, expected in value["files"].items():
+                    source = safe(root, "files/" + name)
+                    if name.startswith((".personal-mixes/", ".room-control/")):
+                        target = safe(sandbox / "state", name[1:])
+                    else:
+                        if scope == "state-only":
+                            raise StudioError("Unexpected recording data in state-only backup")
+                        target = safe(restored.root, name)
+                    if not source.is_file() or source.stat().st_size != expected["bytes"]:
+                        raise StudioError("Backup verification failed for a missing or changed file")
+                    info, _ = self.copy_file(source, target)
+                    if info != expected:
+                        raise StudioError("Backup verification failed for a changed file")
+                    if name.endswith("/reference.webm") and info["sha256"] != target.parent.name:
+                        raise StudioError("Backup song reference does not match its original fingerprint")
+                    copies[name] = target
+                try:
+                    coverage = self._coverage(copies, value["takes"], restored=restored)
+                except (KeyError, TypeError, AttributeError, IndexError, ValueError) as error:
+                    raise StudioError("Restored backup documents are incomplete or unreadable") from error
+                if "coverage" in value and coverage != value["coverage"]:
+                    raise StudioError("Restored data does not match the saved backup counts")
+            self.cancelled()
+            if read_json(safe(root, "snapshot.json")) != value:
+                raise StudioError("Backup changed during the restore test")
+            now = utcnow()
+            result = {"scope": scope, "coverage": coverage, "verified_at": now, "restored_at": now}
+            atomic_json(root / "snapshot.json", {**value, **result})
+            return {"snapshot": key, **result}
 
     def restore(self, key, session, take, destination):
         component(destination)
@@ -360,13 +518,19 @@ class Backups:
             atomic_json(self.job_path, self.job)
             if action == "create":
                 result = self.create()
+            elif action == "create-state":
+                result = self.create(state_only=True)
             elif action == "verify":
                 result = self.verify(payload.get("snapshot"))
             elif action == "restore":
                 result = self.restore(payload.get("snapshot"), payload.get("session"), payload.get("take"), payload.get("destination"))
             else:
                 raise StudioError("Unknown backup action", 400)
-            self.job = {"state": "complete", "action": action, "message": "Completed and verified", "result": result, "at": utcnow()}
+            message = {"create": "Backup copied and read back. Test restore to check recovery.",
+                       "create-state": "Profiles and Room settings copied. Recordings and songs are excluded.",
+                       "verify": "Temporary restore verified on the backup drive.",
+                       "restore": "Restored a verified recording copy."}
+            self.job = {"state": "complete", "action": action, "message": message[action], "result": result, "at": utcnow()}
         except Exception as error:
             self.job = {"state": "cancelled" if isinstance(error, InterruptedError) else "failed", "action":action, "message":str(error), "at":utcnow()}
         finally:

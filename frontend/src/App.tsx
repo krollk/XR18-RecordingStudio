@@ -55,6 +55,7 @@ import { AppearanceSelect, AppearanceSwitch, StudioLayoutSelect } from "./Appear
 import { HealthPanel } from "./HealthPanel";
 import { UsbAudioCheck } from "./UsbAudioCheck";
 import "./appliance-warning.css";
+import { headroom } from "./recording-headroom";
 import { LibraryTools } from "./LibraryTools";
 import { AppliancePanel } from "./AppliancePanel";
 import { PiPowerDialog } from "./PiPowerDialog";
@@ -215,6 +216,7 @@ export function App() {
     !!s?.soundcheck.error ||
     !!s?.storage_error ||
     (s?.console.status || s?.console.state) !== "online";
+  const writer = connected && s && headroom(s, 0);
   const systemLabel = !connected
     ? "Reconnecting…"
     : !s?.engine_online
@@ -234,6 +236,12 @@ export function App() {
   const active = s?.soundcheck.active || s?.stereo_return_active || s?.soundcheck.recovery_required;
   return (
     <div className="app">
+      {writer && writer.warning && (
+        <section className="appliance-warning" role="alert">
+          Recording under pressure. Check queue, disk sync and audio overruns in Recording.
+          Keep the Pi powered and the drive connected.
+        </section>
+      )}
       <a
         className="skip-link"
         href="#main-content"
@@ -689,7 +697,8 @@ function Record() {
     }
     return run("arm", request);
   }
-  const destination = s?.armed || s?.active;
+  const destination = s?.active || s?.armed;
+  const estimate = connected && s ? headroom(s, selectedInputs.length) : null;
   return (
     <div className="record-screen">
       {approval && (
@@ -739,6 +748,13 @@ function Record() {
               ? `${destination.take} · ${s?.armed?.mode === "overwrite" ? "Overwrite existing audio" : s?.state === "recording" ? "Recording" : "New take"} · ${destination.channels.length} inputs`
               : `${selectedInputs.length} inputs selected · ${s?.sample_rate ? s.sample_rate / 1000 : 48} kHz / 24-bit`}
           </p>
+          <p>{estimate?.minutes == null ? "Recording time unavailable"
+            : "About " + estimate.minutes + " min left after reserve"}</p>
+          {estimate?.live && <p>
+            Peak queue {estimate.peak != null && estimate.capacity ? estimate.peak + "/" + estimate.capacity : "unknown"} blocks
+            {" / "}Longest disk sync {estimate.sync == null ? "unknown" : Math.ceil(estimate.sync) + " ms"}
+            {" / "}{s?.engine.xruns} audio overruns
+          </p>}
           {s?.state === "idle" && !prefs.selection?.take && (
             <small>
               {!channels.length
