@@ -21,8 +21,11 @@ class Appliance:
                     raise StudioError(value.get("error", "Appliance action failed"))
                 self.state = {**value, "available": True}
                 return self.state
-        except (OSError, ValueError, TimeoutError) as error:
-            self.state = {**self.state, "available": False}
+        except (OSError, ValueError, TimeoutError, StudioError) as error:
+            if op == "status" or not isinstance(error, StudioError):
+                self.state = {**self.state, "available": False, "links": None, "network": []}
+            if isinstance(error, StudioError):
+                raise
             raise StudioError("Appliance controls are unavailable") from error
         finally:
             if writer:

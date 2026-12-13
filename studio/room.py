@@ -481,10 +481,13 @@ class Room:
                 if not client.transport or not client.device or client.host != self.studio.console.ip or now - client.last_identity >= CONTROL_TIMEOUT:
                     if self.lock.locked() or self._history_job is not None or now < self.retry_after: continue
                     active = [d for d, touched in self.requested.items() if now - touched <= 120]
-                    if not active: continue
+                    # Keep checking identity after destination polling lapses.
+                    # An idle browser will get fresh levels on its next read.
                     async with self.lock:
                         await self.connect()
                         client = self.client
+                        if not active:
+                            self.retry_after = self.failures = 0
                         for dest in active:
                             await self.snapshot_room(dest)
                     continue

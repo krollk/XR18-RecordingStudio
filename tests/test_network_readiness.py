@@ -231,6 +231,22 @@ async def test_reader_reconnects_without_browser_write_and_rejects_replacement(r
     assert not peer.writes
 
 
+async def test_long_outage_rechecks_identity_even_after_destination_polling_lapses(rig):
+    studio, peer, clock = rig
+    controls = studio.room
+    original = await controls.command({"destination":"main"})
+    peer.down = True
+    controls.last_poll = 0
+    await until(lambda: controls.error)
+    peer.down = False
+    peer.values[level_paths("main")[0]] = [0.]
+    clock.offset += 125
+    await until(lambda: controls.console_status()["state"] == "online")
+    fresh = await controls.command({"destination":"main"})
+    assert fresh["ready"] and fresh["epoch"] != original["epoch"]
+    assert fresh["actual_db"][0] == -90 and not peer.writes
+
+
 async def test_failed_appliance_socket_drops_obsolete_link_and_address(tmp_path):
     helper = Appliance(tmp_path / "absent.sock")
     helper.state.update(available=True, links=[{"interface":"eth0","carrier":True}],
