@@ -146,6 +146,10 @@ class Studio:
         self.monitor_task = None
         self.engine_online = False
         self.recovered = False
+        self.capture_interrupted = False
+        self._generation_required = False
+        self._capture_problem = None
+        self._waiting_for_drive = False
         self.mixer = {"ip": config.mixer_ip, "channels": [], "updated_at": None,
                       "error": None, "enabled": bool(config.mixer_ip)}
         self.mixer_task = None
@@ -184,12 +188,31 @@ class Studio:
         from .songs import Songs
         self.songs = Songs(self)
 
-    async def startup(self):
-        # Clear orphan engine activity before recovering disk state. A web-service
-        # restart must not leave capture running without a transaction owner.
+    async def _verified_stop(self):
+        # Only Stop joins both native workers. A poll can report idle while the
+        # song capture writer is still draining, so never use it as a barrier.
         try:
-            await self.engine.call("stop")
-            self.engine_online = True
+            result = await self.engine.call("stop")
+        except (StudioError, OSError):
+            self.engine_online = False
+            raise
+        self.engine_status, self.engine_online = result, True
+        if result.get("mode") != "idle":
+            raise StudioError("The engine did not confirm that capture stopped")
+        return result
+
+    def _reconcile(self, error):
+        self._capture_problem = str(error)
+        self.armed, self.state = None, "reconciling"
+        self.error = f"Capture ownership uncertain. Use Stop to verify the writer has stopped. {error}"
+
+    def _interrupted(self, error):
+        self.capture_interrupted = True
+        self.error = f"Recording interrupted. Check recovery in Library. {error}"
+
+    async def _recover_idle(self):
+        # Caller must hold a confirmed Stop before touching any orphan or route.
+        try:
             await self.room_exports.recover()
             if self.usb_audio.active:
                 await asyncio.to_thread(self.usb_audio.restore, self.console.ip, self.console.expected)
@@ -198,12 +221,37 @@ class Studio:
         except (StudioError, OSError, ValueError) as error:
             self.error = str(error)
         try:
-            await asyncio.to_thread(self.storage.recover)
+            interrupted = await asyncio.to_thread(self.storage.recover)
+            if interrupted:
+                self._interrupted(self.error or "The controller restarted before the take was saved.")
             if self.library.trash.exists():
                 await asyncio.to_thread(self.storage.cleanup_deletions, self.library.trash)
             self.recovered = True
         except (OSError, ValueError, StudioError) as error:
             self.error = str(error)
+
+    async def _booted_without_drive(self):
+        # Retry Drive needs an idle controller when systemd could not start the
+        # engine at all. A failed socket request by itself is never proof.
+        if self.engine_online or not self.config.require_mount or self.storage.drive.is_mount():
+            return False
+        try:
+            report = await self.appliance.call("recovery_status")
+        except (StudioError, OSError):
+            return False
+        return report.get("services", {}).get("engine") in ("inactive", "failed")
+
+    async def startup(self):
+        try:
+            await self._verified_stop()
+        except (StudioError, OSError) as error:
+            self._waiting_for_drive = await self._booted_without_drive()
+            if self._waiting_for_drive:
+                self.error = str(error)
+            else:
+                self._reconcile(error)
+        else:
+            await self._recover_idle()
         self.monitor_task = asyncio.create_task(self._monitor())
         await self.songs.stems.recover()
         self.sharing_task = asyncio.create_task(self._poll_sharing())
@@ -252,10 +300,10 @@ class Studio:
             with contextlib.suppress(StudioError, OSError):
                 self._flush_mix_drafts(force=True)
             with contextlib.suppress(StudioError):
-                if self.state == "recording":
+                if self.state in ("recording", "reconciling"):
                     await self._stop()
                 else:
-                    await self.engine.call("stop")
+                    await self._verified_stop()
                     await self._restore_returns()
         if self.render_task:
             self.render_task.cancel()
@@ -279,6 +327,7 @@ class Studio:
     def snapshot(self, *, display=False):
         storage_error, free = self.display_storage if display else self._read_display_storage()
         return {"state": self.state, "armed": self.armed, "active": self.active,
+                "capture_interrupted": self.capture_interrupted,
                 "playback_mode": self.playback_mode, "playback_generation": self.playback_generation,
                 "songs": self.songs.brief(),
                 "room": self.room.brief(),
@@ -633,6 +682,8 @@ class Studio:
                          'start_mode': 'from_beginning', 'count_in_bars': count_in}}
 
     async def command(self, command, payload):
+        if self.state == "reconciling" and command not in ("stop", "room", "input-settings", "library", "trash"):
+            raise StudioError(self.error)
         if command == "room-export":
             action = payload.get("action","list")
             if action == "start": return await self.room_exports.start(payload)
@@ -833,6 +884,8 @@ class Studio:
             raise
 
     async def _command(self, command, payload):
+        if self.state == "reconciling" and command not in ("stop", "library", "trash"):
+            raise StudioError(self.error)
         if command == 'stop' and self.song_running and payload.get('run_id') != self.songs.session['run_id']:
             raise StudioError('This Stop command belongs to another song run. Refresh before stopping.')
         if self.state == "backing-up":
@@ -1047,6 +1100,7 @@ class Studio:
                 self.armed['song'] = {'id': self.songs.session['song']['id'], 'title': self.songs.session['song']['title'], 'recorded_click_channels': [17, 18]}
                 self.armed['song'].update(stop_at_end=self.songs.session.get('stop_at_end', False),
                                           record_tail_seconds=self.songs.session.get('record_tail_seconds', 5))
+            self.capture_interrupted = False
             self.state, self.error = ('songs' if with_click else 'armed'), None
         elif command == "disarm":
             if self.state == 'songs' and self.armed and self.armed.get('song_run_id'):
@@ -1069,17 +1123,12 @@ class Studio:
                 try:
                     attempt = self.storage.begin(copy.deepcopy(self.armed))
                     directory = self.storage.generation(attempt['session'], attempt['take'], attempt)
-                    result = await self.engine.call('song-record', run_id=self.armed['song_run_id'], rate=self.config.sample_rate,
+                    result = await self._start_capture(attempt, 'song-record', run_id=self.armed['song_run_id'], rate=self.config.sample_rate,
                         directory=str(directory), channels=attempt['channels'], reserve_bytes=self.config.reserve_bytes)
-                    if result.get('error'): raise StudioError(result['error'])
                     attempt['song']['start_position'] = result.get('song_position')
                     atomic_json(directory/'attempt.json', attempt)
                 except Exception as error:
-                    with contextlib.suppress(StudioError): await self.engine.call('stop')
-                    if attempt:
-                        with contextlib.suppress(StudioError, OSError): self.storage.fail(attempt, error)
-                    self.state, self.armed, self.error = 'idle', None, str(error)
-                    await self._restore_returns()
+                    await self._abort_transport(error, attempt)
                     raise
                 self.active, self.armed, self.state = attempt, None, 'recording'
                 return self.snapshot()
@@ -1087,21 +1136,17 @@ class Studio:
                 raise StudioError("Arm the recorder before Start")
             self.storage.check(self._space(self.armed["channels"]))
             armed = copy.deepcopy(self.armed)
-            await self.engine.call("stop")
+            await self._verified_stop()
             attempt = None
             try:
                 await self.engine.call("probe", rate=self.config.sample_rate, direction="capture")
                 attempt = self.storage.begin(armed)
                 directory = self.storage.generation(attempt["session"], attempt["take"], attempt)
-                await self.engine.call("record", rate=self.config.sample_rate,
+                await self._start_capture(attempt, "record", rate=self.config.sample_rate,
                                        directory=str(directory), channels=attempt["channels"],
                                        reserve_bytes=self.config.reserve_bytes)
             except Exception as error:
-                if attempt:
-                    with contextlib.suppress(OSError, StudioError):
-                        self.storage.fail(attempt, error)
-                self.state, self.armed, self.error = "idle", None, str(error)
-                self._dispatch_render()
+                await self._abort_transport(error, attempt)
                 raise
             self.active, self.armed, self.state = attempt, None, "recording"
         elif command == "stop":
@@ -1288,17 +1333,87 @@ class Studio:
         else:
             raise StudioError("Unknown command", 404)
 
+    def _check_capture(self, result):
+        if result.get("error"):
+            raise StudioError(result["error"])
+        # A legacy engine can finish a directly acknowledged capture, but a
+        # generation-capable writer must identify the same take until Stop.
+        if not self.active or (
+            (self._generation_required or "capture_generation" in result)
+            and result.get("capture_generation") != self.active["generation"]
+        ):
+            raise StudioError("The engine reported a different recording generation")
+        if "song_run_id" in result and (result["song_run_id"] or None) != self.active.get("song_run_id"):
+            raise StudioError("The engine reported a different song run")
+
+    async def _start_capture(self, attempt, command, **values):
+        # Publish the pending attempt before sending a possibly irreversible
+        # request. A dropped reply must never make the generation look orphaned.
+        self.active, self.armed, self.state = attempt, None, "starting"
+        self.capture_interrupted = False
+        result = await self.engine.call(command, **values)
+        self.engine_status, self.engine_online = result, True
+        self._generation_required = "capture_generation" in result
+        self._check_capture(result)
+        if result.get("mode") != "recording":
+            raise StudioError("The engine did not confirm recording")
+        return result
+
+    async def _finish_interruption(self, error):
+        # Never promote an interrupted capture, even if the WAVs look complete.
+        self._interrupted(error)
+        try:
+            self.storage.fail(self.active, error)
+        except (StudioError, OSError) as failure:
+            self.recovered = False
+            self.error += f" Could not mark the attempt incomplete. {failure}"
+        self.active, self.armed, self.state = None, None, "idle"
+        await self._restore_returns()
+        self._dispatch_render()
+
+    async def _abort_transport(self, error, attempt):
+        self.active, self.armed = attempt, None
+        try:
+            await self._verified_stop()
+        except (StudioError, OSError) as stop_error:
+            self._reconcile(f"{error} ({stop_error})")
+            return
+        if attempt:
+            await self._finish_interruption(error)
+        else:
+            self.state, self.error = "idle", str(error)
+            await self._restore_returns()
+            self._dispatch_render()
+
     async def _stop(self):
+        if self.state == "reconciling":
+            await self._verified_stop()
+            if self.active:
+                await self._finish_interruption(self._capture_problem)
+            else:
+                self.error = None
+                self.recovered = False
+                await self._recover_idle()
+                self.state = "idle"
+                self._dispatch_render()
+            return
         if self.state == "armed":
-            await self.engine.call("stop")
+            await self._verified_stop()
             self.armed, self.state = None, "idle"
         elif self.state == "recording":
             self.state = "finalising"
             attempt = self.active
             try:
-                result = await self.engine.call("stop")
-                if result.get("error"):
-                    raise StudioError(result["error"])
+                result = await self._verified_stop()
+            except (StudioError, OSError) as error:
+                self._reconcile(error)
+                raise
+            try:
+                self._check_capture(result)
+            except StudioError as error:
+                await self._finish_interruption(error)
+                raise
+            try:
                 await asyncio.to_thread(self.storage.commit, attempt, result["frames"])
                 self.loaded = {"session": attempt["session"], "take": attempt["take"]}
             except Exception as error:
@@ -1315,7 +1430,7 @@ class Studio:
                 await self._restore_returns()
                 self._dispatch_render()
         else:
-            await self.engine.call("stop")
+            await self._verified_stop()
             self.state = "idle"
             self.armed = None
             await self._restore_returns()
@@ -1452,7 +1567,18 @@ class Studio:
                     self.engine_sample_at_ms = (requested_ms+received_ms)/2-status.get(age_key, 0.)
                     self.song_clock_sequence += 1
                     self.engine_status, self.engine_online = status, True
+                    if self._waiting_for_drive:
+                        self._waiting_for_drive = False
+                        self._reconcile("The engine has returned since startup.")
+                    if self.state == "reconciling":
+                        if status.get("mode") == "idle":
+                            await self._stop()
+                        continue
+                    if status.get("mode") == "recording" and self.state != "recording":
+                        self._reconcile("The engine is recording without a matching controller attempt.")
+                        continue
                     if self.state == "recording":
+                        self._check_capture(status)
                         self.storage.check(self.config.reserve_bytes)
                         if (not status.get('error') and status.get('mode') == 'idle' and status.get('song_auto_finished')
                             and self.active and self.active.get('song_run_id')
@@ -1474,16 +1600,14 @@ class Studio:
                             await self._restore_returns()
                             self._dispatch_render()
                 except (StudioError, OSError) as error:
-                    self.error = str(error)
                     if "engine unavailable" in str(error).lower():
                         self.engine_online = False
-                    with contextlib.suppress(StudioError):
-                        await self.engine.call("stop")
-                    if self.active:
+                    if self._waiting_for_drive:
+                        self.engine_online = False
+                        if self.state == "idle" and not self.storage.drive.is_mount():
+                            continue
+                        self._waiting_for_drive = False
+                    if self.state != "reconciling":
                         with contextlib.suppress(StudioError, OSError):
-                            self.storage.fail(self.active, error)
-                    self.active, self.armed, self.state = None, None, "idle"
-                    with contextlib.suppress(StudioError):
-                        await self._restore_returns()
-                    self._dispatch_render()
+                            await self._abort_transport(error, self.active)
 

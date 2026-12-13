@@ -54,6 +54,7 @@ import { SoundcheckDesk } from "./SoundcheckDesk";
 import { AppearanceSelect, AppearanceSwitch, StudioLayoutSelect } from "./Appearance";
 import { HealthPanel } from "./HealthPanel";
 import { UsbAudioCheck } from "./UsbAudioCheck";
+import "./appliance-warning.css";
 import { LibraryTools } from "./LibraryTools";
 import { AppliancePanel } from "./AppliancePanel";
 import { PiPowerDialog } from "./PiPowerDialog";
@@ -184,6 +185,8 @@ export function App() {
   const systemAttention =
     !connected ||
     !s?.engine_online ||
+    s?.state === "reconciling" ||
+    !!s?.capture_interrupted ||
     !!s?.error ||
     !!s?.soundcheck.error ||
     !!s?.storage_error ||
@@ -290,6 +293,7 @@ export function App() {
             type="button"
             className="pi-power-button"
             aria-label="Pi power"
+            disabled={s?.state === "reconciling" || s?.state === "starting"}
             title="Pi power"
             aria-haspopup="dialog"
             onClick={() => setPowerOpen(true)}
@@ -298,6 +302,19 @@ export function App() {
           </button>
         </header>
         <main id="main-content" tabIndex={-1}>
+          {s?.state === "reconciling" ? (
+            <section className="appliance-warning" role="alert">
+              <strong>Recording status unknown</strong>
+              <p>The engine may still be writing. Keep the drive connected and the Pi powered.
+                Retry Stop to finish and check for recoverable audio.</p>
+            </section>
+          ) : s?.capture_interrupted && (
+            <section className="appliance-warning" role="alert">
+              <strong>Recording interrupted</strong>
+              <p>Check the available audio before starting a new take.</p>
+              <NavLink to="/library?section=recovery">Inspect recording recovery</NavLink>
+            </section>
+          )}
           <BackupNotice />
           <Routes>
             <Route path="/record" element={<Record />} />
@@ -477,6 +494,11 @@ function Transport() {
         </div>
       )}
       <div className="actions">
+        {s?.state === "reconciling" && (
+          <button className="danger" disabled={!connected || !!busy} onClick={() => run("stop")}>
+            <Square size={17} /> Retry Stop
+          </button>
+        )}
         {songPlaying && s?.songs?.reference && <button
           className="reference-transport-pause"
           disabled={!connected || !!busy}
@@ -949,7 +971,11 @@ function Record() {
   );
 }
 function Library() {
+  const location = useLocation();
   const [tab, setTab] = useState<"folders" | "find" | "recovery">("folders");
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get("section") === "recovery") setTab("recovery");
+  }, [location.key]);
   const {
     prefs,
     setPrefs,

@@ -139,6 +139,8 @@ class Engine {
     uint64_t fail_after;
     std::mutex mutex;
     std::string mode = "idle", error;
+    // Retain the writer's identity in the final joined Stop response.
+    std::string capture_generation;
     std::thread worker;
     std::thread song_capture_worker;
     std::atomic<bool> song_recording{false};
@@ -197,9 +199,13 @@ class Engine {
         if (error.empty()) error = message;
     }
     void finished() { std::lock_guard<std::mutex> guard(mutex); mode = "idle"; for (auto& p : peaks) p = 0; }
-    void reset(const std::string& next, int new_rate) {
+    void reset(const std::string& next, int new_rate, const fs::path& recording_directory = {}) {
         stop();
-        { std::lock_guard<std::mutex> guard(mutex); error.clear(); mode = next; song_position = nullptr; song_run.clear(); }
+        {
+            std::lock_guard<std::mutex> guard(mutex);
+            error.clear(); mode = next; song_position = nullptr; song_run.clear();
+            capture_generation = recording_directory.filename().string();
+        }
         rate = new_rate; frames = 0; xruns = 0; stopping = false; paused = false; seek_frame = -1;
         reference_playback=false; reference_pending=false; reference_frame=0; reference_epoch=0; reference_request_epoch=0;
         song_recording = false; recorded_frames = 0; song_preview = false; capture_ready = false;
@@ -706,6 +712,7 @@ public:
                 {"song_audition_ranges",true}, {"reference_ranges",true}, {"reference_stems",true}, {"reference_direct_audio",true},
                 {"reference_pending",reference_pending.load() || reference_request_epoch.load()!=reference_epoch.load()},
                 {"seconds", double(shown_frames) / rate}, {"sample_rate", rate}, {"xruns", xruns.load()},
+                {"capture_generation", capture_generation},
                 {"capture_queue_high_water_blocks", capture_queue_high_water.load()},
                 {"capture_queue_capacity_blocks", QUEUE},
                 {"capture_sync_max_ms", capture_sync_max_ms.load()},
@@ -839,12 +846,15 @@ public:
             recorded_frames=0; song_recording=true;
             for (auto& p : held_peaks) p=0;
             for (auto& c : clipped_samples) c=0;
-            { std::lock_guard<std::mutex> guard(mutex); mode="recording"; }
+            {
+                std::lock_guard<std::mutex> guard(mutex);
+                mode="recording"; capture_generation=directory.filename().string();
+            }
             try {
                 song_capture_worker=std::thread(&Engine::capture,this,std::move(input),channels,directory,filenames,cmd.value("reserve_bytes",uint64_t(0)),true);
             } catch (...) {
                 song_recording=false;
-                { std::lock_guard<std::mutex> guard(mutex); mode="songs"; }
+                { std::lock_guard<std::mutex> guard(mutex); mode="songs"; capture_generation.clear(); }
                 throw;
             }
             return status();
@@ -896,7 +906,7 @@ public:
             stop();
             auto pcm=std::make_unique<Pcm>(device,false,requested,simulate);
             auto input=recording ? std::make_unique<Pcm>(device,true,requested,simulate) : nullptr;
-            reset(recording ? "recording" : "songs",requested); audition=false; song_delta=0;
+            reset(recording ? "recording" : "songs", requested, directory); audition=false; song_delta=0;
             song_click_gain=click; song_voice_gain=voice;
             song_preview=clock.preview;
             song_section_count = int(clock.sections.size());
@@ -1043,7 +1053,7 @@ public:
                 }
                 require(!channels.empty(), "Select at least one channel");
             }
-            reset(action == "record" ? "recording" : "monitoring", requested);
+            reset(action == "record" ? "recording" : "monitoring", requested, directory);
             audition = false;
             worker = std::thread(&Engine::capture, this, std::move(pcm), channels, directory, filenames, cmd.value("reserve_bytes", uint64_t(0)), false);
         }

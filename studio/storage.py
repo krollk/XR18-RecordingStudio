@@ -555,10 +555,11 @@ class Storage:
         raise StudioError("Choose one of the reviewed recording generations", 400)
 
     def recover(self):
-        """Mark orphan attempts incomplete, never promote an uncommitted generation."""
+        """Report newly interrupted attempts once, after the writer has stopped."""
         self.check()
+        interrupted = []
         if not self.root.exists():
-            return
+            return interrupted
         self.cleanup_deletions(self.root)
         for session in self.sessions():
             self.cleanup_deletions(self.root / session)
@@ -574,9 +575,12 @@ class Storage:
                         if attempt.get("status") != "complete":
                             atomic_json(attempt_file, {**attempt, "status": "complete"})
                     elif attempt.get("status") == "recording":
-                        atomic_json(attempt_file, {**attempt, "status": "incomplete", "error": "Service stopped before commit"})
+                        orphan = {**attempt, "status": "incomplete", "error": "Service stopped before commit"}
+                        atomic_json(attempt_file, orphan)
+                        interrupted.append({**orphan, "session": session, "take": take["take"]})
                     elif attempt.get("status") == "superseded":
                         self.cleanup(attempt_file.parent)
                     elif attempt.get("status") == "complete":
                         atomic_json(attempt_file, {**attempt, "status": "retained"})
+        return interrupted
 

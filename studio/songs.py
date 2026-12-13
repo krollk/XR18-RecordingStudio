@@ -682,19 +682,19 @@ class Songs:
                                                    'reserve_bytes': self.studio.config.reserve_bytes}}
                     if check_access:
                         check_access()
-                    result = await self.studio.engine.call("song-start", run_id=run_id, rate=self.studio.config.sample_rate, **timeline, **recording)
+                    if attempt:
+                        result = await self.studio._start_capture(attempt, "song-start", run_id=run_id,
+                            rate=self.studio.config.sample_rate, **timeline, **recording)
+                    else:
+                        result = await self.studio.engine.call("song-start", run_id=run_id,
+                            rate=self.studio.config.sample_rate, **timeline)
                     if result.get("error"):
                         raise StudioError(result["error"])
                     if attempt:
                         attempt['song']['start_position'] = result.get('song_position')
                         atomic_json(directory/'attempt.json', attempt)
                 except Exception as error:
-                    # Stop first: a lost engine reply can mean playback did start.
-                    with contextlib.suppress(StudioError): await self.studio.engine.call("stop")
-                    if attempt:
-                        with contextlib.suppress(StudioError, OSError): self.studio.storage.fail(attempt, error)
-                    self.studio.state, self.studio.error = 'idle', str(error)
-                    await self.studio._restore_returns()
+                    await self.studio._abort_transport(error, attempt)
                     raise
                 self.session = {"run_id": run_id, "song": prepared["song"], **playback_metadata,
                                 "capture": timeline["capture"], "preview": timeline['preview'] or 'marker_revision' in prepared, "warnings": prepared["warnings"]}

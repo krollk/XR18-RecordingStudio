@@ -18,7 +18,7 @@ try {
   const status = {
     state:"idle", engine_online:true, sample_rate:48000, free_bytes:1e11,
     engine:{mode:"idle", meters:[], seconds:0, xruns:0}, routing:{mode:"live"},
-    console:{state:"online"}, soundcheck:{active:false}, sharing:{}, render:{state:"idle"},
+    mixer:{channels:[]}, console:{state:"online"}, soundcheck:{active:false}, sharing:{}, render:{state:"idle"},
   };
   let socket;
   await page.routeWebSocket("**/ws**", ws => {
@@ -30,7 +30,7 @@ try {
     {...candidate,role:"previous",generation:"gen-old",verified:true},
     {...candidate,role:"new",generation:"gen-new",verified:false,error:"Track missing"},
   ]};
-  let resolved=false;
+  let resolved=false, stops=0;
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname.slice(5);
     let json={};
@@ -39,6 +39,10 @@ try {
       : take]};
     else if (path==="sessions") json={sessions:["Band"]};
     else if (path==="sessions/Band/takes") json={takes:[take]};
+    else if (path==="stop") {
+      stops++;
+      json={...status,capture_interrupted:true,error:"Recording interrupted. Inspect recovery."};
+    }
     else if (path==="resolve-commit") {
       actions.push(route.request().postDataJSON());
       resolved=true;
@@ -58,6 +62,16 @@ try {
   await button("Confirm selection").click();
   await page.getByText("Retained recording",{exact:false}).waitFor();
   assert.deepEqual(actions,[{session:"Band",take:"001",transaction:"gen-new",generation:"gen-old",confirmed:true}]);
+  socket.send(JSON.stringify({...status,state:"reconciling",error:"Stop could not be confirmed"}));
+  await button("Retry Stop").waitFor();
+  await page.goto(origin + "#/record");
+  assert.ok(await button("Arm new").isDisabled());
+  assert.ok(await button("Pi power").isDisabled());
+  await button("Retry Stop").click();
+  await page.getByText("Recording interrupted",{exact:true}).waitFor();
+  assert.equal(stops,1);
+  await page.getByRole("link",{name:"Inspect recording recovery"}).click();
+  await page.getByRole("heading",{name:"Trash & recording recovery"}).waitFor();
   assert.deepEqual(errors,[]);
   console.log("Phone recovery checks passed");
 } finally {

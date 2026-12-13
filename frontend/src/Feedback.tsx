@@ -167,6 +167,8 @@ export function activityText(command: string, state?: string) {
       : (
           {
             recording: "Recording",
+            starting: "Waiting for the recorder…",
+            reconciling: "Recording unconfirmed",
             armed: "Armed · ready to start",
             playing: "Playing",
             songs: "Songs · click + cues",

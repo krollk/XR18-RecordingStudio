@@ -115,6 +115,7 @@ export type Status = {
   stereo_return_active?: boolean;
   click_return_active?: boolean;
   click_recording_active?: boolean;
+  capture_interrupted?: boolean;
   playback_mode?: "multitrack" | "stereo" | "audition";
   playback_generation?: string;
   room?: Record<string, { revision: string; ready: boolean; epoch: number }>;

@@ -1,0 +1,13 @@
+.appliance-warning {
+  padding: 12px 16px;
+  margin: 0 0 16px;
+  color: var(--text);
+  background: var(--chrome);
+  border: 1px solid var(--amber);
+  border-left-width: 5px;
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+}
+.appliance-warning strong { color: var(--amber); }
+.appliance-warning p { margin: 4px 0; }
+.appliance-warning a { display: inline-block; padding: 10px 0; text-decoration: underline; }
