@@ -167,6 +167,29 @@ function Empty() {
     </div>
   );
 }
+function NetworkFacts() {
+  const { status, connected } = useApp();
+  const info = status?.appliance, desk = status?.console, age = desk?.last_read_age_ms;
+  const ageText = age == null ? "no verified read" : (age / 1000).toFixed(1) + " s ago";
+  return <>
+    <dt>Network link</dt>
+    <dd>{connected && info?.links?.length ? info.links.map(l =>
+      <div key={l.interface}>{l.interface} · {l.carrier == null ? "unknown" : l.carrier ? "connected" : "no carrier"}</div>
+    ) : "Unverified"}</dd>
+    <dt>Pi address</dt>
+    <dd>{connected && info?.network?.length ? info.network.map(n =>
+      <div key={n.interface+n.address}>{n.interface} · {n.address}</div>
+    ) : "Check the router’s client list"}</dd>
+    <dt>HTTPS</dt>
+    <dd>{location.protocol === "https:" ? "Secure page" : "HTTP only"}</dd>
+    <dt>Mixer read</dt>
+    <dd>{connected ? (desk?.device || "Unknown desk") + " · " + ageText : "Unverified"}</dd>
+    {!!desk?.retry_seconds && connected && <><dt>Retry</dt><dd>In {desk.retry_seconds} s</dd></>}
+    <dt>Offline help</dt>
+    <dd>Join the mixer LAN. Open <a href="/recovery/">Recovery</a> or use the desk directly.</dd>
+  </>;
+}
+
 export function App() {
   const { status: s, connected, busy, run } = useApp();
   useToastNotice(s?.error, "error");
@@ -377,10 +400,11 @@ export function App() {
                 ? "Connected"
                 : "Reconnecting — transport continues on the Pi"}
             </dd>
+            <NetworkFacts />
             <dt>Console connection</dt>
-            <dd>{s?.console.status || s?.console.state || "Checking…"}</dd>
+            <dd>{connected ? s?.console.state || s?.console.status || "Checking…" : "Unverified"}</dd>
             <dt>Input routing</dt>
-            <dd>{s?.routing.mode || "Unknown"}</dd>
+            <dd>{!connected ? "Unverified" : s?.routing.mode || "Unknown"}</dd>
             {s?.error && <><dt>Recorder issue</dt><dd>{s.error}</dd></>}
             {s?.soundcheck.error && <><dt>Soundcheck issue</dt><dd>{s.soundcheck.error}</dd></>}
             {s?.backups?.path && !s.backups.available && <>
@@ -1634,7 +1658,7 @@ function Soundcheck() {
   );
 }
 function Setup({ onOpenPower }: { onOpenPower: () => void }) {
-  const { status: s, busy, run } = useApp();
+  const { status: s, busy, connected, run } = useApp();
   const [ip, setIp] = useState("");
   const [setupParams, setSetupParams] = useSearchParams();
   const requestedView = setupParams.get("section");
@@ -1653,18 +1677,18 @@ function Setup({ onOpenPower }: { onOpenPower: () => void }) {
       <div className="setup-readiness" role="status">
         <span>
           Audio engine:{" "}
-          <strong>{s?.engine_online ? "Ready" : "Unavailable"}</strong>
+          <strong>{!connected ? "Unverified" : s?.engine_online ? "Ready" : "Unavailable"}</strong>
         </span>
         <span>
           Console:{" "}
           <strong>
-            {s?.console.status || s?.console.state || "Checking…"}
+            {!connected ? "Unverified" : s?.console.state || s?.console.status || "Checking…"}
           </strong>
         </span>
         <span>
           Recording drive:{" "}
           <strong>
-            {s?.storage_error
+            {!connected ? "Unverified" : s?.storage_error
               ? "Needs attention"
               : s
                 ? "Available"
@@ -1699,14 +1723,15 @@ function Setup({ onOpenPower }: { onOpenPower: () => void }) {
           <span className="eyebrow">MIXER CONNECTION</span>
           <h2>Behringer XR18</h2>
           <dl>
-            <dt>Address</dt>
-            <dd>{s?.mixer.ip || "Not found"}</dd>
+            <NetworkFacts />
+            <dt>Mixer address</dt>
+            <dd>{!connected ? "Unverified" : s?.mixer.ip || "Not found"}</dd>
             <dt>Console</dt>
-            <dd>{s?.console.device || "Not identified"}</dd>
+            <dd>{!connected ? "Unverified" : s?.console.device || "Not identified"}</dd>
             <dt>Routing</dt>
-            <dd>{s?.routing.mode || "Unknown"}</dd>
+            <dd>{!connected ? "Unverified" : s?.routing.mode || "Unknown"}</dd>
             <dt>Audio engine</dt>
-            <dd>{s?.engine_online ? "Connected" : "Unavailable"}</dd>
+            <dd>{!connected ? "Unverified" : s?.engine_online ? "Connected" : "Unavailable"}</dd>
           </dl>
           {s?.routing.error && <p className="error-text">{s.routing.error}</p>}
           <form

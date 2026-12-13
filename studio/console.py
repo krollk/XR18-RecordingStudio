@@ -1,13 +1,23 @@
 """Read-only XR18 discovery and bounded reconnection; never sends mixer writes."""
 import asyncio
 import ipaddress
+import math
 from pathlib import Path
 import socket
 import struct
 import time
 
 from .mixer import query, parse_strings
+from .routing import RoutingClient
 from .storage import atomic_json, read_json, utcnow
+
+
+CONTROL_TIMEOUT = 3.0
+
+
+def read_identity(host):
+    with RoutingClient(host, timeout=.25) as client:
+        return {"device": client.device()}
 
 
 def interfaces():
@@ -80,6 +90,7 @@ class ConsoleLink:
         self.ip, self.expected = hint, expected
         self.lock = asyncio.Lock()
         self.next_attempt = 0
+        self.last_identity = None
         self.failures = 0
         self.state = {"state": "checking" if hint else "disabled", "ip": hint, "device": expected,
                       "error": None, "last_seen": None, "retry_seconds": 0}
@@ -92,11 +103,24 @@ class ConsoleLink:
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
+    def observation(self):
+        now = time.monotonic()
+        age = None if self.last_identity is None else max(0, int((now - self.last_identity) * 1000))
+        result = {**self.state, "last_read_age_ms": age,
+                  "retry_seconds": max(0, math.ceil(self.next_attempt - now))}
+        if result["state"] == "online" and (age is None or age >= CONTROL_TIMEOUT * 1000):
+            result.update(state="stale", error="Waiting for a fresh XR18 identity check.")
+        return result
+
     def online(self, device=None):
-        if device:
-            if self.expected and device != self.expected:
-                raise OSError("The responding console does not match the saved XR18 identity")
-            self.expected = device
+        # A name list or meter packet is not proof of the desk's identity.
+        if not device:
+            return
+        if self.expected and device != self.expected:
+            self.offline("Mixer identity changed")
+            raise OSError("The responding console does not match the saved XR18 identity")
+        self.expected = device
+        self.last_identity = time.monotonic()
         self.failures, self.next_attempt = 0, 0
         self.state.update(state="online", ip=self.ip, device=self.expected, error=None, last_seen=utcnow(), retry_seconds=0)
 

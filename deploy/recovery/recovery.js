@@ -23,6 +23,18 @@ const labels = {
   active: 'Online', inactive: 'Offline', failed: 'Failed to start', activating: 'Starting',
   deactivating: 'Stopping', reloading: 'Reloading', unresponsive: 'Not responding', unknown: 'Unknown',
 };
+document.getElementById('protocol').textContent = location.protocol === 'https:' ? 'HTTPS' : 'HTTP only';
+function networkStatus(data = {}) {
+  const desk = data.console;
+  document.getElementById('links').textContent = data.links?.map(l =>
+    l.interface + ' · ' + (l.carrier == null ? 'unknown' : l.carrier ? 'connected' : 'no carrier')).join(', ') || 'Unknown';
+  document.getElementById('addresses').textContent = data.network?.map(n =>
+    n.interface + ' · ' + n.address).join(', ') || 'Unverified';
+  document.getElementById('console').textContent = desk ?
+    (desk.device || 'Mixer') + ' · ' + desk.state +
+    (desk.last_read_age_ms == null ? '' : ' · ' + (desk.last_read_age_ms / 1000).toFixed(1) + ' s ago') +
+    (desk.retry_seconds ? ' · retry in ' + desk.retry_seconds + ' s' : '') : 'Unknown';
+}
 let nextCheck;
 
 function showJob(job) {
@@ -31,7 +43,7 @@ function showJob(job) {
 }
 
 async function request(path, options) {
-  const response = await fetch(`/recovery/api/${path}`, { cache: 'no-store', ...options });
+  const response = await fetch(`/recovery/api/${path}`, { cache: 'no-store', signal: AbortSignal.timeout(8000), ...options });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Recovery diagnostics are unavailable.');
   return data;
@@ -44,6 +56,7 @@ async function check() {
   retry.disabled = true;
   try {
     const data = await request('status');
+    networkStatus(data);
     routing.textContent = routingMessages[data.routing] || routingMessages.unknown;
     capture.textContent = captureMessages[data.capture] || captureMessages.unknown;
     drive.textContent = data.drive.message;
@@ -59,8 +72,10 @@ async function check() {
       : job);
     retry.disabled = !data.can_retry;
     diskCheck.disabled = !data.can_check;
-    if (data.job.state === 'running') nextCheck = setTimeout(check, 1600);
+    nextCheck = setTimeout(check, data.job.state === 'running' ? 1600 : 5000);
   } catch {
+    networkStatus();
+    nextCheck = setTimeout(check, 5000);
     routing.textContent = routingMessages.unknown;
     capture.textContent = captureMessages.unknown;
     drive.textContent = 'Pi diagnostics did not respond. Check again in a moment.';
@@ -78,6 +93,7 @@ async function runDriveOperation(action, pendingMessage) {
   diskCheck.disabled = true;
   retry.disabled = true;
   refresh.disabled = true;
+  clearTimeout(nextCheck);
   showJob({ state: 'running', message: pendingMessage });
   try {
     await request(action, {

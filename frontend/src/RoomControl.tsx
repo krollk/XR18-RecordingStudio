@@ -78,6 +78,8 @@ export function RoomControl() {
     timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
     revision = useRef(0),
     recovery = useRef(false);
+  const link = s?.room?.[dest];
+  const generation = useRef(0);
   const runtime = useRef({ live, setError, setConflict });
   runtime.current = { live, setError, setConflict };
   function accept(r: RoomState) {
@@ -97,12 +99,16 @@ export function RoomControl() {
     alive.current = true;
     return () => {
       alive.current = false;
+      generation.current++;
+      pending.current = null;
       clearTimeout(timer.current);
     };
   }, []);
   useEffect(() => {
     let current = true;
     let reading = false;
+    generation.current++;
+    clearTimeout(timer.current);
     ref.current = null;
     draftRoom.current = null;
     setRoom(null);
@@ -147,7 +153,7 @@ export function RoomControl() {
       current = false;
       clearInterval(id);
     };
-  }, [dest, connected, reloadVersion]);
+  }, [dest, connected, reloadVersion, link?.epoch, link?.ready]);
   const body = (action: Record<string, unknown>) => ({
     ...action,
     destination: dest,
@@ -159,12 +165,14 @@ export function RoomControl() {
   async function command<T = RoomState>(
     action: Record<string, unknown>,
   ): Promise<T | undefined> {
-    if (working.current || gesture.current) return;
+    if (!connected || working.current || gesture.current) return;
+    const current = generation.current;
     working.current = true;
     revision.current++;
     setBusy(true);
     try {
       const result = await api<T>("room", body(action));
+      if (current !== generation.current) return;
       if ((result as RoomState).value) accept(result as RoomState);
       return result;
     } catch (e) {
@@ -177,7 +185,9 @@ export function RoomControl() {
     }
   }
   async function drain() {
-    if (working.current) return;
+    if (!alive.current || working.current || !connected || link?.ready === false ||
+        (link && ref.current?.epoch !== link.epoch)) return;
+    const current = generation.current;
     working.current = true;
     try {
       while (pending.current) {
@@ -185,6 +195,7 @@ export function RoomControl() {
         pending.current = null;
         const serial = revision.current;
         const result = await runtime.current.live<RoomState>("room", body(job));
+        if (current !== generation.current || !alive.current) return;
         ref.current = result;
         if (serial === revision.current && alive.current) {
           draftRoom.current = result;
@@ -209,7 +220,8 @@ export function RoomControl() {
     db: number,
     commit = false,
   ) {
-    if (!ref.current || failed) return;
+    if (!ref.current?.ready || !connected || link?.ready === false || failed ||
+        (link && ref.current.epoch !== link.epoch)) return;
     gesture.current = true;
     revision.current++;
     const r = draftRoom.current || ref.current;
@@ -277,7 +289,7 @@ export function RoomControl() {
     const base = displayed <= -90 ? -90 : inputBase(displayed, gain, true);
     if (base !== null) level("input", input, base, commit);
   }
-  const frozen = !connected || !room?.ready || busy || failed || !!readError;
+  const frozen = !connected || link?.ready === false || !room?.ready || busy || failed || !!readError;
   const metadataFrozen = frozen || gesture.current || working.current;
   const groups = room?.value
     ? inputGroups(

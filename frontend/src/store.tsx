@@ -115,15 +115,31 @@ function useStudio() {
     let closed = false,
       timer: ReturnType<typeof setTimeout>,
       clockTimer: ReturnType<typeof setInterval>,
+      watchdog: ReturnType<typeof setTimeout>,
+      retry = 750,
       ws: WebSocket;
     const connect = () => {
       let appliance: Status['appliance'] | undefined;
-      ws = new WebSocket(
+      const socket = ws = new WebSocket(
         `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?room_meters=1&song_clock=1&compact_status=1`,
       );
+      let lost = false, ready = false;
+      const expire = () => {
+        if (closed || lost || ws !== socket) return;
+        lost = true;
+        clearTimeout(watchdog);
+        clearInterval(clockTimer);
+        songClock.reset();
+        roomMeters.reset();
+        liveCommands.disconnect(socket);
+        setConnected(false);
+        socket.close();
+        timer = setTimeout(connect, retry);
+        retry = Math.min(10000, retry * 2);
+      };
+      watchdog = setTimeout(expire, 5000);
       ws.onopen = () => {
-        liveCommands.attach(ws);
-        setConnected(true);
+        if (closed || lost || ws !== socket) return;
         const sync = () => {
           if (ws.readyState === WebSocket.OPEN)
             ws.send(JSON.stringify(songClock.syncRequest()));
@@ -132,10 +148,21 @@ function useStudio() {
         clockTimer = setInterval(sync, 2000);
       };
       ws.onmessage = (e) => {
+        if (closed || lost || ws !== socket) return;
         const message = JSON.parse(e.data);
         if (songClock.receive(message)) return;
         if (roomMeters.receive(message)) return;
         if (liveCommands.receive(message)) return;
+        // Only a controller status proves that the command path is current.
+        if (typeof message.state !== "string" || !message.engine) return;
+        clearTimeout(watchdog);
+        watchdog = setTimeout(expire, 3000);
+        if (!ready) {
+          liveCommands.attach(socket);
+          setConnected(true);
+          retry = 750;
+          ready = true;
+        }
         if (message.appliance) appliance = message.appliance;
         const s = (message.status_partial ? {...message, appliance} : message) as Status;
         setStatus(s);
@@ -170,19 +197,12 @@ function useStudio() {
           });
         }
       };
-      ws.onclose = () => {
-        clearInterval(clockTimer);
-        songClock.reset();
-        roomMeters.reset();
-        liveCommands.disconnect(ws);
-        setConnected(false);
-        if (!closed) timer = setTimeout(connect, 1500);
-      };
-      ws.onerror = () => ws.close();
+      ws.onclose = ws.onerror = expire;
     };
     connect();
     return () => {
       closed = true;
+      clearTimeout(watchdog);
       clearTimeout(timer);
       clearInterval(clockTimer);
       liveCommands.disconnect(ws);

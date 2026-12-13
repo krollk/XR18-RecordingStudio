@@ -38,6 +38,26 @@ def studio_status():
         return None
 
 
+def mixer_status(status):
+    """Keep private controller data and raw network errors out of Recovery."""
+    data = (status or {}).get("console")
+    if not isinstance(data, dict):
+        data = {}
+    state = data.get("state")
+    if state not in ("online", "offline", "checking", "disabled", "searching", "stale"):
+        state = "unknown"
+    age = data.get("last_read_age_ms")
+    if type(age) is not int or age < 0:
+        age = None
+    device = data.get("device")
+    device = device[:80] if isinstance(device, str) and device.strip() else None
+    if state == "online" and (age is None or not device):
+        state = "unknown"
+    retry = data.get("retry_seconds")
+    return {"state": state, "device": device, "last_read_age_ms": age,
+            "retry_seconds": retry if type(retry) is int and 0 <= retry <= 30 else 0}
+
+
 def recovery_status():
     reply = appliance_call("recovery_status")
     if not reply.get("ok"):
@@ -56,6 +76,7 @@ def recovery_status():
     elif web == "active":
         reply["services"]["web"] = "unresponsive"
     reply["capture"] = capture
+    reply["console"] = mixer_status(status)
     routing = "unknown"
     if status:
         soundcheck = status.get("soundcheck") or {}

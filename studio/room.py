@@ -3,9 +3,11 @@ import asyncio
 import contextlib
 import copy
 import hashlib
+import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
+from .console import CONTROL_TIMEOUT
 from .edits import Document, EditConflict
 from .gestures import Leases
 from .storage import StudioError
@@ -32,6 +34,9 @@ class Room:
         self.client=None; self.task=None; self.lock=asyncio.Lock(); self.leases=Leases()
         self.rooms={}; self.error=None; self.epoch=0
         self.last_poll=0; self.verified_device=None
+        self.verified_model = self.last_identity = None
+        self.requested = {}
+        self.retry_after = self.failures = 0
         self._history_pool = self._history_job = None
 
     async def close(self):
@@ -51,25 +56,75 @@ class Room:
 
     def disconnected(self,client,reason):
         if client is self.client:
+            if client.last_identity:
+                self.last_identity = client.last_identity
             self.error=reason
             self.suspend()
+
+    def console_status(self):
+        status = self.studio.console.observation()
+        client = self.client
+        if not client:
+            return status
+        now = time.monotonic()
+        last = client.last_identity or self.last_identity
+        age = None if last is None else max(0, int((now - last) * 1000))
+        status.update(last_read_age_ms=age, retry_seconds=max(0, math.ceil(self.retry_after - now)))
+        if not client.transport or client.host != self.studio.console.ip or not client.device:
+            status.update(state="offline" if self.error else "checking", error=self.error)
+        elif age is None or age >= CONTROL_TIMEOUT * 1000:
+            status.update(state="stale", error="Waiting for a fresh XR18 identity check.")
+        else:
+            status.update(state="online", device=client.device, error=None)
+        return status
+
+    def _fresh(self, r):
+        c = self.client
+        return bool(c and c.transport and c.host == self.studio.console.ip and c.device
+                    and time.monotonic() - min(c.last_identity, r["read_at"]) < CONTROL_TIMEOUT)
+
+    def _checked(self, guards):
+        # Only a verified read of this destination's guards can keep a long
+        # drag fresh while its lease prevents the normal polling pass.
+        for r in self.rooms.values():
+            if r["guards"] is guards and r["ready"] and self._fresh(r):
+                r["read_at"] = time.monotonic()
+                return
+        raise StudioError("Room Control expired. Read the current mix before adjusting it.", 409)
+
+    def _backoff(self):
+        self.retry_after = time.monotonic() + min(30, 2 ** min(self.failures, 5))
+        self.failures += 1
 
     async def connect(self):
         console=self.studio.console
         if not console.ip: raise StudioError("Connect the XR18 in Setup first")
         expected=console.expected or self.verified_device
-        if self.client and self.client.host==console.ip and self.client.transport and self.client.device==expected: return
+        if (self.client and self.client.host == console.ip and self.client.transport
+                and self.client.device == expected and time.monotonic() - self.client.last_identity < CONTROL_TIMEOUT):
+            return
+        if time.monotonic() < self.retry_after:
+            raise StudioError(self.error or "Waiting to reconnect to the XR18.", 503)
         if self.client:
             self.suspend()
             self.client.close()
         self.client=self.factory(console.ip,expected)
+        self.client.model = self.verified_model
         self.client.on_invalid=self.disconnected
-        try: await self.client.open()
-        except OSError as error:
-            self.client.close(); raise StudioError(str(error)) from error
-        self.verified_device=self.client.device
-        self.rooms={}; self.error=None
+        self.client.on_checked = self._checked
         if not self.task or self.task.done(): self.task=asyncio.create_task(self.poll())
+        try:
+            await self.client.open()
+            console.online(self.client.device)
+        except OSError as error:
+            self.error = str(error)
+            self.client.close()
+            self._backoff()
+            raise StudioError(self.error) from error
+        self.verified_device=self.client.device
+        self.verified_model = self.client.model
+        self.last_identity = self.client.last_identity
+        self.rooms={}; self.error=None
 
     def document(self,dest,default=None):
         key=hashlib.sha256(self.client.device.encode()).hexdigest()[:24]
@@ -92,7 +147,14 @@ class Room:
             a=(int(dest)-1)//2*2+1
             paths += [f"/config/buslink/{a}-{a+1}",f"/routing/aux/{int(dest):02d}"]
         guards=[p for p in paths if p.startswith("/config/") or p.startswith("/routing/")]
-        raw=await c.read(paths)
+        try:
+            raw=await c.read(paths)
+        except OSError as error:
+            self.disconnected(c, str(error))
+            c.close()
+            self._backoff()
+            raise
+        read_at = time.monotonic()
         actual=[number(raw[p][0],0,1) for p in levels]
         pairs=[(i,i+1) for i in range(1,16,2) if raw[links[(i-1)//2]][0]==1 and raw["/config/linkcfg/fdrmute"][0]==1] if dest=="main" else []
         problem=None
@@ -139,23 +201,28 @@ class Room:
                     problem="Linked input faders differ. Match the linked pair in X AIR, then read console again."
         self.rooms[dest]={"value":value,"history":history,"doc":doc,"actual":actual,"master":from_wire(number(raw[master_path(dest)][0],0,1)),
                           "names":names,"colors":colors,"labels":labels,"pairs":pairs,"ready":not problem,"error":problem,
-                          "touch":time.monotonic(),"read_at":time.monotonic(),"dirty":False,"candidate":None,"guards":{p:raw[p] for p in guards}}
+                          "touch":time.monotonic(),"read_at":read_at,"full_at":read_at,"dirty":False,"candidate":None,"guards":{p:raw[p] for p in guards}}
+        self.retry_after = self.failures = 0
         if old and old.get("preview") and old["history"]["revision"]==history["revision"]:
             self.rooms[dest]["preview"]=old["preview"]
         return self.rooms[dest]
 
     def view(self,dest):
         r=self.rooms.get(dest)
-        if not r: return {"destination":dest,"ready":False,"error":self.error or "Reading console…"}
+        if not r: return {"destination":dest,"ready":False,"read_age_ms":None,"error":self.error or "Reading console…"}
         c=self.client
         return {**r["history"],"value":copy.deepcopy(r["value"]),"destination":dest,"identity":c.device,"epoch":self.epoch,
-                "ready":r["ready"] and self.studio.state not in ("routing","maintenance","backing-up"),"error":r["error"] or self.error,
+                **self._readiness(r), "error":r["error"] or self.error,
                 "names":r["names"],"colors":r["colors"],"labels":r["labels"],"pairs":r["pairs"],"master_db":r["master"],
                 "actual_db":[from_wire(v) for v in r["actual"]],"meters":c.meters if time.monotonic()-c.meter_at<2 else [0.]*17,
                 "editing":self.leases.active(dest)}
 
+    def _readiness(self, r):
+        return {"ready": r["ready"] and self._fresh(r) and self.studio.state not in ("routing","maintenance","backing-up"),
+                "read_age_ms": max(0, int((time.monotonic() - r["read_at"]) * 1000))}
+
     def brief(self):
-        return {d:{"revision":r["history"]["revision"],"ready":r["ready"],"epoch":self.epoch} for d,r in self.rooms.items()}
+        return {d:{"revision":r["history"]["revision"],**self._readiness(r),"epoch":self.epoch} for d,r in self.rooms.items()}
 
     def meter_frame(self):
         # Read the latest UDP sample without taking a control/readback lock.
@@ -168,7 +235,7 @@ class Room:
 
     def require(self,dest,payload):
         r=self.rooms[dest]
-        if not r["ready"] or self.studio.state in ("routing","maintenance","backing-up"): raise StudioError(r["error"] or "Wait for a fresh console read")
+        if not r["ready"] or not self._fresh(r) or self.studio.state in ("routing","maintenance","backing-up"): raise StudioError(r["error"] or "Wait for a fresh console read")
         if payload.get("identity")!=self.client.device or payload.get("epoch")!=self.epoch: raise StudioError("Console connection changed. Reload Room Control.",409)
         self.leases.claim(dest,payload,r["history"]["revision"])
         return r
@@ -216,6 +283,7 @@ class Room:
                 raise StudioError("XR18 did not confirm all room levels. Reload to read its current mix.")
             await asyncio.sleep(.05)
         await self.client.verify_identity()
+        r["read_at"] = time.monotonic()
         if master_only:
             # A master write owns no inputs. Adopt independent external moves
             # without guessing how to undo a group trim or a split stereo pair.
@@ -298,6 +366,13 @@ class Room:
                 if action == "get":
                     return {**self.view(dest), "ready":False, "error":message}
                 raise StudioError(message)
+            if action == "get":
+                self.requested[dest] = time.monotonic()
+            current = self.rooms.get(dest)
+            if current and current["ready"] and not self._fresh(current):
+                self.suspend()
+            if action != "get" and (not current or not current["ready"] or payload.get("epoch") != self.epoch):
+                raise StudioError("Console connection changed. Reload Room Control.", 409)
             await self.connect()
             if dest not in self.rooms or (action=="get" and (payload.get("refresh") or not self.rooms[dest]["ready"])):
                 await self.snapshot_room(dest)
@@ -402,11 +477,20 @@ class Room:
                 self.client.pending.clear(); continue
             try:
                 client=self.client
-                if not client.transport: break
+                now = time.monotonic()
+                if not client.transport or not client.device or client.host != self.studio.console.ip or now - client.last_identity >= CONTROL_TIMEOUT:
+                    if self.lock.locked() or self._history_job is not None or now < self.retry_after: continue
+                    active = [d for d, touched in self.requested.items() if now - touched <= 120]
+                    if not active: continue
+                    async with self.lock:
+                        await self.connect()
+                        client = self.client
+                        for dest in active:
+                            await self.snapshot_room(dest)
+                    continue
                 client.subscribe()
                 await client.flush()
-                now=time.monotonic()
-                if now-client.last_identity>5:
+                if now-client.last_identity>1:
                     await client.verify_identity()
                 if client is not self.client: continue
                 if self.lock.locked() or self._history_job is not None: continue
@@ -416,7 +500,9 @@ class Room:
                     if self.studio.stereo_return.active or (self.studio.click_return.active and not self.studio.song_running and self.studio.state not in ('playing','paused')) or self.studio.state == "routing": continue
                     for dest,r in list(self.rooms.items()):
                         if now-r["touch"]>120 or self.leases.active(dest): continue
-                        if not r["ready"] or (now-r["read_at"]>10 and not r["dirty"] and r["candidate"] is None):
+                        if r["ready"] and not self._fresh(r):
+                            self.suspend()
+                        if not r["ready"] or (now-r["full_at"]>10 and not r["dirty"] and r["candidate"] is None):
                             await self.snapshot_room(dest); continue
                         if r["dirty"]:
                             await self.verify(dest,r); await self.save_async(r,"Complete interrupted room gesture")
@@ -425,6 +511,7 @@ class Room:
                         if any(raw[p]!=v for p,v in r["guards"].items()):
                             r["ready"]=False; self.client.pending.clear(); self.leases.release(dest)
                             continue
+                        r["read_at"] = time.monotonic()
                         actual=[number(raw[p][0],0,1) for p in paths[:-1]]
                         r["master"]=from_wire(raw[paths[-1]][0])
                         expected=[wire(v,dest!="main") for v in effective(r["value"])]
@@ -440,4 +527,4 @@ class Room:
                 if client.transport:
                     self.disconnected(client,str(error))
                     client.close()
-                break
+                continue

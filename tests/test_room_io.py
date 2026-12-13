@@ -88,6 +88,7 @@ async def test_ready_room_sender_is_not_delayed_by_history(control, monkeypatch,
     monkeypatch.setattr(Document, operation, delayed)
     result = await control.command(payload)
     sent = await asyncio.wait_for(control.client.dispatched, 1)
+    print(f"{action} dispatch during a 250 ms history delay: {(sent - started)*1000:.1f} ms")
     assert sent - started < .1
     assert control.client.peer.values[master_path("6")] == [.2]
     if action == "level":
@@ -144,3 +145,23 @@ async def test_abandoned_save_is_bounded_and_requires_reread(control, monkeypatc
     with pytest.raises(EditConflict):
         await control.command(request(view, action="icons", icons={"1": "bass"}))
     assert not control.client.peer.writes
+
+
+async def test_connection_change_during_history_write_never_confirms_stale_view(control, monkeypatch):
+    view = await control.command({"destination": "main"})
+    loop = asyncio.get_running_loop()
+    normal = Document.change
+
+    def change_connection(doc, *args, **kwargs):
+        loop.call_soon_threadsafe(control.suspend)
+        return normal(doc, *args, **kwargs)
+
+    monkeypatch.setattr(Document, "change", change_connection)
+    with pytest.raises(StudioError, match="connection changed"):
+        await control.command(request(view, action="level", kind="input", target=1, db=-20, commit=True))
+    assert not control.view("main")["ready"] and not control.client.pending
+    assert control.epoch != view["epoch"] and not control.leases.active("main")
+    assert len(control.client.peer.writes) == 1
+    fresh = await control.command({"destination": "main"})
+    assert fresh["ready"] and fresh["actual_db"][0] == -20
+    assert len(control.client.peer.writes) == 1

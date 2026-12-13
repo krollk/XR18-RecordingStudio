@@ -14,7 +14,7 @@ from .storage import Storage, StudioError, atomic_json, read_json, utcnow, track
 from .mixer import read_names
 from .routing import (INPUT_SELECTORS, read_routing, apply_routing, profile, identify, validate,
                       RoutingFailure, live_inputs, hybrid_profile)
-from .console import ConsoleLink
+from .console import ConsoleLink, read_identity
 from .sharing import Sharing
 from .library import Library, verify_playback_tracks
 from .health import read_health
@@ -395,7 +395,7 @@ class Studio:
                 "render": self.render_status, "room_export": copy.deepcopy(self.room_exports.status),
                 "mixer": self.mixer, "library_change": self.library_change,
                 "routing": {**self.routing, "automatic": bool(self.console.ip)},
-                "sharing": self.sharing.state, "console": dict(self.console.state),
+                "sharing": self.sharing.state, "console": self.room.console_status(),
                 "stereo_return_active": self.stereo_return.active,
                 "click_return_active": self.click_return.active,
                 "click_recording_active": self.click_recording.active,
@@ -787,13 +787,24 @@ class Studio:
             self.mixer = {**self.mixer, "channels": channels, "updated_at": utcnow(), "error": None}
 
     async def _poll_names(self):
+        metadata_due = 0
         while True:
-            for refresh in (self.refresh_names, self.refresh_routing):
-                try:
-                    await refresh()
-                except StudioError:
-                    pass
-            await asyncio.sleep(self.console.state["retry_seconds"] or 10)
+            now = time.monotonic()
+            if now >= self.console.next_attempt and not self.mixer_lock.locked():
+                # Room verifies its own identity while in use. Keep a separate
+                # read-only heartbeat even when the audio engine is recording.
+                status = self.room.console_status()
+                if status["state"] != "online" or status["last_read_age_ms"] >= 1000:
+                    async with self.mixer_lock:
+                        with contextlib.suppress(OSError, ValueError):
+                            await self._console_call(read_identity)
+                if now >= metadata_due and self.state == "idle" and now >= self.console.next_attempt:
+                    for refresh in (self.refresh_names, self.refresh_routing):
+                        with contextlib.suppress(StudioError):
+                            await refresh()
+                        if self.console.next_attempt > now: break
+                    metadata_due = now + 10
+            await asyncio.sleep(1)
 
     def _require_idle(self):
         if self.state != "idle":

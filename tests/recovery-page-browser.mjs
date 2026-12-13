@@ -24,6 +24,12 @@ try {
   assert.match(await page.locator("#capture").textContent(), /Retry Stop/);
   assert.ok(await page.locator("#check-drive").isDisabled());
   assert.ok(await page.locator("#retry").isDisabled());
+  reply = {...reply,services:{...reply.services,web:"unresponsive"},
+    links:[{interface:"eth0",carrier:true}],network:[{interface:"eth0",address:"192.0.2.7"}]};
+  await page.locator("#refresh").click();
+  await page.getByText("eth0 · 192.0.2.7").waitFor();
+  assert.equal(await page.locator("#protocol").textContent(), "HTTPS");
+  assert.equal(await page.locator("#console").textContent(), "Unknown");
   reply = {...reply,capture:"idle",routing:"return"};
   await page.locator("#refresh").click();
   await page.getByText(/Studio reports a saved return/).waitFor();

@@ -2,6 +2,7 @@
 """Root-owned, socket-activated controls for this recorder only. No shell or upload API."""
 import errno
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -128,6 +129,50 @@ def verify_release(name):
     return path
 
 
+def network_status():
+    """Local kernel observations only. An address can outlive the carrier."""
+    result = {"hostname": socket.gethostname(), "links": None, "network": []}
+    try:
+        # Do not filter by address family here. A link awaiting DHCP may
+        # have no IPv4 addresses and still needs to appear in diagnostics.
+        raw = subprocess.run(["ip", "-j", "address", "show"], check=True,
+                             text=True, capture_output=True, timeout=2).stdout
+        rows = json.loads(raw)
+        if not isinstance(rows, list):
+            return result
+        links, addresses = [], []
+        for link in rows:
+            name = link["ifname"]
+            flags = set(link.get("flags", ()))
+            if name == "lo" or "LOOPBACK" in flags:
+                continue
+            if "NO-CARRIER" in flags or link.get("operstate") in ("DOWN", "LOWERLAYERDOWN"):
+                carrier = False
+            elif "LOWER_UP" in flags or link.get("operstate") == "UP":
+                carrier = True
+            else:
+                carrier = None
+            links.append({"interface": name, "carrier": carrier})
+            if not carrier or "UP" not in flags:
+                continue
+            for entry in link.get("addr_info", ()):
+                if (entry.get("family") != "inet" or entry.get("scope") != "global"
+                        or entry.get("tentative") or entry.get("dadfailed") or entry.get("deprecated")
+                        or entry.get("valid_life_time") == 0):
+                    continue
+                try:
+                    address = ipaddress.IPv4Address(entry.get("local"))
+                except ValueError:
+                    continue
+                if not (address.is_loopback or address.is_link_local or address.is_unspecified
+                        or address.is_multicast or address.is_reserved):
+                    addresses.append({"interface": name, "address": str(address)})
+        result.update(links=links, network=addresses)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
+        pass
+    return result
+
+
 def status():
     releases = []
     if RELEASES.exists():
@@ -138,11 +183,6 @@ def status():
                 releases.append({"id": path.name, "label": info.get("label", path.name)})
             except (OSError, ValueError):
                 pass
-    try:
-        addresses = json.loads(run("ip", "-j", "-4", "address", "show"))
-        network = [{"interface": link["ifname"], "address": a["local"]} for link in addresses for a in link.get("addr_info", []) if a.get("scope") == "global"]
-    except (OSError, ValueError, subprocess.SubprocessError):
-        network = []
     power = "Unavailable"
     try:
         reply = subprocess.run(["vcgencmd", "get_throttled"], check=True, text=True, capture_output=True, timeout=2)
@@ -150,7 +190,7 @@ def status():
         power = "Undervoltage now" if bits & 1 else "Throttling now" if bits & 0xe else "Earlier power/thermal warning" if bits & 0xf0000 else "Healthy"
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         pass
-    return {"ok": True, **releases_state(), "releases": releases, "job": dict(JOB), "network": network, "hostname": socket.gethostname(), "power": power, "clock": clock_status()}
+    return {"ok": True, **releases_state(), "releases": releases, "job": dict(JOB), **network_status(), "power": power, "clock": clock_status()}
 
 
 def require_idle(allow_stopped_engine=False):
@@ -239,7 +279,7 @@ def recovery_status():
         message = str(error) if isinstance(error, ValueError) else "The configured recording mount could not be inspected."
     available = (present and state in UNMOUNTED and all(services[key] in OFFLINE for key in ("engine", "sharing"))
                  and not LOCK.locked())
-    return {"ok": True, "services": services, "drive": {"state": state, "message": message},
+    return {"ok": True, **network_status(), "services": services, "drive": {"state": state, "message": message},
             "can_retry": available, "can_check": available and Path(DRIVE_CHECKERS[filesystem][0]).is_file(),
             "job": dict(JOB)}
 

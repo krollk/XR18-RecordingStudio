@@ -150,6 +150,7 @@ export type Status = {
     current?: string;
     previous?: string;
     releases?: { id: string; label: string }[];
+    links?: { interface: string; carrier: boolean | null }[];
     network?: { interface: string; address: string }[];
     job?: { state: string; message: string };
   };
@@ -178,6 +179,8 @@ export type Status = {
   mixer: { channels: Channel[]; ip: string; error?: string };
   routing: { mode: string; error?: string; backup_available: boolean };
   console: {
+    last_read_age_ms?: number | null;
+    retry_seconds?: number;
     state?: string;
     status?: string;
     ip?: string;

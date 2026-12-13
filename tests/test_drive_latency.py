@@ -22,6 +22,7 @@ async def test_monitor_disk_stall_does_not_block_ready_room_sender(config, fake_
     s = await started(config, fake_engine)
     loop = asyncio.get_running_loop()
     sender = RoomTransport("127.0.0.1", "Desk")
+    sender.last_identity = time.monotonic()  # A ready sender has a recent desk read.
     sent = loop.create_future()
     original = s.storage.check
     began = None
