@@ -1,4 +1,4 @@
-"""XRSM-118 / temporary profile store and the loopback desk only."""
+"""XRSM-118 / temporary profiles with in-memory and loopback desks."""
 import asyncio
 import json
 import threading
@@ -9,9 +9,12 @@ import pytest
 from studio import edits
 from studio.edits import EditConflict
 from studio.personal_mix import PersonalMixes
+from studio.room import level_paths
+from studio.room_math import wire
 from studio.storage import StudioError
+from test_personal_mix import member, saved, mix_value, recall_args, eq_mix, install_eq
 from test_room_control import room
-from test_personal_mix import member, saved, mix_value, recall_args
+from test_room_io import control
 
 
 def save(profile):
@@ -202,3 +205,88 @@ async def test_other_paired_phone_cannot_consume_preview(room):
         await m.member(key, args, other["token"])
     assert not peer.writes
     assert (await m.member(key, args, phone["token"]))["applied"]
+
+
+@pytest.mark.parametrize("change,already_sent", [
+    ("revoke", 0), ("revoke", 1), ("rename", 0), ("rename-profile", 1),
+    ("delete-profile", 0), ("other-profile", 0), ("other-phone", 1),
+])
+async def test_profile_changes_during_dispatch(control, monkeypatch, change, already_sent):
+    m = control.studio.personal_mixes
+    p, phone = await saved(m)
+    if change == "other-profile":
+        other, _ = await saved(m)
+        edit = recall_args(other, "rename")
+    elif change == "other-phone":
+        code = await m.manage(recall_args(p, "pair-code"))
+        other = await m.pair(code, "phone-b")
+        edit = recall_args(p, "revoke", pairing=m.pairing(other["token"])["id"])
+    else:
+        edit = recall_args(p, change)
+    preview = await m.member(p["id"], recall_args(p), phone["token"])
+    args = recall_args(p, "apply", token=preview["token"])
+    client = control.client
+    entered, release = asyncio.Event(), asyncio.Event()
+    identity = client.verify_identity
+
+    async def delay_dispatch():
+        await identity()
+        # The batch has passed its checks, but the packet has not been sent.
+        if client.pending and len(client.peer.writes) == already_sent:
+            entered.set()
+            await release.wait()
+
+    monkeypatch.setattr(client, "verify_identity", delay_dispatch)
+    pending = asyncio.create_task(m.member(p["id"], args, phone["token"]))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(m.manage({**edit, "name": "Edited"}), .5)
+        monkeypatch.setattr(m, "view", lambda *_: pytest.fail("Read a profile at dispatch"))
+        monkeypatch.setattr(m, "credentials", lambda: pytest.fail("Read credentials at dispatch"))
+    finally:
+        release.set()
+        result, = await asyncio.gather(pending, return_exceptions=True)
+    await client.flush()
+    assert not client.pending and not m._applying
+    if change in ("other-profile", "other-phone"):
+        assert result["applied"] and client.peer.writes
+    else:
+        assert len(client.peer.writes) == already_sent
+        assert isinstance(result, StudioError)
+        assert not control.view("2")["ready"]
+
+
+@pytest.mark.parametrize("change", ["link", "route", "revoke-phone", "none"])
+async def test_eq_only_rechecks_aux_before_dispatch(control, monkeypatch, change):
+    await control.connect()
+    client = control.client
+    peer = client.peer
+    install_eq(peer, 2)
+    value = eq_mix()
+    for path, db in zip(level_paths("2"), value["levels"]):
+        peer.values[path] = [wire(db, True)]
+    m = control.studio.personal_mixes
+    p, phone = await saved(m, value)
+    preview = await m.member(p["id"], recall_args(p), phone["token"])
+    args = recall_args(p, "apply", token=preview["token"], apply_eq=True)
+    check = client._check_batch
+
+    async def change_aux(batch):
+        assert batch and set(batch) <= peer.writable_eq
+        if change == "link":
+            peer.values["/config/buslink/1-2"] = [1]
+        elif change == "route":
+            peer.values["/routing/aux/02"] = [28, 10]
+        await check(batch)
+        if change == "revoke-phone":
+            await m.manage(recall_args(p, "revoke", pairing=m.pairing(phone["token"])["id"]))
+
+    monkeypatch.setattr(client, "_check_batch", change_aux)
+    if change == "none":
+        assert (await m.member(p["id"], args, phone["token"]))["eq_applied"]
+        assert peer.writes and all(path in peer.writable_eq for path, _ in peer.writes)
+    else:
+        with pytest.raises(StudioError):
+            await m.member(p["id"], args, phone["token"])
+        assert not peer.writes
+    assert not client.pending

@@ -116,6 +116,16 @@ class PersonalMixes:
         self.writing = 0
         self.codes = {}; self.attempts = {}; self.previews = {}
         self.issued_codes = {}
+        self._applying = {}
+
+    def _withdraw_recall(self, key, pairing=None):
+        active = self._applying.get(key)
+        if active is None:
+            return
+        client, guards, principal = active
+        if pairing is None or principal == pairing:
+            del self._applying[key]
+            client.withdraw(guards)
 
     def _profile_lock(self, key):
         if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key):
@@ -267,6 +277,8 @@ class PersonalMixes:
                 if action != "revoke" or error.status != 503:
                     raise
                 current = {"id": key}
+            if action in ("rename-profile", "delete-profile") and payload.get("revision") == current["revision"]:
+                self._withdraw_recall(key)
             if action == "rename-profile":
                 value = {"name": text(payload.get("name")), "mixes": current["mixes"]}
                 return await self._write(self._commit, key, payload.get("revision"), value, action)
@@ -286,6 +298,7 @@ class PersonalMixes:
                 self.issued_codes[code] = expires
                 return {"code": code, "expires_in": 300}
             if action == "revoke":
+                self._withdraw_recall(key, payload.get("pairing") or None)
                 value = self.credentials()
                 value["tokens"] = {h: t for h, t in value["tokens"].items() if not (t["profile"] == key and (not payload.get("pairing") or t["id"] == payload["pairing"]))}
                 self.write_credentials(value)
@@ -350,6 +363,9 @@ class PersonalMixes:
             if action == "get":
                 return current
             if action not in ("preview", "apply"):
+                # Withdraw before a worker can publish a changed revision.
+                if action in ("save", "rename", "delete") and payload.get("revision") == current["revision"]:
+                    self._withdraw_recall(key)
                 return await self._write(self._edit, key, current, payload, action)
             if payload.get("revision") != current["revision"]:
                 raise EditConflict()
@@ -476,11 +492,16 @@ class PersonalMixes:
                     raise EditConflict()
                 previous = copy.deepcopy(r["value"])
                 r["value"] = {"bases": mix["mix"]["levels"][:], "groups": [], "gains": {}, "icons": {}, "presets": previous.get("presets", [])}
+                # Room's lock serializes recalls. An edit or revocation can
+                # still withdraw this batch during the final console checks.
+                self._applying[key] = (client, r["guards"], principal)
                 try:
                     room.targets(dest, r)
                     for path, target in eq_changes.items():
-                        client.queue(path, target)
+                        client.queue(path, target, guards=r["guards"])
                     await room.verify(dest, r)
+                    if key not in self._applying:
+                        raise EditConflict()
                     if apply_eq:
                         actual_eq = await read_output_eq(client, wanted_eq, stamp["guards"])
                         if different_eq_values(actual_eq, wanted_eq) or room.epoch != stamp["epoch"]:
@@ -489,6 +510,8 @@ class PersonalMixes:
                 except BaseException as error:
                     r["value"] = previous
                     room.invalidate_edit(dest, r)
+                    if key not in self._applying and isinstance(error, (StudioError, OSError)):
+                        raise StudioError(f"Recall stopped on Aux {dest}. Profile or pairing changed. Read the current mix again.", 409) from error
                     if apply_eq and isinstance(error, (StudioError, OSError)):
                         remaining = None
                         if room.epoch == stamp["epoch"]:
@@ -499,6 +522,8 @@ class PersonalMixes:
                             status = f"Output EQ readback matched {len(wanted_eq) - remaining} of {len(wanted_eq)} saved parameters"
                         raise StudioError(f"Recall incomplete on Aux {dest}. {status}. {error}", 409) from error
                     raise
+                finally:
+                    self._applying.pop(key, None)
                 response = {"applied": True, "destination": dest, "identity": view["identity"],
                             "levels": room.view(dest)["actual_db"], "revision": current["revision"]}
                 if "apply_eq" in payload:

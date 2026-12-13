@@ -110,6 +110,13 @@ class RoomTransport:
         self.last_write=time.monotonic()
         self.pending[path]=(value,guards,sent,self.last_write)
 
+    def withdraw(self, guards):
+        # flush() rechecks membership and guard identity after the last
+        # await before each send, even for a batch already under way.
+        for path, (_, current, _, _) in tuple(self.pending.items()):
+            if current is guards:
+                del self.pending[path]
+
     def _require_fresh(self, queued_at):
         if time.monotonic() - min(self.last_identity, queued_at) >= CONTROL_TIMEOUT:
             raise StudioError("Room Control expired. Read the current mix before adjusting it.", 409)
