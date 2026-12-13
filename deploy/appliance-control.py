@@ -378,8 +378,21 @@ def inspect_mount(drive, device, filesystem):
     names = mount_options(options)
     if "rw" not in names or "ro" in names:
         return "read-only", "The recording volume is mounted read-only."
-    writable = subprocess.run(["runuser", "-u", "xr18-studio", "--", "/usr/bin/test", "-w", str(drive)], timeout=4)
-    if writable.returncode:
+    # The appliance service can lack CAP_SETUID. Let systemd run this fixed,
+    # non-writing probe as Studio instead of changing the helper's privileges.
+    # Treat launcher, account and timeout failures as inconclusive.
+    try:
+        writable = subprocess.run([
+            "/usr/bin/systemd-run", "--quiet", "--wait", "--pipe", "--collect",
+            "-p", "User=xr18-studio", "-p", "Group=xr18-studio",
+            "-p", "NoNewPrivileges=yes", "-p", "RuntimeMaxSec=3s",
+            "/usr/bin/test", "-w", str(drive),
+        ], timeout=4, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        writable = None
+    if writable is None or writable.stderr or writable.returncode not in (0, 1):
+        return "unverified", "Could not check the Recorder service's write permission."
+    if writable.returncode == 1:
         return "read-only", "The Recorder service does not have write permission on the mounted drive."
     return "ready", "The expected recording volume is mounted read-write."
 

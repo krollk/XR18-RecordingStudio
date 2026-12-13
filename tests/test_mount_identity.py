@@ -100,8 +100,21 @@ def rig(monkeypatch):
     def process(args, **kwargs):
         command = Path(args[0]).name
         if command == "runuser":
-            assert args[-3:] == ["/usr/bin/test", "-w", DRIVE]
-            return SimpleNamespace(returncode=0 if env.writable else 1)
+            # Actual restricted helper has no effective CAP_SETUID.
+            return SimpleNamespace(returncode=1, stderr=b"cannot set user id")
+        if command == "systemd-run":
+            assert args == ["/usr/bin/systemd-run", "--quiet", "--wait", "--pipe", "--collect",
+                            "-p", "User=xr18-studio", "-p", "Group=xr18-studio",
+                            "-p", "NoNewPrivileges=yes", "-p", "RuntimeMaxSec=3s",
+                            "/usr/bin/test", "-w", DRIVE]
+            assert kwargs == {"timeout": 4, "capture_output": True}
+            if env.failed == "launcher":
+                return SimpleNamespace(returncode=1, stderr=b"simulated private failure")
+            if env.failed == "user":
+                return SimpleNamespace(returncode=217, stderr=b"")
+            if env.failed == "timeout":
+                raise subprocess.TimeoutExpired(args, 4)
+            return SimpleNamespace(returncode=0 if env.writable else 1, stderr=b"")
         if command == "journalctl":
             return SimpleNamespace(stdout="")
         if command == "systemctl" and args[1] == "is-active":
@@ -193,7 +206,9 @@ def test_mounted_disk_failures_are_distinguishable_and_block_actions(rig, change
     assert not rig.writes
 
 
-@pytest.mark.parametrize("failed", ["unit", "fstab", "resolve", "stat", "mount", "lsblk", "findmnt"])
+@pytest.mark.parametrize("failed", [
+    "unit", "fstab", "resolve", "stat", "mount", "lsblk", "findmnt", "launcher", "user", "timeout",
+])
 def test_inspection_failure_never_offers_maintenance_or_leaks_diagnostics(rig, failed):
     rig.failed = failed
     assert_state(rig, "unverified")
