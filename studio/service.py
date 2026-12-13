@@ -12,10 +12,11 @@ import time
 
 from .storage import Storage, StudioError, atomic_json, read_json, utcnow, track_filename
 from .mixer import read_names
-from .routing import read_routing, apply_routing, profile, identify, validate, RoutingFailure, live_inputs, hybrid_profile
+from .routing import (INPUT_SELECTORS, read_routing, apply_routing, profile, identify, validate,
+                      RoutingFailure, live_inputs, hybrid_profile)
 from .console import ConsoleLink
 from .sharing import Sharing
-from .library import Library
+from .library import Library, verify_playback_tracks
 from .health import read_health
 from .appliance import Appliance
 from .edits import Document, EditConflict, annotations_document, annotation_view
@@ -125,15 +126,20 @@ class Studio:
         self.live_path = config.routing_backup.with_name("soundcheck-live.json")
         self.live_backup = None
         self.live_error = None
+        self.live_issue = None
+        self.arm_reviews = {}
         try:
             if self.live_path.exists():
                 self.live_backup = read_json(self.live_path)
-                if self.live_backup:
+                if self.live_backup is not None:
                     validate(self.live_backup["values"])
-                    if not isinstance(self.live_backup.get("device"), str):
+                    if not isinstance(self.live_backup.get("device"), str) or not self.live_backup["device"].strip():
                         raise ValueError("Missing console identity")
+                    # The controller cannot prove how far the previous switch got.
+                    self.live_issue = "Studio restarted with saved inputs. Check the desk and use Return Live."
         except (OSError, ValueError, KeyError, TypeError) as error:
-            self.live_error = str(error)
+            self.live_backup = None
+            self.live_error = f"Cannot read saved inputs. Check routing in X AIR. {error}"
         self.library_change = None
         self.delete_requests = {}
         self.error = None
@@ -351,7 +357,8 @@ class Studio:
                 "soundcheck": {"active": self._live_candidate() is not None,
                                "return_available": self._live_candidate() is not None or self.stereo_return.active or self.click_return.active or self.click_recording.active or self.usb_audio.active or self.room_exports.routing.active,
                                "live_inputs": self.live_inputs, "transition_ms": self.transition_ms,
-                               "error": self.live_error, "loop": self.playback_loop}}
+                               "recovery_required": bool(self.live_error or self.live_issue),
+                               "error": self.live_error or self.live_issue, "loop": self.playback_loop}}
 
     async def _poll_health(self):
         while True:
@@ -445,11 +452,54 @@ class Studio:
                 self._require_idle()
                 self._routing_result(result)
 
+    def _require_routing_resolved(self):
+        if self.live_error or self.live_issue:
+            raise StudioError(self.live_error or self.live_issue)
+
+    async def _prepare_arm(self, request):
+        if not self.console.ip:
+            return {"device": None, "changes": [], "token": None}
+        try:
+            patch = await self._console_call(read_routing)
+        except (OSError, ValueError) as error:
+            raise StudioError(str(error)) from error
+        self._routing_result(patch)
+        if identify(patch["values"]) != "custom":
+            return {"device": patch["device"], "changes": [], "token": None}
+        changes = [{"path": p, "before": patch["values"][p], "after": v}
+                   for p, v in profile("recording").items() if patch["values"][p] != v]
+        now = time.monotonic()
+        self.arm_reviews = {key: value for key, value in self.arm_reviews.items() if value["expires"] > now}
+        if len(self.arm_reviews) >= 32:
+            self.arm_reviews.pop(next(iter(self.arm_reviews)))
+        token = secrets.token_urlsafe(24)
+        self.arm_reviews[token] = {"request": request, "patch": patch, "ip": self.console.ip, "expires": now + 120}
+        return {"device": patch["device"], "changes": changes, "token": token}
+
+    def _arm_guard(self, payload, request):
+        token = payload.get("routing_token")
+        review = self.arm_reviews.pop(token, None) if isinstance(token, str) else None
+        if token is not None and (
+                payload.get("confirmed") is not True or not review or review["expires"] <= time.monotonic()
+                or review["request"] != request or review["ip"] != self.console.ip):
+            raise StudioError("Recording selection or console changed. Review the patch again before arming.")
+
+        def verify(before):
+            if review:
+                patch = review["patch"]
+                if (review["ip"] != self.console.ip or review["expires"] <= time.monotonic()
+                        or before["device"] != patch["device"] or before["values"] != patch["values"]):
+                    raise StudioError("The mixer patch changed. Review it again before arming.")
+            elif identify(before["values"]) == "custom":
+                raise StudioError("Review and confirm the custom mixer patch before arming.")
+        return verify
+
     async def set_routing(self, mode):
         async with self.mixer_lock, self.lock:
             return await self._set_routing_locked(mode)
 
-    async def _set_routing_locked(self, mode, *, resume=False, dispatch=True, exporting=False):
+    async def _set_routing_locked(self, mode, *, resume=False, dispatch=True, exporting=False, arm_guard=None):
+        self._require_routing_resolved()
         if self.stereo_return.active or self.click_return.active or self.click_recording.active:
             raise StudioError("Stop stereo playback or use Return Live before changing input routing")
         if mode not in ("recording", "playback", "restore"):
@@ -469,9 +519,9 @@ class Studio:
         target = backup["values"] if mode == "restore" else profile(mode)
 
         def save_before(before):
+            if arm_guard:
+                arm_guard(before)
             if mode == "playback":
-                if self.live_error:
-                    raise ValueError(f"Repair saved live routing: {self.live_error}")
                 if self.live_backup is None:
                     live = before
                     switches = [v for k, v in before["values"].items() if k.endswith("/rtnsw")]
@@ -483,6 +533,8 @@ class Studio:
                         raise ValueError("Saved live routing belongs to a different mixer")
                     atomic_json(self.live_path, live)
                     self.live_backup = copy.deepcopy(live)
+                if self.live_backup["device"] != before["device"]:
+                    raise ValueError("Saved live routing belongs to a different mixer")
                 if self.live_inputs:
                     target.update(hybrid_profile(self.live_inputs, self.live_backup["values"]))
             if self.routing_backup is None:
@@ -490,6 +542,10 @@ class Studio:
                 # systemd creates the state directory; no recording-drive writes.
                 atomic_json(self.config.routing_backup, value)
                 self.routing_backup = value
+            if mode == "playback" and not dispatch:
+                # Soundcheck owns selectors. USB sends may belong to another recorder.
+                target.update({p: v for p, v in before["values"].items() if p not in INPUT_SELECTORS})
+                return INPUT_SELECTORS
 
         self.state = "routing"
         worker = asyncio.create_task(self._console_call(
@@ -502,6 +558,8 @@ class Studio:
             except asyncio.CancelledError:
                 result = await worker
                 self._routing_result(result)
+                if mode == "playback" and not dispatch and self.live_backup:
+                    self.live_issue = "Soundcheck was interrupted. Check routing and use Return Live."
                 raise
             self._routing_result(result)
             if mode in ("recording", "restore") and self.live_backup:
@@ -512,6 +570,8 @@ class Studio:
                 await asyncio.to_thread(atomic_json, self.config.routing_backup, None)
                 self.routing_backup = None
         except (OSError, ValueError) as error:
+            if mode == "playback" and self.live_backup:
+                self.live_issue = f"Input switch unconfirmed. Check routing and use Return Live. {error}"
             self.routing = {**self.routing, "mode": "unknown", "error": str(error)}
             raise StudioError(str(error)) from error
         finally:
@@ -519,43 +579,110 @@ class Studio:
             self.state = previous_state
             if dispatch:
                 self._dispatch_render()
-        return self.snapshot()
+        return self.snapshot() if dispatch else target
 
-    async def _return_live(self):
+    async def _return_live(self, *, expected=None):
         if self.state not in ("idle", "playing", "paused"):
             raise StudioError("Stop recording or disarm before returning live")
-        if self.stereo_return.active or self.click_return.active or self.click_recording.active:
-            await self.engine.call("stop")
+        if self.live_error:
+            raise StudioError(self.live_error)
+        candidate = self._live_candidate()
+        if not (candidate or self.stereo_return.active or self.click_return.active or self.click_recording.active):
+            raise StudioError("No saved live routing. Check routing in X AIR.")
+        try:
+            if candidate and not self.live_backup:
+                atomic_json(self.live_path, candidate)
+                self.live_backup = copy.deepcopy(candidate)
+            await self._verified_stop()
             self.state = "idle"
             await self._restore_returns()
-            if not self._live_candidate():
-                self.error = None
-                return
-        if self.live_error:
-            raise StudioError(f"Cannot read saved live routing: {self.live_error}")
-        if not self._live_candidate():
-            raise StudioError("No saved live routing; check routing in X AIR")
-        if not self.live_backup:
-            atomic_json(self.live_path, self._live_candidate())
-            self.live_backup = copy.deepcopy(self._live_candidate())
-        # Stop audio first, but retain the durable recovery snapshot on any error.
-        await self.engine.call("stop")
-        self.state = "routing"
-        try:
-            current = await self._console_call(read_routing)
-            target = dict(current["values"])
-            target.update({k: v for k, v in self.live_backup["values"].items() if not k.startswith("/routing/usb/")})
-            result = await self._console_call(apply_routing, target, lambda before: None, self.live_backup["device"])
-            self._routing_result(result)
-            atomic_json(self.live_path, None)
-            self.live_backup = None
-            self.live_inputs = []
-            self.error = None
-        except (OSError, ValueError) as error:
+            if candidate:
+                self.state = "routing"
+                target = dict(candidate["values"])
+
+                def guard(before):
+                    if before["device"] != candidate["device"]:
+                        raise RoutingFailure("Saved inputs belong to a different mixer")
+                    # Compare against the fresh snapshot in the write transaction,
+                    # not an earlier read which may already be out of date.
+                    values = before["values"]
+                    # Automatic rollback requires the exact switch we verified.
+                    # A manual retry may also encounter a partly restored patch.
+                    if expected is not None:
+                        if any(values[p] != expected[p] for p in INPUT_SELECTORS):
+                            raise RoutingFailure("Input selectors changed since switching to USB")
+                    else:
+                        playback = profile("playback")
+                        if any(values[p] not in (target[p], playback[p]) for p in INPUT_SELECTORS):
+                            raise RoutingFailure("An input source changed. Check the custom patch in X AIR.")
+                    target.update({p: v for p, v in values.items() if p not in INPUT_SELECTORS})
+                    return INPUT_SELECTORS
+
+                result = await self._console_call(apply_routing, target, guard, candidate["device"])
+                self._routing_result(result)
+                atomic_json(self.live_path, None)
+                self.live_backup = None
+                self.live_inputs = []
+            self.live_issue = self.error = None
+        except (OSError, ValueError, StudioError) as error:
             self.routing.update(mode="unknown", error=str(error))
-            raise StudioError(str(error)) from error
+            self.live_issue = f"Live inputs unconfirmed. Check the desk and retry Return Live. {error}"
+            raise StudioError(self.live_issue) from error
         finally:
-            self.state = "idle"
+            if self.state == "routing":
+                self.state = "idle"
+
+    def _playback_tracks(self, mode, manifest):
+        valid_channels(manifest.get("channels"))
+        if mode == "stereo":
+            path = self.preview_path(**self.loaded, filename="mix.wav")
+            tracks = [{"path": str(path), "outputs": [17, 18]}]
+        else:
+            directory = self.storage.generation(**self.loaded, manifest=manifest)
+            tracks = [{"path": str(directory / track_filename(c)), "outputs": [c["input"]]}
+                      for c in manifest["channels"]]
+        for track in tracks:
+            self.storage.safe(Path(track["path"]))
+        verify_playback_tracks(tracks, manifest)
+        return tracks
+
+    async def _start_playback(self, mode, manifest, requested_live, **options):
+        resume = self.state == "paused"
+        expected = None
+        if self.console.ip:
+            if mode in ("audition", "stereo"):
+                if self._live_candidate():
+                    raise StudioError("Use Return Live to finish Soundcheck before starting the Main LR mix")
+                await self._stereo_operation(self.stereo_return.prepare)
+            else:
+                previous_live = self.live_inputs
+                self.live_inputs = requested_live
+                try:
+                    if resume and self.click_return.active:
+                        await self._click_operation(self.click_return.restore)
+                    expected = await self._set_routing_locked("playback", resume=resume, dispatch=False)
+                except BaseException:
+                    self.live_inputs = previous_live
+                    raise
+        try:
+            if (expected and manifest.get("song_run_id") and
+                    {17, 18} <= {c["input"] for c in manifest["channels"]} and
+                    not {17, 18}.intersection(requested_live)):
+                await self._click_operation(self.click_return.prepare)
+            reply = await self.engine.call("resume" if resume else "play", **options)
+            if reply.get("error") or reply.get("mode") != "playing":
+                raise StudioError(reply.get("error") or "The audio engine did not confirm playback")
+        except BaseException:
+            # Keep the original playback failure. If any guard or readback fails,
+            # the separate recovery warning and durable original must survive it.
+            if expected or self.stereo_return.active:
+                with contextlib.suppress(StudioError):
+                    await self._return_live(expected=expected)
+            else:
+                await self._verified_stop()
+                self.state = "idle"
+            raise
+        self.state, self.error = "playing", None
 
     async def _stereo_operation(self, operation):
         return await self._return_operation(self.stereo_return, operation)
@@ -706,7 +833,7 @@ class Studio:
             except asyncio.CancelledError:
                 await worker
                 raise
-        if self.room_exports.routing.active and command in ("arm","play","routing","console","usb-check"):
+        if self.room_exports.routing.active and command in ("arm","prepare-arm","play","routing","console","usb-check"):
             raise StudioError("Use Return Live to recover Main LR export routing first.")
         if command == "input-settings":
             return await input_settings(self.room, payload)
@@ -865,10 +992,11 @@ class Studio:
         if command == "refresh-names":
             await self.refresh_names()
             return self.snapshot()
-        if command in ("arm", "play"):
+        if command in ("prepare-arm", "arm", "play"):
             # One transaction includes validation, mixer verification and engine
             # startup. Another browser cannot change routing between these steps.
             async with self.mixer_lock, self.lock:
+                self._require_routing_resolved()
                 result = await self._command(command, payload)
                 return result if result is not None else self.snapshot()
         async def serial():
@@ -1060,8 +1188,14 @@ class Studio:
                     process.kill()
                     await process.wait()
                 self.state = "idle"
-        elif command == "arm":
+        elif command in ("prepare-arm", "arm"):
+            # The standard USB profile can mask a custom live input patch.
+            # Reveal that patch before review, while the exact original is still saved.
+            if self.live_backup and identify(self.live_backup["values"]) == "custom":
+                raise StudioError("Use Return Live to review the saved custom mixer patch before arming.")
             with_click = payload.get('record_click') is True
+            if with_click and (command == "prepare-arm" or "routing_token" in payload):
+                raise StudioError("A recording patch approval cannot be used for a click run")
             if with_click:
                 if (self.state != 'songs' or self.armed or not self.songs.session or
                     self.songs.session.get('capture') or self.songs.session.get('preview') or
@@ -1082,19 +1216,26 @@ class Studio:
             from .storage import component
             session = component(payload.get("session"))
             self.storage.check(self._space(channels))
-            if not self.recovered:
+            if command == "arm" and not self.recovered:
                 await asyncio.to_thread(self.storage.recover)
                 self.recovered = True
+            generation = None
             if mode == "overwrite":
                 take = payload.get("take")
-                self.storage.manifest(session, take)
+                generation = self.storage.manifest(session, take)["generation"]
             else:
                 take = self.storage.next_take(session)
             if with_click:
                 await self._return_operation(self.click_recording, self.click_recording.prepare)
             else:
+                # Bind both the browser choice and its resolved take, generation and synced names.
+                request = {k: v for k, v in payload.items() if k not in ("confirmed", "routing_token")}
+                intent = (copy.deepcopy(request), take, generation, channels)
+                if command == "prepare-arm":
+                    return await self._prepare_arm(intent)
+                guard = self._arm_guard(payload, intent)
                 if self.console.ip:
-                    await self._set_routing_locked("recording", dispatch=False)
+                    await self._set_routing_locked("recording", dispatch=False, arm_guard=guard)
                 await self.engine.call("monitor", rate=self.config.sample_rate)
             self.armed = {"mode": mode, "session": session, "take": take,
                           "channels": channels, "sample_rate": self.config.sample_rate}
@@ -1199,18 +1340,11 @@ class Studio:
             return result
         elif command == "play":
             if self.state == "paused":
-                if self.console.ip:
-                    if self.playback_mode in ("audition","stereo"):
-                        await self._stereo_operation(self.stereo_return.prepare)
-                    else:
-                        recorded_click = self.click_return.active
-                        if recorded_click:
-                            await self._click_operation(self.click_return.restore)
-                        await self._set_routing_locked("playback", resume=True, dispatch=False)
-                        if recorded_click:
-                            await self._click_operation(self.click_return.prepare)
-                await self.engine.call("resume")
-                self.state = "playing"
+                manifest = self.storage.manifest(**self.loaded)
+                if manifest["generation"] != self.playback_generation:
+                    raise StudioError("The take changed. Stop and load it again before playback.")
+                await asyncio.to_thread(self._playback_tracks, self.playback_mode, manifest)
+                await self._start_playback(self.playback_mode, manifest, self.live_inputs)
                 return
             self._require_idle()
             try:
@@ -1227,50 +1361,23 @@ class Studio:
             if not self.loaded:
                 raise StudioError("Load a take first")
             manifest = self.storage.manifest(**self.loaded)
-            directory = self.storage.generation(**self.loaded, manifest=manifest)
             mode = payload.get("mode", "multitrack")
             if mode not in ("multitrack", "stereo", "audition"):
                 raise StudioError("Invalid playback mode", 400)
             if self.stereo_return.active or self.click_return.active:
                 raise StudioError("Use Return Live to restore the previous stereo return before playing again")
-            if mode == "stereo":
-                path = self.preview_path(**self.loaded, filename="mix.wav")
-                tracks = [{"path": str(path), "outputs": [17, 18]}]
-            else:
-                tracks = [{"path": str(directory / track_filename(c)), "outputs": [c["input"]]} for c in manifest["channels"]]
-            for track in tracks:
-                self.storage.safe(Path(track["path"]))
+            tracks = await asyncio.to_thread(self._playback_tracks, mode, manifest)
             duration = manifest["frames"] / manifest["sample_rate"]
             seconds = payload.get("seconds", 0)
             if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 <= seconds < duration:
                 raise StudioError("Start position is outside the take", 400)
             loop = self._valid_loop(payload.get("loop", {"enabled": False, "start": 0, "end": duration}), duration)
-            if self.console.ip:
-                if mode in ("audition","stereo") and self._live_candidate():
-                    raise StudioError("Use Return Live to finish Soundcheck before starting the Main LR mix")
-                previous_live = self.live_inputs
-                self.live_inputs = requested_live
-                try:
-                    if mode in ("audition","stereo"):
-                        await self._stereo_operation(self.stereo_return.prepare)
-                    else:
-                        await self._set_routing_locked("playback", dispatch=False)
-                        if manifest.get('song_run_id') and {17,18} <= {c['input'] for c in manifest['channels']} and not {17,18}.intersection(requested_live):
-                            await self._click_operation(self.click_return.prepare)
-                except BaseException:
-                    self.live_inputs = previous_live
-                    raise
-            try:
-                await self.engine.call("play", rate=manifest["sample_rate"], tracks=tracks,
-                                       frames=manifest["frames"], seconds=seconds, loop=loop, transition_ms=self.transition_ms,
-                                       **({"mix":audio_mix(self.mix(**self.loaded))} if mode=="audition" else {}))
-            except BaseException:
-                await self.engine.call("stop")
-                await self._restore_returns()
-                raise
+            await self._start_playback(mode, manifest, requested_live, rate=manifest["sample_rate"],
+                                       tracks=tracks, frames=manifest["frames"], seconds=seconds, loop=loop,
+                                       transition_ms=self.transition_ms,
+                                       **({"mix": audio_mix(self.mix(**self.loaded))} if mode == "audition" else {}))
             self.playback_mode, self.playback_generation = mode, manifest["generation"]
             self.playback_loop = loop
-            self.state, self.error = "playing", None
         elif command == "loop":
             if self.state not in ("playing", "paused") or not self.loaded:
                 raise StudioError("Start playback before changing its loop")

@@ -49,6 +49,7 @@ def parameters():
 
 
 LIMITS = parameters()
+INPUT_SELECTORS = frozenset(p for p in LIMITS if not p.startswith("/routing/usb/"))
 
 
 def validate(values):
@@ -160,22 +161,30 @@ class RoutingClient:
                 return replies
         raise OSError(f"XR18 routing read timed out ({len(pending)} unanswered queries: {', '.join(sorted(pending)[:4])})")
 
-    def snapshot(self):
+    def device(self):
         info = self.read(["/xinfo"])["/xinfo"]
         if len(info) < 3 or any(not isinstance(v, str) for v in info[:3]) or not info[2].startswith("XR18"):
             raise OSError("Routing control requires a device identifying as XR18")
+        if not info[1].strip():
+            raise RoutingFailure("Missing XR18 routing identity")
+        return info[1]
+
+    def snapshot(self):
+        device = self.device()
         raw = self.read(LIMITS)
         values = validate({path: reply[0] for path, reply in raw.items()})
-        return {"device": info[1], "values": values}
+        return {"device": device, "values": values}
 
-    def write(self, target, *, current=None):
+    def write(self, target, *, current=None, scope=None, expected=None):
         validate(target)
         # Configure assignments first; switch input sources last.
-        paths = sorted(target, key=lambda path: (path.endswith("/rtnsw"), path))
+        paths = sorted(target if scope is None else scope, key=lambda path: (path.endswith("/rtnsw"), path))
         remaining = paths if current is None else [path for path in paths if current[path] != target[path]]
         if not remaining:
             return  # The fresh, complete snapshot already verifies this route.
         for _ in range(3):
+            if expected and self.device() != expected:
+                raise RoutingFailure("Mixer identity changed. Verify routing in X AIR.")
             for path in remaining:
                 self.sock.sendto(osc_string(path) + osc_string(",i") + struct.pack(">i", target[path]), self.peer)
                 time.sleep(.005)
@@ -183,8 +192,12 @@ class RoutingClient:
             # A separate query socket cannot mistake delayed write echoes for
             # readback: echoes go to this writer's old source port.
             with RoutingClient(self.peer[0], self.peer[1], self.timeout) as verifier:
-                current = verifier.read(paths)
-            remaining = [path for path in paths if current[path] != [target[path]]]
+                actual = verifier.read(paths)
+                if expected and verifier.device() != expected:
+                    raise RoutingFailure("Mixer identity changed during verification. Check routing in X AIR.")
+            remaining = [path for path in paths if actual[path] != [target[path]]]
+            if current and any(actual[p] != [current[p]] for p in remaining):
+                raise RoutingFailure("Routing changed on the mixer. Check the input selectors in X AIR.")
             if not remaining:
                 return
         raise OSError("XR18 did not confirm all routing changes")
@@ -206,13 +219,24 @@ def apply_routing(host, target, save_before, expected_device=None):
         before = client.snapshot()
         if expected_device and before["device"] != expected_device:
             raise RoutingFailure("Saved routing belongs to a different mixer; nothing changed")
-        save_before(before)
+        # The callback may narrow the write and verification scope. In particular,
+        # input restoration must never retry (or roll back) unrelated USB sends.
+        scope = save_before(before)
+        device = before["device"]
         try:
-            client.write(target, current=before['values'])
+            client.write(target, current=before["values"], scope=scope, expected=device)
+        except RoutingFailure:
+            raise  # A replacement desk or external edit is not ours to undo.
         except (OSError, ValueError) as error:
             try:
-                client.write(before["values"])
+                actual = client.snapshot()
+                paths = target if scope is None else scope
+                if actual["device"] != device or any(
+                    actual["values"][p] not in (before["values"][p], target[p]) for p in paths
+                ):
+                    raise RoutingFailure("Unexpected mixer or routing during rollback")
+                client.write(before["values"], current=actual["values"], scope=scope, expected=device)
             except (OSError, ValueError):
-                raise RoutingFailure(f"Routing change failed: {error}. Restore was not confirmed; check X AIR or use Restore previous routing") from error
+                raise RoutingFailure(f"Routing change failed: {error}. Restore was not confirmed. Check X AIR.") from error
             raise RoutingFailure(f"Routing change failed: {error}. Previous routing restored and verified") from error
-        return {"device": before["device"], "values": dict(target)}
+        return {"device": device, "values": dict(target)}

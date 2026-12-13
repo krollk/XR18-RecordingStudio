@@ -150,7 +150,14 @@ async def test_service_persists_original_across_modes_and_restart(config, fake_e
     await restarted.command("routing", {"mode": "restore"})
     assert current == original and not restarted.routing["backup_available"]
     assert read_json(cfg.routing_backup) is None
-    await restarted.command("arm", PAYLOAD)
+    # Restoring this custom send must not silently grant Arm permission to replace it.
+    with pytest.raises(StudioError, match="custom"):
+        await restarted.command("arm", PAYLOAD)
+    assert current == original
+    monkeypatch.setattr(service, "read_routing", lambda ip: copy.deepcopy(current))
+    preview = await restarted.command("prepare-arm", PAYLOAD)
+    assert preview["changes"] == [{"path": "/routing/usb/18/src", "before": 1, "after": 17}]
+    await restarted.command("arm", {**PAYLOAD, "confirmed": True, "routing_token": preview["token"]})
     with pytest.raises(StudioError):
         await restarted.command("routing", {"mode": "playback"})
     await restarted.command("disarm", {})

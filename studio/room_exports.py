@@ -8,6 +8,7 @@ import re
 from uuid import uuid4
 from .edits import annotations_document, annotation_view
 from .main_lr_routing import MainLrRouting
+from .library import verify_playback_tracks
 from .routing import live_inputs
 from .storage import StudioError, atomic_json, read_json, sync_dir, track_filename, utcnow
 
@@ -112,6 +113,7 @@ class RoomExports:
         if payload.get('confirmed') is not True: raise StudioError('Confirm replaying the selected section through Main LR.',400)
         if self.active or self.routing.active: raise StudioError('Finish or recover the previous Main LR export first.')
         async with s.mixer_lock,s.lock,s.room.lock:
+            s._require_routing_resolved()
             selected = {'session':payload.get('session'),'take':payload.get('take')}
             manifest = s.storage.manifest(**selected)
             if payload.get('generation') != manifest['generation']: raise StudioError('Take changed. Choose it again.',409)
@@ -139,6 +141,7 @@ class RoomExports:
             tracks = [{'input':c['input'],'path':str(s.storage.safe(directory/track_filename(c)))}
                       for c in manifest['channels'] if c['input'] not in requested_live]
             if not tracks: raise StudioError('Keep at least one recorded input in this Soundcheck export.')
+            await asyncio.to_thread(verify_playback_tracks, tracks, manifest)
             s.storage.check(s.config.reserve_bytes+(chosen['end_frame']-chosen['start_frame'])*16+manifest['sample_rate']*24)
             root = self.root(**selected,manifest=manifest);root.mkdir(exist_ok=True)
             identifier = uuid4().hex

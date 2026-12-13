@@ -291,7 +291,25 @@ def remap_markers(markers, spans, total, rate):
     return sorted(result, key=lambda marker: marker["seconds"])
 
 
-def pcm_layout(path, *, complete=False):
+def verify_playback_tracks(tracks, manifest):
+    """Check every source before committing the mixer to USB playback."""
+    rate, frames = manifest.get("sample_rate"), manifest.get("frames")
+    if (not tracks or type(frames) is not int or frames <= 0 or
+            type(rate) is not int or rate not in (44100, 48000)):
+        raise StudioError("The take has no valid playback length or sample rate")
+    for track in tracks:
+        path = Path(track["path"])
+        try:
+            if not path.is_file():
+                raise StudioError("The file is missing")
+            info = pcm_layout(path, complete=True, channels=len(track.get("outputs", [1])))
+            if info["frames"] != frames or info["rate"] != rate:
+                raise StudioError("The audio length or sample rate differs from the saved take")
+        except (OSError, struct.error, StudioError) as error:
+            raise StudioError(f"Cannot play {path.name}. {error}") from error
+
+
+def pcm_layout(path, *, complete=False, channels=1):
     """Accept a conservative checkpointed prefix; never guess damaged sample formats."""
     with path.open("rb") as f:
         head = f.read(12)
@@ -315,14 +333,16 @@ def pcm_layout(path, *, complete=False):
                 if fmt[0] == 65534 and (len(raw) < 40 or raw[24:40] != bytes.fromhex("0100000000001000800000aa00389b71")):
                     raise StudioError("Unsupported WAV subtype")
             elif tag == b"data":
-                if not fmt or fmt[0] not in (1, 65534) or fmt[1] != 1 or fmt[4:] != (3, 24) or fmt[2] not in (44100, 48000):
-                    raise StudioError("Recovery requires mono 24-bit PCM at 44.1 or 48 kHz")
+                alignment = 3 * channels
+                if (not fmt or fmt[0] not in (1, 65534) or fmt[1] != channels or
+                        fmt[4:] != (alignment, 24) or fmt[2] not in (44100, 48000)):
+                    raise StudioError(f"Expected {channels}-channel 24-bit PCM at 44.1 or 48 kHz")
                 declared = size64 if size == 0xffffffff else size
                 if declared is None or declared <= 0:
                     raise StudioError("No reliable audio checkpoint found; keep this attempt for manual recovery")
-                if complete and (declared % 3 or declared > length - start):
+                if complete and (declared % alignment or declared > length - start):
                     raise StudioError("An original track has incomplete sample data")
-                return {"offset": start, "frames": min(declared, length - start) // 3, "rate": fmt[2]}
+                return {"offset": start, "frames": min(declared, length - start) // alignment, "rate": fmt[2]}
             if size > length - start:
                 break
             f.seek(start + size + size % 2)

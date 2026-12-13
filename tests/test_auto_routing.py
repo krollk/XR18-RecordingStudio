@@ -1,6 +1,7 @@
 import asyncio
 from dataclasses import replace
 import threading
+import wave
 
 import pytest
 
@@ -121,6 +122,9 @@ async def test_stereo_play_leaves_live_channels_and_restores_aux(config, fake_en
     # Supply a saved-preview path; rendering itself is covered by native tests.
     manifest = studio.storage.manifest(**studio.loaded)
     directory = studio.storage.generation(**studio.loaded, manifest=manifest)
+    with wave.open(str(directory / "mix.wav"), "wb") as preview:
+        preview.setparams((2, 3, manifest["sample_rate"], 0, "NONE", ""))
+        preview.writeframes(bytes(manifest["frames"] * 6))
     monkeypatch.setattr(studio, "preview_path", lambda *args, **kwargs: directory / "mix.wav")
     switches=len(fake_mixer['switches'])
     await studio.command("play", {"mode": "stereo"})
