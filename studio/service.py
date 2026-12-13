@@ -16,6 +16,7 @@ from .routing import (INPUT_SELECTORS, read_routing, apply_routing, profile, ide
                       RoutingFailure, live_inputs, hybrid_profile)
 from .console import ConsoleLink, read_identity
 from .sharing import Sharing
+from .transfers import Transfers
 from .library import Library, verify_playback_tracks
 from .health import read_health
 from .appliance import Appliance
@@ -112,6 +113,7 @@ class Studio:
         self._read_slot = asyncio.Lock()
         self._pending_read = None
         self._catalog_slot = asyncio.Lock()
+        self.transfers = Transfers(self)  # One budget for every client of this recorder.
         self._write_slot = asyncio.Lock()
         self.live_inputs = []
         self.transition_ms = 0

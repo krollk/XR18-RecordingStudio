@@ -22,7 +22,7 @@ from cryptography import x509
 from .config import Config
 from .engine import Engine
 from .service import Studio
-from .transfers import AudioResponse, Transfers
+from .transfers import AudioResponse
 from .storage import StudioError, track_filename
 from .edits import EditConflict
 from .ai_settings import register_ai
@@ -31,7 +31,6 @@ from .showtime import Showtime, now_ms
 STATIC = Path(__file__).parent / "static"
 LOG = logging.getLogger(__name__)
 STUDIO = web.AppKey("studio", Studio)
-TRANSFERS = web.AppKey("transfers", Transfers)
 SOCKETS = web.AppKey("sockets", set)
 READ_LIMIT = web.AppKey("read_limit", asyncio.Semaphore)
 PAIRING_ORIGINS = web.AppKey("pairing_origins", tuple)
@@ -92,7 +91,7 @@ async def timing_review_audio(request):
 
     async with request.app[READ_LIMIT]:
         path = await asyncio.to_thread(resolve)
-    return AudioResponse(request.app[TRANSFERS], path, headers={'Content-Type': 'audio/wav'})
+    return AudioResponse(request.app[STUDIO].transfers, path, headers={'Content-Type': 'audio/wav'})
 
 
 async def reference_gap_audio(request):
@@ -216,7 +215,7 @@ async def showtime_request(request):
         sha = request.match_info['sha']
         if sha not in paths:
             raise StudioError('This practice asset has changed. Refresh the song pack.', 409)
-        return AudioResponse(request.app[TRANSFERS], paths[sha], headers={'Content-Type': manifest['assets'][sha]['type']})
+        return AudioResponse(request.app[STUDIO].transfers, paths[sha], headers={'Content-Type': manifest['assets'][sha]['type']})
     if action == 'command':
         payload = await request.json()
         if not isinstance(payload, dict):
@@ -347,7 +346,8 @@ async def websocket(request):
 
 
 async def download(request):
-    studio, transfers = request.app[STUDIO], request.app[TRANSFERS]
+    studio = request.app[STUDIO]
+    transfers = studio.transfers
     session, take = request.match_info["session"], request.match_info["take"]
     filename = request.match_info["filename"]
 
@@ -370,7 +370,8 @@ async def download(request):
 
 
 async def room_export_download(request):
-    studio, transfers = request.app[STUDIO], request.app[TRANSFERS]
+    studio = request.app[STUDIO]
+    transfers = studio.transfers
     fields = tuple(request.match_info[key] for key in ('session', 'take', 'generation', 'identifier', 'filename'))
     attachment = request.query.get('download') == '1'
 
@@ -387,7 +388,8 @@ async def room_export_download(request):
 
 
 async def archive(request):
-    studio, transfers = request.app[STUDIO], request.app[TRANSFERS]
+    studio = request.app[STUDIO]
+    transfers = studio.transfers
     session, take = request.match_info["session"], request.match_info["take"]
 
     def resolve():
@@ -448,7 +450,7 @@ async def stream_archive(request, directory, take, manifest, mix):
             data = await asyncio.to_thread(chunks.get)
             if data is None:
                 break
-            await request.app[TRANSFERS].pace(len(data))
+            await request.app[STUDIO].transfers.pace(len(data))
             async with asyncio.timeout(30):
                 await response.write(data)
         if errors:
@@ -470,7 +472,6 @@ def create_app(config, engine=None):
     showtime = Showtime(studio)
     app[SHOWTIME] = showtime
     app[STUDIO] = studio
-    app[TRANSFERS] = Transfers(studio)
     app[PAIRING_ORIGINS] = certificate_pairing_origins(config)
     app[SOCKETS] = set()
     app[READ_LIMIT] = asyncio.Semaphore(2)
