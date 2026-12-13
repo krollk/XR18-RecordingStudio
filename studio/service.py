@@ -105,6 +105,7 @@ class Studio:
         self.backup_task = None
         self.backup_poll = None
         self.backup_check_task = None
+        self.backup_scan = None
         self.health = {}
         self.health_task = None
         self.storage_health_task = None
@@ -929,6 +930,18 @@ class Studio:
             command == "play" and payload.get("mode", self.playback_mode if self.state == "paused" else "multitrack") in ("audition", "stereo")
         ):
             self.room.suspend()
+        if command == "backup-destinations":
+            self._require_idle()
+            # Never take the transport lock for a potentially slow network
+            # mount. Concurrent requests share a single outstanding worker.
+            if self.backup_scan is None or self.backup_scan.done():
+                self.backup_scan = asyncio.create_task(asyncio.to_thread(self.backups.destinations))
+            try:
+                result = await asyncio.wait_for(asyncio.shield(self.backup_scan), timeout=5)
+            except TimeoutError:
+                raise StudioError("Storage discovery timed out. Check the drives and refresh.") from None
+            self._require_idle()
+            return result
         if command == "backup-check":
             return await self._check_backups()
         if command == "backup-cancel":
@@ -1151,7 +1164,8 @@ class Studio:
             if command == "backup-check":
                 return await asyncio.to_thread(self.backups.refresh)
             if command == "backup-settings":
-                return await asyncio.to_thread(self.backups.configure, payload.get("path"), payload.get("enabled"))
+                return await asyncio.to_thread(self.backups.configure, payload.get("path"), payload.get("enabled"),
+                                               token=payload.get("token"), revision=payload.get("revision"))
             if command == "backup-list":
                 return {"snapshots": await asyncio.to_thread(self.backups.list)}
             if not self.backups.settings["enabled"]:

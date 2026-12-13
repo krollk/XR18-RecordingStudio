@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { useApp } from "./store";
 import { api } from "./api";
 import { Modal } from "./Modal";
-import { useToastNotice } from "./Feedback";
+import { BackupDrive } from "./BackupDrive";
+import { useToast, useToastNotice } from "./Feedback";
 import type { BackupEvidence, Take } from "./types";
 
 function Evidence({ result }: { result: BackupEvidence }) {
@@ -25,28 +26,35 @@ type Snapshot = BackupEvidence & {
 export function BackupNotice() {
   const { status } = useApp();
   const b = status?.backups;
+  const { dismissScope } = useToast();
+  useEffect(() => {
+    if (b?.available || !b?.path) dismissScope("backup-storage");
+  }, [b?.available, b?.path, dismissScope]);
   useEffect(() => {
     void api("backup-check", {}).catch(() => {});
   }, []);
   useToastNotice(b?.path && !b.available
     ? `Saved backup storage is unavailable. ${b.message} Check Setup → Storage.`
-    : undefined, "warning");
+    : undefined, "warning", "backup-storage");
   return null;
 }
 export function BackupsPanel() {
   const { status: s, busy, connected, run } = useApp();
   const b = s?.backups;
-  const [path, setPath] = useState<string | null>(null),
-    [enabled, setEnabled] = useState<boolean | null>(null),
-    [snapshots, setSnapshots] = useState<Snapshot[]>([]),
+  const [browsed, setBrowsed] = useState<{ revision?: string; rows: Snapshot[] }>(),
     [restore, setRestore] = useState<{ snapshot: string; take: Take } | null>(
       null,
     ),
     [destination, setDestination] = useState("");
   const disabled = !connected || !!busy || s?.state !== "idle";
+  const snapshots = b?.available && browsed?.revision === b.revision ? browsed?.rows : undefined;
+  useEffect(() => {
+    setRestore(null);
+    setBrowsed(undefined);
+  }, [b?.revision, b?.available]);
   async function list() {
     const r = await run<{ snapshots: Snapshot[] }>("backup-list", {});
-    if (r) setSnapshots(r.snapshots);
+    if (r) setBrowsed({ revision: b?.revision, rows: r.snapshots });
   }
   return (
     <section className="backup-panel">
@@ -55,73 +63,10 @@ export function BackupsPanel() {
           <span className="eyebrow">PROTECT YOUR RECORDINGS</span>
           <h2>Verified backups</h2>
         </div>
-        <span className="badge">{b?.enabled ? "Enabled" : "Disabled"}</span>
+        <span className="badge">{!b?.path ? "Not configured" : !b.enabled ? "Disabled" : b.available ? "Ready" : "Unavailable"}</span>
       </div>
-      <p>
-        Copy completed takes to a separate mounted drive or NAS. Each file is
-        read back and checked before the snapshot is marked verified. Audio,
-        Songs, member profiles and Room documents are included. Devices must pair
-        again after recovery. Test restore needs room for a temporary copy on
-        the backup drive. It leaves the live library untouched.
-      </p>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (
-            await run("backup-settings", {
-              path: path ?? b?.path ?? "",
-              enabled: enabled ?? b?.enabled ?? false,
-            })
-          ) {
-            setPath(null);
-            setEnabled(null);
-            setSnapshots([]);
-          }
-        }}
-      >
-        <label>
-          Backup drive or NAS mount
-          <input
-            placeholder="/mnt/xr18-backup"
-            value={path ?? b?.path ?? ""}
-            disabled={disabled}
-            onChange={(e) => setPath(e.target.value)}
-          />
-        </label>
-        <p className="hint">
-          Choose an existing mount under /mnt or /media with write access for
-          the recorder. The recording drive and Pi system card cannot be backup
-          destinations.
-        </p>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={enabled ?? b?.enabled ?? false}
-            disabled={disabled}
-            onChange={(e) => setEnabled(e.target.checked)}
-          />
-          Enable backups
-        </label>
-        <div className="actions">
-          <button disabled={disabled}>Save backup settings</button>
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => run("backup-check")}
-          >
-            Check storage
-          </button>
-        </div>
-      </form>
-      <p
-        className={b?.path && !b.available ? "error-text" : "hint"}
-        role="status"
-      >
-        {b?.message || "Checking saved storage…"}
-        {b?.checked_at
-          ? ` · checked ${new Date(b.checked_at).toLocaleTimeString()}`
-          : ""}
-      </p>
+      <p>Copy completed takes, Songs, member profiles and Room documents. Studio reads each file back to verify the copy.</p>
+      <BackupDrive backup={b} disabled={disabled} />
       <div className="actions">
         <button
           className="primary"
@@ -165,7 +110,9 @@ export function BackupsPanel() {
           )}
         </div>
       )}
-      {snapshots.map((x) => (
+      {snapshots?.length === 0 && <p role="status">No saved backups on this drive yet.</p>}
+      {!!snapshots?.length && <p className="hint">Test restore uses temporary space on the backup drive and leaves the live library untouched. Devices must pair again after recovery.</p>}
+      {snapshots?.map((x) => (
         <details key={x.id} className="backup-snapshot">
           <summary>
             {new Date(x.created_at).toLocaleString()} · {x.takes.length} takes

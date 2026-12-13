@@ -277,6 +277,9 @@ export type BackupEvidence = {
   coverage?: { takes: number; songs: number; profiles: number; room_documents: number };
 };
 export type BackupStatus = {
+  revision: string;
+  identity?: { fstype: string } | null;
+  total_bytes?: number;
   enabled: boolean;
   path: string;
   available: boolean;

@@ -1,0 +1,100 @@
+.drive-current, .backup-picker .drive-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--inset);
+}
+.drive-current {
+  margin: 18px 0;
+  flex-wrap: wrap;
+}
+.drive-current > svg, .backup-picker .drive-card > svg {
+  flex: none;
+  color: var(--accent);
+}
+.drive-current .drive-info { flex: 1 1 235px; }
+.drive-info {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+  overflow-wrap: anywhere;
+  font-weight: 400;
+  color: var(--text);
+  font-size: 14px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.drive-info strong { font-size: 16px; }
+.drive-meta, .drive-reason, .drive-scan > span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.drive-meter {
+  display: block;
+  height: 5px;
+  max-width: 420px;
+  border-radius: 4px;
+  background: var(--line);
+  margin: 6px 0;
+  overflow: hidden;
+}
+.drive-meter > span { display: block; height: 100%; background: var(--accent); }
+.drive-tools, .drive-scan {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.drive-tools button { flex: 1; }
+.drive-scan { justify-content: space-between; margin-bottom: 14px; }
+dialog.studio-modal.backup-picker { width: min(610px, calc(100vw - 24px)); }
+.backup-picker .drive-choices { display: grid; gap: 10px; }
+.backup-picker .drive-card { flex-direction: row; cursor: pointer; margin: 0; min-width: 0; }
+.backup-picker .drive-card[data-selected="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--inset));
+}
+.backup-picker .drive-card[data-eligible="false"] { cursor: default; }
+.backup-picker .drive-card[data-eligible="false"] :is(svg, strong) { color: var(--muted); }
+.backup-picker .drive-tag {
+  color: var(--accent);
+  margin-inline-start: 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.drive-warning { color: var(--danger); overflow-wrap: anywhere; }
+.backup-picker .drive-enable {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 0;
+  min-height: 44px;
+}
+.backup-picker .drive-card input[type="radio"], .backup-picker .drive-enable input {
+  appearance: auto;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  accent-color: var(--accent);
+  margin: 0;
+  padding: 0;
+}
+.backup-picker .modal-footer .actions { justify-content: flex-end; }
+dialog.backup-picker > .feedback-toasts {
+  bottom: max(calc(50dvh - 50% + 100px), calc(100px + env(safe-area-inset-bottom)));
+}
+@media (max-width: 560px) {
+  .drive-current, .backup-picker .drive-card { padding: 12px; gap: 10px; }
+  .drive-current > svg { display: none; }
+  .drive-tools { width: 100%; }
+  .drive-tools button { padding-inline: 8px; white-space: normal; }
+  .drive-scan > span { flex: 1; }
+  .backup-picker .drive-card > svg { display: none; }
+  .backup-picker .modal-footer button { flex: 1; padding-inline: 8px; }
+}

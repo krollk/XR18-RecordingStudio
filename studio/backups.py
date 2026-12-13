@@ -17,6 +17,9 @@ from .storage import Storage, StudioError, atomic_json, component, read_json, sy
 from .reference_stems import PCM_RECIPE, read_manifest, reproducible_pcm
 
 
+NETWORK_FS = ("cifs", "nfs", "nfs4", "smb3")
+
+
 def mount_info(path):
     try:
         result = subprocess.run(["findmnt", "--json", "--target", str(path), "--output", "TARGET,SOURCE,FSTYPE,UUID,OPTIONS"],
@@ -87,8 +90,65 @@ class Backups:
                 pass
         self.cancel = threading.Event()
 
+    @property
+    def revision(self):
+        return digest(self.settings)
+
+    def job_destination(self):
+        # Include the mount path and identity, but not the enabled toggle.
+        return digest([self.settings["path"], self.settings.get("identity")])
+
     def status(self):
-        return {**self.settings, **self.availability, "job": dict(self.job)}
+        job = dict(self.job)
+        bound = job.pop("destination_key", None)
+        if job.get("state") != "running" and (bound or job.get("state") == "complete"):
+            if bound != self.job_destination():
+                job = {"state": "idle"}
+        identity = self.settings.get("identity")
+        # A network mount source can include credentials. Keep it on the Pi.
+        fs = identity.get("fstype") if isinstance(identity, dict) else None
+        public = {"fstype": fs} if isinstance(fs, str) else None
+        return {"enabled": self.settings["enabled"], "path": self.settings["path"],
+                "identity": public, "revision": self.revision, **self.availability, "job": job}
+
+    def destinations(self):
+        # List the kernel mount table, never walk user folders or mount disks.
+        # Recheck each candidate with exactly the same policy as the writer.
+        revision = self.revision
+        try:
+            mounts = subprocess.run(["findmnt", "--json", "--list", "--output", "TARGET,FSTYPE"],
+                                    check=True, capture_output=True, text=True, timeout=3)
+            rows = json.loads(mounts.stdout)["filesystems"]
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            raise StudioError("Could not list mounted drives. Refresh and try again.") from exc
+        choices = {}
+        for row in rows:
+            target, fs = row.get("target"), row.get("fstype")
+            if not target or not fs or fs == "autofs":
+                continue
+            path = Path(target)
+            if not (path.is_relative_to("/mnt") or path.is_relative_to("/media")) or target in choices:
+                continue
+            item = {"path": target, "name": path.name, "filesystem": fs, "token": "",
+                    "kind": "network" if fs in NETWORK_FS else "drive", "saved": False,
+                    "eligible": False, "reason": "", "total_bytes": None, "free_bytes": None}
+            choices[target] = item
+            try:
+                _, device, identity = self.destination(target, binding=False)
+                if identity["fstype"] != fs:
+                    raise StudioError("Storage changed. Refresh the drive list.")
+                space = shutil.disk_usage(path)
+                item.update(eligible=True, total_bytes=space.total, free_bytes=space.free,
+                            token=digest([target, device, identity]),
+                            saved=target == self.settings["path"] and identity == self.settings.get("identity"))
+            except StudioError as exc:
+                item["reason"] = str(exc)
+            except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+                item["reason"] = "Storage is unavailable. Check the connection."
+        if revision != self.revision:
+            raise StudioError("Backup settings changed. Refresh the drive list.")
+        return {"revision": revision, "destinations": sorted(choices.values(), key=lambda item: (
+            not item["saved"], not item["eligible"], item["path"]))}
 
     def destination(self, path=None, binding=True):
         path = Path(path or self.settings["path"])
@@ -100,7 +160,7 @@ class Backups:
         if Path(info["target"]) != path or "rw" not in info["options"].split(","):
             raise StudioError("Backup destination is missing, unmounted or read-only")
         # Reject both partitions of the same physical disk, including the Pi SD.
-        network = info["fstype"] in ("cifs", "nfs", "nfs4", "smb3")
+        network = info["fstype"] in NETWORK_FS
         if not network:
             devices = [self.inspect(Path("/"))]
             if self.storage.drive.exists():
@@ -132,31 +192,52 @@ class Backups:
             os.close(fd)
 
     def refresh(self):
+        settings = self.settings
         try:
-            if not self.settings["path"]:
+            if not settings["path"]:
                 raise StudioError(self.error or "Backups are not configured")
             path, _, _ = self.destination()
-            self.availability = {"available": True, "message": "Backup storage is available", "free_bytes": shutil.disk_usage(path).free, "checked_at": utcnow()}
+            space = shutil.disk_usage(path)
+            availability = {"available": True, "message": "Backup storage is available",
+                            "free_bytes": space.free, "total_bytes": getattr(space, "total", None),
+                            "checked_at": utcnow()}
         except (OSError, ValueError, KeyError, subprocess.SubprocessError, StudioError) as error:
-            self.availability = {"available": False, "message": str(error), "checked_at": utcnow()}
+            availability = {"available": False, "message": str(error), "checked_at": utcnow()}
+        if settings is self.settings:
+            self.availability = availability
         return self.status()
 
-    def configure(self, path, enabled):
+    def configure(self, path, enabled, *, token=None, revision=None):
         if type(enabled) is not bool or not isinstance(path, str) or len(path)>1024:
             raise StudioError("Enter a backup mount and choose whether backups are enabled", 400)
         path = path.rstrip("/")
+        if revision is not None and revision != self.revision:
+            raise StudioError("Backup settings changed on another device. Refresh and try again.")
         identity = self.settings.get("identity") if path == self.settings["path"] else None
-        if enabled or (path and identity is None):
-            # An offline disabled path may be saved now and bound when enabled.
-            # Bind an available disabled destination so startup can still check it.
+        if token is not None:
+            if not path or revision is None:
+                raise StudioError("Choose a backup drive from the current list.")
+            actual, device, identity = self.destination(path, binding=False)
+            if path != str(actual) or token != digest([path, device, identity]):
+                raise StudioError("Storage changed. Refresh and choose the drive again.")
+        elif revision is not None:
+            # A toggle must never bind a replacement volume at the old path.
+            if path != self.settings["path"] or (enabled and not identity):
+                raise StudioError("Choose a backup drive first.")
+            if enabled:
+                self.destination(path)
+        elif enabled or (path and identity is None):
+            # Older clients can still save an offline disabled path.
             try:
                 _, _, identity = self.destination(path, binding=False)
             except (StudioError, OSError, ValueError, subprocess.SubprocessError):
                 if enabled:
                     raise
-        self.settings = {"path": path, "enabled": enabled, "identity": identity}
+        settings = {"path": path, "enabled": enabled, "identity": identity}
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        atomic_json(self.settings_path, self.settings)
+        atomic_json(self.settings_path, settings)
+        self.availability = {"available": False, "message": "Checking backup storage", "checked_at": None}
+        self.settings = settings
         return self.refresh()
 
     def cancelled(self):
@@ -518,6 +599,8 @@ class Backups:
                 raise
 
     def run(self, action, payload):
+        destination_key = self.job_destination()
+        self.job["destination_key"] = destination_key
         try:
             if not self.settings["enabled"]:
                 raise StudioError("Enable backups in Setup first")
@@ -541,5 +624,6 @@ class Backups:
         except Exception as error:
             self.job = {"state": "cancelled" if isinstance(error, InterruptedError) else "failed", "action":action, "message":str(error), "at":utcnow()}
         finally:
+            self.job["destination_key"] = destination_key
             atomic_json(self.job_path, self.job)
         return self.job
