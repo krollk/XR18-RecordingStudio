@@ -4,14 +4,18 @@ import { Modal } from "./Modal";
 import type { Status } from "./types";
 type Appliance = NonNullable<Status["appliance"]>;
 export function AppliancePanel({ onOpenPower }: { onOpenPower: () => void }) {
-  const { status: s, busy, run } = useApp();
+  const { status: s, busy, connected, run } = useApp();
   const appliance = (s?.appliance || {}) as Appliance;
   const [action, setAction] = useState(""),
     [release, setRelease] = useState(""),
     [checks, setChecks] = useState<
       { name: string; ok: boolean; message: string }[]
     >([]);
-  const idle = s?.state === "idle" && !busy;
+  const idle = connected && s?.state === "idle" && !busy && appliance.job?.state !== "running";
+  const canSwitch = idle && appliance.available && !s?.armed && !s?.active &&
+    !s?.soundcheck.return_available && !s?.soundcheck.recovery_required &&
+    !s?.storage_error && s?.engine_online;
+  const canInstall = canSwitch && !appliance.activation_pending;
   const [deviceNow, setDeviceNow] = useState(Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setDeviceNow(Date.now()), 1000);
@@ -82,10 +86,15 @@ export function AppliancePanel({ onOpenPower }: { onOpenPower: () => void }) {
         </div>
         <div>
           <h3>Updates & rollback</h3>
+          {appliance.activation_pending && <div className="appliance-warning" role="alert">
+            <strong>Rollback pending</strong>
+            <p>Check transport and Return Live. When the drive and engine are ready,
+              choose Roll back to restore the previous release.</p>
+          </div>}
           <label>
             Prepared release
             <select
-              disabled={!idle}
+              disabled={!canInstall}
               value={release}
               onChange={(e) => setRelease(e.target.value)}
             >
@@ -101,13 +110,13 @@ export function AppliancePanel({ onOpenPower }: { onOpenPower: () => void }) {
           </label>
           <div className="actions">
             <button
-              disabled={!idle || !appliance.available || !release}
+              disabled={!canInstall || !release}
               onClick={() => setAction("update")}
             >
               Install update…
             </button>
             <button
-              disabled={!idle || !appliance.available || !appliance.previous}
+              disabled={!canSwitch || !appliance.previous}
               onClick={() => setAction("rollback")}
             >
               Roll back…
@@ -115,8 +124,8 @@ export function AppliancePanel({ onOpenPower }: { onOpenPower: () => void }) {
           </div>
           <p className="hint">
             Releases are prepared locally by the administrator. Installation
-            verifies checksums and restores the previous release if startup
-            fails.
+            verifies checksums and checks the controller, engine and drive.
+            If startup fails, rollback waits until it is safe to stop Studio.
           </p>
         </div>
         <div>
@@ -169,7 +178,8 @@ export function AppliancePanel({ onOpenPower }: { onOpenPower: () => void }) {
             <button onClick={() => setAction("")}>Cancel</button>
             <button
               className="primary"
-              disabled={action === "clock" ? !canSetClock : !idle}
+              disabled={action === "clock" ? !canSetClock : action === "update" ? !canInstall
+                : action === "rollback" ? !canSwitch : !idle}
               onClick={async () => {
                 const result = action === "clock"
                   ? await run("clock", { unix_ms: Date.now(), confirmed: true })

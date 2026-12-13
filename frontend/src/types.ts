@@ -150,6 +150,7 @@ export type Status = {
     };
     current?: string;
     previous?: string;
+    activation_pending?: boolean;
     releases?: { id: string; label: string }[];
     links?: { interface: string; carrier: boolean | null }[];
     network?: { interface: string; address: string }[];

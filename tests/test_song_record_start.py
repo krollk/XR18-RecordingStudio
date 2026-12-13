@@ -126,9 +126,14 @@ async def test_native_capture_saves_frames_before_first_song_sample(config, fake
     await asyncio.sleep(.25)
     result = await engine.call('status')
     assert result['frames'] >= result['song_position']['audible_frame'] + 1024
+    before_stop = result['frames']
     await engine.call('song-nudge', run_id='together', delta=1)
     result = await engine.call('stop')
     assert not result['error'] and result['xruns'] == 0
+    after = await engine.call('status')
+    assert after['frames'] == result['frames'] >= before_stop
+    for status in (result, after):
+        assert status['mode'] == 'idle' and status['song_recording'] is False
     for channel in channels:
         assert inspect_wav(tmp_path/track_filename(channel))['frames'] == result['frames']
 
@@ -142,4 +147,5 @@ async def test_native_failed_capture_never_releases_song(config, fake_engine, na
                           recording={'directory': str(tmp_path), 'channels': [{'input': 17}, {'input': 18}]})
     result = await engine.call('status')
     assert result['mode'] == 'idle' and result['frames'] == 0
+    assert result['song_recording'] is False
     assert not result['song_clock_ready'] and result['song_position']['audible_frame'] == 0

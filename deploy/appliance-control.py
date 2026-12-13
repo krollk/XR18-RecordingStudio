@@ -190,15 +190,28 @@ def status():
         power = "Undervoltage now" if bits & 1 else "Throttling now" if bits & 0xe else "Earlier power/thermal warning" if bits & 0xf0000 else "Healthy"
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         pass
-    return {"ok": True, **releases_state(), "releases": releases, "job": dict(JOB), **network_status(), "power": power, "clock": clock_status()}
+    return {"ok": True, **visible_releases(), "releases": releases, "job": dict(JOB), **network_status(), "power": power, "clock": clock_status()}
 
 
-def require_idle(allow_stopped_engine=False):
-    config = studio_config()
+def controller_status(config):
     with urllib.request.urlopen(f'http://127.0.0.1:{config.get("port",8080)}/api/status', timeout=3) as reply:
         state = json.load(reply)
-    if state.get("state") != "maintenance" or state.get("soundcheck", {}).get("return_available"):
-        raise ValueError("Recorder must be idle with live routing restored")
+    if not isinstance(state, dict):
+        raise ValueError("Studio status is unavailable")
+    return state
+
+
+def transport_busy(state):
+    soundcheck = state.get("soundcheck", {})
+    return (state.get("armed") is not None or state.get("active") is not None
+            or state.get("engine", {}).get("song_recording")
+            or state.get("render", {}).get("state") in ("queued", "rendering")
+            or any(soundcheck.get(field) for field in ("active", "return_available", "recovery_required"))
+            or state.get("stereo_return_active") or state.get("click_return_active")
+            or state.get("click_recording_active") or state.get("usb_check", {}).get("recovery_required"))
+
+
+def require_engine_idle(config, *, allow_stopped=False, require_healthy=False):
     try:
         with socket.socket(socket.AF_UNIX) as client:
             client.settimeout(3)
@@ -207,11 +220,22 @@ def require_idle(allow_stopped_engine=False):
             with client.makefile("rb") as f:
                 engine = json.loads(f.readline(65536))
     except (FileNotFoundError, ConnectionRefusedError):
-        if not allow_stopped_engine or unit_properties(RECOVERY_UNITS["engine"], "ActiveState").get("ActiveState") not in OFFLINE:
-            raise
-        engine = {"mode": "idle"}
-    if engine.get("mode") != "idle":
+        if allow_stopped and unit_properties(RECOVERY_UNITS["engine"], "ActiveState").get("ActiveState") in OFFLINE:
+            return
+        raise
+    if (not isinstance(engine, dict) or engine.get("ok") is not True
+            or engine.get("mode") != "idle" or engine.get("song_recording")):
         raise ValueError("Audio engine is not idle")
+    if require_healthy and engine.get("error"):
+        raise ValueError("Audio engine reported a fault")
+
+
+def require_idle(allow_stopped_engine=False):
+    config = studio_config()
+    state = controller_status(config)
+    if state.get("state") != "maintenance" or transport_busy(state):
+        raise ValueError("Recorder must be idle with live routing restored")
+    require_engine_idle(config, allow_stopped=allow_stopped_engine)
     return config
 
 
@@ -491,38 +515,113 @@ def select_release(name):
         os.close(fd)
 
 
-def switch_release(name):
+def visible_releases():
+    # A running candidate can still be awaiting qualification. Keep its
+    # rollback target available in Setup without publishing a false success.
+    try:
+        pending = json.loads((STATE / "pending.json").read_text())
+    except FileNotFoundError:
+        return releases_state()
+    return {"current": (BASE / "current").resolve().name,
+            "previous": pending["old"]["current"], "activation_pending": True}
+
+
+def require_release_drive(config):
+    drive, device, _, filesystem = recording_mount(config)
+    state, message = inspect_mount(drive, device, filesystem)
+    if state != "ready":
+        raise ValueError(message)
+
+
+def require_release_ready(config, expected):
+    state = controller_status(config)
+    soundcheck = state.get("soundcheck")
+    engine = state.get("engine")
+    if (state.get("state") != expected or transport_busy(state)
+            or not isinstance(soundcheck, dict) or soundcheck.get("return_available") is not False
+            or state.get("engine_online") is not True or not isinstance(engine, dict)
+            or engine.get("mode") != "idle" or engine.get("error")
+            or "storage_error" not in state or state["storage_error"]):
+        raise ValueError("Check Studio transport, engine, recording drive and Return Live")
+    for service in ("web", "engine"):
+        unit = unit_properties(RECOVERY_UNITS[service], "ActiveState", "FreezerState")
+        if unit.get("ActiveState") != "active" or unit.get("FreezerState") != "running":
+            raise ValueError("Studio and audio engine services must be active and running")
+    require_release_drive(config)
+    require_engine_idle(config, require_healthy=True)
+
+
+def wait_for_release(config):
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        try:
+            require_release_ready(config, "idle")
+        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+            time.sleep(.5)
+        else:
+            if time.monotonic() <= deadline:
+                return
+    raise ValueError("Recorder did not become ready within 90 seconds")
+
+
+def clear_pending():
+    (STATE / "pending.json").unlink()
+    fd = os.open(STATE, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def recover_pending():
+    """The helper may itself have restarted while the candidate was in use."""
+    original = json.loads((STATE / "pending.json").read_text())["old"]
+    verify_release(original["current"])
+    config = studio_config()
+    try:
+        # A failed web start can leave no controller to query. Never kill
+        # an unconfirmed writer, even if the switch exceeded its deadline.
+        try:
+            state = controller_status(config)
+        except OSError:
+            state = None
+        if state is not None and (transport_busy(state) or state.get("state") not in ("idle", "maintenance")):
+            raise ValueError("Studio transport may still be active")
+        require_engine_idle(config, allow_stopped=True)
+    except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError) as error:
+        raise ValueError("Rollback deferred. Confirm Stop and Return Live, then use Restore previous release in Setup.") from error
+    run("systemctl", "stop", "xr18-web", "xr18-engine")
+    select_release(original["current"])
+    # A directory sync can fail after the new releases.json is already visible.
+    persist(STATE / "releases.json", original)
+    run("systemctl", "start", "xr18-engine", "xr18-web")
+    wait_for_release(config)
+    clear_pending()
+
+
+def switch_release(name, *, expected="idle"):
+    if (STATE / "pending.json").exists():
+        raise ValueError("Resolve the pending rollback before installing another release")
     old = releases_state()
     verify_release(name)
+    if (BASE / "current").resolve() != verify_release(old["current"]):
+        raise ValueError("The active release does not match the rollback record")
+    config = studio_config()
+    require_release_ready(config, expected)
     # Durable recovery intent precedes any service or symlink change.
     persist(STATE / "pending.json", {"old": old, "target": name})
     try:
         run("systemctl", "stop", "xr18-web", "xr18-engine")
         select_release(name)
         run("systemctl", "start", "xr18-engine", "xr18-web")
-        port = tomllib.loads(Path("/etc/xr18-studio.toml").read_text())["studio"].get("port", 8080)
-        ready = False
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=3) as response:
-                    current = json.load(response)
-                if current.get("engine_online") and current.get("state") == "idle":
-                    ready = True
-                    break
-            except (OSError, ValueError):
-                pass
-            time.sleep(.5)
-        if not ready:
-            raise ValueError("Updated recorder did not become ready; restored previous release")
+        wait_for_release(config)
         persist(STATE / "releases.json", {"current": name, "previous": old["current"]})
-        (STATE / "pending.json").unlink()
-    except BaseException:
-        run("systemctl", "stop", "xr18-web", "xr18-engine")
-        select_release(old["current"])
-        run("systemctl", "start", "xr18-engine", "xr18-web")
-        (STATE / "pending.json").unlink(missing_ok=True)
+    except BaseException as error:
+        recover_pending()
+        if isinstance(error, ValueError):
+            raise ValueError(f"{error}. Previous release restored and checked.") from error
         raise
+    clear_pending()
 
 
 def eject_drive(config):
@@ -561,11 +660,16 @@ def perform(op, name="", config=None):
             eject_drive(config)
             message = "Recording drive safely ejected. It can now be unplugged."
         else:
-            switch_release(name)
+            if op == "rollback" and (STATE / "pending.json").exists():
+                recover_pending()
+            else:
+                switch_release(name, expected="maintenance")
             message = f"Release {name} installed"
         JOB = {"state": "complete", "message": message}
     except Exception as error:
         message = str(error) if op not in DRIVE_ACTIONS or isinstance(error, ValueError) else "The Pi could not complete the drive operation. Check the connection and try again."
+        if op in ("update", "rollback") and (STATE / "pending.json").exists():
+            message = "Rollback pending. Check the drive, Stop and Return Live, then use Roll back in Setup."
         JOB = {"state": "failed", "message": message}
     finally:
         LOCK.release()
@@ -607,12 +711,16 @@ def handle(request):
             set_clock(request["unix_ms"], request.get("requested_ns"))
             JOB.update(state="complete", message="Pi clock set from your device")
             return status()
-        name = releases_state()["previous"] if op == "rollback" else request.get("release", "")
+        name = request.get("release", "")
         if op in ("update", "rollback"):
-            if not Path(config["drive"]).is_mount():
-                raise ValueError("Mount the recording drive before installing a release")
+            visible = visible_releases()
+            if op == "rollback":
+                name = visible["previous"]
+            elif visible.get("activation_pending"):
+                raise ValueError("Resolve the pending rollback before installing another release")
+            require_release_drive(config)
             verify_release(name)
-            if name == releases_state()["current"]:
+            if name == visible["current"] and not visible.get("activation_pending"):
                 raise ValueError("This release is already active")
         JOB.update(state="running", message=f"{op.capitalize()} in progress")
         # Let the browser receive acknowledgement before the web service stops.
@@ -630,13 +738,12 @@ def main():
     STATE.mkdir(mode=0o700, exist_ok=True)
     pending = STATE / "pending.json"
     if pending.exists():
-        original = json.loads(pending.read_text())["old"]
-        run("systemctl", "stop", "xr18-web", "xr18-engine")
-        select_release(original["current"])
-        persist(STATE / "releases.json", original)
-        run("systemctl", "start", "xr18-engine", "xr18-web")
-        pending.unlink()
-        JOB.update(state="failed", message="Interrupted update rolled back to the previous release")
+        try:
+            recover_pending()
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            JOB.update(state="failed", message="Rollback pending. Check Studio and the drive, then use Restore previous release in Setup.")
+        else:
+            JOB.update(state="failed", message="Interrupted update rolled back to the previous release")
     uid = pwd.getpwnam("xr18-studio").pw_uid
     with socket.socket(fileno=3) as listener:
         while True:

@@ -50,6 +50,14 @@ try {
   await page.getByText(/Recording under pressure/).first().waitFor();
   await page.getByText("About 85 min left after reserve").waitFor();
   await page.getByText(/Peak queue 97\/128 blocks/).waitFor();
+  sockets.at(-1).send(JSON.stringify({...frame,appliance:{...frame.appliance,
+    available:true,current:"candidate",previous:"known-good",activation_pending:true,
+    releases:[{id:"known-good",label:"Rollback"}],job:{state:"failed"}}}));
+  await page.goto(origin+"#/setup?section=system");
+  await page.getByText("Rollback pending", {exact:true}).waitFor();
+  assert.ok(await page.getByRole("combobox",{name:/Prepared release/}).isDisabled());
+  assert.ok(await page.getByRole("button",{name:/Install update/}).isDisabled());
+  assert.ok(await page.getByRole("button",{name:/Roll back/}).isEnabled());
   assert.deepEqual(actions, []);
   assert.deepEqual(errors, []);
   console.log("LAN facts, stale-status expiry and fresh socket without replay passed");

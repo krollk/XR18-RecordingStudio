@@ -716,7 +716,9 @@ public:
                 {"capture_queue_high_water_blocks", capture_queue_high_water.load()},
                 {"capture_queue_capacity_blocks", QUEUE},
                 {"capture_sync_max_ms", capture_sync_max_ms.load()},
-                {"song_recording", song_recording.load()},
+                // Keep the capture counter selected after Stop, but report
+                // ownership only until the dispatcher has joined the worker.
+                {"song_recording", song_recording.load() && song_capture_worker.joinable()},
                 {"song_ending", song_ending.load()}, {"song_auto_finished", song_auto_finished.load()},
                 {"record_tail_remaining_seconds", double(tail_end>captured ? tail_end-captured : 0)/rate},
                 {"meters", meters}, {"mix_meters", mix_peaks}, {"audition", audition},

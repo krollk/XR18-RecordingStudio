@@ -142,6 +142,11 @@ async def test_native_stops_after_changed_meter_and_recorded_tail(config, fake_e
     assert end_frame/48000+tail <= state['seconds'] <= end_frame/48000+tail+.2
     assert value==before
     result=await engine.call('stop')
+    after=await engine.call('status')
+    assert after['frames'] == result['frames'] == state['frames'] > 0
+    for status in (result, after):
+        assert status['mode'] == 'idle' and status['song_recording'] is False
+        assert status['song_auto_finished']
     for c in channels: assert inspect_wav(tmp_path/track_filename(c))['frames']==result['frames']
 
 
@@ -158,6 +163,8 @@ async def test_native_manual_stop_during_tail_cancels_auto_and_restart_resets(co
     with pytest.raises(StudioError): await engine.call('song-nudge',run_id='manual',delta=1)
     state=await engine.call('stop')
     assert not state['song_auto_finished'] and state['seconds']<3
+    assert state['mode'] == 'idle' and state['song_recording'] is False
+    assert state['frames'] == inspect_wav(tmp_path / 'ch-17.wav')['frames']
     plan['stop_at_end']=False
     await engine.call('song-start',rate=48000,run_id='next',**plan)
     await asyncio.sleep(1.35)
@@ -189,7 +196,10 @@ async def test_native_recording_joined_after_song_start_uses_tail(config, fake_e
         await asyncio.sleep(.02)
     assert state['song_auto_finished'] and not state['error'] and 1.8<state['seconds']<2.3
     result=await engine.call('stop')
-    assert inspect_wav(tmp_path/'ch-01.wav')['frames']==result['frames']
+    after=await engine.call('status')
+    assert after['mode'] == result['mode'] == 'idle'
+    assert not after['song_recording'] and not result['song_recording']
+    assert inspect_wav(tmp_path/'ch-01.wav')['frames']==result['frames']==after['frames']==state['frames']
 
 
 @pytest.mark.parametrize('native_process',[96000],indirect=True)

@@ -87,7 +87,22 @@ def test_release_paths_cannot_escape_root(appliance, value):
         appliance.release_path(value)
 
 
-def test_failed_update_restores_previous_pointer_and_keeps_state(appliance, monkeypatch):
+@pytest.fixture
+def healthy_release(appliance, monkeypatch):
+    (appliance.BASE / "current").symlink_to(appliance.BASE / "good")
+    monkeypatch.setattr(appliance, "studio_config", lambda: {"port": 8080})
+    monkeypatch.setattr(appliance, "unit_properties", lambda *_: {"ActiveState": "active", "FreezerState": "running"})
+    monkeypatch.setattr(appliance, "recording_mount", lambda _: (Path("/mnt/test"), None, "test.mount", "ext4"))
+    monkeypatch.setattr(appliance, "inspect_mount", lambda *_: ("ready", "Verified test drive"))
+    monkeypatch.setattr(appliance, "require_engine_idle", lambda *args, **kwargs: None)
+    state = {"state": "idle", "engine_online": True, "engine": {"mode": "idle"},
+             "armed": None, "active": None, "storage_error": None, "render": {"state": "idle"},
+             "soundcheck": {"return_available": False, "active": False, "recovery_required": False}}
+    monkeypatch.setattr(appliance.urllib.request, "urlopen", lambda *args, **kwargs: io.StringIO(json.dumps(state)))
+    return state
+
+
+def test_failed_update_restores_previous_pointer_and_keeps_state(appliance, monkeypatch, healthy_release):
     old = {"current": "good", "previous": "older"}
     appliance.persist(appliance.STATE / "releases.json", old)
     selected, commands = [], []
@@ -107,11 +122,9 @@ def test_failed_update_restores_previous_pointer_and_keeps_state(appliance, monk
     assert commands[-1] == ("systemctl", "start", "xr18-engine", "xr18-web")
 
 
-def test_release_activation_waits_for_a_slow_cold_start(appliance, monkeypatch, tmp_path):
+def test_release_activation_waits_for_a_slow_cold_start(appliance, monkeypatch, healthy_release):
     old = {"current": "good", "previous": "older"}
     appliance.persist(appliance.STATE / "releases.json", old)
-    config = tmp_path / "studio.toml"
-    config.write_text("[studio]\nport = 8080\n")
     elapsed = 0.0
     selected = []
 
@@ -120,11 +133,10 @@ def test_release_activation_waits_for_a_slow_cold_start(appliance, monkeypatch, 
         elapsed += seconds
 
     def get_status(*args, **kwargs):
-        if elapsed < 35:
+        if selected and elapsed < 35:
             raise ConnectionRefusedError("Web service still starting")
-        return io.StringIO('{"engine_online":true,"state":"idle"}')
+        return io.StringIO(json.dumps(healthy_release))
 
-    monkeypatch.setattr(appliance, "Path", lambda _: config)
     monkeypatch.setattr(appliance, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep))
     monkeypatch.setattr(appliance, "verify_release", lambda name: appliance.BASE / name)
     monkeypatch.setattr(appliance, "select_release", selected.append)
@@ -133,7 +145,7 @@ def test_release_activation_waits_for_a_slow_cold_start(appliance, monkeypatch, 
 
     appliance.switch_release("new")
 
-    assert selected == ["new"]
+    assert selected == ["new"] and 35 <= elapsed < 90
     assert appliance.releases_state() == {"current": "new", "previous": "good"}
     assert not (appliance.STATE / "pending.json").exists()
 
