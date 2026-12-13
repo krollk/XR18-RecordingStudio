@@ -7,7 +7,8 @@ from .storage import StudioError
 class Appliance:
     def __init__(self, path):
         self.path = path
-        self.state = {"available": False, "releases": [], "current": "", "previous": ""}
+        self.state = {"available": False, "releases": [], "current": "", "previous": "",
+                      "links": None, "network": []}
 
     async def call(self, op, **values):
         writer = None

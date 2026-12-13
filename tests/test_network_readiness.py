@@ -128,6 +128,43 @@ async def test_stale_queued_drag_cannot_be_replayed_by_a_late_sender(rig):
     assert not controls.view("main")["ready"] and not controls.leases.active("main")
 
 
+@pytest.mark.parametrize("kind", ["input", "master"])
+async def test_long_drag_stays_fresh_from_its_own_verified_reads(rig, kind):
+    studio, peer, clock = rig
+    controls = studio.room
+    view = await controls.command({})
+    await stop_polling(controls)
+    for db in range(-11, -19, -1):
+        clock.offset += .9
+        view = await controls.command(request(view, action="level", kind=kind, target=1, db=db))
+        await controls.client.flush()
+        assert controls.view("main")["ready"]
+    assert len(peer.writes) == 8
+    view = await controls.command(request(view, action="level", kind=kind, target=1, db=-18, commit=True))
+    assert view["ready"] and not controls.leases.active("main")
+
+
+async def test_stop_owns_the_pending_drag_while_waiting_for_desk_readback(rig, monkeypatch):
+    studio, peer, _ = rig
+    controls = studio.room
+    studio.state = "songs"
+    studio.click_return.backup = {"device": "Test console", "values": {}}
+    view = await controls.command({})
+    original = controls.client._check_batch
+
+    async def delayed(batch):
+        await original(batch)
+        # Let the poller run during the Stop transaction's verified flush.
+        await asyncio.sleep(.08)
+
+    monkeypatch.setattr(controls.client, "_check_batch", delayed)
+    await controls.command(request(view, action="level", kind="input", target=1, db=-14))
+    observed = []
+    await studio._click_operation(lambda *_: observed.append(list(peer.writes)))
+    assert len(observed) == 1 and observed[0] == peer.writes and len(peer.writes) == 1
+    assert not controls.client.pending and not controls.rooms["main"]["dirty"]
+
+
 async def test_delayed_drag_cannot_be_renewed_by_a_different_identity_read(rig):
     studio, peer, clock = rig
     controls = studio.room
@@ -249,6 +286,10 @@ async def test_long_outage_rechecks_identity_even_after_destination_polling_laps
 
 async def test_failed_appliance_socket_drops_obsolete_link_and_address(tmp_path):
     helper = Appliance(tmp_path / "absent.sock")
+    initial = dict(helper.state)
+    with pytest.raises(StudioError):
+        await helper.call("status")
+    assert helper.state == initial  # An unchanged outage stays a compact frame.
     helper.state.update(available=True, links=[{"interface":"eth0","carrier":True}],
                         network=[{"interface":"eth0","address":"192.168.5.6"}])
     with pytest.raises(StudioError):

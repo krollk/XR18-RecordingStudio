@@ -473,7 +473,12 @@ class Room:
     async def poll(self):
         while True:
             await asyncio.sleep(.03)
-            if self.studio.stereo_return.active or (self.studio.click_return.active and not self.studio.song_running and self.studio.state not in ('playing','paused')) or self.studio.state in ("routing","maintenance","backing-up"):
+            # Routing and the USB check own the queue until suspend(). During
+            # Stop the final guarded read can span several poll intervals.
+            usb_check = self.studio.usb_check_task
+            if self.studio.state == "routing" or (self.studio.state == "maintenance" and usb_check and not usb_check.done()):
+                continue
+            if self.studio.stereo_return.active or (self.studio.click_return.active and not self.studio.song_running and self.studio.state not in ('playing','paused')) or self.studio.state in ("maintenance","backing-up"):
                 self.client.pending.clear(); continue
             try:
                 client=self.client
