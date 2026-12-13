@@ -199,6 +199,7 @@ class SongVersions:
             'title': entry['song']['title'], 'bpm': entry['song'].get('bpm')}
 
     def command(self, payload):
+        self.songs.check_library_drive()
         current = self.document.read()
         action = payload['action']
         if action == 'version-major' and type(payload.get('full_audio_review', False)) is not bool:

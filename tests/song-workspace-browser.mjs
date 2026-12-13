@@ -133,6 +133,7 @@ let prepared,
   nextRun = 0,
   nextToken = 0;
 let loseStartReply = false,
+  staleSaveReply = false,
   loseSaveReply = false,
   rejectSave = false,
   loseTransportCheck = false;
@@ -221,7 +222,9 @@ try {
     await page.routeWebSocket("**/ws?*", (ws) => {
       socket = ws;
       sockets.add(ws);
-      ws.onClose(() => sockets.delete(ws));
+      const pulse = setInterval(() => ws.send(JSON.stringify(status)), 400);
+      pulse.unref();
+      ws.onClose(() => { clearInterval(pulse); sockets.delete(ws); });
       ws.send(JSON.stringify(status));
     });
     await page.route("**/api/**", async (route) => {
@@ -251,6 +254,10 @@ try {
           }
           case "save":
             assert.ok(body.songs.every(song => !song._catalog), 'Catalog entries must never be saved');
+            if (staleSaveReply) {
+              staleSaveReply = false;
+              return json(library);
+            }
             if (rejectSave) {
               rejectSave = false;
               return route.fulfill({
@@ -1140,6 +1147,11 @@ try {
     .waitFor();
   assert.equal(await length.inputValue(), "12");
   assert.equal(savedBars(), 10);
+  staleSaveReply = true;
+  await button("Save song").click();
+  await page.getByText(/The Pi does not show this save/).first().waitFor();
+  assert.equal(await length.inputValue(), "12");
+  assert.equal(savedBars(), 10);
   loseSaveReply = true;
   await button("Save song").click();
   await page
@@ -1147,7 +1159,7 @@ try {
     .filter({ visible: true })
     .waitFor();
   await page.getByText("Song saved.", { exact: true }).waitFor();
-  assert.equal(commands.filter(({ action }) => action === "save").length, 2);
+  assert.equal(commands.filter(({ action }) => action === "save").length, 3);
   assert.equal(
     library.songs.find((entry) => entry.id === song.id).arrangement.sections[0]
       .bars,
@@ -1166,7 +1178,7 @@ try {
   await byButton(majorPrompt, "Save major revision").click();
   assert.equal(commands.findLast(c => c.action === "version-major")?.full_audio_review,undefined);
   await search.waitFor();
-  assert.equal(commands.filter(({ action }) => action === "save").length, 2);
+  assert.equal(commands.filter(({ action }) => action === "save").length, 3);
   assert.equal(commands.filter(({ action }) => action === "version-major").length, 1);
   await fixture.click();
   await introRow.locator(":scope > summary").press("Enter");

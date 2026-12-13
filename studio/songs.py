@@ -17,7 +17,7 @@ import threading
 from uuid import uuid4
 import wave
 
-from .edits import Document, EditConflict
+from .edits import Document, EditConflict, UnconfirmedSongSave
 from .song_map import to_song
 from .storage import StudioError, atomic_json, utcnow
 
@@ -352,11 +352,20 @@ class Songs:
         with self._read_lock:
             return copy.deepcopy(self._read_current())
 
+    def check_library_drive(self):
+        try:
+            self.studio.storage.check()
+        except (OSError, StudioError) as error:
+            raise StudioError(f"Song library unavailable. Check the recording drive. {error}", 503) from error
+
     def _read_current(self):
+        self.check_library_drive()
         identity = self.document.identity()
         if self._read_cache is None or identity != self._read_identity:
             self._catalog_cache = None
             result = self.document.read()
+            # A drive detached during the read looks like a new, empty document.
+            self.check_library_drive()
             value = result.pop("value")
             result = {**value, **result, "issues": {s["id"]: issues(check_record(s)) for s in value["songs"]}}
             if self.document.identity() == identity:
@@ -495,15 +504,15 @@ class Songs:
         return playback_arrangement(song, self.reference.store, self.word_archives, alignment)
 
     def save(self, payload):
+        self.check_library_drive()
         current = self.document.read()
         if payload.get('revision') != current['revision']:
             raise EditConflict()
         previous={s['id']:s for s in current['value']['songs']}
-        self.studio.storage.check()
         self.studio.storage.safe(self.studio.storage.root).mkdir(exist_ok=True)
         action = payload.get("action", "save")
         if action in ("undo", "redo"):
-            self.versions.commit(current, action=action)
+            committed = self.versions.commit(current, action=action)
         else:
             songs = payload.get("songs")
             if not isinstance(songs, list) or len(songs) > 500: raise StudioError("Use up to 500 songs.", 400)
@@ -540,8 +549,10 @@ class Songs:
                         self.versions.stage(index, old, 'recovery', at=utcnow(), reason='Before timing change')
                     if planned:
                         stage(self, song, planned)
-            self.versions.commit({**current, 'value': {'version': 1, 'songs': songs}}, index=index)
+            committed = self.versions.commit({**current, 'value': {'version': 1, 'songs': songs}}, index=index)
         result = self.read()
+        if result["revision"] != committed["revision"] or result["songs"] != committed["value"]["songs"]:
+            raise UnconfirmedSongSave()
         from .reference_song_save import preserve
         for song in result['songs']:
             if song['id'] in previous:preserve(self.reference.store,previous[song['id']],song)

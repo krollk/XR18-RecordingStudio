@@ -17,6 +17,11 @@ class EditConflict(StudioError):
         super().__init__("This was changed elsewhere. Your draft has been kept. Reload the latest version before applying your changes.", 409)
 
 
+class UnconfirmedSongSave(StudioError):
+    def __init__(self):
+        super().__init__("Could not confirm the saved song revision. Keep your draft and reopen the song before retrying.", 503)
+
+
 def synchronized(method):
     @wraps(method)
     def call(self, *args, **kwargs):
@@ -69,14 +74,17 @@ class Document:
                     "entries": [{"id": token, "at": None, "label": "Original", "value": raw}]}
         state = read_json(self.safe(self.journal))
         value = state["entries"][state["cursor"]]["value"]
-        # The journal is the commit point. A legacy mirror may still contain
-        # its preceding value after a power loss. A different value is an
-        # external/older-app edit, which gets a new revision and undo entry.
-        if digest(raw) not in (digest(value), state["base_hash"]):
+        # The journal is the commit point. The compatibility file may lag
+        # several successful edits. Only an unexpected value is an external edit.
+        mirror_hash = digest(raw)
+        if mirror_hash not in (digest(value), state["base_hash"]):
             token = digest([state["revision"], raw])
             entries = state["entries"][:state["cursor"]+1] + [{"id": token, "at": None, "label": "External edit", "value": raw}]
             state = {**state, "revision": token, "cursor": len(entries[-self.LIMIT:])-1,
-                     "base_hash": digest(raw), "entries": entries[-self.LIMIT:]}
+                     "entries": entries[-self.LIMIT:]}
+        # Carry the observed mirror forward, even if the previous write was
+        # interrupted after replacing the mirror but before updating its hash.
+        state["base_hash"] = mirror_hash
         return state
 
     @synchronized
@@ -94,6 +102,20 @@ class Document:
         if expected is not None and expected != state['revision']:
             raise EditConflict()
         return copy.deepcopy(state.get('song_versions', {}))
+
+    def _confirm_song_change(self, intended):
+        # Reopen through the same recovery path used after a restart. A read
+        # spanning another replacement cannot be cached or confirmed.
+        self._cached_identity = self._cached_state = None
+        try:
+            reopened = self.read()
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+            raise UnconfirmedSongSave() from error
+        if (self._cached_state is None or reopened["revision"] != intended["revision"]
+                or reopened["value"] != intended["entries"][intended["cursor"]]["value"]
+                or self._cached_state.get("song_versions") != intended["song_versions"]):
+            raise UnconfirmedSongSave()
+        return reopened
 
     @synchronized
     def change(self, expected, value=None, *, action="save", label="Edit", versions=None):
@@ -113,7 +135,7 @@ class Document:
                 if versions is not None and versions != old_versions:
                     self._cached_identity = self._cached_state = None
                     atomic_json(self.safe(self.journal), state, compact=True)
-                return self.read()
+                return self._confirm_song_change(state) if versions is not None else self.read()
             entries = state["entries"][:state["cursor"]+1]
             entries.append({"id": uuid4().hex, "at": utcnow(), "label": label, "value": copy.deepcopy(value)})
             state["entries"] = entries[-self.LIMIT:]
@@ -130,26 +152,22 @@ class Document:
             state["cursor"] = cursor
         else:
             raise StudioError("Unknown history action", 400)
-        state.update(revision=uuid4().hex, base_hash=digest(old))
+        state["revision"] = uuid4().hex
         self._cached_identity = self._cached_state = None
         atomic_json(self.safe(self.journal), state, compact=True)
         # This mirror allows older installed releases to read the current data.
         # A failed mirror write never invalidates the committed journal.
         try:
             atomic_json(self.safe(self.path), state["entries"][state["cursor"]]["value"])
-        except OSError:
-            if versions is None:
-                raise
-            return self.read()  # Song and archive are already committed together.
-        # Clear the interrupted-mirror allowance after a successful mirror.
-        # A later external edit back to the previous value is still a new edit.
-        state["base_hash"] = digest(state["entries"][state["cursor"]]["value"])
-        try:
+            # Clear the interrupted-mirror allowance after a successful mirror.
+            # A later external edit back to the previous value is still a new edit.
+            state["base_hash"] = digest(state["entries"][state["cursor"]]["value"])
             atomic_json(self.safe(self.journal), state, compact=True)
         except OSError:
             if versions is None:
                 raise
-            return self.read()
+        if versions is not None:
+            return self._confirm_song_change(state)
         # Publish only after every durable write succeeded. Failed writes force
         # the next read through the existing interrupted-mirror recovery path.
         self._cached_identity, self._cached_state = self.identity(), state

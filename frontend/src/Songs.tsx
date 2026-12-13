@@ -215,6 +215,8 @@ export function Songs() {
   const [uncertainSave, setUncertainSave] = useState<SaveAttempt | null>(null);
   const [uncertainTransport, setUncertainTransport] = useState<TransportAttempt | null>(null);
   const [error, setError] = useState("");
+  const [catalogError, setCatalogError] = useState("");
+  const [catalogRetry, setCatalogRetry] = useState(0);
   const [options, setOptions] = useState(readOptions);
   const openAlignment = useCallback((songId: string) => {
     setAlignmentSection(undefined);
@@ -476,6 +478,7 @@ export function Songs() {
     send<SongLibrary>({ action: "read", view: "catalog" })
       .then(value => {
         if (!live) return;
+        setCatalogError("");
         setLibrary(current => {
           if (current?.revision !== requestedRevision) return current;
           if (returningToList && current?.revision === value.revision)
@@ -484,13 +487,13 @@ export function Songs() {
         });
       })
       .catch(e => {
-        if (live) setError(e.message);
+        if (live) setCatalogError(e.message || "Cannot read the song library.");
       });
     return () => { live = false; };
   });
   useEffect(() => {
     if (connected) return loadCatalog(false);
-  }, [connected]);
+  }, [connected, catalogRetry, status?.storage_error]);
   const catalogRoute = !routeId;
   const wasInCatalog = useRef(catalogRoute);
   useEffect(() => {
@@ -720,11 +723,13 @@ export function Songs() {
     const { library: latest, saved } = await send<{ library: SongLibrary; saved: boolean }>({
       action: "save-recover", song: attempt.song, original: attempt.original,
     });
-    setUncertainSave(null);
     if (saved) {
+      if (!latest.revision) throw new Error("Save revision missing. Your draft is kept.");
       acceptSave(latest, attempt);
+      setUncertainSave(null);
       return latest.revision;
     }
+    setUncertainSave(null);
     setLibrary(latest);
     if (!equalSongValue(latest.songs.find((song) => song.id === attempt.song.id) ?? null, attempt.original)) {
       setConflict(latest);
@@ -754,6 +759,13 @@ export function Songs() {
         revision: base.revision,
         songs,
       });
+      const returned = value.songs.find(entry => entry.id === draft.id);
+      // A changed payload may be valid server-side normalization. Re-read it
+      // through save-recover, which compares normalized values without writing.
+      if (!value.revision || value.revision === base.revision ||
+          !equalSongValue(returned, JSON.parse(JSON.stringify(draft)))) {
+        throw new Error("Waiting for confirmation of the song revision.");
+      }
       acceptSave(value, attempt);
       return value.revision;
     } catch (e) {
@@ -1323,7 +1335,12 @@ export function Songs() {
               <option value="tempo">Tempo</option>
             </select>
           </div>
-          {!library ? (
+          {catalogError || status?.storage_error ? (
+            <div className="song-list-message" role="alert">
+              <p>{catalogError || ("Song library unavailable. " + status?.storage_error)}</p>
+              <button disabled={!connected} onClick={() => setCatalogRetry(n => n + 1)}>Retry library</button>
+            </div>
+          ) : !library ? (
             <p className="song-list-message" role="status">
               {error
                 ? "The song library could not be loaded."
@@ -1963,6 +1980,8 @@ export function Songs() {
                                 (s) => s.id !== draft.id,
                               ),
                             });
+                            if (!value.revision || value.songs.some(song => song.id === draft.id))
+                              throw new Error("Song removal was not confirmed. Your draft is kept.");
                             setLibrary(value);
                             setDraft(null);
                             setDirty(false);
@@ -2699,6 +2718,8 @@ export function Songs() {
                       ...imported.songs,
                     ],
                   });
+                  if (!value.revision || imported.songs.some(song => !value.songs.some(s => s.id === song.id)))
+                    throw new Error("Import was not confirmed. Your draft is kept.");
                   setLibrary(value);
                   setDraft(
                     (previous) =>
