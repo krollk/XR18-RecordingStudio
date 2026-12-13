@@ -302,12 +302,12 @@ class Studio:
         async with self.lock:
             with contextlib.suppress(StudioError, OSError):
                 self._flush_mix_drafts(force=True)
-            with contextlib.suppress(StudioError):
-                if self.state in ("recording", "reconciling"):
-                    await self._stop()
-                else:
-                    await self._verified_stop()
-                    await self._restore_returns()
+            # Service shutdown is not an operator-confirmed Stop. Join the
+            # writer but leave its attempt for startup recovery to report.
+            # Publishing here could replace a saved take with a partial one.
+            with contextlib.suppress(StudioError, OSError):
+                await self._verified_stop()
+                await self._restore_returns()
         if self.render_task:
             self.render_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

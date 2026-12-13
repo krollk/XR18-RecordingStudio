@@ -133,6 +133,34 @@ async def test_boot_without_mounted_drive_needs_independent_offline_proof(
         await studio.close()
 
 
+@pytest.mark.parametrize("state", ["recording", "reconciling"])
+async def test_graceful_restart_preserves_overwrite_and_reports_interruption(config, fake_engine, state):
+    link = EngineLink(fake_engine)
+    previous = Studio(config, link)
+    await record(previous)
+    saved = previous.storage.manifest("Band", "take-0001")
+    await previous.command("arm", {**PAYLOAD, "mode": "overwrite", "take": "take-0001"})
+    attempt = (await previous.command("start", {}))["active"]
+    if state == "reconciling":
+        link.block.add("stop")
+        with pytest.raises(StudioError):
+            await previous.command("stop", {})
+        link.block.clear()
+    assert previous.state == state
+    await previous.close()
+    assert fake_engine.mode == "idle"
+
+    studio = Studio(config, link)
+    await studio.startup()
+    try:
+        assert studio.storage.manifest("Band", "take-0001") == saved
+        assert studio.snapshot(display=True)["capture_interrupted"]
+        assert read_json(attempt_path(studio, attempt))["status"] == "incomplete"
+        assert (await studio.command("recovery-info", attempt))["frames"] == 4800
+    finally:
+        await studio.close()
+
+
 async def test_restart_reports_interrupted_capture_even_when_first_stop_succeeds(config, fake_engine):
     previous = Studio(config, fake_engine)
     await previous.command("arm", PAYLOAD)
