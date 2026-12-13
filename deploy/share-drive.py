@@ -3,7 +3,8 @@
 import argparse
 from contextlib import suppress
 from datetime import datetime, timezone
-import ipaddress
+import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,28 @@ import tempfile
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, **kwargs)
+
+
+def allowed_lans(config):
+    spec = importlib.util.spec_from_file_location("share_control", Path(__file__).with_name("share-control.py"))
+    control = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(control)
+    # Reinstalling during a network outage or on another LAN must never
+    # expand the guest ACL or discard the owner's existing permitted networks.
+    original = config.read_text() if config.exists() else ""
+    managed = re.search(r"(?ms)^# BEGIN XR18 STUDIO SHARE\n(.*?)^# END XR18 STUDIO SHARE", original)
+    try:
+        if managed:
+            rows = re.findall(r"(?im)^[ \t]*hosts allow[ \t]*=(.*)$", managed.group(1))
+            if len(rows) != 1:
+                raise SystemExit("Check the managed share's permitted LANs before reinstalling.")
+            permitted = [v for v in rows[0].split() if v != "127.0.0.1"]
+        else:
+            interfaces = json.loads(run("ip", "-j", "-4", "address", "show", capture_output=True, timeout=2).stdout)
+            permitted = [str(address.network) for address in control.addresses(interfaces)]
+        return [str(network) for network in control.networks(permitted)]
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
 
 
 def recording_share(path, nets, check):
@@ -83,6 +106,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("uuid", help="Expected recording-drive filesystem UUID")
     parser.add_argument("--drive", default="/mnt/xr18")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--direct-only", action="store_false", dest="legacy_netbios",
+                      help="Use direct SMB on port 445 without starting the optional NetBIOS service (default).")
+    mode.add_argument("--legacy-netbios", action="store_true",
+                      help="Also enable legacy NetBIOS discovery on this dedicated recorder.")
+    parser.set_defaults(legacy_netbios=False)
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error("Run with sudo on the Pi")
@@ -95,18 +124,9 @@ def main():
         parser.error("The mounted drive UUID does not match; nothing changed")
     run("id", "xr18-studio", stdout=subprocess.DEVNULL)
     run("runuser", "-u", "xr18-studio", "--", "test", "-w", str(drive))
-    interfaces = json.loads(run("ip", "-j", "-4", "address", "show", capture_output=True).stdout)
-    nets = set()
-    for interface in interfaces:
-        if interface["ifname"] not in ("eth0", "wlan0"):
-            continue
-        for address in interface.get("addr_info", []):
-            if address.get("scope") == "global":
-                nets.add(str(ipaddress.ip_network(f'{address["local"]}/{address["prefixlen"]}', strict=False)))
-    if not nets:
-        parser.error("No local Ethernet/Wi-Fi IPv4 subnet found")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     config = Path("/etc/samba/smb.conf")
+    nets = allowed_lans(config)
     if not config.exists() or not shutil.which("smbd") or not shutil.which("testparm"):
         env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
         run("apt-get", "update", env=env)
@@ -124,7 +144,7 @@ def main():
     guard = ("#!/bin/sh\nset -eu\nactual=$(/usr/bin/findmnt -n -o UUID --mountpoint "
              + shlex.quote(str(drive)) + ')\ntest "$actual" = ' + shlex.quote(args.uuid) + "\n")
     files = {check: (guard.encode(), 0o755)}
-    block = """
+    block = f"""
 # BEGIN XR18 STUDIO SHARE
 [global]
     netbios name = XR18-STUDIO
@@ -132,6 +152,9 @@ def main():
     usershare allow guests = no
     server min protocol = SMB2_02
     smb ports = 445
+    bind interfaces only = no
+    multicast dns register = yes
+    disable netbios = {'no' if args.legacy_netbios else 'yes'}
     load printers = no
     disable spoolss = yes
 """
@@ -153,6 +176,10 @@ def main():
     for name in ("xr18-share-control.service", "xr18-share-control.socket"):
         files[Path("/etc/systemd/system") / name] = ((source / name).read_bytes(), 0o644)
     files[config] = (candidate.encode(), stat.S_IMODE(config.stat().st_mode))
+    policy = {"read_only": True, "legacy_discovery": args.legacy_netbios, "nets": nets}
+    for key, path in (("config", config), ("guard", check), ("unit", dropin)):
+        policy[key] = hashlib.sha256(files[path][0]).hexdigest()
+    files[config.with_name("xr18-share.json")] = (json.dumps(policy).encode(), 0o600)
     replace_file(config.with_name(f"smb.conf.before-xr18-{stamp}"), original.encode(), 0o600)
 
     def activate():
@@ -166,6 +193,17 @@ def main():
             run("systemctl", "disable", "--now", "smbd")
 
     install_files(files, activate)
+    # Debian's vendor smbd orders itself after nmbd if both start. Leave
+    # the vendor unit and the host's network-online ordering untouched.
+    verb = "enable" if args.legacy_netbios else "disable"
+    try:
+        run("systemctl", verb, "--now", "nmbd.service", timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        print("Warning: could not change legacy NetBIOS discovery. Check nmbd.service before reboot.")
+    try:
+        run("systemctl", "is-active", "--quiet", "avahi-daemon.service", timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        print("Warning: Avahi is unavailable. Connect directly by the permitted Pi IP address instead of .local.")
     print(r"Read-only share configured at \\xr18-soundengineer.local\XR18-Drive")
     print("Allowed local subnets: " + ", ".join(sorted(nets)))
 

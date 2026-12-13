@@ -212,19 +212,19 @@ Every change is read back using a separate OSC socket, with retries for lost pac
 
 ## Windows guest file share
 
-To expose the attached recording drive over SMB, run this separately on the Pi:
+The [P2 candidate](docs/xrsm-118-120-p2.md) makes the **entire guest share read-only**. Anyone on the allowed LAN can still read recordings without a password. Leave sharing off on an untrusted network. For a gig, finish recording before copying files. The Studio download limit cannot throttle an independent SMB client.
+
+Use **Setup > Storage & backups** to check the sharing service, allowed addresses and local name service. A running service alone does not prove that a client can connect. In File Explorer, try the direct path shown for the Pi first, then `\\xr18-soundengineer.local\XR18-Drive` if the client resolves local names. Open the recordings folder and copy a completed take. If Windows rejects guest access, use Studio Downloads. Keep client security settings intact.
+
+### Maintenance only
+
+The share installer is separate from a Studio release. Upgrading Studio alone leaves the installed share permissions and discovery unchanged. Use a maintenance window on a dedicated Pi. Record the current service settings, back up the files listed in the [rollback checklist](docs/xrsm-118-120-p2.md), confirm the mounted recording volume and verify the approved LAN. Installing or restarting Samba disconnects clients.
 
 ```sh
-sudo python3 deploy/share-drive.py YOUR-RECORDING-DRIVE-UUID
+sudo python3 deploy/share-drive.py YOUR-RECORDING-DRIVE-UUID --direct-only
 ```
 
-Use **Settings → Windows file sharing** in the app to enable or disable Windows access. The app shows the actual running state and share path. The choice updates Samba's startup setting and survives reboot. Disabling disconnects SMB file clients; recording continues independently.
-
-Open `\\xr18-soundengineer.local\XR18-Drive` in Windows File Explorer. On this project's LAN the Ethernet address is also `\\192.168.1.63\XR18-Drive`. Recordings are inside the `recordings` folder. This is a writable guest share: no account/password is required, and anyone on the allowed local subnet can read, create, rename and delete files. If Windows initially offers your login credentials, connect as `guest` with an empty password (`net use \\xr18-soundengineer.local\XR18-Drive "" /user:guest /persistent:no`). Copy completed takes after Stop; do not edit/delete active recordings or their metadata. SMB file operations are independent of the studio transport.
-
-The installer preserves the drive's filesystem and file permissions, checks its UUID, and uses the existing `xr18-studio` identity for share file access. It installs Samba with SMB2/SMB3, restricts this share to the Pi's Ethernet/Wi-Fi IPv4 subnets, saves the previous Samba configuration, and couples `smbd` to the drive mount. A per-connection UUID check refuses access if the intended recording drive is missing. It does not enable SMB1 or change Windows client settings. Re-running the installer preserves an existing disabled sharing preference.
-
-Settings uses a dedicated socket-activated helper, restricted by socket permissions and peer UID to the studio service/root. The helper accepts only status or a boolean enable/disable request and controls only `smbd.service`. The recorder keeps its unprivileged identity and `NoNewPrivileges` restriction. Install the share helper before using this setting; without it the switch is disabled with an explanation.
+Direct mode uses SMB on TCP 445 and disables the separate NetBIOS name service. It keeps local name discovery independent. Use `--legacy-netbios` only for a tested legacy client that requires it. Both modes retain the read-only policy, per-connection volume check and systemd mount dependency. Installation preserves a managed share's disabled setting. The helper reports the configured policy only when the installed files match the installer record. Turn sharing off if the policy is unknown.
 
 Some Windows versions block guest SMB access or require signing, which guest sessions cannot provide. See [Microsoft's guest-access documentation](https://learn.microsoft.com/en-gb/troubleshoot/windows-server/networking/guest-access-in-smb2-is-disabled-by-default) if the share is rejected. On the Windows machine used for this project, guest access was already enabled and signing was not required when checked on 22 October 2026. Other Windows machines may differ.
 

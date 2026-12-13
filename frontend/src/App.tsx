@@ -1684,6 +1684,7 @@ function Setup({ onOpenPower }: { onOpenPower: () => void }) {
   const { status: s, busy, connected, run } = useApp();
   const [ip, setIp] = useState("");
   const [setupParams, setSetupParams] = useSearchParams();
+  const share = connected && s?.sharing?.available ? s.sharing : null;
   const requestedView = setupParams.get("section");
   const view =
     requestedView === "storage" ||
@@ -1802,21 +1803,66 @@ function Setup({ onOpenPower }: { onOpenPower: () => void }) {
           <h2>Storage & sharing</h2>
           <p>{connected && !s?.storage_error && s?.free_bytes != null
             ? (s.free_bytes / 1e9).toFixed(1) + " GB available" : "Free space unverified"}</p>
-          <p className="hint">
-            Windows sharing allows local computers to read and write the
-            recording drive without a password.
-          </p>
           <label className="toggle">
             <input
               type="checkbox"
-              checked={!!s?.sharing.enabled}
-              disabled={!!busy}
+              checked={!!share?.enabled}
+              disabled={!!busy || !share || (!share.enabled && share.read_only !== true)}
               onChange={(e) => run("sharing", { enabled: e.target.checked })}
             />
             Enable Windows drive sharing
           </label>
-          <code>\\xr18-soundengineer.local\XR18-Drive</code>
-          {s?.sharing.error && <p className="error-text">{s.sharing.error}</p>}
+          {share?.active && !share.enabled && (
+            <button
+              disabled={!!busy}
+              onClick={() => run("sharing", { enabled: false })}
+            >
+              Stop Windows sharing
+            </button>
+          )}
+          {!share ? (
+            <p role="status">Sharing status unavailable. Check Studio and the sharing helper.</p>
+          ) : (
+            <>
+              {share.read_only === true ? (
+                <p className="hint">Read-only guest access is configured. Anyone on the allowed LAN can copy files without a password.</p>
+              ) : (
+                <p className="error-text" role="alert">
+                  {share.read_only === false ? "Guest writes are allowed." : "Access policy unverified."}
+                  {" "}Keep sharing off until the read-only configuration is installed.
+                </p>
+              )}
+              {share.active === false ? (
+                <p>Sharing service is stopped.{share.enabled && " Check the recording drive and mount."}</p>
+              ) : share.active !== true ? (
+                <p>Sharing service status unknown.</p>
+              ) : (
+                <div role="status">
+                  <p>Sharing service is running. Check access from the client.</p>
+                  {share.network === "ready" && share.addresses?.length ? (
+                    <>
+                      <p className="hint">Try the direct path in File Explorer.</p>
+                      {share.addresses.map((address) => (
+                        <div key={address}><code>{"\\\\" + address + "\\XR18-Drive"}</code></div>
+                      ))}
+                      {share.avahi === "active" && share.path && (
+                        <p>Local name to try<br /><code>{share.path}</code></p>
+                      )}
+                      {share.avahi === "inactive" && <p>Local name service is offline. Use the address above.</p>}
+                      {share.avahi !== "inactive" && share.avahi !== "active" && <p>Local name service unverified.</p>}
+                    </>
+                  ) : share.network === "waiting" ? (
+                    <p>Waiting for a LAN address. Check the cable or Wi-Fi.</p>
+                  ) : share.network === "different-subnet" ? (
+                    <p>The Pi is outside the allowed network. Reconnect to the approved LAN.</p>
+                  ) : <p>Direct address unverified.</p>}
+                  {share.legacy_discovery === true && <p>Legacy NetBIOS discovery is configured.</p>}
+                </div>
+              )}
+              {s?.capture_protected && <p>Wait until Stop or Disarm to copy files.</p>}
+            </>
+          )}
+          {connected && s?.sharing?.error && <p className="error-text">{s.sharing.error}</p>}
         </section>
         <section hidden={view !== "connection"}>
           <span className="eyebrow">AUDIO HEALTH</span>

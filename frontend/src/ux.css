@@ -1128,7 +1128,7 @@ input.db-entry {
 }
 .appliance-grid select,
 .appliance-grid input,
-.backup-panel form input {
+.backup-panel form input:not([type="checkbox"]) {
   width: 100%;
   min-width: 0;
   max-width: 100%;

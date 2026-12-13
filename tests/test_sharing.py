@@ -87,6 +87,9 @@ def test_privileged_helper_only_controls_the_fixed_share_service(monkeypatch):
         return SimpleNamespace(returncode=0, stdout=value, stderr="")
 
     monkeypatch.setattr(helper.subprocess, "run", run)
+    monkeypatch.setattr(helper, "policy", lambda: {"read_only":True, "legacy_discovery":False, "nets":[]})
+    monkeypatch.setattr(helper, "avahi_state", lambda: "unknown")
+    monkeypatch.setattr(helper, "local_network", lambda _: ("unknown", []))
     for bad in [{"op": "set", "enabled": "yes"}, {"op": "set", "enabled": True, "unit": "ssh"}, {"op": "restart"}, []]:
         with pytest.raises(ValueError):
             helper.handle(bad)

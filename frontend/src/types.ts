@@ -204,6 +204,12 @@ export type Status = {
   };
   sharing: {
     enabled: boolean;
+    active?: boolean;
+    read_only?: boolean | null;
+    legacy_discovery?: boolean | null;
+    avahi?: "active" | "inactive" | "unknown";
+    network?: "ready" | "waiting" | "different-subnet" | "unknown";
+    addresses?: string[];
     available?: boolean;
     path?: string;
     error?: string;

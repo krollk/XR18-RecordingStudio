@@ -10,5 +10,5 @@ NoNewPrivileges=true
 ProtectHome=true
 ProtectSystem=true
 PrivateTmp=true
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
 Restart=on-failure
