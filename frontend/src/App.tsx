@@ -130,7 +130,10 @@ function useTake() {
           }
         })
         .catch((e) => {
-          if (current) setError(e.message);
+          if (current) {
+            setTake(null);
+            setError(e.message);
+          }
         })
         .finally(() => {
           if (current) setLoading(false);
@@ -144,6 +147,7 @@ function useTake() {
     reloadVersion,
     connected,
     status?.render.state,
+    status?.library_change?.at,
     status?.loaded?.take,
     status?.loaded?.session,
     status?.state === "idle",
@@ -1304,7 +1308,9 @@ function Library() {
                       <td>{t.channels?.length || "—"}</td>
                       <td>
                         <span className="badge">{takeState(t)}</span>
-                        {t.status !== "complete" && (
+                        {t.status === "uncertain" ? (
+                          <button onClick={() => setTab("recovery")}>Review versions</button>
+                        ) : t.status !== "complete" && (
                           <button
                             className="icon"
                             aria-label={`Delete incomplete ${t.take}`}
@@ -1343,7 +1349,7 @@ function Library() {
                   </button>
                   {t.status !== "complete" && (
                     <NavLink to="/library" onClick={() => setTab("recovery")}>
-                      Inspect recovery
+                      {t.status === "uncertain" ? "Review versions" : "Inspect recovery"}
                     </NavLink>
                   )}
                 </article>

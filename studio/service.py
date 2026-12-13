@@ -885,18 +885,22 @@ class Studio:
                 return self.library.save_playlists(payload.get("playlists"), payload.get("revision"), payload.get("action", "save"))
             self._require_idle()
             return await asyncio.to_thread(self.library.recovery_info, payload.get("session"), payload.get("take"), payload.get("generation"))
-        elif command in ("restore-trash", "recover-take", "prepare-purge", "purge"):
+        elif command in ("restore-trash", "recover-take", "resolve-commit", "prepare-purge", "purge"):
             self._require_idle()
             if self.render_request:
                 raise StudioError("Wait for queued rendering before changing the library")
             if command == "restore-trash":
                 result = await asyncio.to_thread(self.library.restore, payload.get("id"))
-            elif command == "recover-take":
+            elif command in ("recover-take", "resolve-commit"):
                 if payload.get("confirmed") is not True:
-                    raise StudioError("Review recovery before creating a copy", 400)
+                    raise StudioError("Review and confirm the recovery action", 400)
                 self.state = "recovering"
                 try:
-                    result = await asyncio.to_thread(self.library.recover_copy, payload.get("session"), payload.get("take"), payload.get("generation"))
+                    args = payload.get("session"), payload.get("take"), payload.get("generation")
+                    if command == "resolve-commit":
+                        result = await asyncio.to_thread(self.storage.resolve_commit, *args, payload.get("transaction"))
+                    else:
+                        result = await asyncio.to_thread(self.library.recover_copy, *args)
                 finally:
                     self.state = "idle"
             elif command == "prepare-purge":
@@ -1299,6 +1303,10 @@ class Studio:
                 self.loaded = {"session": attempt["session"], "take": attempt["take"]}
             except Exception as error:
                 self.error = str(error)
+                target = {"session": attempt["session"], "take": attempt["take"]}
+                if self.loaded == target:
+                    self.loaded = None
+                self.library_change = {"at": utcnow(), "before": target, "after": target}
                 with contextlib.suppress(OSError, StudioError):
                     self.storage.fail(attempt, error)
                 raise

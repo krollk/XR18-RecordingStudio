@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useApp } from "./store";
 import { api, time } from "./api";
-import type { Take, Selection, Annotations, Revision } from "./types";
+import type { Take, Selection, Annotations, Revision, CommitCandidate } from "./types";
 import { EditHistory } from "./EditHistory";
 import { Modal } from "./Modal";
 type Playlist = { name: string; entries: Selection[] };
@@ -68,6 +68,7 @@ export function LibraryTools({
   const [catalogView, setCatalogView] = useState("recordings");
   const [edit, setEdit] = useState<Take | null>(null),
     [tags, setTags] = useState("");
+  const [choice, setChoice] = useState<{ take: Take; candidate: CommitCandidate } | null>(null);
   const [recover, setRecover] = useState<Recovery | null>(null),
     [purge, setPurge] = useState<(Trash & { token: string }) | null>(null);
   const frozen = !connected || !!busy || s?.state !== "idle";
@@ -480,7 +481,31 @@ export function LibraryTools({
             )}
           </section>
           <section>
-            <h2>Incomplete recordings</h2>
+            {data.takes.filter((t) => t.status === "uncertain").map((t) => (
+              <article className="trash-item" key={JSON.stringify([t.session, t.take])}>
+                <h2>Interrupted save</h2>
+                <strong>{t.session} / {t.take}</strong>
+                <p>Choose a verified version to reopen this take. Both versions stay on disk.</p>
+                {t.candidates?.map((c) => (
+                  <div key={c.generation}>
+                    <p>
+                      {c.role === "new" ? "New" : "Previous"} · {c.channels} tracks ·{" "}
+                      {time(c.frames / c.sample_rate)} · {c.verified ? "Verified" : c.error || "Cannot verify"}
+                    </p>
+                    <button
+                      disabled={frozen || !t.transaction || !c.verified}
+                      onClick={() => setChoice({ take: t, candidate: c })}
+                    >
+                      Use {c.role} recording
+                    </button>
+                  </div>
+                ))}
+                {!t.candidates?.some((c) => c.verified) && (
+                  <p role="alert">No verified copy. Preserve the drive and check the backup.</p>
+                )}
+              </article>
+            ))}
+            <h2>Incomplete and retained recordings</h2>
             <p className="hint">
               Recovery copies the usable, aligned audio to a new take. Originals
               and any previous saved recording remain untouched.
@@ -491,7 +516,7 @@ export function LibraryTools({
                   <strong>
                     {t.session} / {t.take}
                   </strong>
-                  <p>{a.error || "Recording was not finalised"}</p>
+                  <p>{a.status === "retained" ? "Retained recording" : a.error || "Recording was not finalised"}</p>
                   <small>{a.generation}</small>
                   <button
                     disabled={frozen}
@@ -512,7 +537,7 @@ export function LibraryTools({
             {!loading &&
               !readError &&
               loaded &&
-              !data.takes.some((t) => t.attempts?.length) && (
+              !data.takes.some((t) => t.status === "uncertain" || t.attempts?.length) && (
                 <p>No incomplete recordings found.</p>
               )}
           </section>
@@ -562,6 +587,31 @@ export function LibraryTools({
               <button disabled={frozen}>Save</button>
             </div>
           </form>
+        </Modal>
+      )}
+      {choice && (
+        <Modal title="Choose the active version?" onClose={() => setChoice(null)}>
+          <p>{choice.take.session} / {choice.take.take}</p>
+          <p>
+            Use the {choice.candidate.role} recording ({time(choice.candidate.frames / choice.candidate.sample_rate)}).
+            The other version stays in recovery and can be copied to a new take if usable.
+          </p>
+          <div className="actions">
+            <button onClick={() => setChoice(null)}>Cancel</button>
+            <button
+              disabled={frozen}
+              onClick={async () => {
+                const { session, take, transaction } = choice.take;
+                await run<Take>("resolve-commit", {
+                  session, take, transaction, generation: choice.candidate.generation, confirmed: true,
+                });
+                setChoice(null);
+                refresh();
+              }}
+            >
+              Confirm selection
+            </button>
+          </div>
         </Modal>
       )}
       {recover && (

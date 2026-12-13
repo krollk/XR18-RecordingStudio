@@ -175,10 +175,12 @@ class Library:
 
     def recovery_info(self, session, take, generation):
         self.storage.check()
-        directory = self.storage.safe(self.storage.take_path(session, take) / generation_name(generation))
+        folder = self.storage.take_path(session, take)
+        self.storage.require_resolved(folder)
+        directory = self.storage.safe(folder / generation_name(generation))
         attempt = read_json(self.storage.safe(directory / "attempt.json"))
-        if attempt.get("status") != "incomplete" or attempt.get("generation") != generation:
-            raise StudioError("Only incomplete attempts can be recovered")
+        if attempt.get("status") not in ("incomplete", "retained") or attempt.get("generation") != generation:
+            raise StudioError("Only incomplete or retained attempts can be recovered")
         tracks = []
         for c in attempt["channels"]:
             path = self.storage.safe(directory / track_filename(c))

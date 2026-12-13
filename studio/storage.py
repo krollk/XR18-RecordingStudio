@@ -128,9 +128,22 @@ class Storage:
         if self.pins.get(directory):
             self.pending_cleanup.add(directory)
             return
-        with contextlib.suppress(OSError, StudioError):
+        with contextlib.suppress(OSError, StudioError, ValueError):
             self.check()
             self.safe(directory)
+            if directory.parent.parent.parent == self.root and directory.name.startswith("gen-"):
+                # A delayed download unpin or restart is not permission to delete
+                # either side of an unresolved commit, or a retained alternate.
+                folder = directory.parent
+                self.require_resolved(folder)
+                receipt = read_json(self.safe(directory / "attempt.json"))
+                if receipt.get("generation") != directory.name or receipt.get("status") != "superseded":
+                    return
+                chosen = self.manifest(folder.parent.name, folder.name)
+                if chosen["generation"] == directory.name:
+                    return
+                self._validate_manifest(folder, chosen)
+                self._verify_audio(folder, chosen)
             shutil.rmtree(directory)
             sync_dir(directory.parent)
 
@@ -182,9 +195,34 @@ class Storage:
         component(take)
         return self.safe(self.root / session / take)
 
+    def _intent_path(self, folder):
+        return self.safe(folder / ".commit.json")
+
+    def _pending(self, folder):
+        # Do not treat an I/O error or an unsafe symlink as an absent intent.
+        try:
+            self._intent_path(folder).stat()
+        except FileNotFoundError:
+            return False
+        return True
+
+    def require_resolved(self, folder):
+        if self._pending(folder):
+            raise StudioError("Resolve the uncertain recording in Library before using this take")
+
+    def _require_resolved_tree(self, source, take):
+        if take is not None:
+            self.require_resolved(source)
+        else:
+            for folder in source.iterdir():
+                if self.safe(folder).is_dir():
+                    self.require_resolved(folder)
+
     def manifest(self, session, take):
         self.check()
-        path = self.safe(self.take_path(session, take) / "take.json")
+        folder = self.take_path(session, take)
+        self.require_resolved(folder)
+        path = self.safe(folder / "take.json")
         try:
             return {**read_json(path), "session": session, "take": take}
         except FileNotFoundError:
@@ -212,13 +250,28 @@ class Storage:
                 if not path.is_dir():
                     continue
                 item = {"take": path.name, "status": "incomplete", "attempts": []}
-                if (path / "take.json").exists():
+                protected = set()
+                if self._pending(path):
+                    item.update(status="uncertain", candidates=[])
+                    try:
+                        intent = self._read_intent(path)
+                    except (OSError, StudioError, ValueError) as error:
+                        # Never fall back to take.json when the journal cannot be read.
+                        result.append({**item, "session": session, "error": str(error)})
+                        continue
+                    item["transaction"] = intent["new"]["generation"]
+                    for role, candidate in intent.items():
+                        protected.add(candidate["generation"])
+                        item["candidates"].append(self._candidate(path, role, candidate))
+                elif (path / "take.json").exists():
                     item.update(read_json(self.safe(path / "take.json")))
                 item.update(session=session, take=path.name)
                 for attempt in path.glob("gen-*/attempt.json"):
+                    if attempt.parent.name in protected:
+                        continue
                     self.safe(attempt)
                     attempt_data = read_json(attempt)
-                    if attempt_data.get("status") != "complete":
+                    if attempt_data.get("status") not in ("complete", "superseded"):
                         item["attempts"].append({**attempt_data, "session": session, "take": path.name})
                 result.append(item)
         return result
@@ -237,6 +290,7 @@ class Storage:
         source = self.take_path(session, take) if take is not None else self.safe(self.root / component(session))
         if not source.is_dir():
             raise StudioError("Folder no longer exists", 404)
+        self._require_resolved_tree(source, take)
         target = self.safe(source.with_name(name))
         if source == target:
             return {"session": session, "take": take} if take is not None else {"session": session}
@@ -257,6 +311,7 @@ class Storage:
         source = self.take_path(session, take) if take is not None else self.safe(self.root / component(session))
         if not source.is_dir():
             raise StudioError("Folder no longer exists", 404)
+        self._require_resolved_tree(source, take)
         if any(p.is_relative_to(source) for p in tuple(self.pins)):
             raise StudioError("Wait for downloads from this folder to finish before deleting")
         digest = hashlib.sha256()
@@ -327,7 +382,7 @@ class Storage:
         self.check()
         session = component(armed["session"])
         if armed["mode"] == "overwrite":
-            self.manifest(session, armed["take"])
+            previous = self.manifest(session, armed["take"])
             take = armed["take"]
         else:
             take = self.next_take(session)
@@ -347,6 +402,8 @@ class Storage:
         attempt = {"session": session, "take": take, "generation": gen,
                    "channels": [{**c, "filename": new_track_filename(c)} for c in armed["channels"]], "sample_rate": armed["sample_rate"],
                    "created_at": utcnow(), "status": "recording", "mode": armed["mode"]}
+        if armed["mode"] == "overwrite":
+            attempt["previous_generation"] = previous["generation"]
         if armed.get('song_run_id'):
             attempt['song_run_id'] = armed['song_run_id']
             attempt['song'] = armed['song']
@@ -355,35 +412,145 @@ class Storage:
 
     def fail(self, attempt, error):
         self.check()
+        if self._pending(self.take_path(attempt["session"], attempt["take"])):
+            return  # The journal owns both candidates, even after a failed Stop.
         attempt = {**attempt, "status": "incomplete", "error": str(error), "ended_at": utcnow()}
         dest = self.generation(attempt["session"], attempt["take"], attempt)
         atomic_json(dest / "attempt.json", attempt)
 
+    @staticmethod
+    def _validate_manifest(folder, manifest):
+        if not isinstance(manifest, dict):
+            raise StudioError("Invalid recording manifest")
+        generation_name(manifest.get("generation"))
+        channels = manifest.get("channels")
+        if (manifest.get("session") != folder.parent.name or manifest.get("take") != folder.name
+                or manifest.get("status") != "complete"
+                or type(manifest.get("frames")) is not int or manifest["frames"] <= 0
+                or manifest.get("sample_rate") not in (44100, 48000)
+                or not isinstance(channels, list) or not 1 <= len(channels) <= 18):
+            raise StudioError("Invalid recording manifest or frame count")
+        inputs = set()
+        for channel in channels:
+            if (not isinstance(channel, dict) or type(channel.get("input")) is not int
+                    or not 1 <= channel["input"] <= 18 or channel["input"] in inputs
+                    or not isinstance(channel.get("name"), str)):
+                raise StudioError("Invalid recording channel")
+            inputs.add(channel["input"])
+            track_filename(channel)
+
+    def _read_intent(self, folder):
+        intent = read_json(self._intent_path(folder))
+        if not isinstance(intent, dict) or set(intent) not in ({"previous", "new"}, {"new"}):
+            raise StudioError("Damaged recording journal. Keep all files for manual recovery")
+        for candidate in intent.values():
+            self._validate_manifest(folder, candidate)
+        if "previous" in intent and (intent["new"].get("previous_generation") != intent["previous"]["generation"]
+                                     or intent["new"]["generation"] == intent["previous"]["generation"]):
+            raise StudioError("Mismatched recording generations. Keep all files for manual recovery")
+        return intent
+
+    def _verify_audio(self, folder, manifest, *, sync=False):
+        # Reuse the RIFF/RF64 reader that also rejects non-PCM and truncated data.
+        from .library import pcm_layout
+        directory = self.safe(folder / generation_name(manifest["generation"]))
+        for channel in manifest["channels"]:
+            track = self.safe(directory / track_filename(channel))
+            if not track.is_file():
+                raise StudioError("A recording track is missing")
+            layout = pcm_layout(track, complete=True)
+            if layout["frames"] != manifest["frames"] or layout["rate"] != manifest["sample_rate"]:
+                raise StudioError("Audio files did not finalise with matching frame counts")
+            if sync:
+                with track.open("rb") as f:
+                    os.fsync(f.fileno())
+        if sync:
+            sync_dir(directory)
+
+    def _candidate(self, folder, role, manifest):
+        result = {"role": role, "generation": manifest["generation"], "frames": manifest["frames"],
+                  "sample_rate": manifest["sample_rate"], "channels": len(manifest["channels"])}
+        try:
+            self._verify_audio(folder, manifest)
+        except (OSError, StudioError, ValueError) as error:
+            return {**result, "verified": False, "error": str(error)}
+        return {**result, "verified": True}
+
+    def _publish(self, folder, intent, selected, *, resolving=False):
+        """Keep the journal authoritative until the selector and receipts are durable."""
+        marker = self._intent_path(folder)
+        selector = self.safe(folder / "take.json")
+        try:
+            if not resolving:
+                atomic_json(marker, intent)
+            if self._read_intent(folder) != intent:
+                raise StudioError("The recording journal changed")
+            atomic_json(selector, selected)
+            if read_json(self.safe(selector)) != selected:
+                raise StudioError("The saved recording manifest changed")
+            self._verify_audio(folder, selected)
+            for candidate in intent.values():
+                if candidate == selected:
+                    receipt = candidate
+                elif resolving:
+                    receipt = {**candidate, "status": "retained"}
+                else:
+                    continue
+                directory = self.safe(folder / candidate["generation"])
+                if directory == folder / selected["generation"] or directory.is_dir():
+                    atomic_json(self.safe(directory / "attempt.json"), receipt)
+            marker.unlink()
+            try:
+                sync_dir(folder)
+            except OSError:
+                # A failed directory flush can leave the unlink visible only in memory.
+                atomic_json(marker, intent)
+                raise
+        except (OSError, ValueError, StudioError) as error:
+            if self._pending(folder):
+                raise StudioError(f"Recording commit uncertain. Review in Library before use. {error}", 503) from error
+            raise
+        return selected
+
     def commit(self, attempt, frames):
         self.check()
-        path = self.take_path(attempt["session"], attempt["take"])
-        dest = self.generation(attempt["session"], attempt["take"], attempt)
-        # Reopen independently of the engine and verify all channel lengths.
-        from .wav import inspect_wav
-        counts = [inspect_wav(self.safe(dest / track_filename(c))) for c in attempt["channels"]]
-        if frames <= 0 or any(info["frames"] != frames or info["channels"] != 1 or
-                              info["sample_rate"] != attempt["sample_rate"] or info["bits"] != 24 for info in counts):
-            raise StudioError("Audio files did not finalise with matching frame counts")
-        for c in attempt["channels"]:
-            with (dest / track_filename(c)).open("rb") as f:
-                os.fsync(f.fileno())
-        previous = read_json(self.safe(path / "take.json")) if (path / "take.json").exists() else None
-        old = self.generation(attempt["session"], attempt["take"], previous) if previous else None
+        folder = self.take_path(attempt["session"], attempt["take"])
+        self.require_resolved(folder)
         manifest = {**attempt, "status": "complete", "frames": frames, "ended_at": utcnow()}
-        sync_dir(dest)
-        # Commit point. Never remove previous audio before this file and directory
-        # have been synced. Recovery uses take.json as the sole source of truth.
-        atomic_json(path / "take.json", manifest)
-        with contextlib.suppress(OSError):
-            atomic_json(dest / "attempt.json", manifest)
-        if previous and previous["generation"] != attempt["generation"]:
-            self.cleanup(old)
+        self._validate_manifest(folder, manifest)
+        self._verify_audio(folder, manifest, sync=True)
+        intent = {"new": manifest}
+        if attempt["mode"] == "overwrite":
+            previous = self.manifest(attempt["session"], attempt["take"])
+            self._validate_manifest(folder, previous)
+            if previous["generation"] != attempt["previous_generation"] or previous["generation"] == attempt["generation"]:
+                raise StudioError("The saved take changed during recording")
+            intent["previous"] = previous
+        elif self.safe(folder / "take.json").exists():
+            raise StudioError("A saved take already exists here")
+        self._publish(folder, intent, manifest)
+        if "previous" in intent:
+            # Only a confirmed normal overwrite authorizes cleanup. An unmarked
+            # generation left by an interruption is retained, including on restart.
+            old = self.safe(folder / previous["generation"])
+            with contextlib.suppress(OSError, StudioError):
+                atomic_json(self.safe(old / "attempt.json"), {**previous, "status": "superseded"})
+                self.cleanup(old)
         return manifest
+
+    def resolve_commit(self, session, take, generation, transaction):
+        self.check()
+        folder = self.take_path(session, take)
+        if not self._pending(folder):
+            raise StudioError("This recording has already been resolved")
+        intent = self._read_intent(folder)
+        if transaction != intent["new"]["generation"]:
+            raise StudioError("This recording changed. Review the candidates again")
+        for candidate in intent.values():
+            if candidate["generation"] == generation:
+                self._verify_audio(folder, candidate, sync=True)
+                return self._publish(folder, intent, candidate, resolving=True)
+        raise StudioError("Choose one of the reviewed recording generations", 400)
 
     def recover(self):
         """Mark orphan attempts incomplete, never promote an uncommitted generation."""
@@ -394,6 +561,8 @@ class Storage:
         for session in self.sessions():
             self.cleanup_deletions(self.root / session)
             for take in self.takes(session):
+                if take["status"] == "uncertain":
+                    continue
                 path = self.take_path(session, take["take"])
                 committed = take.get("generation")
                 for attempt_file in path.glob("gen-*/attempt.json"):
@@ -404,6 +573,8 @@ class Storage:
                             atomic_json(attempt_file, {**attempt, "status": "complete"})
                     elif attempt.get("status") == "recording":
                         atomic_json(attempt_file, {**attempt, "status": "incomplete", "error": "Service stopped before commit"})
-                    elif attempt.get("status") == "complete":
+                    elif attempt.get("status") == "superseded":
                         self.cleanup(attempt_file.parent)
+                    elif attempt.get("status") == "complete":
+                        atomic_json(attempt_file, {**attempt, "status": "retained"})
 

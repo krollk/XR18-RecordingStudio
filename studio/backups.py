@@ -187,6 +187,8 @@ class Backups:
         self.storage.check()
         for session in self.storage.sessions():
             for item in self.storage.takes(session):
+                if item.get("status") == "uncertain":
+                    raise StudioError(f"Resolve the uncertain recording {session} / {item['take']} before backup")
                 if item.get("status") != "complete":
                     continue
                 manifest = self.storage.manifest(session, item["take"])

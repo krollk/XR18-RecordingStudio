@@ -65,7 +65,18 @@ export type Mix = {
     off?: boolean;
   }[];
 };
+export type CommitCandidate = {
+  role: "previous" | "new";
+  generation: string;
+  frames: number;
+  sample_rate: number;
+  channels: number;
+  verified: boolean;
+  error?: string;
+};
 export type Take = Selection & {
+  transaction?: string;
+  candidates?: CommitCandidate[];
   generation: string;
   status: string;
   frames: number;
@@ -77,7 +88,7 @@ export type Take = Selection & {
   annotations: Annotations;
   preview_ready: boolean;
   preview?: { attenuation_db: number };
-  attempts?: { generation: string; error?: string; created_at?: string }[];
+  attempts?: { status?: string; generation: string; error?: string; created_at?: string }[];
 };
 export type Status = {
   songs?: {
