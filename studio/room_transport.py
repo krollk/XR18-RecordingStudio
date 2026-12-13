@@ -23,6 +23,10 @@ class RoomTransport:
         self.meter_sequence=0
         self.pending={}
         self.read_lock=asyncio.Lock()
+        self.flush_lock=asyncio.Lock()
+        self.on_invalid=None
+        self.model=None
+        self.last_identity=0
         self.error=None
         self.device=None
         self.epoch=0
@@ -31,11 +35,24 @@ class RoomTransport:
 
     async def open(self):
         self.transport,_=await asyncio.get_running_loop().create_datagram_endpoint(lambda:Receiver(self),remote_addr=(self.host,self.port))
-        info=(await self.read(["/xinfo"]))["/xinfo"]
-        if len(info)<3 or not isinstance(info[2],str) or not info[2].startswith("XR18") or (self.expected and info[1]!=self.expected):
-            self.close()
-            raise OSError("Room Control found a different mixer; reconnect the verified XR18")
-        self.device=info[1]
+        await self.verify_identity()
+
+    async def verify_identity(self):
+        epoch=self.epoch
+        try:
+            info=(await self.read(["/xinfo"]))["/xinfo"]
+            if (epoch!=self.epoch or len(info)<3 or not isinstance(info[1],str) or not info[1].strip()
+                    or not isinstance(info[2],str) or not info[2].startswith("XR18")
+                    or (self.model and info[2]!=self.model)
+                    or (self.device and info[1]!=self.device) or (self.expected and info[1]!=self.expected)):
+                raise OSError("Room Control found a different mixer. Reconnect the verified XR18.")
+            self.device,self.model=info[1:3]
+            self.last_identity=time.monotonic()
+        except OSError as exc:
+            if epoch==self.epoch:
+                self.close()
+                if self.on_invalid: self.on_invalid(self,str(exc))
+            raise
 
     def close(self):
         self.pending.clear(); self.epoch+=1
@@ -90,14 +107,17 @@ class RoomTransport:
         self.last_write=time.monotonic()
 
     async def flush(self):
-        epoch=self.epoch
-        # Pop the newest target immediately before transmission. Never snapshot
-        # values into a delayed batch while faders are still moving.
-        while self.pending and epoch==self.epoch:
-            path=next(iter(self.pending))
-            value=self.pending.pop(path)
-            self.send(path,value)
-            await asyncio.sleep(.008)
+        # A queue can outlive the desk at this IP. Never trust the time of
+        # the last drag as proof of identity. Check each send, even in a long
+        # group fade, and pop only the newest target after the network wait.
+        async with self.flush_lock:
+            epoch=self.epoch
+            while self.pending and epoch==self.epoch:
+                await self.verify_identity()
+                if epoch!=self.epoch or not self.pending: break
+                path=next(iter(self.pending))
+                self.send(path,self.pending.pop(path))
+                await asyncio.sleep(.008)
 
     def subscribe(self):
         if time.monotonic()-self.last_subscription>4:

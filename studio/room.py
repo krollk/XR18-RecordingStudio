@@ -28,7 +28,7 @@ class Room:
         self.directory=studio.config.routing_backup.parent/"room-control"
         self.client=None; self.task=None; self.lock=asyncio.Lock(); self.leases=Leases()
         self.rooms={}; self.error=None; self.epoch=0
-        self.last_poll=0; self.last_identity=0
+        self.last_poll=0; self.verified_device=None
 
     async def close(self):
         if self.task:
@@ -41,15 +41,25 @@ class Room:
         if self.client: self.client.pending.clear(); self.client.epoch+=1
         for r in self.rooms.values(): r["ready"]=False
 
+    def disconnected(self,client,reason):
+        if client is self.client:
+            self.error=reason
+            self.suspend()
+
     async def connect(self):
         console=self.studio.console
         if not console.ip: raise StudioError("Connect the XR18 in Setup first")
-        if self.client and self.client.host==console.ip and self.client.transport: return
-        if self.client: self.client.close()
-        self.client=self.factory(console.ip,console.expected)
+        expected=console.expected or self.verified_device
+        if self.client and self.client.host==console.ip and self.client.transport and self.client.device==expected: return
+        if self.client and self.client.transport:
+            self.suspend()
+            self.client.close()
+        self.client=self.factory(console.ip,expected)
+        self.client.on_invalid=self.disconnected
         try: await self.client.open()
         except OSError as error:
             self.client.close(); raise StudioError(str(error)) from error
+        self.verified_device=self.client.device
         self.rooms={}; self.error=None
         if not self.task or self.task.done(): self.task=asyncio.create_task(self.poll())
 
@@ -192,6 +202,7 @@ class Room:
                 r["ready"]=False;r["dirty"]=False;self.client.pending.clear()
                 raise StudioError("XR18 did not confirm all room levels. Reload to read its current mix.")
             await asyncio.sleep(.05)
+        await self.client.verify_identity()
         if master_only:
             # A master write owns no inputs. Adopt independent external moves
             # without guessing how to undo a group trim or a split stereo pair.
@@ -243,6 +254,8 @@ class Room:
             # A changed revision asks the browser to review and retry the save.
             if action in ("save-preset", "update-preset") and not self.leases.active(dest):
                 r=await self.snapshot_room(dest)
+            if action=="level" and (not self.leases.active(dest) or payload.get("commit")):
+                await self.client.verify_identity()
             r=self.require(dest,payload)
             if action=="level":
                 if payload.get("kind")=="master":
@@ -334,17 +347,18 @@ class Room:
             if self.studio.stereo_return.active or (self.studio.click_return.active and not self.studio.song_running and self.studio.state not in ('playing','paused')) or self.studio.state in ("routing","maintenance","backing-up"):
                 self.client.pending.clear(); continue
             try:
-                self.client.subscribe()
-                await self.client.flush()
+                client=self.client
+                if not client.transport: break
+                client.subscribe()
+                await client.flush()
                 now=time.monotonic()
+                if now-client.last_identity>5:
+                    await client.verify_identity()
+                if client is not self.client: continue
                 if now-self.last_poll<1 or now-self.client.last_write<.6: continue
                 self.last_poll=now
                 async with self.lock:
                     if self.studio.stereo_return.active or (self.studio.click_return.active and not self.studio.song_running and self.studio.state not in ('playing','paused')) or self.studio.state == "routing": continue
-                    if now-self.last_identity>5:
-                        info=(await self.client.read(["/xinfo"]))["/xinfo"]
-                        if info[1]!=self.client.device or not info[2].startswith("XR18"): raise OSError("The console identity changed")
-                        self.last_identity=now
                     for dest,r in list(self.rooms.items()):
                         if now-r["touch"]>120 or self.leases.active(dest): continue
                         if not r["ready"] or (now-r["read_at"]>10 and not r["dirty"] and r["candidate"] is None):
@@ -367,6 +381,8 @@ class Room:
                             else: r["candidate"]=actual
                         else: r["actual"]=actual; r["candidate"]=None
             except (OSError,StudioError,ValueError,KeyError,IndexError) as error:
-                self.error=str(error); self.suspend()
-                if self.client: self.client.close()
+                if client is not self.client: continue
+                if client.transport:
+                    self.disconnected(client,str(error))
+                    client.close()
                 break

@@ -543,3 +543,51 @@ async def test_master_rejects_partial_external_change_to_linked_pair(room):
         await control.command(request(v,action="level",kind="master",target="master",db=-12,commit=True))
     assert [p for p,_ in peer.writes] == [master_path("main")]
     assert not control.view("main")["ready"]
+
+
+@pytest.mark.parametrize("event", ["first", "release", "flush", "missing"])
+async def test_desk_change_never_receives_queued_gesture(room,event):
+    control, peer = room
+    v = await control.command({"destination":"main"})
+    # Suppress the ordinary background poll to exercise the actual send boundary.
+    control.task.cancel()
+    await asyncio.gather(control.task,return_exceptions=True)
+    if event!="first":
+        await control.command(request(v,action="level",kind="input",target=1,db=-20))
+    if event=="missing":
+        peer.missing="/xinfo"
+    else:
+        peer.values["/xinfo"][1]="Replacement"
+    with pytest.raises((StudioError,OSError)):
+        if event=="flush":
+            await control.client.flush()
+        else:
+            await control.command(request(v,action="level",kind="input",target=1,db=-19,commit=True))
+    assert not peer.writes
+    assert not control.client.pending and not control.leases.active("main")
+    assert not control.view("main")["ready"] and control.epoch != v["epoch"]
+    peer.missing=None
+    peer.values["/xinfo"][1]=v["identity"]
+    fresh=await control.command({"destination":"main"})
+    assert fresh["ready"] and fresh["epoch"]!=v["epoch"]
+    with pytest.raises(StudioError):
+        await control.command(request(v,action="level",kind="master",target="master",db=-18,commit=True))
+    assert not peer.writes
+
+
+async def test_stream_of_drag_events_cannot_defer_identity_check(room):
+    control,peer=room
+    v=await control.command({"destination":"main"})
+    await control.command(request(v,action="level",kind="input",target=1,db=-12))
+    await control.client.flush()
+    peer.writes.clear()
+    peer.values["/xinfo"][1]="Replacement"
+    for db in [-13,-14,-15,-16]:
+        try:
+            await control.command(request(v,action="level",kind="input",target=1,db=db))
+        except (StudioError,OSError):
+            break
+        await asyncio.sleep(.06)
+    await asyncio.sleep(.2)
+    assert not peer.writes and not control.view("main")["ready"]
+    assert not control.client.pending and not control.leases.active("main")
