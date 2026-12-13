@@ -269,8 +269,7 @@ class Storage:
                 for attempt in path.glob("gen-*/attempt.json"):
                     if attempt.parent.name in protected:
                         continue
-                    self.safe(attempt)
-                    attempt_data = read_json(attempt)
+                    attempt_data = self._read_attempt(attempt)
                     if attempt_data.get("status") not in ("complete", "superseded"):
                         item["attempts"].append({**attempt_data, "session": session, "take": path.name})
                 result.append(item)
@@ -554,6 +553,40 @@ class Storage:
                 return self._publish(folder, intent, candidate, resolving=True)
         raise StudioError("Choose one of the reviewed recording generations", 400)
 
+    def _read_attempt(self, receipt):
+        attempt = read_json(self.safe(receipt))
+        if not isinstance(attempt, dict) or generation_name(receipt.parent.name) != attempt.get("generation"):
+            raise StudioError("Attempt identity mismatch. Keep the original files for manual review.")
+        return attempt
+
+    def verified_resolution(self, session, take, generation):
+        """A crash may separate explicit drive resolution from system marker removal."""
+        try:
+            folder = self.take_path(session, take)
+            selected = self.manifest(session, take)  # Refuses a still-pending decision.
+            self._validate_manifest(folder, selected)
+            current = folder / selected["generation"]
+            receipt = self._read_attempt(current / "attempt.json")
+            if {**receipt, "session": session, "take": take} != selected:
+                return False
+            self._verify_audio(folder, selected)
+            if selected["generation"] != generation:
+                # The operator kept the previous take. The interrupted generation
+                # must still be present as its verified, recoverable alternate.
+                alternate = folder / generation_name(generation)
+                retained = self._read_attempt(alternate / "attempt.json")
+                if retained.get("status") != "retained" or retained.get("previous_generation") != selected["generation"]:
+                    return False
+                candidate = {**retained, "session": session, "take": take, "status": "complete"}
+                self._validate_manifest(folder, candidate)
+                self._verify_audio(folder, candidate)
+                sync_dir(alternate)
+            sync_dir(current)
+            sync_dir(folder)
+            return not self._pending(folder)
+        except (StudioError, OSError, ValueError, KeyError, TypeError):
+            return False  # Keep the warning until the decision can be verified.
+
     def rescan_interruptions(self, pending):
         """After a writer barrier, repair only orphan receipts, never publish or delete."""
         self.check(self.config.reserve_bytes)
@@ -565,19 +598,20 @@ class Storage:
                     continue  # Only the explicit commit decision can settle this folder.
                 folder = self.take_path(session, item["take"])
                 for receipt in folder.glob("gen-*/attempt.json"):
-                    self.safe(receipt)
                     directory = receipt.parent
-                    attempt = read_json(receipt)
-                    generation = generation_name(directory.name)
-                    if not isinstance(attempt, dict) or generation != attempt.get("generation"):
-                        raise StudioError("Attempt identity mismatch. Keep the original files for manual review.")
+                    attempt = self._read_attempt(receipt)
+                    generation = directory.name
+                    if generation in unresolved and attempt["status"] in ("complete", "retained"):
+                        if self.verified_resolution(session, item["take"], generation):
+                            unresolved.remove(generation)
+                        continue
                     if generation == item.get("generation"):
                         continue
                     attempt = {**attempt, "session": session, "take": item["take"]}
                     if attempt["status"] == "recording":
                         try:
                             self.fail(attempt, "Recording stopped before the take could be saved")
-                            if read_json(receipt).get("status") != "incomplete":
+                            if self._read_attempt(receipt).get("status") != "incomplete":
                                 unresolved.add(generation)
                                 continue
                             repaired += 1
@@ -607,8 +641,7 @@ class Storage:
                 path = self.take_path(session, take["take"])
                 committed = take.get("generation")
                 for attempt_file in path.glob("gen-*/attempt.json"):
-                    self.safe(attempt_file)
-                    attempt = read_json(attempt_file)
+                    attempt = self._read_attempt(attempt_file)
                     if attempt.get("generation") == committed:
                         if attempt.get("status") != "complete":
                             atomic_json(attempt_file, {**attempt, "status": "complete"})

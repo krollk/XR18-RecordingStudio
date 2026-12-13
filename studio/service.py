@@ -1173,6 +1173,8 @@ class Studio:
             self._require_idle()
             if self.render_request:
                 raise StudioError("Wait for queued rendering before changing the library")
+            if self.interruptions and command in ("prepare-purge", "purge"):
+                await asyncio.to_thread(self._guard_recovery_removal, payload, trashed=True)
             if command == "restore-trash":
                 result = await asyncio.to_thread(self.library.restore, payload.get("id"))
             elif command in ("recover-take", "resolve-commit"):
@@ -1182,7 +1184,15 @@ class Studio:
                 try:
                     args = payload.get("session"), payload.get("take"), payload.get("generation")
                     if command == "resolve-commit":
-                        result = await asyncio.to_thread(self.storage.resolve_commit, *args, payload.get("transaction"))
+                        transaction = payload.get("transaction")
+                        result = await asyncio.to_thread(self.storage.resolve_commit, *args, transaction)
+                        if transaction in self.interruptions and await self._drive_write(
+                                self.storage.verified_resolution, args[0], args[1], transaction):
+                            try:
+                                await self._save_interruptions(self.interruptions - {transaction})
+                            except StudioError as error:
+                                # The recording selection is already durable. Rescan can retry cleanup.
+                                self.error = str(error)
                     else:
                         result = await asyncio.to_thread(self.library.recover_copy, *args)
                 finally:
@@ -1418,6 +1428,8 @@ class Studio:
             if self.render_request:
                 raise StudioError("Wait for the queued preview before deleting")
             session, take = payload.get("session"), payload.get("take")
+            if self.interruptions:
+                await asyncio.to_thread(self._guard_recovery_removal, payload)
             now = time.monotonic()
             self.delete_requests = {k: v for k, v in self.delete_requests.items() if now - v["time"] < 300}
             if command == "prepare-delete":
@@ -1568,6 +1580,27 @@ class Studio:
         if result.get("mode") != "recording":
             raise StudioError("The engine did not confirm recording")
         return result
+
+    def _guard_recovery_removal(self, payload, *, trashed=False):
+        # Keep unrelated material available to free enough space for recovery.
+        from .storage import component
+        if trashed:
+            entry, payload = self.library.entry(payload.get("id"))
+            source = self.storage.safe(entry / "data")
+        else:
+            self.storage.check()
+            source = self.storage.root / component(payload.get("session"))
+            if payload.get("take") is not None:
+                source /= component(payload["take"])
+            self.storage.safe(source)
+        if not source.is_dir():
+            return  # The regular deletion checks report a missing folder.
+        folders = [source] if payload.get("take") is not None else source.iterdir()
+        for folder in folders:
+            if self.storage.safe(folder).is_dir() and any(p.name in self.interruptions for p in folder.iterdir()):
+                if trashed:
+                    raise StudioError("Restore this item and rescan interrupted takes before permanently deleting it.")
+                raise StudioError("Rescan interrupted takes before moving this folder to Trash.")
 
     async def _save_interruptions(self, generations):
         if self.unreadable_interruptions:

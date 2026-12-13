@@ -235,3 +235,131 @@ async def test_misplaced_receipt_cannot_relabel_sibling(interrupted):
         await studio.command("rescan", {})
     assert sibling.read_bytes() == original_bytes
     assert studio.snapshot(display=True)["recovery_pending"]
+
+
+async def test_only_pending_take_and_its_session_are_protected_from_removal(interrupted):
+    studio, _, directory, _ = interrupted
+    await record(studio)
+    unrelated = {**TAKE, "take": "take-0002"}
+    prepared = await studio.command("prepare-delete", unrelated)
+    moved = await studio.command("delete", {**unrelated, "token": prepared["token"], "confirmed": True})
+    trash = {"id": moved["trash_id"]}
+    purge = await studio.command("prepare-purge", trash)
+    await studio.command("purge", {**trash, "token": purge["token"], "confirmed": True})
+    for selection in (TAKE, {"session": TAKE["session"]}):
+        with pytest.raises(StudioError, match="[Rr]escan"):
+            await studio.command("prepare-delete", selection)
+    assert directory.is_dir()
+    assert await studio.command("rescan", {}) == {"recovered": 1, "pending": 0}
+    assert (await studio.command("prepare-delete", TAKE))["token"]
+
+
+@pytest.mark.parametrize("take", [None, TAKE["take"]])
+async def test_pending_receipt_already_in_trash_cannot_be_purged(interrupted, take):
+    studio, _, _, _ = interrupted
+    # Simulate an item moved by a controller that predates the interruption guard.
+    summary = studio.storage.deletion_summary(TAKE["session"], take)
+    moved = studio.library.move_to_trash(TAKE["session"], take, summary["fingerprint"])
+    with pytest.raises(StudioError, match="[Rr]escan"):
+        await studio.command("prepare-purge", {"id": moved["trash_id"]})
+    await studio.command("restore-trash", {"id": moved["trash_id"]})
+    assert await studio.command("rescan", {}) == {"recovered": 1, "pending": 0}
+
+
+@pytest.mark.parametrize("permanent", [False, True])
+async def test_pending_marker_invalidates_prior_delete_confirmation(interrupted, permanent):
+    studio, target, _, _ = interrupted
+    # A new marker does not change the previously reviewed folder fingerprint.
+    await studio._save_interruptions(set())
+    selection = TAKE
+    action = "delete"
+    if permanent:
+        preview = await studio.command("prepare-delete", TAKE)
+        moved = await studio.command("delete", {**TAKE, "token": preview["token"], "confirmed": True})
+        action, selection = "purge", {"id": moved["trash_id"]}
+    approved = await studio.command("prepare-" + action, selection)
+    await studio._save_interruptions({target["generation"]})
+    with pytest.raises(StudioError, match="[Rr]escan"):
+        await studio.command(action, {**selection, "token": approved["token"], "confirmed": True})
+    if permanent:
+        await studio.command("restore-trash", selection)
+    assert await studio.command("rescan", {}) == {"recovered": 1, "pending": 0}
+
+
+@pytest.mark.parametrize("malformed", [False, True])
+async def test_boot_cannot_clean_or_relabel_a_misplaced_receipt(interrupted, malformed):
+    studio, _, directory, original = interrupted
+    receipt = directory.parent / original["generation"] / "attempt.json"
+    damaged = [] if malformed else {**original, "status": "superseded", "generation": directory.name}
+    storage.atomic_json(receipt, damaged)
+    before = audio(directory.parent)
+    with pytest.raises(StudioError, match="identity"):
+        Studio(studio.config, studio.engine).storage.recover()
+    assert audio(directory.parent) == before
+    assert read_json(receipt) == damaged
+
+
+@pytest.fixture
+async def pending_decision(overwrite, monkeypatch):
+    studio, target, directory, original = overwrite
+    sync = storage.sync_dir
+
+    def detach_at_selector(path):
+        if path == directory.parent and read_json(path / "take.json")["generation"] == target["generation"]:
+            raise OSError(errno.EIO, "Failed selector flush")
+        sync(path)
+
+    def unavailable(*args):
+        raise OSError(errno.EIO, "Drive disconnected before failure handling")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "sync_dir", detach_at_selector)
+        patch.setattr(studio.storage, "fail", unavailable)
+        with pytest.raises(StudioError):
+            await studio.command("stop", {})
+    assert studio.snapshot(display=True)["recovery_pending"]
+    assert await studio.command("rescan", {}) == {"recovered": 0, "pending": 1}
+    assert (directory.parent / ".commit.json").is_file()
+    return studio, target, directory, original
+
+
+@pytest.mark.parametrize("choose_previous", [True, False])
+@pytest.mark.parametrize("restart", [True, False])
+async def test_verified_resolution_clears_only_the_matching_system_marker(pending_decision, choose_previous, restart):
+    studio, target, directory, original = pending_decision
+    transaction = target["generation"]
+    selected = original["generation"] if choose_previous else transaction
+    before = audio(directory.parent)
+    unrelated = "gen-" + "b" * 32
+    await studio._save_interruptions({transaction, unrelated})
+    if restart:
+        # Restart immediately after the drive resolution, before system card cleanup.
+        studio.storage.resolve_commit(**TAKE, generation=selected, transaction=transaction)
+        studio = Studio(studio.config, studio.engine)
+        assert await studio.command("rescan", {}) == {"recovered": 0, "pending": 1}
+    else:
+        await studio.command("resolve-commit", {
+            **TAKE, "generation": selected, "transaction": transaction, "confirmed": True,
+        })
+    assert read_json(studio.interruptions_path) == [unrelated]
+    assert Studio(studio.config, studio.engine).interruptions == {unrelated}
+    assert studio.storage.manifest(**TAKE)["generation"] == selected
+    assert audio(directory.parent) == before
+
+
+@pytest.mark.parametrize("choose_previous", [True, False])
+async def test_rescan_keeps_unverified_resolution_pending(pending_decision, choose_previous):
+    studio, target, directory, original = pending_decision
+    transaction = target["generation"]
+    selected = original["generation"] if choose_previous else transaction
+    studio.storage.resolve_commit(**TAKE, generation=selected, transaction=transaction)
+    receipt = directory / "attempt.json"
+    correct = read_json(receipt)
+    storage.atomic_json(receipt, {**correct, "frames": correct["frames"] + 1})
+    restart = Studio(studio.config, studio.engine)
+    assert await restart.command("rescan", {}) == {"recovered": 0, "pending": 1}
+    assert read_json(studio.interruptions_path) == [transaction]
+    assert read_json(receipt)["frames"] == correct["frames"] + 1
+    storage.atomic_json(receipt, correct)
+    assert await restart.command("rescan", {}) == {"recovered": 0, "pending": 0}
+    assert not Studio(studio.config, studio.engine).snapshot(display=True)["recovery_pending"]
