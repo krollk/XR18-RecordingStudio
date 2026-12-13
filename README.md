@@ -6,16 +6,16 @@ Pi hostname: **`xr18-soundengineer.local`**. Use this for deployment and hardwar
 
 A headless multitrack recorder for Raspberry Pi 4 and the Behringer XR18. Operate it from a browser on your local network. Recording runs independently of browser connections.
 
-**Status:** initial implementation, installed on the project's Raspberry Pi 4 with an XR18 and an existing NTFS drive. Automated tests and a short real-device recording/overwrite/playback check pass; see [verification details](docs/verification.md). A short check is not proof of long-session reliability. Complete the hardware acceptance test below on your Pi, mixer, power supply, and drive before relying on it for important recordings.
+**13 December 2026** · The [live control and recording safeguards](docs/xrsm-106-110-live-safeguards.md) are installed on the project Pi. The earlier [hardware verification](docs/verification.md) predates this release. Complete the [rig qualification](docs/xrsm-105/qualification.md) before relying on a single recorder or control path for an important show.
 
 ## Recording
 
 1. Open **Library**, choose a session or **New session**, then open **Record** and check the selected inputs and their automatically imported names.
-2. Choose **Arm new** for a new numbered take, or select an existing take and choose **Arm (overwrite)**. With `mixer_ip` configured, the app applies and verifies recording routing before arming.
-3. Check the displayed destination and input meters. Arming creates no folders and changes no audio.
+2. Choose **Arm new** for a numbered take or select an existing take and choose **Replace take**. With the mixer connected, Arm can change the audible routing. Review any custom patch changes on the intended XR18 and confirm only if safe.
+3. Check the displayed destination and input meters. Arming prepares monitoring. Start begins writing the recording.
 4. Press **Start** (or **Start overwrite**). Press **Stop** to save and disarm.
 
-Arming freezes the destination and input selection. **Disarm** cancels preparation. Restarting the service returns to unarmed; reconnecting a browser shows the current transport without changing it. All connected browsers share one transport.
+Arming freezes the destination and input selection. **Disarm** cancels preparation. All connected browsers share one transport. Reopening a browser reads the transport. Restarting Studio can interrupt a take. If writer status is uncertain, leave the drive attached and use **Retry Stop**. Check **Library → Trash & recovery** for interrupted audio or a choice between saved versions.
 
 ## Input gain and phantom power
 
@@ -202,7 +202,7 @@ Configure `mixer_ip` as described below. The **XR18 routing** panel provides the
 
 Set listening levels in X AIR before switching: changing sources on all channels can change the audible output. Faders, mutes, gains, phantom power, effects, monitor sends, Main LR assignments and physical output destinations remain under X AIR control. Save your full mixer scene separately if you need a full scene backup.
 
-For a new take: **check names and inputs → Arm new → Start → Stop**. Arm automatically applies and verifies recording routing. For playback: **Load selected take → Play**. Play automatically applies and verifies playback routing; Resume verifies it again while audio remains paused. The command holds the shared transport lock through routing verification and engine startup, so another browser cannot switch the routing in between. Invalid destinations and missing playback material are rejected before changing the mixer. A routing error blocks arming/playback; failed Resume stays paused.
+Use **Arm new → Start → Stop** to record and **Load selected take → Play** for playback. Studio requests explicit approval before ordinary Arm replaces a custom patch. Return Live first if soundcheck hides a saved custom input mapping. Studio checks playback material before switching and holds the transport lock through routing verification and engine startup. If a switch fails, check the routing warning and verify the mixer directly. **Stop** alone can leave inputs on USB.
 
 The explicit routing buttons remain available for setup and recovery. Startup, Disarm, Start and Stop do not switch routing automatically. With no `mixer_ip` configured, demos and manually routed setups retain their existing transport behaviour. With a mixer configured, it must be reachable for Arm/Play/Resume; losing the network during an existing USB recording does not stop capture.
 
