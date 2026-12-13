@@ -121,6 +121,8 @@ def test_recovery_drive_actions_require_same_origin_and_no_parameters(monkeypatc
 
     def call(op):
         calls.append(op)
+        if op == "recovery_status":
+            return {"ok": True, "services":{"web":"inactive","engine":"inactive"}, "can_retry":True, "can_check":True}
         return {"ok": True}
 
     monkeypatch.setattr(module, "appliance_call", call)
@@ -137,7 +139,23 @@ def test_recovery_drive_actions_require_same_origin_and_no_parameters(monkeypatc
             response = connection.getresponse()
             assert response.status == expected
             json.loads(response.read())
-    assert calls == [operation]
+    assert calls == ["recovery_status", operation]
+
+
+@pytest.mark.parametrize("action", ["retry-drive","check-drive"])
+def test_drive_operations_refused_during_reconciliation(action,monkeypatch):
+    module = load(Path("recovery/recovery-api.py"))
+    def call(op):
+        assert op == "recovery_status"
+        return {"ok":True, "services":{"web":"active","engine":"inactive"}, "can_retry":True, "can_check":True}
+    monkeypatch.setattr(module, "appliance_call", call)
+    monkeypatch.setattr(module, "studio_status", lambda: {"state":"reconciling"})
+    headers = {"Host":"studio.local","Origin":"https://studio.local","X-Studio-Client":"1","Content-Type":"application/json"}
+    with recovery_http(module) as connection:
+        connection.request("POST", f"/recovery/api/{action}", "{}", headers)
+        response = connection.getresponse()
+        assert response.status == 409
+        assert "Stop" in json.loads(response.read())["error"]
 
 
 def test_drive_check_reports_ntfs_metadata_mismatch_with_windows_steps(appliance):
@@ -247,3 +265,55 @@ async def test_gateway_only_trusts_client_addresses_on_the_private_socket(tmp_pa
                     assert response.status == 400
         finally:
             await runner.cleanup()
+
+
+@pytest.mark.parametrize(("snapshot", "capture", "routing"), [
+    ({"state":"idle","soundcheck":{"recovery_required":True,"error":"private"}}, "idle", "recover"),
+    ({"state":"idle","soundcheck":{"active":True,"return_available":True}}, "idle", "return"),
+    ({"state":"reconciling","soundcheck":{"active":False}}, "unconfirmed", "unknown"),
+    ({"state":"idle","capture_interrupted":True,"routing":{"mode":"recording"},"soundcheck":{}}, "interrupted", "live"),
+    ({"state":"recording","routing":{"mode":"custom"},"soundcheck":{}}, "busy", "unknown"),
+    (None, "unknown", "unknown"),
+])
+def test_recovery_exposes_only_actionable_state(monkeypatch, snapshot, capture, routing):
+    module = load(Path("recovery/recovery-api.py"))
+    monkeypatch.setattr(module, "appliance_call", lambda op: {
+        "ok":True, "services":{"web":"active"}, "can_retry":True, "can_check":True,
+    })
+    monkeypatch.setattr(module, "studio_status", lambda: {**snapshot, "session":"private"} if snapshot else None)
+    with recovery_http(module) as connection:
+        connection.request("GET", "/recovery/api/status")
+        response = connection.getresponse()
+        assert response.status == 200
+        data = json.loads(response.read())
+        assert data["capture"] == capture and data["routing"] == routing
+        assert "private" not in json.dumps(data)
+        if capture in ("busy", "unconfirmed", "unknown"):
+            assert not data["can_retry"] and not data["can_check"]
+        if not snapshot:
+            assert data["services"]["web"] == "unresponsive"
+
+
+def test_recovery_reads_bounded_local_status(tmp_path,monkeypatch):
+    module = load(Path("recovery/recovery-api.py"))
+    path = str(tmp_path / "studio.sock")
+    monkeypatch.setattr(module,"STUDIO",path)
+    requests = []
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(path)
+        listener.listen()
+        def serve():
+            for content in (b'{"state":"idle"}',b'invalid',b'[]',b'{}' * 150000):
+                with listener.accept()[0] as client:
+                    requests.append(client.recv(512).split(b"\r\n")[0])
+                    try:
+                        client.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(content) + content)
+                    except OSError:
+                        pass
+        worker = Thread(target=serve,daemon=True)
+        worker.start()
+        assert module.studio_status() == {"state":"idle"}
+        for _ in range(3):
+            assert module.studio_status() is None
+        worker.join(2)
+        assert requests == [b"GET /api/status HTTP/1.1"] * 4

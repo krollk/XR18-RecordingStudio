@@ -1,4 +1,5 @@
 """Loopback-only diagnostics and drive operations for the independent Recovery page."""
+from http.client import HTTPException, HTTPResponse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import socket
@@ -21,16 +22,55 @@ def appliance_call(operation):
     return json.loads(reply)
 
 
-def studio_responds():
+def studio_status():
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.settimeout(1)
             connection.connect(STUDIO)
             connection.sendall(b"GET /api/status HTTP/1.1\r\nHost: studio\r\nX-XR18-Client-IP: 127.0.0.1\r\nConnection: close\r\n\r\n")
-            with connection.makefile("rb") as stream:
-                return stream.readline(128).startswith(b"HTTP/1.1 200 ")
-    except OSError:
-        return False
+            with HTTPResponse(connection) as response:
+                response.begin()
+                if response.status != 200 or response.length is None or response.length > 262144:
+                    return None
+                result = json.loads(response.read())
+                return result if isinstance(result, dict) and result.get("state") else None
+    except (OSError, ValueError, HTTPException):
+        return None
+
+
+def recovery_status():
+    reply = appliance_call("recovery_status")
+    if not reply.get("ok"):
+        return reply
+    web = reply["services"]["web"]
+    status = studio_status() if web == "active" else None
+    # Expose only operating states. Never pass through private session data.
+    capture = "unknown"
+    if status:
+        if status["state"] in ("starting", "reconciling"):
+            capture = "unconfirmed"
+        elif status["state"] != "idle" or status.get("armed") or status.get("active"):
+            capture = "busy"
+        else:
+            capture = "interrupted" if status.get("capture_interrupted") else "idle"
+    elif web == "active":
+        reply["services"]["web"] = "unresponsive"
+    reply["capture"] = capture
+    routing = "unknown"
+    if status:
+        soundcheck = status.get("soundcheck") or {}
+        if soundcheck.get("recovery_required") or soundcheck.get("error"):
+            routing = "recover"
+        elif soundcheck.get("active") or soundcheck.get("return_available"):
+            routing = "return"
+        elif (status.get("routing") or {}).get("mode") == "recording":
+            routing = "live"
+    reply["routing"] = routing
+    # If the controller is stopped the helper still independently verifies
+    # the engine, file share and mount before accepting drive operations.
+    if web not in ("inactive", "failed") and (capture not in ("idle", "interrupted") or routing in ("return", "recover")):
+        reply["can_check"] = reply["can_retry"] = False
+    return reply
 
 
 class RecoveryHandler(BaseHTTPRequestHandler):
@@ -50,10 +90,14 @@ class RecoveryHandler(BaseHTTPRequestHandler):
 
     def call(self, operation):
         try:
-            reply = appliance_call(operation)
+            reply = recovery_status()
+            if reply.get("ok") and operation != "recovery_status":
+                allowed = "can_retry" if operation == "retry_drive" else "can_check"
+                if not reply.get(allowed):
+                    self.respond(409, {"error": "Drive controls unavailable. Check Studio and confirm Stop before retrying."})
+                    return
+                reply = appliance_call(operation)
             if reply.get("ok"):
-                if operation == "recovery_status" and reply["services"]["web"] == "active" and not studio_responds():
-                    reply["services"]["web"] = "unresponsive"
                 self.respond(200 if operation == "recovery_status" else 202, reply)
             else:
                 # Only return the helper's known user-facing refusal reasons.

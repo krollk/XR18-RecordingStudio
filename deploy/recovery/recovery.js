@@ -1,3 +1,18 @@
+const routing = document.getElementById('routing');
+const routingMessages = {
+  recover: 'Live routing unverified. Check the mixer, then use Return Live in Studio if available.',
+  return: 'Studio reports a saved return. Use Return Live after playback and verify the input sources.',
+  live: 'Studio reports live routing. Verify inputs at the desk before performing.',
+  unknown: 'Routing unknown. Check the XR18 directly before performing.',
+};
+const capture = document.getElementById('capture');
+const captureMessages = {
+  unconfirmed: 'An audio writer may still be active. Keep the Pi powered and the drive attached. Use Retry Stop in Studio.',
+  interrupted: 'Recording interrupted. Inspect Library > Trash & recovery in Studio.',
+  busy: 'Studio is busy. Check transport in Studio before any drive maintenance.',
+  idle: 'Studio reports idle.',
+  unknown: 'Recording status unknown. Keep the drive connected and check Studio.',
+};
 const drive = document.getElementById('drive');
 const feedback = document.getElementById('feedback');
 const diskCheck = document.getElementById('check-drive');
@@ -29,6 +44,8 @@ async function check() {
   retry.disabled = true;
   try {
     const data = await request('status');
+    routing.textContent = routingMessages[data.routing] || routingMessages.unknown;
+    capture.textContent = captureMessages[data.capture] || captureMessages.unknown;
     drive.textContent = data.drive.message;
     for (const name of services) {
       const field = document.getElementById(name);
@@ -44,6 +61,8 @@ async function check() {
     diskCheck.disabled = !data.can_check;
     if (data.job.state === 'running') nextCheck = setTimeout(check, 1600);
   } catch {
+    routing.textContent = routingMessages.unknown;
+    capture.textContent = captureMessages.unknown;
     drive.textContent = 'Pi diagnostics did not respond. Check again in a moment.';
     for (const name of services) {
       const field = document.getElementById(name);
