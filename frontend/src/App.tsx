@@ -340,10 +340,11 @@ export function App() {
               <p>The engine may still be writing. Keep the drive connected and the Pi powered.
                 Retry Stop to finish and check for recoverable audio.</p>
             </section>
-          ) : s?.capture_interrupted && (
+          ) : (s?.capture_interrupted || s?.recovery_pending) && (
             <section className="appliance-warning" role="alert">
               <strong>Recording interrupted</strong>
-              <p>Check the available audio before starting a new take.</p>
+              <p>{s.recovery_pending ? "A previous take needs a rescan. Keep the drive attached."
+                : "Check the available audio before starting a new take."}</p>
               <NavLink to="/library?section=recovery">Inspect recording recovery</NavLink>
             </section>
           )}

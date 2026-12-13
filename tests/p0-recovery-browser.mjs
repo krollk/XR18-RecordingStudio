@@ -30,6 +30,7 @@ try {
     {...candidate,role:"previous",generation:"gen-old",verified:true},
     {...candidate,role:"new",generation:"gen-new",verified:false,error:"Track missing"},
   ]};
+  let rescans = 0;
   let resolved=false, stops=0;
   let changes=[{path:"/routing/usb/01/src",before:8,after:0},{path:"/ch/09/preamp/rtnsw",before:1,after:0}];
   const approvals=[], previews=[];
@@ -52,6 +53,10 @@ try {
       approvals.push(route.request().postDataJSON());
       json=status;
     }
+    else if (path==="rescan") {
+      rescans++;
+      json={recovered:1,pending:0};
+    }
     else if (path==="stop") {
       stops++;
       json={...status,capture_interrupted:true,error:"Recording interrupted. Inspect recovery."};
@@ -67,6 +72,9 @@ try {
   await page.goto(origin + "#/library");
   await page.getByText("Trash & recovery",{exact:true}).click();
   await page.getByText("Track missing",{exact:false}).waitFor();
+  await button("Rescan interrupted takes").click();
+  await page.getByText("1 newly marked incomplete. Rescan complete.").waitFor();
+  assert.equal(rescans,1);
   assert.ok(await button("Use new recording").isDisabled());
   await button("Use previous recording").click();
   await button("Cancel").click();

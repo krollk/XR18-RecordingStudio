@@ -1,0 +1,237 @@
+"""XRSM-115. Recover a lost failure receipt on synthetic audio without a reboot."""
+import errno
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from studio import storage
+from studio.library import pcm_layout
+from studio.service import Studio
+from studio.storage import StudioError, read_json
+from test_capture_ownership import EngineLink
+from test_service import PAYLOAD, record
+
+
+TAKE = {"session": "Band", "take": "take-0001"}
+
+
+@contextmanager
+def full_drive(monkeypatch, folder, *, fail_receipt=True):
+    # Publication now starts with .commit.json. Once it exists the uncertain
+    # commit journal, not the interruption rescan, owns the generation.
+    original = Path.open
+
+    def open_file(path, mode="r", *args, **kwargs):
+        if mode == "x" and path.is_relative_to(folder) and path.name.endswith(".tmp"):
+            if fail_receipt or path.parent == folder:
+                raise OSError(errno.ENOSPC, "No room for take metadata")
+        return original(path, mode, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", open_file)
+        yield
+
+
+@pytest.fixture
+async def overwrite(config, fake_engine):
+    studio = Studio(replace(config, reserve_bytes=4096), fake_engine)
+    await record(studio)
+    original = studio.storage.manifest(**TAKE)
+    fake_engine.frames = 9600
+    await studio.command("arm", {**PAYLOAD, **TAKE, "mode": "overwrite"})
+    attempt = (await studio.command("start", {}))["active"]
+    target = {**TAKE, "generation": attempt["generation"]}
+    directory = studio.storage.generation(**TAKE, manifest=attempt)
+    return studio, target, directory, original
+
+
+@pytest.fixture
+async def interrupted(overwrite, monkeypatch):
+    studio, _, directory, _ = overwrite
+    with full_drive(monkeypatch, directory.parent):
+        with pytest.raises((OSError, StudioError)):
+            await studio.command("stop", {})
+    assert studio.state == studio.engine.mode == "idle" and studio.active is None
+    assert read_json(directory / "attempt.json")["status"] == "recording"
+    return overwrite
+
+
+def audio(folder):
+    return {p: p.read_bytes() for p in folder.glob("gen-*/*.wav")}
+
+
+async def test_rescan_retains_both_sources_and_recovers_aligned_copy(interrupted):
+    studio, target, directory, original = interrupted
+    marker = studio.config.routing_backup.with_name("capture-interruptions.json")
+    assert studio.snapshot(display=True).get("recovery_pending") is True
+    assert marker.is_file() and not marker.is_relative_to(studio.config.drive)
+    assert target["generation"] in marker.read_text(encoding="utf-8")
+    with pytest.raises(StudioError) as unavailable:
+        await studio.command("recovery-info", target)
+    assert unavailable.value.status == 409
+
+    # A short final channel limits the recoverable copy to the common prefix.
+    track = directory / "input18-keys.wav"
+    track.write_bytes(track.read_bytes()[:-9])
+    before = audio(directory.parent)
+    assert len(before) == 4
+    assert await studio.command("rescan", {}) == {"recovered": 1, "pending": 0}
+    assert studio.snapshot(display=True)["recovery_pending"] is False
+    assert not marker.exists() or target["generation"] not in marker.read_text(encoding="utf-8")
+    assert read_json(directory / "attempt.json")["status"] == "incomplete"
+    assert await studio.command("rescan", {}) == {"recovered": 0, "pending": 0}
+    info = await studio.command("recovery-info", target)
+    assert info["aligned_trim"] and info["frames"] == 9597
+    assert info["trimmed_frames"] == 3 and info["incomplete_tail"]
+    result = await studio.command("recover-take", {**target, "confirmed": True})
+    assert result["take"] == "take-0002" and result["frames"] == 9597
+    copy = studio.storage.generation("Band", "take-0002")
+    for name in ("input1-voice.wav", "input18-keys.wav"):
+        src, dest = directory / name, copy / name
+        a, b = pcm_layout(src)["offset"], pcm_layout(dest, complete=True)["offset"]
+        assert dest.read_bytes()[b:b + 9597 * 3] == before[src][a:a + 9597 * 3]
+    assert audio(directory.parent) == before and studio.storage.manifest(**TAKE) == original
+
+
+async def test_rescan_retries_failure_and_retains_marker_until_receipt_is_durable(interrupted, monkeypatch):
+    studio, target, directory, original = interrupted
+    before = audio(directory.parent)
+    with full_drive(monkeypatch, directory.parent):
+        assert await studio.command("rescan", {}) == {"recovered": 0, "pending": 1}
+    assert studio.snapshot(display=True).get("recovery_pending") is True
+    marker = studio.config.routing_backup.with_name("capture-interruptions.json")
+    assert target["generation"] in marker.read_text(encoding="utf-8")
+    assert read_json(directory / "attempt.json")["status"] == "recording"
+    assert await studio.command("rescan", {}) == {"recovered": 1, "pending": 0}
+    assert audio(directory.parent) == before and studio.storage.manifest(**TAKE) == original
+
+
+async def test_rescan_checks_current_drive_reserve(interrupted, monkeypatch):
+    studio, _, directory, _ = interrupted
+    usage = storage.shutil.disk_usage(studio.config.drive)
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.shutil, "disk_usage", lambda path: usage._replace(free=4095))
+        with pytest.raises(StudioError) as error:
+            await studio.command("rescan", {})
+        assert error.value.status in (409, 503)
+    assert studio.snapshot(display=True).get("recovery_pending") is True
+    assert read_json(directory / "attempt.json")["status"] == "recording"
+    assert await studio.command("rescan", {}) == {"recovered": 1, "pending": 0}
+
+
+@pytest.mark.parametrize("mode", ["armed", "recording", "reconciling"])
+async def test_rescan_cannot_interrupt_or_relabel_a_live_writer(config, fake_engine, mode):
+    link = EngineLink(fake_engine)
+    studio = Studio(config, link)
+    await studio.command("arm", PAYLOAD)
+    if mode != "armed":
+        await studio.command("start", {})
+    if mode == "reconciling":
+        link.block.add("stop")
+        with pytest.raises(StudioError):
+            await studio.command("stop", {})
+    before = {p: p.read_bytes() for p in config.drive.rglob("attempt.json")}
+    with pytest.raises(StudioError) as error:
+        await studio.command("rescan", {})
+    assert error.value.status == 409 and studio.state == mode
+    assert fake_engine.mode == ("monitoring" if mode == "armed" else "recording")
+    assert {p: p.read_bytes() for p in config.drive.rglob("attempt.json")} == before
+
+
+@pytest.mark.parametrize("failure", ["recording", "engine-unavailable"])
+async def test_rescan_rechecks_writer_even_when_last_reply_was_idle(interrupted, failure):
+    studio, _, directory, _ = interrupted
+    engine = studio.engine
+    assert studio.snapshot(display=True)["engine"]["mode"] == "idle"
+    if failure == "recording":
+        engine.mode = "recording"
+    else:
+        studio.engine = EngineLink(engine)
+        studio.engine.block.update(("status", "stop"))
+    with pytest.raises(StudioError) as error:
+        await studio.command("rescan", {})
+    assert error.value.status in (409, 503)
+    if failure == "recording":
+        assert engine.mode == "recording"
+    assert studio.snapshot(display=True).get("recovery_pending") is True
+    assert read_json(directory / "attempt.json")["status"] == "recording"
+
+
+async def test_confirmed_engine_error_also_preserves_a_lost_receipt(overwrite, monkeypatch):
+    studio, target, directory, _ = overwrite
+    studio.engine.error = "Simulated capture interruption"
+    with full_drive(monkeypatch, directory.parent):
+        with pytest.raises(StudioError):
+            await studio.command("stop", {})
+    assert studio.snapshot(display=True).get("recovery_pending") is True
+    studio.engine.error = ""
+    assert await studio.command("rescan", {}) == {"recovered": 1, "pending": 0}
+    assert (await studio.command("recovery-info", target))["frames"] == 9600
+
+
+async def test_receipt_written_on_drive_needs_no_system_marker(overwrite, monkeypatch):
+    studio, _, directory, _ = overwrite
+    with full_drive(monkeypatch, directory.parent, fail_receipt=False):
+        with pytest.raises((OSError, StudioError)):
+            await studio.command("stop", {})
+    assert read_json(directory / "attempt.json")["status"] == "incomplete"
+    assert studio.snapshot(display=True).get("recovery_pending") is False
+    assert not studio.config.routing_backup.with_name("capture-interruptions.json").exists()
+
+
+async def test_rescan_does_not_replace_an_uncertain_commit_decision(overwrite, monkeypatch):
+    studio, target, directory, _ = overwrite
+    sync = storage.sync_dir
+
+    def fail_selector_flush(path):
+        if path == directory.parent and read_json(path / "take.json")["generation"] == target["generation"]:
+            raise OSError(errno.EIO, "Failed selector flush")
+        sync(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "sync_dir", fail_selector_flush)
+        with pytest.raises(StudioError) as error:
+            await studio.command("stop", {})
+        assert error.value.status == 503
+    before = audio(directory.parent)
+    assert studio.snapshot(display=True).get("recovery_pending") is False
+    assert await studio.command("rescan", {}) == {"recovered": 0, "pending": 0}
+    (item,) = studio.storage.takes("Band")
+    assert item["status"] == "uncertain" and len(item["candidates"]) == 2
+    assert audio(directory.parent) == before
+
+
+async def test_reloaded_controller_can_rescan_after_receipt_failure(interrupted):
+    studio, target, directory, _ = interrupted
+    restart = Studio(studio.config, studio.engine)
+    assert restart.snapshot(display=True)["recovery_pending"]
+    assert await restart.command("rescan", {}) == {"recovered": 1, "pending": 0}
+    assert not Studio(studio.config, studio.engine).snapshot(display=True)["recovery_pending"]
+    assert read_json(directory / "attempt.json")["status"] == "incomplete"
+
+
+async def test_busy_engine_does_not_get_stop_on_rescan(interrupted):
+    studio, _, _, _ = interrupted
+    link = studio.engine = EngineLink(studio.engine)
+    link.engine.mode = "recording"
+    link.drop = "stop"
+    with pytest.raises(StudioError):
+        await studio.command("rescan", {})
+    assert link.drop == "stop" and link.engine.mode == "recording"
+
+
+async def test_misplaced_receipt_cannot_relabel_sibling(interrupted):
+    studio, target, directory, original = interrupted
+    other = directory.parent / ("gen-" + "f" * 32)
+    other.mkdir()
+    sibling = other / "attempt.json"
+    before = read_json(directory / "attempt.json")
+    storage.atomic_json(sibling, {**before, "generation": other.name, "status": "retained"})
+    original_bytes = sibling.read_bytes()
+    storage.atomic_json(directory / "attempt.json", {**before, "generation": other.name})
+    with pytest.raises(StudioError):
+        await studio.command("rescan", {})
+    assert sibling.read_bytes() == original_bytes
+    assert studio.snapshot(display=True)["recovery_pending"]

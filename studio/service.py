@@ -10,7 +10,7 @@ import shutil
 import secrets
 import time
 
-from .storage import Storage, StudioError, atomic_json, read_json, utcnow, track_filename
+from .storage import Storage, StudioError, atomic_json, read_json, utcnow, track_filename, generation_name
 from .mixer import read_names
 from .routing import (INPUT_SELECTORS, read_routing, apply_routing, profile, identify, validate,
                       RoutingFailure, live_inputs, hybrid_profile)
@@ -156,6 +156,19 @@ class Studio:
         self.monitor_task = None
         self.engine_online = False
         self.recovered = False
+        # Never put session names, profiles or driver errors on the system card.
+        self.interruptions_path = config.routing_backup.with_name("capture-interruptions.json")
+        self.interruptions = set()
+        self.unreadable_interruptions = False
+        try:
+            entries = read_json(self.interruptions_path)
+            if not isinstance(entries, list):
+                raise ValueError("Invalid recovery list")
+            self.interruptions = {generation_name(entry) for entry in entries}
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, StudioError):
+            self.unreadable_interruptions = True
         self.capture_interrupted = False
         self._generation_required = False
         self._capture_problem = None
@@ -237,6 +250,9 @@ class Studio:
             interrupted = await self._drive_write(self.storage.recover)
             if interrupted:
                 self._interrupted(self.error or "The controller restarted before the take was saved.")
+                resolved = self.interruptions.intersection(item["generation"] for item in interrupted)
+                if resolved:
+                    await self._save_interruptions(self.interruptions - resolved)
             if self.library.trash.exists():
                 await asyncio.to_thread(self.storage.cleanup_deletions, self.library.trash)
             self.recovered = True
@@ -383,6 +399,7 @@ class Studio:
         storage_error, free = self.display_storage if display else self._read_display_storage()
         return {"state": self.state, "armed": self.armed, "active": self.active,
                 "capture_interrupted": self.capture_interrupted,
+                "recovery_pending": bool(self.interruptions or self.unreadable_interruptions),
                 "playback_mode": self.playback_mode, "playback_generation": self.playback_generation,
                 "songs": self.songs.brief(),
                 "room": self.room.brief(),
@@ -1116,6 +1133,32 @@ class Studio:
             loop = self._valid_loop({"enabled": True, "start": target.get("start"), "end": target.get("end")}, manifest["frames"] / manifest["sample_rate"])
             self.loaded = {"session": manifest["session"], "take": manifest["take"]}
             return {"selection": self.loaded, "loop": loop}
+        if command == "rescan":
+            self._require_idle()
+            if self.armed or self.active or self.render_request or self.storage.pins:
+                raise StudioError("Wait for recording, rendering and downloads before rescanning")
+            await self._check_drive(self.config.reserve_bytes)
+            # A stale HTTP idle flag cannot authorize stopping another capture.
+            # Status rejects a live writer. Stop joins workers under the same lock.
+            try:
+                observed = await self.engine.call("status")
+                if observed.get("mode") != "idle" or observed.get("song_recording"):
+                    raise StudioError("Wait for the audio engine to stop before rescanning")
+                await self._verified_stop()
+            except OSError as error:
+                raise StudioError("Audio engine unavailable. Retry after it reconnects.", 503) from error
+            self.state = "recovering"
+            try:
+                count, pending = await self._drive_write(self.storage.rescan_interruptions, self.interruptions)
+                if count:
+                    self._interrupted("Review the recovered attempts before recording again.")
+                if pending != self.interruptions:
+                    await self._save_interruptions(pending)
+                if self.unreadable_interruptions:
+                    raise StudioError("Cannot verify the system recovery list. Keep the drive and inspect the attempts.", 503)
+                return {"recovered": count, "pending": len(pending)}
+            finally:
+                self.state = "idle"
         if command in ("library", "recovery-info", "trash", "playlists"):
             if command == "library":
                 return await asyncio.to_thread(self.library.catalog)
@@ -1526,14 +1569,31 @@ class Studio:
             raise StudioError("The engine did not confirm recording")
         return result
 
+    async def _save_interruptions(self, generations):
+        if self.unreadable_interruptions:
+            raise StudioError("System recovery list is unreadable. Preserve both drives.", 503)
+        try:
+            await self._drive_write(atomic_json, self.interruptions_path, sorted(generations))
+        except OSError as error:
+            # Keep the in-memory warning even if the system disk failed too.
+            self.interruptions.update(generations)
+            raise StudioError("Could not persist the system recovery list. Rescan before shutdown.", 503) from error
+        self.interruptions = set(generations)
+
+    async def _record_failure(self, attempt, error):
+        try:
+            await self._drive_write(self.storage.fail, attempt, error)
+        except (StudioError, OSError) as failure:
+            self._interrupted(f"Could not mark the attempt incomplete. {failure} Free space and rescan.")
+            try:
+                await self._save_interruptions(self.interruptions | {attempt["generation"]})
+            except StudioError as problem:
+                self.error += f" {problem}"
+
     async def _finish_interruption(self, error):
         # Never promote an interrupted capture, even if the WAVs look complete.
         self._interrupted(error)
-        try:
-            await self._drive_write(self.storage.fail, self.active, error)
-        except (StudioError, OSError) as failure:
-            self.recovered = False
-            self.error += f" Could not mark the attempt incomplete. {failure}"
+        await self._record_failure(self.active, error)
         self.active, self.armed, self.state = None, None, "idle"
         await self._restore_returns()
         self._dispatch_render()
@@ -1589,8 +1649,7 @@ class Studio:
                 if self.loaded == target:
                     self.loaded = None
                 self.library_change = {"at": utcnow(), "before": target, "after": target}
-                with contextlib.suppress(OSError, StudioError):
-                    await self._drive_write(self.storage.fail, attempt, error)
+                await self._record_failure(attempt, error)
                 raise
             finally:
                 self.active, self.state = None, "idle"

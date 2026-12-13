@@ -193,7 +193,9 @@ class Library:
         frames = min(c["frames"] for c in tracks)
         return {"session": session, "take": take, "generation": generation, "channels": tracks,
                 "frames": frames, "sample_rate": attempt["sample_rate"], "seconds": frames / attempt["sample_rate"],
-                "bytes": frames * 3 * len(tracks), "aligned_trim": len({c["frames"] for c in tracks}) > 1}
+                "bytes": frames * 3 * len(tracks), "aligned_trim": len({c["frames"] for c in tracks}) > 1,
+                "trimmed_frames": max(c["frames"] for c in tracks) - frames,
+                "incomplete_tail": any(c.get("incomplete_tail") for c in tracks)}
 
     def recover_copy(self, session, take, generation):
         info = self.recovery_info(session, take, generation)
@@ -342,7 +344,11 @@ def pcm_layout(path, *, complete=False, channels=1):
                     raise StudioError("No reliable audio checkpoint found; keep this attempt for manual recovery")
                 if complete and (declared % alignment or declared > length - start):
                     raise StudioError("An original track has incomplete sample data")
-                return {"offset": start, "frames": min(declared, length - start) // alignment, "rate": fmt[2]}
+                usable = min(declared, length - start)
+                info = {"offset": start, "frames": usable // alignment, "rate": fmt[2]}
+                if not complete and (usable != declared or usable % alignment or length - start > declared + declared % 2):
+                    info["incomplete_tail"] = True
+                return info
             if size > length - start:
                 break
             f.seek(start + size + size % 2)

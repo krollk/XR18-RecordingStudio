@@ -25,6 +25,8 @@ type Recovery = {
   seconds: number;
   channels: unknown[];
   aligned_trim: boolean;
+  trimmed_frames?: number;
+  incomplete_tail?: boolean;
 };
 export function LibraryTools({
   mode,
@@ -61,6 +63,7 @@ export function LibraryTools({
     [version, setVersion] = useState(0),
     [listName, setListName] = useState(""),
     [newName, setNewName] = useState("");
+  const [rescan, setRescan] = useState("");
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [readError, setReadError] = useState("");
@@ -506,6 +509,20 @@ export function LibraryTools({
               </article>
             ))}
             <h2>Incomplete and retained recordings</h2>
+            <p>After freeing space, stop and disarm. Rescan to find attempts that could not save their final status.</p>
+            <button disabled={frozen || !!s?.active || !!s?.armed || !s?.engine_online}
+              onClick={async () => {
+                setRescan("");
+                const result = await run<{recovered:number; pending:number}>("rescan", {});
+                if (result) {
+                  setRescan(result.recovered + " newly marked incomplete. " +
+                    (result.pending ? result.pending + " unresolved. Keep the drive and check available space." : "Rescan complete."));
+                  refresh();
+                }
+              }}>
+              Rescan interrupted takes
+            </button>
+            <p role="status">{rescan}</p>
             <p className="hint">
               Recovery copies the usable, aligned audio to a new take. Originals
               and any previous saved recording remain untouched.
@@ -628,6 +645,9 @@ export function LibraryTools({
               ? "Tracks will be trimmed to the shortest usable length to keep them aligned."
               : "All usable track lengths match."}
           </p>
+          {!!recover.trimmed_frames && <p>The longest track loses {recover.trimmed_frames} frames in the copy.</p>}
+          {recover.incomplete_tail && <p role="alert">A track ends early or has unverified trailing data.
+            Only complete frames up to the last usable checkpoint can be copied.</p>}
           <p>A new numbered take will be created in {recover.session}.</p>
           <div className="actions">
             <button onClick={() => setRecover(null)}>Cancel</button>

@@ -72,7 +72,7 @@ def recovery_status():
         elif status["state"] != "idle" or status.get("armed") or status.get("active"):
             capture = "busy"
         else:
-            capture = "interrupted" if status.get("capture_interrupted") else "idle"
+            capture = "interrupted" if status.get("capture_interrupted") or status.get("recovery_pending") else "idle"
     elif web == "active":
         reply["services"]["web"] = "unresponsive"
     reply["capture"] = capture

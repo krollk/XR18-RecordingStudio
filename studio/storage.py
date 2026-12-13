@@ -554,6 +554,44 @@ class Storage:
                 return self._publish(folder, intent, candidate, resolving=True)
         raise StudioError("Choose one of the reviewed recording generations", 400)
 
+    def rescan_interruptions(self, pending):
+        """After a writer barrier, repair only orphan receipts, never publish or delete."""
+        self.check(self.config.reserve_bytes)
+        unresolved = set(pending)
+        repaired = 0
+        for session in self.sessions():
+            for item in self.takes(session):
+                if item["status"] == "uncertain":
+                    continue  # Only the explicit commit decision can settle this folder.
+                folder = self.take_path(session, item["take"])
+                for receipt in folder.glob("gen-*/attempt.json"):
+                    self.safe(receipt)
+                    directory = receipt.parent
+                    attempt = read_json(receipt)
+                    generation = generation_name(directory.name)
+                    if not isinstance(attempt, dict) or generation != attempt.get("generation"):
+                        raise StudioError("Attempt identity mismatch. Keep the original files for manual review.")
+                    if generation == item.get("generation"):
+                        continue
+                    attempt = {**attempt, "session": session, "take": item["take"]}
+                    if attempt["status"] == "recording":
+                        try:
+                            self.fail(attempt, "Recording stopped before the take could be saved")
+                            if read_json(receipt).get("status") != "incomplete":
+                                unresolved.add(generation)
+                                continue
+                            repaired += 1
+                        except (StudioError, OSError):
+                            unresolved.add(generation)
+                            continue
+                    elif attempt["status"] != "incomplete":
+                        continue
+                    if generation in unresolved:
+                        # Also covers a failed directory sync after a successful rename.
+                        sync_dir(directory)
+                        unresolved.remove(generation)
+        return repaired, unresolved
+
     def recover(self):
         """Report newly interrupted attempts once, after the writer has stopped."""
         self.check()
