@@ -120,3 +120,25 @@ async def test_invalid_play_selection_does_not_play_the_previously_loaded_take(c
     with pytest.raises(StudioError):
         await studio.command("play",{"session":"Band","take":"missing"})
     assert len(fake_engine.calls) == before and studio.state == "idle"
+
+
+def test_ambiguous_same_name_discovery_does_not_select_first_peer(monkeypatch):
+    class Peers:
+        def __init__(self):
+            self.addresses = iter(["127.0.0.2", "127.0.0.3"])
+        def setsockopt(self, *args): pass
+        def bind(self, *args): pass
+        def setblocking(self, *args): pass
+        def close(self): pass
+        def sendto(self, data, addr):
+            assert data == query("/xinfo")
+        def recvfrom(self, size):
+            ip = next(self.addresses, None)
+            if ip is None:
+                raise BlockingIOError
+            data = b"".join(map(osc_string, ["/xinfo", ",sss", ip, "Desk", "XR18V2"]))
+            return data, (ip, 10024)
+
+    monkeypatch.setattr(console.socket, "socket", lambda *args: Peers())
+    with pytest.raises(OSError, match="Multiple XR18"):
+        discover("127.0.0.2", "Desk", timeout=.1, networks=[("127.0.0.1","127.0.0.255")])

@@ -591,3 +591,69 @@ async def test_stream_of_drag_events_cannot_defer_identity_check(room):
     await asyncio.sleep(.2)
     assert not peer.writes and not control.view("main")["ready"]
     assert not control.client.pending and not control.leases.active("main")
+
+
+@pytest.mark.parametrize("change", ["unlink", "new-link", "split", "group-cut", "aux-cut", "aux-route"])
+async def test_changed_link_group_or_route_blocks_batch_before_first_write(room, change):
+    control, peer = room
+    control.last_poll = time.monotonic()
+    dest = "1" if change.startswith("aux") else "main"
+    if change in ("unlink", "split"):
+        peer.values["/config/chlink/1-2"] = [1]
+    view = await control.command({"destination": dest})
+    control.task.cancel()
+    await asyncio.gather(control.task, return_exceptions=True)
+    grouped = change in ("group-cut", "aux-cut")
+    if grouped:
+        view = await control.command(request(view, action="groups", groups=controls()["groups"]))
+    peer.writes.clear()
+    move = dict(action="level", kind="group" if grouped else "input",
+                target="drums" if grouped else 1, db=-8)
+    await control.command(request(view, **move))
+    # External changes can arrive after enqueue, before the UDP sender runs.
+    if change == "unlink":
+        peer.values["/config/chlink/1-2"] = [0]
+    elif change == "new-link":
+        peer.values["/config/chlink/1-2"] = [1]
+    elif change == "aux-route":
+        peer.values["/routing/aux/01"] = [0, 10]
+    second = level_paths(dest)[1]
+    peer.values[second] = [0.]
+    with pytest.raises(StudioError):
+        await control.command(request(view, **move, commit=True))
+    assert not peer.writes and peer.values[second] == [0.]
+    assert not control.view(dest)["ready"] and not control.client.pending
+    assert not control.leases.active(dest)
+    if grouped:
+        fresh = await control.command({"destination": dest, "refresh": True})
+        assert fresh["ready"] and not fresh["error"] and fresh["actual_db"][1] == -90
+        assert not peer.writes
+
+
+async def test_group_drag_checks_last_sent_values_even_after_coalescing(room):
+    control, peer = room
+    view = await control.command({"destination": "main"})
+    view = await control.command(request(view, action="groups", groups=controls()["groups"]))
+    control.task.cancel()
+    await asyncio.gather(control.task, return_exceptions=True)
+    move = dict(action="level", kind="group", target="drums")
+    for db in (-3, -4):
+        await control.command(request(view, **move, db=db))
+    await control.client.flush()
+    await control.command(request(view, **move, db=-5))
+    await control.client.flush()
+    assert [p for p, _ in peer.writes] == level_paths("main")[:2] * 2
+    peer.writes.clear()
+    peer.values[level_paths("main")[1]] = [0.]
+    with pytest.raises(StudioError):
+        await control.command(request(view, **move, db=-6, commit=True))
+    assert not peer.writes
+
+
+async def test_closed_room_rejects_gesture_from_previous_connection(room):
+    control, peer = room
+    view = await control.command({"destination": "main"})
+    await control.close()
+    with pytest.raises(StudioError, match="connection changed"):
+        await control.command(request(view, action="level", kind="input", target=1, db=-8, commit=True))
+    assert not peer.writes and control.epoch != view["epoch"]

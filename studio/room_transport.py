@@ -4,6 +4,8 @@ import struct
 import time
 from .mixer import osc_string, query
 from .routing import parse
+from .room_math import same
+from .storage import StudioError
 
 
 class Receiver(asyncio.DatagramProtocol):
@@ -102,9 +104,28 @@ class RoomTransport:
                 if not pending: return {p:self.values[p] for p in paths}
             raise OSError("XR18 did not answer Room Control: "+", ".join(sorted(pending)[:3]))
 
-    def queue(self,path,value):
-        self.pending[path]=value
+    def queue(self,path,value,*,guards=None,sent=None):
+        self.pending[path]=(value,guards,sent)
         self.last_write=time.monotonic()
+
+    async def _check_batch(self,batch):
+        # Check a coalesced batch once, not every browser movement. A queued
+        # target isn't evidence that the desk ever received that value.
+        checks,levels={},{}
+        for path,(_,guards,sent) in batch.items():
+            if guards:
+                if any(p in checks and checks[p]!=v for p,v in guards.items()):
+                    raise StudioError("Console links or routing changed. Read console again.",409)
+                checks.update(guards)
+            if sent is not None: levels[path]=sent[path]
+        if not checks and not levels: return
+        raw=await self.read([*checks,*levels])
+        if any(raw[p]!=v for p,v in checks.items()):
+            raise StudioError("Console links or routing changed. Read console again.",409)
+        for path,expected in levels.items():
+            values=raw[path]
+            if len(values)!=1 or type(values[0]) not in (int,float) or not same(values,[expected]):
+                raise StudioError("The console did not confirm the previous input levels. Read the mix again.",409)
 
     async def flush(self):
         # A queue can outlive the desk at this IP. Never trust the time of
@@ -113,11 +134,24 @@ class RoomTransport:
         async with self.flush_lock:
             epoch=self.epoch
             while self.pending and epoch==self.epoch:
-                await self.verify_identity()
-                if epoch!=self.epoch or not self.pending: break
-                path=next(iter(self.pending))
-                self.send(path,self.pending.pop(path))
-                await asyncio.sleep(.008)
+                batch=self.pending.copy()
+                try:
+                    await self._check_batch(batch)
+                except (StudioError,OSError) as error:
+                    if epoch==self.epoch:
+                        self.close()
+                        if self.on_invalid: self.on_invalid(self,str(error))
+                    raise
+                for path,(_,guards,sent) in batch.items():
+                    if epoch!=self.epoch or not self.pending: break
+                    await self.verify_identity()
+                    if epoch!=self.epoch or path not in self.pending: continue
+                    value,current_guards,current_sent=self.pending[path]
+                    if current_guards is not guards or current_sent is not sent: continue
+                    self.pending.pop(path)
+                    self.send(path,value)
+                    if sent is not None: sent[path]=value
+                    await asyncio.sleep(.008)
 
     def subscribe(self):
         if time.monotonic()-self.last_subscription>4:

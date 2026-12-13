@@ -51,7 +51,7 @@ class Room:
         if not console.ip: raise StudioError("Connect the XR18 in Setup first")
         expected=console.expected or self.verified_device
         if self.client and self.client.host==console.ip and self.client.transport and self.client.device==expected: return
-        if self.client and self.client.transport:
+        if self.client:
             self.suspend()
             self.client.close()
         self.client=self.factory(console.ip,expected)
@@ -169,15 +169,18 @@ class Room:
         # Never resend a retained base just because a different strip moved.
         previous = ([wire(v, dest!="main") for v in effective(before)]
                     if before is not None else r.get("targets", r["actual"]))
-        for path,a,b in zip(level_paths(dest),previous,wanted):
-            if abs(a-b)>1e-7: self.client.queue(path,b)
+        paths = level_paths(dest)
+        sent = r.setdefault("sent", dict(zip(paths, r["actual"])))
+        for path,a,b in zip(paths,previous,wanted):
+            if abs(a-b)>1e-7:
+                self.client.queue(path, b, guards=r["guards"], sent=sent)
         r["targets"]=wanted
 
     def invalidate_edit(self,dest,r):
         # A failed gesture must never be replayed over an external console edit.
         # The next read adopts actual levels and makes the destination usable again.
         r["ready"]=False; r["dirty"]=False; r["candidate"]=None
-        r.pop("targets",None); r.pop("preview",None)
+        r.pop("targets",None); r.pop("preview",None); r.pop("sent",None)
         self.client.pending.clear(); self.leases.release(dest)
 
     async def verify(self,dest,r,*,master_only=False):
@@ -222,6 +225,7 @@ class Room:
                 r["dirty"] = True
                 r["candidate"] = None
             r.pop("targets",None)
+        r.pop("sent",None)
         r["actual"]=actual
 
     def save(self,r,label):
@@ -260,7 +264,7 @@ class Room:
             if action=="level":
                 if payload.get("kind")=="master":
                     r["master"]=number(payload.get("db"),-90,10)
-                    self.client.queue(master_path(dest),wire(r["master"],False))
+                    self.client.queue(master_path(dest),wire(r["master"],False),guards=r["guards"])
                 else:
                     before = r["value"]
                     r["value"]=edit(before,payload.get("kind"),payload.get("target"),payload.get("db"),r["pairs"])
