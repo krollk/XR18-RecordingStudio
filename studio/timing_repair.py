@@ -14,7 +14,7 @@ from .lyric_words import set_word_timings
 from .timing_cache import matching_timing_jobs
 from .song_forced_quality import assess, read_limited, tokens
 from .song_cue import pair_decision
-from .songs import wait_for_capture
+from .songs import song_file_io, wait_for_capture
 
 
 def grid(song, mapping):
@@ -241,6 +241,7 @@ class TimingRepair:
         self.songs = songs
         self.root = songs.studio.config.routing_backup.parent / 'timing-repairs'
         self.tasks = {}
+        self._status_slot = asyncio.Lock()
 
     def path(self, identifier):
         if not isinstance(identifier, str) or len(identifier) != 32 or any(c not in '0123456789abcdef' for c in identifier):
@@ -348,9 +349,8 @@ class TimingRepair:
                 'start_seconds': beginning, 'end_seconds': ending,
                 'peaks': await asyncio.to_thread(review_peaks, clip, values)}
 
-    async def command(self, payload):
-        action = payload['action']
-        if action == 'timing-repair-inspect':
+    def _read_status(self, payload):
+        if payload['action'] == 'timing-repair-inspect':
             from .songs import check_record
             from .timing_health import health
             song=check_record(copy.deepcopy(payload.get('song')))
@@ -368,9 +368,16 @@ class TimingRepair:
                         (section_id is None or section_id in job.get('section_ids', []))):
                         latest={**job,'stale':job['revision']!=current['revision'] or job['song']!=song};break
             return {**health(song),'latest':latest}
-        if action == 'timing-repair-status':
-            job=self.read(payload.get('id'))
-            return {**job,'stale':job['revision']!=self.songs.document.read()['revision']}
+        job = self.read(payload.get('id'))
+        return {**job, 'stale': job['revision'] != self.songs.document.read()['revision']}
+
+    async def command(self, payload):
+        action = payload['action']
+        if action in ('timing-repair-inspect', 'timing-repair-status'):
+            # The history scan and document lock can both wait for storage.
+            # Leave Stop free and keep only one scan in the worker pool.
+            async with self._status_slot:
+                return await song_file_io(self._read_status, payload)
         if action == 'timing-repair-cancel':
             job = self.read(payload.get('id')); task = self.tasks.get(job['id'])
             if task:

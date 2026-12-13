@@ -74,6 +74,7 @@ class StemJobs:
         self.tasks = {}
         self.lock = asyncio.Lock()
         self._transfer_slot = asyncio.Lock()
+        self._cancel_slot = asyncio.Lock()
         self.stopping = threading.Event()
 
     def path(self, song_id):
@@ -221,10 +222,14 @@ class StemJobs:
             time.sleep(.2)
 
     async def idle(self, job):
-        while self.studio.state != 'idle' or self.studio.capture_protected:
-            self.check_cancelled(job)
+        while True:
+            # Cancellation is durable. Check its file off the event loop even
+            # when paused, then recheck capture in case Arm arrived mid-read.
+            async with self._cancel_slot:
+                await song_file_io(self.check_cancelled, job)
+            if self.studio.state == 'idle' and not self.studio.capture_protected:
+                return
             await asyncio.sleep(.25)
-        self.check_cancelled(job)
 
     async def _transfer(self, job, operation, *args):
         # A slow transfer must never occupy the recorder's writer slot.
@@ -343,13 +348,12 @@ class StemJobs:
                                 await self._transfer(job, stream.write, block)
                                 now = time.monotonic()
                                 if now >= next_update:
-                                    self.check_cancelled(job)
+                                    await self.idle(job)
                                     self.save(job, progress={**progress, 'bytes': size})
                                     next_update = now + 1
-                            self.check_cancelled(job)
+                            await self.idle(job)
                             if not size:
                                 raise DownloadInterrupted('Cloud audio delivery returned an empty file. Resume to try again.', 502)
-                            await self.idle(job)
                             await self._transfer(job, stream.flush)
                             await self._transfer(job, os.fsync, stream.fileno())
                     await self.idle(job)
@@ -418,7 +422,9 @@ class StemJobs:
                         json={'version': audio.VERSION, 'input': {**settings, 'audio': uploaded['urls']['get']}})
                     self.save(job, status='running', prediction_id=prediction['id'], message='Separating reference audio in the cloud.')
                 while True:
-                    if (self.status(job['song_id']) or {}).get('cancel_requested'):
+                    async with self._cancel_slot:
+                        current = await song_file_io(self.status, job['song_id'])
+                    if (current or {}).get('cancel_requested'):
                         await self.request(session, 'POST', '/predictions/' + job['prediction_id'] + '/cancel')
                         raise InterruptedError()
                     prediction = await self.request(session, 'GET', '/predictions/' + job['prediction_id'])

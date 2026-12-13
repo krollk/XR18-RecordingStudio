@@ -368,3 +368,44 @@ async def test_gap_audio_does_not_start_an_encoder_during_recording(saved, monke
     await record(studio)
     await deferred(reference_gap_audio(request))
     excerpt.assert_not_awaited()
+
+
+@pytest.mark.parametrize("action", ["timing-repair-inspect", "timing-repair-status", "paused-stem"])
+async def test_slow_background_status_does_not_delay_stop(saved, monkeypatch, action):
+    studio, value, current = saved
+    identifier = "a" * 32
+    job = {"version": 2, "id": identifier, "song": value, "song_id": value["id"],
+           "revision": current["revision"], "status": "ready"}
+    entered, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    timed_out = []
+
+    def slow_read(*args):
+        loop.call_soon_threadsafe(entered.set)
+        if not release.wait(1):
+            timed_out.append(True)
+        return {**job, "cancel_requested": True}
+
+    await record(studio)
+    if action == "paused-stem":
+        monkeypatch.setattr(studio.songs.stems, "status", slow_read)
+        work = studio.songs.stems.idle(job)
+    else:
+        repair = studio.songs.timing_repair
+        repair.path(identifier).mkdir(parents=True)
+        (repair.path(identifier) / "job.json").touch()
+        monkeypatch.setattr(repair, "read", slow_read)
+        work = studio.command("songs", {"action": action, "id": identifier, "song": value})
+    task = asyncio.create_task(work)
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(studio.command("stop", {}), 2)
+        assert studio.state == "idle" and not task.done() and not timed_out
+    finally:
+        release.set()
+        result, = await asyncio.gather(task, return_exceptions=True)
+    if action == "paused-stem":
+        assert isinstance(result, InterruptedError)
+    else:
+        status = result["latest"] if action == "timing-repair-inspect" else result
+        assert status["id"] == identifier and not status["stale"]
