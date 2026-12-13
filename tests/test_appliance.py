@@ -155,6 +155,8 @@ def test_release_verification_rejects_writable_or_corrupt_files(appliance, monke
 @pytest.mark.parametrize("fails", [False, True])
 def test_eject_releases_all_recorder_mounts_and_restores_services_on_failure(appliance, monkeypatch, fails):
     calls = []
+    monkeypatch.setattr(appliance, "recording_mount", lambda cfg: (Path(cfg["drive"]), None, "test.mount", "ntfs3"))
+    monkeypatch.setattr(appliance, "inspect_mount", lambda *_: ("ready", "Verified test drive"))
     monkeypatch.setattr(Path, "is_mount", lambda self: True)
     monkeypatch.setattr(appliance.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
     def run(*args):

@@ -220,20 +220,80 @@ def unit_properties(unit, *names):
     return dict(line.split("=", 1) for line in run("systemctl", "show", *arguments, unit).splitlines() if "=" in line)
 
 
+class MountProblem(ValueError):
+    def __init__(self, state, message):
+        super().__init__(message)
+        self.state = state
+
+
+def mount_options(options):
+    if not options:
+        raise MountProblem("unverified", "Recording mount options could not be read.")
+    names = {item.split("=", 1)[0].strip().lower() for item in options.split(",")}
+    if names & {"force", "remove_hiberfile", "loop", "bind", "rbind", "remount"}:
+        raise MountProblem("unsafe-config", "The recording volume requires safe mount options. Check the mount configuration.")
+    return names
+
+
+def verify_recording_device(device, source):
+    # The by-UUID link alone cannot distinguish duplicate disks. Count all
+    # matches, then check the UUID of the specific node behind this link.
+    try:
+        target = device.resolve(strict=True)
+        info = device.stat()
+    except FileNotFoundError:
+        raise MountProblem("missing", "Recording drive not detected. Check its USB cable and power.") from None
+    if not target.is_relative_to("/dev") or not stat.S_ISBLK(info.st_mode):
+        raise MountProblem("wrong-volume", "The configured UUID does not identify a recording device.")
+    identifiers = run("lsblk", "-rno", "UUID").lower().splitlines()
+    matches = identifiers.count(device.name.lower())
+    if matches > 1:
+        raise MountProblem("ambiguous", "Multiple drives have the recording UUID. Connect only the intended drive.")
+    if not matches:
+        raise MountProblem("unverified", "The recording UUID could not be verified in the device list.")
+    actual = run("lsblk", "--nodeps", "-rno", "UUID", "--", str(target))
+    if not actual:
+        raise MountProblem("unverified", "The recording device UUID could not be read.")
+    if actual.lower() != device.name.lower():
+        raise MountProblem("wrong-volume", "The recording device UUID does not match Studio.")
+    try:
+        source_target = source.resolve(strict=True)
+        source_info = source.stat()
+    except FileNotFoundError:
+        raise MountProblem("wrong-volume", "The configured mount points to a missing device.") from None
+    if (not source_target.is_relative_to("/dev") or not stat.S_ISBLK(source_info.st_mode)
+            or source_info.st_rdev != info.st_rdev or device.stat().st_rdev != info.st_rdev):
+        raise MountProblem("wrong-volume", "The mount unit points to a different recording device.")
+
+
 def recording_mount(config):
     drive, uuid = config.get("drive", ""), config.get("drive_uuid", "")
-    if (config.get("require_mount", True) is not True or not re.fullmatch(r"/mnt/[A-Za-z0-9_-]+", drive)
+    if (config.get("require_mount", True) is not True or not isinstance(drive, str) or not isinstance(uuid, str)
+            or not re.fullmatch(r"/mnt/[A-Za-z0-9_-]+", drive)
             or not re.fullmatch(r"[A-Za-z0-9-]+", uuid) or Path(drive).resolve() != Path(drive)):
-        raise ValueError("The configured recording mount cannot be verified.")
+        raise MountProblem("unsafe-config", "The configured recording mount cannot be verified.")
     device = Path("/dev/disk/by-uuid") / uuid
     unit = run("systemd-escape", "--path", "--suffix=mount", drive)
-    properties = unit_properties(unit, "What", "Where", "Type", "Options")
-    options = {item.split("=", 1)[0] for item in properties.get("Options", "").split(",")}
-    if (properties.get("What") != str(device) or properties.get("Where") != drive
-            or properties.get("Type") not in {"ntfs3", "ext4"}
-            or options & {"force", "remove_hiberfile", "ro", "loop", "bind", "rbind", "remount"}):
-        raise ValueError("The systemd mount does not match the configured recording volume and safe mount options.")
-    return Path(drive), device, unit, properties["Type"]
+    properties = unit_properties(unit, "What", "Where", "Type", "Options", "SourcePath")
+    source = Path(properties.get("What", ""))
+    filesystem = properties.get("Type")
+    if (properties.get("Where") != drive or filesystem not in {"ntfs3", "ext4"}
+            or not source.is_relative_to("/dev") or ".." in source.parts
+            or "ro" in mount_options(properties.get("Options"))):
+        raise MountProblem("unsafe-config", "The systemd mount does not match the configured recording volume and safe mount options.")
+
+    # Once mounted, systemd can show the kernel device in What even when
+    # fstab pins a UUID. Require independent evidence of that persistent pin.
+    if properties.get("SourcePath") == "/etc/fstab":
+        rows = run("findmnt", "--fstab", "--mountpoint", drive, "--noheadings", "--output=SOURCE,FSTYPE,OPTIONS").splitlines()
+        entry = rows[0].split() if len(rows) == 1 else []
+        if (len(entry) != 3 or entry[0] not in {f"UUID={uuid}", str(device)}
+                or entry[1] != filesystem or "ro" in mount_options(entry[2])):
+            raise MountProblem("unsafe-config", "Check the recording UUID, driver and options in /etc/fstab.")
+    elif source != device:
+        raise MountProblem("unsafe-config", "The mount unit must identify the recording volume by its configured UUID.")
+    verify_recording_device(device, source)
+    return Path(drive), device, unit, filesystem
 
 
 def mount_problem(device, filesystem):
@@ -258,9 +318,17 @@ def inspect_mount(drive, device, filesystem):
         return mount_problem(device, filesystem)
     if not device.exists() or drive.stat().st_dev != device.stat().st_rdev:
         return "wrong-volume", "A different filesystem is mounted at the recording path."
-    details = run("findmnt", "--mountpoint", str(drive), "--noheadings", "--output=FSTYPE,OPTIONS").split()
-    if len(details) != 2 or details[0] != filesystem or "rw" not in details[1].split(","):
-        return "read-only", "The recording volume is not mounted read-write with its configured driver."
+    details = run("findmnt", "--mountpoint", str(drive), "--noheadings", "--output=UUID,FSTYPE,FSROOT,OPTIONS").split()
+    if len(details) != 4:
+        return "unverified", "The recording mount details could not be verified."
+    uuid, driver, root, options = details
+    if uuid.lower() != device.name.lower() or driver != filesystem:
+        return "wrong-volume", "The mounted UUID or filesystem driver does not match the recording configuration."
+    if root != "/":
+        return "unsafe-config", "The recording path must mount the root of the recording filesystem."
+    names = mount_options(options)
+    if "rw" not in names or "ro" in names:
+        return "read-only", "The recording volume is mounted read-only."
     writable = subprocess.run(["runuser", "-u", "xr18-studio", "--", "/usr/bin/test", "-w", str(drive)], timeout=4)
     if writable.returncode:
         return "read-only", "The Recorder service does not have write permission on the mounted drive."
@@ -274,9 +342,11 @@ def recovery_status():
         drive, device, _, filesystem = recording_mount(studio_config())
         state, message = inspect_mount(drive, device, filesystem)
         present = device.exists() and stat.S_ISBLK(device.stat().st_mode)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except MountProblem as error:
+        state, present, filesystem, message = error.state, False, "", str(error)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         state, present, filesystem = "unverified", False, ""
-        message = str(error) if isinstance(error, ValueError) else "The configured recording mount could not be inspected."
+        message = "The configured recording mount could not be inspected."
     available = (present and state in UNMOUNTED and all(services[key] in OFFLINE for key in ("engine", "sharing"))
                  and not LOCK.locked())
     return {"ok": True, **network_status(), "services": services, "drive": {"state": state, "message": message},
@@ -295,7 +365,8 @@ def require_storage_services_offline():
 
 
 def check_drive():
-    drive, device, _, filesystem = recording_mount(studio_config())
+    config = studio_config()
+    drive, device, _, filesystem = recording_mount(config)
     if drive.is_mount():
         raise ValueError("Check Drive requires the recording volume to be unmounted. Stop using the drive and safely eject it first.")
     require_storage_services_offline()
@@ -313,7 +384,10 @@ def check_drive():
         raise
     try:
         info = os.fstat(descriptor)
-        if not stat.S_ISBLK(info.st_mode) or device.stat().st_rdev != info.st_rdev:
+        # Recheck the unique UUID against the pinned device after opening it.
+        verified_drive, verified_device, _, verified_fs = recording_mount(config)
+        if ((verified_drive, verified_device, verified_fs) != (drive, device, filesystem)
+                or not stat.S_ISBLK(info.st_mode) or device.stat().st_rdev != info.st_rdev):
             raise ValueError("The configured recording volume changed. Check the drive and try again.")
         probe = json.loads(run("/usr/bin/lsblk", "--nodeps", "--json", "--output", "FSTYPE,MOUNTPOINTS", "--", str(device)))
         volumes = probe.get("blockdevices", [])
@@ -377,12 +451,18 @@ def retry_drive():
                 or studio.get("soundcheck", {}).get("return_available")
                 or studio.get("render", {}).get("state") in {"queued", "rendering"}):
             raise ValueError("Stop Studio activity and return the mixer to Live before retrying the drive.")
+    # Studio may have been slow to answer. Require the same verified
+    # configuration and a unique device immediately before starting the unit.
+    if recording_mount(config) != (drive, device, unit, filesystem):
+        raise ValueError("The recording mount changed during the idle check. Try again.")
     # Start exactly the configured mount unit, with its existing options.
     try:
         run("systemctl", "start", unit)
     except (OSError, subprocess.SubprocessError):
         _, message = mount_problem(device, filesystem)
         raise ValueError(message) from None
+    # A USB device can be replaced while systemd waits for the mount.
+    drive, device, _, filesystem = recording_mount(config)
     state, message = inspect_mount(drive, device, filesystem)
     if state != "ready":
         raise ValueError(message)
@@ -446,8 +526,11 @@ def switch_release(name):
 
 
 def eject_drive(config):
-    drive = Path(config["drive"])
-    if not drive.is_mount() or run("findmnt", "-n", "-o", "UUID", "--target", str(drive)) != config["drive_uuid"]:
+    drive, device, _, filesystem = recording_mount(config)
+    state, message = inspect_mount(drive, device, filesystem)
+    if state != "ready":
+        raise ValueError(message)
+    if not drive.is_mount() or run("findmnt", "-n", "-o", "UUID", "--target", str(drive)).lower() != config["drive_uuid"].lower():
         raise ValueError("Recording drive mount identity could not be verified")
     smb = subprocess.run(["systemctl", "is-active", "--quiet", "smbd"]).returncode == 0
     # Both recorder services have private writable bind mounts. Stop them to
