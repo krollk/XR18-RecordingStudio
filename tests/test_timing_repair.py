@@ -139,7 +139,8 @@ def manager(tmp_path):
         config=SimpleNamespace(routing_backup=tmp_path/'state'/'routing.json'),
         storage=SimpleNamespace(check=lambda required=0:None, safe=lambda path:path, root=tmp_path,
                                 config=SimpleNamespace(reserve_bytes=0)))
-    songs=SimpleNamespace(studio=studio,document=document,read=document.read)
+    songs=SimpleNamespace(studio=studio, document=document, read=document.read,
+                          check_library_drive=studio.storage.check)
     songs.reference=SimpleNamespace(store=ReferenceStore(studio.storage, tmp_path/'state'))
     songs.versions=SongVersions(songs)
     repair=TimingRepair(songs);repair.context=lambda song:m
