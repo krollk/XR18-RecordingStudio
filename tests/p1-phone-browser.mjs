@@ -40,6 +40,16 @@ try {
   await page.waitForTimeout(1800);
   assert.ok(sockets.length >= 2, "an open socket without status expires");
   await page.getByText("Test desk · 1.2 s ago",{exact:true}).waitFor();
+  await page.keyboard.press("Escape");
+  const recording = {...frame,state:"recording",active:{session:"Test",take:"001",
+    channels:[{input:1,name:"Signal"}]},free_bytes:48000*3*60*85+10000,reserve_bytes:10000,
+    engine:{...frame.engine,mode:"recording",capture_queue_high_water_blocks:97,
+      capture_queue_capacity_blocks:128, capture_sync_max_ms:510}};
+  sockets.at(-1).send(JSON.stringify(recording));
+  await page.goto(origin + "#/record");
+  await page.getByText(/Recording under pressure/).first().waitFor();
+  await page.getByText("About 85 min left after reserve").waitFor();
+  await page.getByText(/Peak queue 97\/128 blocks/).waitFor();
   assert.deepEqual(actions, []);
   assert.deepEqual(errors, []);
   console.log("LAN facts, stale-status expiry and fresh socket without replay passed");

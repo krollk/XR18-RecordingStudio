@@ -236,12 +236,6 @@ export function App() {
   const active = s?.soundcheck.active || s?.stereo_return_active || s?.soundcheck.recovery_required;
   return (
     <div className="app">
-      {writer && writer.warning && (
-        <section className="appliance-warning" role="alert">
-          Recording under pressure. Check queue, disk sync and audio overruns in Recording.
-          Keep the Pi powered and the drive connected.
-        </section>
-      )}
       <a
         className="skip-link"
         href="#main-content"
@@ -334,6 +328,12 @@ export function App() {
           </button>
         </header>
         <main id="main-content" tabIndex={-1}>
+          {writer && writer.warning && (
+            <section className="appliance-warning" role="alert">
+              Recording under pressure. Check queue, disk sync and audio overruns in Recording.
+              Keep the Pi powered and the drive connected.
+            </section>
+          )}
           {s?.state === "reconciling" ? (
             <section className="appliance-warning" role="alert">
               <strong>Recording status unknown</strong>
@@ -886,7 +886,7 @@ function Record() {
             </p>
           )}
       </div>
-      <HealthPanel />
+      <HealthPanel inputs={selectedInputs.length} />
       <div className="section-heading">
         <h2>
           Inputs <span>01—18</span>
@@ -1794,7 +1794,8 @@ function Setup({ onOpenPower }: { onOpenPower: () => void }) {
         <section hidden={view !== "storage"}>
           <span className="eyebrow">RECORDING DRIVE</span>
           <h2>Storage & sharing</h2>
-          <p>{((s?.free_bytes || 0) / 1e9).toFixed(1)} GB available</p>
+          <p>{connected && !s?.storage_error && s?.free_bytes != null
+            ? (s.free_bytes / 1e9).toFixed(1) + " GB available" : "Free space unverified"}</p>
           <p className="hint">
             Windows sharing allows local computers to read and write the
             recording drive without a password.

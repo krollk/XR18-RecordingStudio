@@ -367,8 +367,17 @@ class Backups:
                         validate_mix(entry["mix"])
                 counts["profiles"] += 1
 
-        if ".songs.json" in files:
-            doc = Document(files[".songs.json"], {})
+        mirror = files.get(".songs.json")
+        empty = {"version": 1, "songs": []}
+        if mirror is None and "..songs.history.json" in files:
+            # The first save may have committed only the journal. Require its
+            # recorded mirror baseline to match a new library before reopening.
+            journal = files["..songs.history.json"]
+            if read_json(journal).get("base_hash") != digest(empty):
+                raise StudioError("The song library mirror is missing")
+            mirror = journal.with_name(".songs.json")
+        if mirror is not None:
+            doc = Document(mirror, empty)
             songs = doc.read()["value"]["songs"]
             counts["songs"] = len(songs)
             if restored:
@@ -377,8 +386,6 @@ class Backups:
                     check_record(song)
                     self._check_reference(files, restored, song)
                 self._check_versions(files, doc.version_index())
-        elif "..songs.history.json" in files:
-            raise StudioError("The song library mirror is missing")
 
         if restored:
             selectors = set()

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from studio import backups
+from studio import backups, edits
 from studio.backups import Backups
 from studio.edits import Document
 from studio.personal_mix import PersonalMixes
@@ -43,6 +43,10 @@ async def library(config, fake_engine, monkeypatch, tmp_path):
     room.mkdir()
     doc = Document(room / ("a" * 24 + "-main.json"), {})
     doc.change(doc.read()["revision"], {"bases": [-10.] * 17, "groups": [], "gains": {}, "presets": [], "icons": {}})
+    return configure_backup(studio, tmp_path, monkeypatch)
+
+
+def configure_backup(studio, tmp_path, monkeypatch):
     mount = tmp_path / "backup"
     mount.mkdir()
     b = studio.backups
@@ -57,6 +61,37 @@ def create(b, mount):
     key = result["snapshot"]
     folder = mount / b.DIRECTORY / key
     return key, folder, read_json(folder / "snapshot.json")
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["journal-only", "stale-mirror"])
+def test_backup_uses_committed_songs_after_repeated_mirror_failures(config, fake_engine, monkeypatch, tmp_path, existing):
+    studio = Studio(config, fake_engine)
+    b, mount = configure_backup(studio, tmp_path, monkeypatch)
+    current = studio.songs.read()
+    if existing:
+        current = studio.songs.save({"revision": current["revision"], "songs": [song()]})
+
+    def fail_mirror(path, value, **kwargs):
+        if path == studio.songs.document.path:
+            raise OSError("No compatibility copy")
+        atomic_json(path, value, **kwargs)
+
+    monkeypatch.setattr(edits, "atomic_json", fail_mirror)
+    for title in ("First", "Second"):
+        current = studio.songs.save({"revision": current["revision"], "songs": [
+            {**song(), "title": title}, {**song(), "id": "song-two"},
+        ]})
+    studio.songs.versions.command({"action": "version-major", "song_id": "song-one", "revision": current["revision"]})
+    before = contents(b.storage.root)
+    key, folder, snapshot = create(b, mount)
+    assert (".songs.json" in snapshot["files"]) is existing
+    assert snapshot["coverage"]["songs"] == 2
+    doc = Document(folder / "files" / ".songs.json", {"version": 1, "songs": []})
+    assert doc.read()["value"]["songs"] == current["songs"]
+    assert doc.read()["revision"] == current["revision"]
+    assert doc.version_index() == studio.songs.document.version_index()
+    assert b.verify(key)["coverage"]["songs"] == 2
+    assert contents(b.storage.root) == before
 
 
 async def test_verification_reopens_disposable_copy_without_live_sources(library, monkeypatch, fake_engine):
@@ -125,13 +160,16 @@ async def test_rescue_profiles_without_claiming_drive_coverage(library, monkeypa
     assert verified["coverage"] == {**FULL, "takes": 0, "songs": 0} and verified["restored_at"]
 
 
-@pytest.mark.parametrize("damage", ["audio", "song", "profile", "take", "checkpoint", "profile-file"])
+@pytest.mark.parametrize("damage", ["audio", "song", "song-mirror", "profile", "take", "checkpoint", "profile-file"])
 async def test_hashes_alone_do_not_prove_a_restorable_library(library, damage):
     b, mount = library
     key, folder, snapshot = create(b, mount)
     files = snapshot["files"]
     if damage == "take":
         snapshot["takes"][0]["frames"] += 1
+    elif damage == "song-mirror":
+        # An established mirror disappeared, rather than never being written.
+        del files[".songs.json"]
     elif damage in ("checkpoint", "profile-file"):
         prefix = ".song-versions/entries/" if damage == "checkpoint" else ".personal-mixes/"
         missing = [name for name in files if name.startswith(prefix)]

@@ -1,13 +1,11 @@
 import { useApp } from "./store";
 import { time } from "./api";
-export function HealthPanel() {
-  const { status: s, prefs, run, busy } = useApp();
-  const count = (s?.armed || s?.active)?.channels.length ?? prefs.inputs.length;
-  const remaining =
-    s?.free_bytes && count
-      ? Math.max(0, s.free_bytes - (s.reserve_bytes || 0)) /
-        (count * s.sample_rate * 3)
-      : 0;
+import { headroom } from "./recording-headroom";
+export function HealthPanel({ inputs }: { inputs?: number }) {
+  const { status, prefs, run, busy, connected } = useApp();
+  const s = connected ? status : null;
+  const count = (s?.active || s?.armed)?.channels.length ?? inputs ?? prefs.inputs.length;
+  const remaining = s ? headroom(s, count).seconds : null;
   const clips = (s?.engine.clipped_samples || []).reduce((a, b) => a + b, 0);
   return (
     <section className="health-panel compact-health">
@@ -16,13 +14,13 @@ export function HealthPanel() {
           <strong>
             {s?.storage_error
               ? "Drive unavailable"
-              : count
+              : remaining != null
                 ? `≈ ${Math.floor(remaining / 3600)}h ${Math.floor(remaining / 60) % 60}m available`
-                : "Select inputs to estimate space"}
+                : count ? "Recording time unavailable" : "Select inputs to estimate space"}
           </strong>
         </span>
         <span className={!s?.engine_online ? "error-text" : ""}>
-          Audio engine {s?.engine_online ? "ready" : "offline"}
+          Audio engine {!connected ? "unverified" : s?.engine_online ? "ready" : "offline"}
         </span>
         {!!(s?.engine.xruns || clips) && (
           <span className="clip-alert">
@@ -43,7 +41,7 @@ export function HealthPanel() {
         )}
       <details className="inline-details">
         <summary>Recording health details</summary>
-        <button disabled={!!busy} onClick={() => run("clear-meters")}>
+        <button disabled={!connected || !!busy} onClick={() => run("clear-meters")}>
           Reset peaks
         </button>
         <div className="health-grid">
@@ -52,9 +50,9 @@ export function HealthPanel() {
             <strong>
               {s?.storage_error
                 ? "Drive unavailable"
-                : count
+                : remaining != null
                   ? `≈ ${time(remaining)}`
-                  : "Select inputs"}
+                  : count ? "Unverified" : "Select inputs"}
             </strong>
             <small>{count} inputs · reserve excluded</small>
           </div>
