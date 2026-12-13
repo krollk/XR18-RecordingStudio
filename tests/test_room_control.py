@@ -505,3 +505,41 @@ async def test_unsupported_aux_routing_and_failed_recall_preserve_master(room):
     with pytest.raises(StudioError,match='confirm'):
         await room.command(request(v,action='apply',token=p['token']))
     assert not room.view('1')['ready'] and peer.values[master_path('1')]==master
+
+
+@pytest.mark.parametrize("dest", ["main","1","2","3","4","5","6"])
+async def test_master_commit_preserves_external_cut_on_other_input(room, dest):
+    control, peer = room
+    v = await control.command({"destination":dest})
+    first, second = level_paths(dest)[:2]
+    peer.values[second] = [0.]
+    v = await control.command(request(v, action="level", kind="master", target="master", db=-15, commit=True))
+    assert v["actual_db"][1] == v["value"]["bases"][1] == -90
+    v = await control.command(request(v, action="level", kind="input", target=1, db=-20, commit=True))
+    assert v["ready"] and v["actual_db"][:2] == [-20,-90]
+    assert [p for p,_ in peer.writes] == [master_path(dest),first]
+
+
+@pytest.mark.parametrize("kind,target", [("input",1), ("group","pair")])
+async def test_only_intended_link_or_group_members_written_after_master(room,kind,target):
+    control, peer = room
+    peer.values["/config/chlink/1-2"] = [1]
+    v = await control.command({"destination":"main"})
+    v = await control.command(request(v,action="groups",groups=[{"id":"pair","name":"Pair","members":[1,2]}]))
+    peer.values[level_paths("main")[2]] = [0.]
+    v = await control.command(request(v,action="level",kind="master",target="master",db=-15,commit=True))
+    peer.writes.clear()
+    v = await control.command(request(v,action="level",kind=kind,target=target,db=-8,commit=True))
+    assert v["ready"] and v["actual_db"][2] == -90
+    assert [p for p,_ in peer.writes] == level_paths("main")[:2]
+
+
+async def test_master_rejects_partial_external_change_to_linked_pair(room):
+    control, peer = room
+    peer.values["/config/chlink/1-2"] = [1]
+    v = await control.command({"destination":"main"})
+    peer.values[level_paths("main")[1]] = [0.]
+    with pytest.raises(StudioError):
+        await control.command(request(v,action="level",kind="master",target="master",db=-12,commit=True))
+    assert [p for p,_ in peer.writes] == [master_path("main")]
+    assert not control.view("main")["ready"]

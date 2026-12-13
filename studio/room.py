@@ -153,9 +153,12 @@ class Room:
         self.leases.claim(dest,payload,r["history"]["revision"])
         return r
 
-    def targets(self,dest,r):
+    def targets(self,dest,r,*,before=None):
         wanted=[wire(v,dest!="main") for v in effective(r["value"])]
-        previous=r.get("targets",r["actual"])
+        # A fader gesture owns only the differences produced by that edit.
+        # Never resend a retained base just because a different strip moved.
+        previous = ([wire(v, dest!="main") for v in effective(before)]
+                    if before is not None else r.get("targets", r["actual"]))
         for path,a,b in zip(level_paths(dest),previous,wanted):
             if abs(a-b)>1e-7: self.client.queue(path,b)
         r["targets"]=wanted
@@ -167,14 +170,14 @@ class Room:
         r.pop("targets",None); r.pop("preview",None)
         self.client.pending.clear(); self.leases.release(dest)
 
-    async def verify(self,dest,r):
+    async def verify(self,dest,r,*,master_only=False):
         try:
-            await self._verify(dest,r)
+            await self._verify(dest,r,master_only)
         except (OSError,StudioError,ValueError,KeyError,IndexError):
             self.invalidate_edit(dest,r)
             raise
 
-    async def _verify(self,dest,r):
+    async def _verify(self,dest,r,master_only):
         epoch=self.epoch
         await self.client.flush()
         paths=level_paths(dest)
@@ -185,10 +188,29 @@ class Room:
                 raise StudioError("Console links or routing changed. Read console again.",409)
             actual=[number(values[p][0],0,1) for p in paths]
             if epoch!=self.epoch: raise StudioError("Console routing changed during the edit",409)
-            if not same(actual,r.get("targets",actual)):
+            if not master_only and not same(actual,r.get("targets",actual)):
                 r["ready"]=False;r["dirty"]=False;self.client.pending.clear()
                 raise StudioError("XR18 did not confirm all room levels. Reload to read its current mix.")
             await asyncio.sleep(.05)
+        if master_only:
+            # A master write owns no inputs. Adopt independent external moves
+            # without guessing how to undo a group trim or a split stereo pair.
+            value = r["value"]
+            wanted = [wire(db, dest != "main") for db in effective(value)]
+            changed = [i for i,(a,b) in enumerate(zip(actual,wanted)) if not same([a],[b])]
+            if changed:
+                bases = list(value["bases"])
+                for i in changed:
+                    group = next((g["id"] for g in value["groups"] if i+1 in g["members"]), "ungrouped")
+                    if value["gains"].get(group,0):
+                        raise StudioError("A grouped input changed at the console. Read the mix again.",409)
+                    bases[i] = from_wire(actual[i])
+                if any(abs(bases[a-1]-bases[b-1]) > .1 for a,b in r["pairs"]):
+                    raise StudioError("Linked inputs changed at the console. Read the mix again.",409)
+                r["value"] = {**value,"bases":bases}
+                r["dirty"] = True
+                r["candidate"] = None
+            r.pop("targets",None)
         r["actual"]=actual
 
     def save(self,r,label):
@@ -227,10 +249,11 @@ class Room:
                     r["master"]=number(payload.get("db"),-90,10)
                     self.client.queue(master_path(dest),wire(r["master"],False))
                 else:
-                    r["value"]=edit(r["value"],payload.get("kind"),payload.get("target"),payload.get("db"),r["pairs"])
-                    r["dirty"]=True; self.targets(dest,r)
+                    before = r["value"]
+                    r["value"]=edit(before,payload.get("kind"),payload.get("target"),payload.get("db"),r["pairs"])
+                    r["dirty"]=True; self.targets(dest,r,before=before)
                 if payload.get("commit"):
-                    await self.verify(dest,r)
+                    await self.verify(dest,r,master_only=payload.get("kind")=="master" and not r["dirty"])
                     try:
                         raw=await self.client.read([master_path(dest)])
                         actual=from_wire(raw[master_path(dest)][0])
